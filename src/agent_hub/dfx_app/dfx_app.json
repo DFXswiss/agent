@@ -26,6 +26,13 @@
         "contents": "read"
       }
     },
+    "measuring.source": {
+      "role": "reader",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read"
+      }
+    },
     "merge": {
       "role": "writer",
       "graphql": true,
@@ -57,6 +64,13 @@
       }
     },
     "status.hub": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "statuses": "write"
+      }
+    },
+    "status.release": {
       "role": "coordinator",
       "permissions": {
         "metadata": "read",
@@ -98,6 +112,14 @@
       "role": "coordinator",
       "permissions": {
         "metadata": "read",
+        "pull_requests": "write"
+      }
+    },
+    "measuring.results": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
         "pull_requests": "write"
       }
     },

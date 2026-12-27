@@ -65,6 +65,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
+from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
@@ -596,6 +597,16 @@ def images_switch_unbound() -> Iterator[None]:
     scheduler_occupancy._bound["central_images"] = before
 
 
+@pytest.fixture(autouse=True)
+def fleet_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The builder of the platform overview's stored answer (`agent_hub.platform.fleet_store`) builds for a read and
+    ends, keeping the answer current for no span after it (`KEEP_SECONDS` 0): a test that reads the fleet - its own
+    checks, or the statement budget and timing tests of other areas through `tests/platform/hub/fleet_beat.py` - leaves
+    no builder that builds every `REFRESH_SECONDS` beside its later work. The tests of the span name their own
+    (`tests/platform/hub/monitoring/test_fleet.py`)."""
+    monkeypatch.setattr(fleet_store, "KEEP_SECONDS", 0.0)
+
+
 @pytest.fixture
 def switches() -> Switches | None:
     """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
@@ -911,8 +922,16 @@ def check_response_signature(response: httpx.Response, exchange: Exchange) -> No
         raise AssertionError(f"a successful response to a signed request is not signed ({response.status_code})")
 
 
+SUMMARY_PATH = "/v1/me/subscriptions/summary"
+"""The route whose figures are made after the request (SUB-SUMMARY-ORDER, `agent_hub.subscriptions.orders`)."""
+SUMMARY_WAIT_SECONDS = 60.0
+
+
 class SignedClient:
-    """Requests of one key (or anonymous) through the hub's test client."""
+    """Requests of one key (or anonymous) through the hub's test client. A read of `SUMMARY_PATH` follows its order as
+    the clients do and returns the answer with the figures (or the refusal); with `one_answer` in the request's
+    `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
+    than the slowest of them."""
 
     def __init__(self, base: TestClient, auth: RequestSigner | None) -> None:
         self.base = base
@@ -926,6 +945,13 @@ class SignedClient:
         if self.auth is not None:
             kwargs.setdefault("auth", self.auth)
         response: httpx.Response = self.base.request(method, url, **kwargs)
+        if method == "GET" and url == SUMMARY_PATH and not (kwargs.get("extensions") or {}).get("one_answer"):
+            until = time.monotonic() + SUMMARY_WAIT_SECONDS
+            while response.status_code == 200 and "order" in response.json():
+                assert time.monotonic() < until, "the figures were not made in time"
+                time.sleep(0.005)
+                asked = {**(kwargs.get("params") or {}), "order": response.json()["order"]["id"]}
+                response = self.base.request(method, url, **{**kwargs, "params": asked})
         return response
 
     def get(self, url: str, **kwargs: Any) -> httpx.Response:

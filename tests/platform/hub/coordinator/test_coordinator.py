@@ -11,6 +11,7 @@ import re
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -522,8 +523,8 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
 
 
-@pytest.fixture
-def comments_decide(ops: Ops) -> Iterator[None]:
+@contextmanager
+def _comments(ops: Ops) -> Iterator[None]:
     """The hub of the test with the switch `records_decide` off: the review comments decide, as before the one
     activation (docs/platform/pull-request-records.md); the test hub's own state is on."""
     state = ops.hub.app.state
@@ -531,8 +532,17 @@ def comments_decide(ops: Ops) -> Iterator[None]:
     every = original.config.features
     switches = features.Switches(every.environment, every.on - {features.RECORDS_DECIDE})
     state.hub = dataclasses.replace(original, config=dataclasses.replace(original.config, features=switches))
-    yield
-    state.hub = original
+    try:
+        yield
+    finally:
+        state.hub = original
+
+
+@pytest.fixture
+def comments_decide(ops: Ops) -> Iterator[None]:
+    """The whole test with the switch `records_decide` off (`_comments`)."""
+    with _comments(ops):
+        yield
 
 
 def _first_job(ops: Ops) -> tuple[str, str, str, datetime, dict[str, Any]]:
@@ -579,6 +589,41 @@ def test_with_records_on_the_jobs_ask_for_the_review_record(ops: Ops) -> None:
     _reviewed_and_closed(ops, task, session, repo, now)
 
 
+@pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
+@pytest.mark.parametrize("run", [1, 2])
+def test_a_review_job_from_before_the_records_decide_is_never_handed_again(ops: Ops, run: int, given: bool) -> None:
+    """Review 2 of #3194: a job ordered while the review comments decided is not listed any more once the records
+    decide, also before the next pass, and is not offered again after its session ended. The next pass orders from the
+    records: Review 1, since the head has no record of it, although a comment had allowed Review 2."""
+    with _comments(ops):
+        task, session, repo, now, job = _first_job(ops)
+        if run == 2:
+            _post(ops, job["id"], session)
+            _turn(ops, session)
+            _review(ops, repo, 1, "no_defect", comment=501, at=now)
+            assert _sweep(ops, now + timedelta(minutes=5)) == 1
+            [job] = _jobs(ops)
+        if given:
+            _post(ops, job["id"], session)
+    kept = cast(machine.Order, _state(ops, task).order)
+    assert (str(kept.id), kept.kind, kept.records) == (job["id"], f"review_{run}", False)
+    assert _jobs(ops) == []
+    later = now + timedelta(minutes=6)
+    if given:
+        _ended(ops, session, "stopped", later)
+        later += openpulls.GUARD_AFTER + timedelta(seconds=1)
+    _sweep(ops, later)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert order.id != kept.id
+    assert (order.kind, order.records, order.reoffered, order.delivered_at) == ("review_1", True, 0, None)
+    if given:
+        assert str(order.woken) == _main_sessions(ops, task)[1][0]  # a new session is started for the new job
+        return
+    [listed] = _jobs(ops)
+    assert listed["id"] == str(order.id)
+    assert texts.RECORD_PART.format(run=1) in listed["text"]
+
+
 def test_a_review_run_whose_subagent_ended_without_a_result_is_ordered_again(ops: Ops) -> None:
     """Test (a) of 2026-12-23, gaps 3 and 9, on the hub's own facts (`store.helpers_of`): while the review subagent of
     the delivered `review_1` job runs, nothing changes; once its turn ended without an answer and the task was quiet for
@@ -599,7 +644,7 @@ def test_a_review_run_whose_subagent_ended_without_a_result_is_ordered_again(ops
 
 def test_a_review_run_with_an_operation_that_has_not_ended_is_not_ordered_again(ops: Ops) -> None:
     """Review 2 of DFXswiss/agent#2414 (`store.operating`): a review subagent whose turn ended while an operation of the
-    task is still pending - the full suite of the run's step 0b, longer than `REVIEW_IDLE` - is not ended; once the
+    task is still pending - a `test.run` of the review, longer than `REVIEW_IDLE` - is not ended; once the
     operation ended, the quiet task's run is ordered again."""
     task, session, _repo, now, job = _first_job(ops)
     _post(ops, job["id"], session)
@@ -621,6 +666,50 @@ def test_a_review_run_with_an_operation_that_has_not_ended_is_not_ordered_again(
     state = _state(ops, task)
     assert state.order is not None
     assert (state.order.kind, state.tries) == ("review_1", 2)
+
+
+def test_a_running_check_run_of_the_head_is_no_missing_head(ops: Ops) -> None:
+    """On the hub's own facts (`store.checking`): while a check run of the head works - a run whose result the session
+    pushes - the fix job does not end in `no_push`; a pending commit status is no such run."""
+    task, session, repo, now, job = _first_job(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _review(ops, repo, 1, "defects", comment=None, at=now, record=(task, session))
+    assert _sweep(ops, now) == 1
+    fixing = cast(machine.Order, _state(ops, task).order)
+    assert fixing.kind == "fix_review"
+    _post(ops, str(fixing.id), session)
+    _turn(ops, session)
+    for number, (kind, status) in enumerate((("check_run", "in_progress"), ("status", "pending")), start=1):
+        ops.desk.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id,"
+            " started_at, read_at) VALUES (%s, %s, %s, %s, %s, 'Baselines', 'update', %s, %s, now(), now())",
+            str(uuid7()),
+            ops.desk.org,
+            repo,
+            HEAD,
+            kind,
+            status,
+            number,
+        )
+    late = now + machine.FIX_WAIT + timedelta(minutes=30)
+    assert _sweep(ops, late) == 0
+    state = _state(ops, task)
+    assert (state.step, cast(machine.Order, state.order).id, state.wait_reason) == (
+        "fixing",
+        fixing.id,
+        "checks_pending",
+    )
+    ops.desk.execute(
+        "UPDATE hub.core_check SET status = 'completed', conclusion = 'success', completed_at = %s"
+        " WHERE repo_id = %s AND kind = 'check_run'",
+        late,
+        repo,
+    )
+    assert _sweep(ops, late + DELIVERY_BOUND) == 0  # the session's time to push the result
+    assert _sweep(ops, late + DELIVERY_BOUND + timedelta(minutes=1)) == 1
+    stuck = cast(machine.Order, _state(ops, task).order)
+    assert (stuck.kind, stuck.reason) == ("ask", "no_push")
 
 
 def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
@@ -1723,18 +1812,59 @@ def _base(ops: Ops, repo: str, tip: str) -> None:
     )
 
 
+def _throttled(ops: Ops, repo: str, now: datetime) -> None:
+    """GitHub's quota of the hub's reader is used up, as the reader writes it."""
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s WHERE id = %s",
+        now + timedelta(minutes=40),
+        repo,
+    )
+
+
+@pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
+def test_both_reviews_are_ordered_while_the_reads_are_throttled(ops: Ops) -> None:
+    """DFXswiss/app#2458 at 0cc70315 (2026-12-26): the hub held the clean merge state of the finished head, a push to
+    the base cleared `mergeable_current`, and the reader was throttled, so Review 1 waited for a read. Red on the old
+    state: `merge_unknown`, no order. A change count of an earlier head is enough as well: only a push came since."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable_current=False, changed_files=3, changed_files_head="f" * 40)
+    _throttled(ops, repo, now)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    first = _state(ops, task).order
+    assert first is not None
+    assert first.kind == "review_1"
+    assert _post(ops, str(first.id), session).status_code == 200
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=501, at=now + timedelta(minutes=5))
+    assert _sweep(ops, now + timedelta(minutes=6)) == 1
+    second = _state(ops, task).order
+    assert second is not None
+    assert second.kind == "review_2"
+    # a head GitHub gave no answer for: the reader cannot get one now either
+    assert _post(ops, str(second.id), session).status_code == 200
+    _turn(ops, session)
+    _set(ops, repo, head_sha="e" * 40, mergeable_head_sha="f" * 40)
+    assert _sweep(ops, now + timedelta(minutes=30)) == 1
+    pushed = _state(ops, task).order
+    assert pushed is not None
+    assert (pushed.kind, pushed.head) == ("review_1", "e" * 40)
+
+
 def test_no_review_is_ordered_while_a_base_push_left_the_merge_state_unknown(ops: Ops) -> None:
     """Evidence run of #2149 (2026-12-22, head bc96745): the sweep ordered Review 1 on a head that conflicted with the
     moved base. A push to the base clears `mergeable_current` (`handoff._push`, `test_core_handoff`), and GitHub's
     fresh answer keeps its recorded base (`baseRefOid`), older than the base's tip (Round 1 of #2159). While the state
-    is not current the machine orders no review and records `merge_unknown` once; after `MERGE_WAIT` the session merges
+    is not current and the last answer for the head was a conflict the machine orders no review and records
+    `merge_unknown` once; after `MERGE_WAIT` the session merges
     the base (the job `conflict` with that reason); a fresh clean answer on the old recorded base orders the review,
     and a fresh conflicting one the job `conflict` (ADR-1417 point 4a, ADR-1469)."""
     now = _now(ops)
     task, session = _on(ops)
     recorded, tip = "1" * 40, "2" * 40
     # the base moved to `tip` and the hand-off cleared the answer computed on the recorded base
-    repo = _pull(ops, task, mergeable_base_sha=recorded, mergeable_current=False)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_base_sha=recorded, mergeable_current=False)
     _base(ops, repo, tip)
     _session(ops, session, "idle")
     switches = ops.hub.app.state.hub.config.features
@@ -1760,7 +1890,7 @@ def test_no_review_is_ordered_while_a_base_push_left_the_merge_state_unknown(ops
     _turn(ops, session)
     _session(ops, session, "idle")
     # GitHub's fresh answer, still on the old recorded base while the tip is newer: clean, and Review 1 comes
-    _set(ops, repo, mergeable_current=True)
+    _set(ops, repo, mergeable="clean", mergeable_current=True)
     with ops.hub.pool.connection() as connection:
         fresh = store.facts(connection, UUID(task), switches, now)
     assert fresh is not None

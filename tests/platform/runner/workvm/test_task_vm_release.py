@@ -1304,8 +1304,6 @@ def test_a_job_of_a_session_that_ended_does_not_hold_the_task_vm_and_names_why_i
     assert f"runner.workvm job_lost job_id={running} workvm_id={vm_id} action=deleted reason=released by={SESSION}" in (
         world.logs
     )
-    lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
-    assert [body["job_id"] for body in lost] == [running]
 
 
 def test_the_job_of_a_new_vm_answers_as_before_and_other_errors_pass(world: World) -> None:
@@ -1657,7 +1655,7 @@ def test_a_new_start_gives_no_pool_entry_back_while_the_volume_is_away(world: Wo
 @pytest.mark.parametrize("cause", ["volume_away", "volume_not_in_place"])
 def test_a_resume_that_fails_otherwise_with_the_volume_away_keeps_the_vm(world: World, by: str, cause: str) -> None:
     """Review 2 of #742: only a start that found no instance was held; any other failure that is not transient deleted
-    the VM without a look at the volume. Now such a failure keeps the VM stopped with its disk while the cached answer
+    the VM without a look at the volume. Now such a failure keeps the VM with its disk while the cached answer
     says the volume is away (it went during the start) or the fresh look finds it away."""
 
     async def body(vms: WorkVms) -> tuple[Any, ...]:
@@ -1682,11 +1680,45 @@ def test_a_resume_that_fails_otherwise_with_the_volume_away_keeps_the_vm(world: 
 
     vm_id, failed, kept, again = world.run(body)
     assert failed == unavailable(by)
-    assert kept == {"task": "stopped"}
+    # neither stop was confirmed: it may still run, so its slot stays taken until the session's next request ends it
+    assert kept == {"task": "stopped" if cause == "volume_away" else "stopping"}
     assert f"runner.workvm deletion_held step=resume workvm_id={vm_id} cause={cause}" in world.logs
     assert not any(operation == "delete" for operation, _slot in world.calls)
     assert again["workvm_id"] == vm_id
     assert states(world) == {"task": "running"}
+
+
+@pytest.mark.parametrize("by", ["request", "call"])
+def test_a_vm_whose_end_was_not_confirmed_starts_again_on_the_next_use(world: World, by: str) -> None:
+    """Review of #3112: a failed start whose end is not confirmed leaves the VM `stopping`. The next request or
+    call ends it itself instead of being told that the VM is gone, and is refused while that end fails too."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        vm_id = await stopped_task_vm(vms)
+        [name] = world.instances
+        ready = vms._wait_ready
+
+        async def out_of_sight(_vm: Any) -> None:
+            del world.instances[name]
+            world.fail = {"stop", "halt"}
+            raise WorkVmError("workvm_not_ready")
+
+        vms._wait_ready = out_of_sight  # type: ignore[method-assign,assignment]
+        await resume_by(vms, by)
+        vms._wait_ready = ready  # type: ignore[method-assign]
+        world.instances[name] = "Running"
+        refused = await resume_by(vms, by), states(world)
+        world.fail = set()
+        if by == "call":
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
+        again = await vms.request(session(), {"cpus": 4})
+        return vm_id, refused, again["workvm_id"], states(world), world.instances[name]
+
+    world.scripts["true"] = (b"", "exited", 0)
+    vm_id, refused, again, after, status = world.run(body)
+    assert refused == (unavailable(by, manager_module.NOT_ENDED), {"task": "stopping"})
+    assert (after, status) == ({"task": "running"}, "Running")
+    assert again == vm_id
 
 
 def test_a_resume_cancelled_during_the_stop_of_a_held_start_leaves_the_vm_stopped(

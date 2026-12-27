@@ -3596,6 +3596,54 @@
             "params"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "pull.note"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_pull_note"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "pull.note_list"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_pull_note_list"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -4469,7 +4517,7 @@
     },
     "body_browser_action": {
       "type": "object",
-      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field is ••••",
+      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field and of a typing that did not succeed is ••••",
       "properties": {
         "browser_id": {
           "$ref": "../ops/objects.json#/$defs/browser_id"

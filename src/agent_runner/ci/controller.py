@@ -53,10 +53,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    **The CI start rule** (ADR-889) comes before this step: a pull request that is a draft without the label `ci`
    (`light_allowed`; the label compared without case) is not even attributed - no audit, no status, no archive, no VM -
    unless a person's manual command names its head (step 2a) or the ledger names checks of exactly that head that were
-   open at a restart (`_orphaned`, "The ledger" below). Once accepted, a head gets runs only for what it may start
-   (`_grow`): its **light** checks (`definition.Check.kind`) while its pull request is not a draft or carries the label
-   `ci`, also a release rule's head - queued, they start only once the head's Review 1 comment exists ("held" below,
-   ADR-902); a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
+   open at a restart (`_orphaned`, "The ledger" below) - or, while the review records decide, the hub names a clean
+   Review 1 record of exactly that head (`_recorded`; not for a release rule's pull request): there the record starts
+   the light checks and the label is no condition, so such a head counts below like one under the label.
+   Once accepted, a head gets runs only for what it may start (`_grow`): its **light** checks
+   (`definition.Check.kind`) while its pull request is not a draft or carries the label `ci`, also a release
+   rule's head - queued, they start only once the head's Review 1 comment exists ("held" below, ADR-902);
+   a **heavy** check never by itself - no pull request event, no label, no ready for review, no Review 1
    comment and no other release rule starts one. The one exception (ADR-1929, the owner's decision of 2026-12-21):
    the head of a release pull request of the rule `staging` -> `main` (`RELEASE_HEAVY`, `Head.release_heavy`) queues
    every heavy check of the base's definition once, as a person's command without names would, but like the light
@@ -283,7 +286,8 @@ that ended are asked again for up to
 `ENDING_KEEP_S`. A report that fails changes no check and no status. Every status of a check - `agent/<name>` and the
 aggregate `agent/ci`, in each setting of `statuses` - links to that page (`target`); once the runner answered that it
 takes no reports (`unknown_op`), to the task, since the page would stay empty. The status of an invalid definition
-(step 3, no checks) links to the task.
+(step 3, no checks) links to the task. These links carry the organization's current unique name (ADR-2813), which the
+runner hands over with the schedule of every tick (`org_name`, `CiConfig.link`); a link already posted stays valid.
 
 **The runner's link** (`_call`): every call of the runner is answered within `RUNNER_ANSWER_S` (5 s), `capacity`,
 `check` and `pull` within `RUNNER_SLOW_ANSWER_S` (30 s, `SLOW_OPS`); a call without an answer by then counts as a
@@ -368,7 +372,7 @@ from agent_runner.ci.definition import (
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout
 from agent_runner.ci.migrations import MigrationGate
-from agent_runner.ci.repos import CiConfig, Repository
+from agent_runner.ci.repos import CiConfig, OrgName, Repository, org_name_of
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import quota
@@ -739,7 +743,11 @@ class Head:
     checks: tuple[Check, ...] = ()
     """Every check of the base's definition; `runs` holds those started for the head (`Controller._grow`)."""
     light: bool = True
-    """The pull request is not a draft or carries the label `ci` (`light_allowed`), as of the last poll."""
+    """The pull request is not a draft or carries the label `ci` (`light_allowed`), or its head is `recorded`, as of
+    the last poll."""
+    recorded: bool = False
+    """The light checks of this head started from its clean Review 1 record on a draft without the label `ci`
+    (`Controller._recorded`); kept for the head until the draft gets the label or leaves draft."""
     orders: set[str] = field(default_factory=set)
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check)."""
     started: bool = False
@@ -776,8 +784,10 @@ class Head:
     def paused(self, run: Run) -> bool:
         """A queued light check - or a heavy one the release rule `RELEASE_HEAVY` queued (ADR-1929) - of a pull request
         that is a draft without the label `ci` again (ADR-889 rule 1); one a person's manual command named is not
-        paused. (A heavy run no command ordered exists only through that release rule.)"""
-        return run.state == "queued" and not run.ordered and not self.light
+        paused. (A heavy run no command ordered exists only through that release rule.) A head whose light checks only
+        its Review 1 record starts (`recorded`) is such a draft again once the comments decide."""
+        unlabelled = not self.light or (self.recorded and self.reviewed_by == BY_COMMENT)
+        return run.state == "queued" and not run.ordered and unlabelled
 
     def waits_turn(self, run: Run) -> bool:
         """A heavy check waits while another heavy check of the pull request runs, or may run because the runner did
@@ -1437,6 +1447,11 @@ class Controller:
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: the retry decision of an `error` end then waits (`Run.awaiting`)."""
+    org_name: OrgName | None = None
+    """The organization behind the address of `task_url` with its current unique name, as the runner's last answer of
+    `retry` named it (`_ask_retry`), kept while the runner does not answer; None: the links stay as configured."""
+    org_asked: bool = False
+    """The runner answered for `org_name` since this start; until then a poll asks before its first links (`poll`)."""
     answer_s: float = RUNNER_ANSWER_S
     """How long one call of the runner may take (`_call`, `RUNNER_ANSWER_S`)."""
     slow_answer_s: float = RUNNER_SLOW_ANSWER_S
@@ -1558,6 +1573,8 @@ class Controller:
         self._load_ledger()
         if self.advanced_at is None:
             self.advanced_at = self.clock()  # the first poll of a start, the longest, ticks after `TICK_S` as well
+        if self.config.org_segment is not None and not self.org_asked:
+            await self._ask_retry()  # the first poll posts links before the first tick: with the current name as well
         complete = True
         listed: list[tuple[Repository, list[Pull]]] = []
         starts = await self._read_starts()
@@ -2624,10 +2641,11 @@ class Controller:
             pending = None
         if await self._followed(repository, pull, key) or self.refused.get(key) == pull.head_sha:
             return
-        if pending is None and not light_allowed(pull) and not self._start_waits(key, pull.head_sha):
+        allowed = light_allowed(pull) or await self._recorded(repository, pull)
+        if pending is None and not allowed and not self._start_waits(key, pull.head_sha):
             version = await self._waiting_version(repository, pull)
             if not self._orphaned(repository, pull, version):
-                return  # ADR-889 rule 1: a draft without the label `ci` starts nothing - no attribution, status or VM
+                return  # ADR-889 rule 1: such a draft starts nothing - no attribution, status or VM
         release = release_attribution(repository, pull.number, pull.head_ref, pull.base_ref, pull.same_repository)
         if release is not None:
             await self._accept(repository, pull, release)
@@ -2657,7 +2675,26 @@ class Controller:
                 reason=decision.reason,
             )
             return
-        await self._accept(repository, pull, decision)
+        await self._accept(repository, pull, decision, light=allowed)
+
+    async def _recorded(self, repository: Repository, pull: Pull) -> bool:
+        """The light checks of a draft without the label `ci` may start: the hub answers that the review records decide
+        and that exactly this head has a clean Review 1 record (the runner's `review`, no read at GitHub). There the
+        record is the start of the light checks, the label is no condition and nobody sets it, and the draft leaves
+        draft only once these checks passed. Never a release rule's pull request, which starts without a Review 1. Asked
+        once per poll until the head is followed for it (`Head.recorded`); every other answer, or none, is False, and
+        the next poll asks again."""
+        if repository.release(pull.head_ref, pull.base_ref, pull.same_repository):
+            return False
+        head = self.heads.get((repository.key, pull.number))
+        if head is not None and head.sha == pull.head_sha and head.recorded:
+            return True
+        try:
+            answer = await self._call("review", repo=repository.repo, sha=pull.head_sha, number=pull.number)
+        except (LinkDown, LinkRefused) as error:
+            self.log(f"ci.review_unknown number={pull.number} error={type(error).__name__}")
+            return False
+        return answer.get("records") is True and answer.get("unread") is None and answer.get("first") is True
 
     def _orphaned(self, repository: Repository, pull: Pull, version: str | None) -> bool:
         """The ledger names open checks of exactly the pull request's head that need this start (`orphans`,
@@ -2685,6 +2722,10 @@ class Controller:
         read, raw = await self._definition(repository, pull.base_ref)
         if not read or raw == head.definition:
             head.light = light_allowed(pull)
+            # kept for the head once true: a runner that does not answer never stops a check that runs, and a queued one
+            # starts only while the records decide (`Head.paused`)
+            head.recorded = not head.light and await self._recorded(repository, pull)
+            head.light = head.light or head.recorded
             await self._pause(head)
             self._take_orders(key, head)
             if await self._grow(head):
@@ -2736,7 +2777,11 @@ class Controller:
         ]
         self.heads[(head.repository.key, head.number)] = head
 
-    async def _accept(self, repository: Repository, pull: Pull, attribution: Attribution) -> None:
+    async def _accept(
+        self, repository: Repository, pull: Pull, attribution: Attribution, *, light: bool | None = None
+    ) -> None:
+        """Follow the head; `light`: its light checks may start (`light_allowed` or `_recorded`; None: as
+        `light_allowed` says, for a release rule's head)."""
         read, raw = await self._definition(repository, pull.base_ref)
         if not read:
             return
@@ -2753,7 +2798,8 @@ class Controller:
             reviewed_at=self.clock() if attribution.release else None,
             reviewed_by=BY_RELEASE if attribution.release else None,
             accepted_at=self.clock(),
-            light=light_allowed(pull),
+            light=light_allowed(pull) if light is None else light,
+            recorded=light is True and not light_allowed(pull),
             # ADR-1929: the head of a release pull request `staging` -> `main` runs its heavy checks by itself
             release_heavy=attribution.release and (pull.head_ref, pull.base_ref) == RELEASE_HEAVY,
         )
@@ -2954,13 +3000,17 @@ class Controller:
         """The hub's retry schedule of checks, read from the runner on every tick (`retry`, `area.schedule_of`), and
         whether it is known: `(True, None)` when the runner hands none (an older hub, or an older runner that answers
         `unknown_op`) - then no check is repeated; `(False, None)` while the runner has no device state yet
-        (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`)."""
+        (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`).
+        The same call names the organization of `task_url` and takes its current name (`org_name`); an older runner
+        reads past it and answers none."""
+        segment = self.config.org_segment
         try:
-            answer = await self._call("retry")
+            answer = await (self._call("retry") if segment is None else self._call("retry", org=segment))
         except LinkDown:
             return False, None
         except LinkRefused as refused:
             return refused.code != NOT_READY, None
+        self.org_name, self.org_asked = org_name_of(answer.get("org")), True
         found = answer.get("retry")
         return True, found if isinstance(found, Mapping) else None
 
@@ -3432,7 +3482,7 @@ class Controller:
         statuses of the checks - `agent/<name>` and the aggregate - link to the head's page (`target`); a status of a
         head without checks (an invalid definition) links to the task."""
         await self._report(head)
-        link = None if head.attribution is None else self.config.link(head.attribution.owner.task_id)
+        link = self.link_of(head)
         for context, state, description in list(head.extra):
             if await self._status(head, context, state, description, link):
                 head.extra.remove((context, state, description))
@@ -3487,18 +3537,27 @@ class Controller:
 
     # -- the page of a head (ADR-691) ------------------------------------------------------------------------------
 
+    def link_of(self, head: Head) -> str | None:
+        """The link to the head's task (`CiConfig.link`) with the organization's current name; None without an owner or
+        without `task_url`."""
+        if head.attribution is None:
+            return None
+        owner = head.attribution.owner
+        return self.config.link(owner.task_id, owner.org_id, self.org_name)
+
     def page_of(self, head: Head) -> str | None:
         """The page of the head's checks on agent.dfx.swiss (`CiConfig.page`), the target URL of the statuses of the
         head's checks (`target`); None without an owner or without `task_url`."""
-        return None if head.attribution is None else self.config.page(head.attribution.owner.task_id, head.run)
+        if head.attribution is None:
+            return None
+        owner = head.attribution.owner
+        return self.config.page(owner.task_id, head.run, owner.org_id, self.org_name)
 
     def target(self, head: Head) -> str | None:
         """The target URL of the statuses of the head's checks, per check and aggregate: the head's page (`page_of`)
         while the runner takes reports; the task's link once it answered that it does not (`reports`, an older runner
         whose page would stay empty); None without an owner or without `task_url`."""
-        if head.attribution is None:
-            return None
-        return self.page_of(head) if self.reports else self.config.link(head.attribution.owner.task_id)
+        return self.page_of(head) if self.reports else self.link_of(head)
 
     @staticmethod
     def shown(head: Head, run: Run) -> str:

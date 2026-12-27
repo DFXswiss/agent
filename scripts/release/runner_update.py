@@ -42,6 +42,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   the store (APFS `cp -c`), switch `current`, start the daemon, wait for a new hub connection (`HEALTH_TIMEOUT_S`, the
   window of `install/update.py`), then end the drain and point `previous` at the old release. The drain lasts across
   the restart: the new daemon executes nothing before it is healthy.
+  On a device with work VMs whose installation changes (`workvm_host`, or fewer slots by the settings), it runs
+  `workvm install` between the stop and the start (`workvm_between`), and the way back runs the previous release's.
   Red before the clone is done (drain, stop, store): the old release runs on, started again if needed, its drain ended;
   exit 1 (3 when the daemon did not stop or cannot be started again). Red after it (link, start, health): the way back
   - old `current`, start, health, drain ended - and exit 2; the store goes back to the clone only when the new daemon
@@ -49,9 +51,12 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   store migrations then has no way back - exit 3 `way_back_migrated`, the new daemon stopped while its drain
   holds); a failed way back exits 3. A
   switch to the commit `current` already names is green only when the daemon runs and its store records a hub
-  connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
-  it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
-  (`switch_unfinished`).
+  connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the stop of
+  a runner for a work VM installation, else from the store clone, until it ended green or went back, a switch keeps
+  `SWITCH_PENDING`; while that exists every switch is exit 3
+  (`switch_unfinished`). The phase on its own ends, on a device with work VMs whose `current` is the release, with
+  the proof of the work VMs (`workvm_proof`, exit 4 without it): the release command switches the other devices
+  before any device runs `images`.
 - `images`: `agent-runner image build` and `agent-runner workvm image build` (`IMAGES`) with the release's runner
   command, each only when the plan builds it, then recorded in `BUILT`; only once `current` is the release (its switch
   ended; a switch left unfinished is refused) or when the release keeps the runner (`not_switched`). The daemon serves
@@ -63,7 +68,8 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   recorded in `BUILT`, green; any other refusal stays red. Then the host parts (`host`; in `all` only on a device the
   plan changes, and the release command
   calls `images` only on those): `workvm install` as root with the daemon's settings when the device has work VMs
-  (`WORKVM_QUOTA` set, or the volume of the slot homes mounted at `WORKVM_HOME`) and the installation's own code
+  (`WORKVM_QUOTA` set, the volume of the slot homes mounted at `WORKVM_HOME`, or the wrapper `WORKVM_WRAPPER`
+  installed) and the installation's own code
   (`workvm_host`) changed since the release it last ran with (`--exact`: always) - without any quota: the work volume
   has none any more (#1855), and an existing volume with one is moved to a volume without it by `workvm unquota` -,
   and Claude Code
@@ -75,7 +81,12 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   pin the package installs as well), downloaded, checked against its SHA-256 and installed root-owned at
   `HOST_TOOLS/bin/codex`, the runner's fixed login command (`config.PROGRAM_LOGIN_ARGV`, no device setting); and on a
   Mac the update service (`update_service`, ADR-1821 section 14), the script `self_update.py` of the release beside
-  this one, once a release command named the approval keys (`RELEASE_APPROVERS`); a failure is exit 4.
+  this one, once a release command named the approval keys (`RELEASE_APPROVERS`); a failure is exit 4. A `workvm
+  install` that is due here, beside a runner that runs on, and changes the slot accounts runs while that runner is
+  stopped (`restart`, line `release.restart`; not with `--exact`, which refuses such a change). Last, on a device
+  with work VMs, the runner proves that its network boundary holds and that a real work VM starts (`workvm_proof`,
+  line `release.proof workvm=proven`, or `occupied` when running test runs hold the room, else exit 4
+  `workvm_proof_<cause>`).
 - `cleanup`: release directories other than `current`, `previous`, `--previous` and `--commit` go.
 
 **The central executor on the hub host** (central-executor.md §2, ADR-538 sections 1 and 2): a Linux aarch64 VM whose
@@ -204,6 +215,22 @@ BROWSERS = "ms-playwright"
 stripped (rule E-62, ADR-538): a release gives it neither the extra nor the browser back (`Device.extras`)."""
 WORKVM_INSTALLED = ".workvm-installed"
 """Below the base: the release `workvm install` last ran with (`host`)."""
+WORKVM_WRAPPER = Path("/usr/local/libexec/agent-runner-workvm-limactl")
+"""The wrapper `workvm install` writes (`agent_runner.workvm.accounts.WRAPPER_PATH`; this script cannot import it):
+its table names the slot accounts, and the runner counts them once, at its start (`installed_slots`)."""
+WORKVM_SLOT = re.compile(r"^ *([0-9]+)\) user=([a-z_][a-z0-9_-]*) ;;$", re.MULTILINE)
+WORKVM_INSTALL_S = 300
+"""How long `workvm install` may take while no runner runs (`install_between`): creating the accounts and the checked
+reload of the watcher take well under a minute or two. In a switch at most what the drain leaves (`install_between`)."""
+UNPROVEN = ".workvm-unproven"
+"""Below the base, on a device with work VMs: an update began and its runner has not proven its work VMs since
+(`workvm_proof`). While it exists the device has something to do (`host_wanted`), so no later run passes it by."""
+PROOF_MODULE = "src/agent_runner/workvm/proof.py"
+"""A release whose runner proves its work VMs (`workvm_proof`)."""
+PROOF_S = 960
+"""How long the answer of `agent-runner workvm prove` may take: its own wait (`proof.WAIT_S`) and a minute."""
+PROOF_CAUSES = frozenset({"starting", "slots", "image", "volume", "boundary", "no_room", "start", "delete", "silent"})
+"""Why a runner could not prove its work VMs (`agent_runner.workvm.proof.CAUSES`): the red is `workvm_proof_<cause>`."""
 CLAUDE_PACKAGE = "@anthropic-ai/claude-code"
 UPDATE_BASE = Path("/Library/Application Support/DFXAgentRunner/update")
 """The root-owned directory of the update service (`self_update.py` `BASE`): its script, its trusted configuration and
@@ -221,8 +248,13 @@ MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
 MAX_CONFIG = 256 * 1024
 """The largest configuration the update service reads (`self_update.py` `MAX_ORDER`)."""
+MAX_APPROVERS = 100
+"""The most approval keys a release command names, so the configuration it writes stays far below `MAX_CONFIG`."""
 UPDATE_FLOOR = "floor"
 """Below `UPDATE_BASE`: the last release a release command started to install (`self_update.py` `Place.floor`)."""
+INSTALLATION = "installation"
+"""Below `UPDATE_BASE`: `<release> <current>`, the approved release whose work VM installation the device has, and
+the commit its runner ran then (`note_installation`). Root alone writes it, so a way back runs no other code."""
 UPDATE_NOT_READY, UPDATE_RESULT = "not-ready", "result.json"
 """Below `UPDATE_BASE`: what the service leaves when it cannot trust or read its own files, and its last result."""
 UPDATE_ORDER = Path("release/order.json")
@@ -293,9 +325,10 @@ STORE_CLONE = "pg.before-release"
 STORE_ASIDE = "pg.after-release"
 """Where the way back puts the store while the clone moves in (`restore_clone`)."""
 SWITCH_PENDING = ".switch-pending"
-"""Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back. While it
-exists every switch is red `switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so
-no health check can tell whether the new runner ever connected (runbook, faults)."""
+"""Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back, or the runner
+was stopped for a work VM installation that has not ended well (`stop_idle`). While it exists every switch is red
+`switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so no health check can tell
+whether the new runner ever connected (runbook, faults), and a runner that starts could end the work VMs that run."""
 MIN_FREE_GIB = 5
 QUEUE_MOVES_S = 900
 """A work VM queue whose oldest request waited longer than the runner's alarm bound still moves while it granted a
@@ -321,6 +354,9 @@ MARGIN_S = 60
 `HEALTH_TIMEOUT_S` + this stay below `MAX_DRAIN_S` (`load_conf`), and the health check of a switch also ends early
 enough for the way back - `STOP_S` + `PG_STOP_S` + this - to stop the new daemon before the marker expires
 (`switch`)."""
+START_ROOM_S = 120
+"""The new daemon starts only while at least this much (or the whole `HEALTH_TIMEOUT_S`, when that is shorter) is left
+for its health check; otherwise the switch goes back without ever starting it (`room`)."""
 PROBE_S = MARGIN_S / 2
 """The longest one health probe may take (`healthy`), bounded further by the time left before the deadline."""
 HEALTH_POLL_S = 5
@@ -328,18 +364,21 @@ HEALTH_POLL_S = 5
 `HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
 device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
 SWITCH_BY_S = 60 * 60
-"""How long after its start a run with `--exact` may still begin a switch. The update service ends such a run after two
-hours (`self_update.py` `INSTALL_S`), and every command of a switch ends within `STEP_S`, so a switch with its way back
-ends before that."""
+"""How long after its start a run with `--exact` may still begin a switch; the start is the one of the update service
+(`--began`), which may have waited for another release run since, and the hub gives an update up ten minutes later
+(`agent_hub.release.update.END_MAX`). The service ends such a run after two hours (`self_update.py` `INSTALL_S`), and
+every command of a switch ends within `STEP_S`, `workvm install` within `WORKVM_INSTALL_S`, so a switch with its way
+back ends before that."""
 START_TRIES = 3
 """How often the old daemon is started again while its service manager does not answer (`start_old`)."""
 STEP_S = 60
 """The longest one command of a switch or its way back may take in a run with `--exact` (`timed`), except the drain,
-which waits `DRAIN_WAIT_S` longer: one that hangs fails like any other, and the switch starts the old runner again. As
-much as `MARGIN_S` plans for the clone, the link and the start together."""
+which waits `DRAIN_WAIT_S` longer, and `workvm install` (`WORKVM_INSTALL_S`): one that hangs fails like any
+other, and the switch starts the old runner again. As much as `MARGIN_S` plans for the clone, the link and the start
+together."""
 KILLED_S = 5
 TIMED_OUT = 124
-"""The return code of a command that did not end in time (`_probe`)."""
+"""The return code of a command that gave no answer: it did not end in time or could not start (`_probe`, `_run`)."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
 RUN_DIR = "/"
 """The working directory of every command a step runs (`_run`, `_probe`), as root or as the runner account: never the
@@ -368,6 +407,11 @@ class Red(Exception):
         self.code = code
 
 
+class Stopped(Red):
+    """The runner is stopped, or was told to stop, and nothing starts it (exit 3): a work VM runs that any runner
+    started now would end."""
+
+
 @dataclass
 class Done:
     returncode: int
@@ -375,18 +419,30 @@ class Done:
     stderr: str = ""
 
 
+def not_started(error: OSError) -> Done:
+    """A command whose process could not start (no memory, no process left) gave no answer, like one that hung: the
+    step fails and its way back runs, never an unexpected fault beside a stopped runner."""
+    return Done(TIMED_OUT, "", f"not_started errno={error.errno}")
+
+
 def _probe(argv: Sequence[str], timeout: float) -> Done:
     """A command that must end within `timeout` seconds (a health probe); a probe that does not is exit 124, and its
-    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs). It runs in `RUN_DIR`."""
-    with subprocess.Popen(
-        list(argv),
-        cwd=RUN_DIR,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    ) as process:
+    whole process group is killed (`sudo` passes no SIGKILL on to the command it runs). It runs in `RUN_DIR`. One that
+    cannot start is `not_started`; a byte of its output that is no UTF-8 is replaced."""
+    try:
+        started = subprocess.Popen(
+            list(argv),
+            cwd=RUN_DIR,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=True,
+        )
+    except OSError as error:
+        return not_started(error)
+    with started as process:
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -400,10 +456,20 @@ def _probe(argv: Sequence[str], timeout: float) -> Done:
 
 
 def _run(argv: Sequence[str]) -> Done:
-    """A command of a step, in `RUN_DIR`: never in the caller's working directory."""
-    found = subprocess.run(
-        list(argv), cwd=RUN_DIR, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False
-    )
+    """A command of a step, in `RUN_DIR`: never in the caller's working directory. As with `_probe`, neither a start
+    that fails nor its output is an unexpected fault."""
+    try:
+        found = subprocess.run(
+            list(argv),
+            cwd=RUN_DIR,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+    except OSError as error:
+        return not_started(error)
     return Done(found.returncode, found.stdout, found.stderr)
 
 
@@ -541,13 +607,19 @@ def foreign_path(value: str, home: Path, admin: str | None) -> bool:
     return guarded(value.split(":"), home, admin, missing=True)
 
 
+def uptime() -> float:
+    """Seconds since the device started, also those it slept, which macOS leaves out of `time.monotonic`: the hub's
+    limits go on meanwhile. The same for every process and untouched by a corrected time."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
 @dataclass
 class System:
     """What the script does to the device; tests replace every member."""
 
     run: Callable[[Sequence[str]], Done] = _run
     probe: Callable[[Sequence[str], float], Done] = _probe
-    clock: Callable[[], float] = time.monotonic
+    clock: Callable[[], float] = uptime
     sleep: Callable[[float], None] = time.sleep
     free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
     out: Callable[[str], None] = _out
@@ -565,6 +637,7 @@ class System:
     hub_claude: Path = HUB_CLAUDE
     mounted: Callable[[Path], bool] = mounted
     """Whether the volume of the slot homes hangs at `WORKVM_HOME` (`Device.workvms`)."""
+    workvm_wrapper: Path = WORKVM_WRAPPER
     update_base: Path = UPDATE_BASE
     update_plist: Path = UPDATE_PLIST
     foreign_python: Callable[[str, Path, str | None], bool] = foreign_python
@@ -634,7 +707,7 @@ def load_conf(settings: Sequence[str]) -> Conf:
         raise Red("conf_invalid")
     approvers = values.get("RELEASE_APPROVERS", "")  # empty as in the release command's default: it names no key
     keys = approvers.split(",") if approvers else []
-    if not all(APPROVER.fullmatch(key) for key in keys):
+    if len(keys) > MAX_APPROVERS or not all(APPROVER.fullmatch(key) for key in keys):
         raise Red("conf_invalid")
     return Conf(
         base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
@@ -673,7 +746,9 @@ class Device:
     """`--exact`: the runner ends on the release commit itself, also when the release changes nothing it loads. The
     device's own update service asks for it, so the hub proves an update by the commit alone."""
     began: float = 0.0
-    """The clock time this run started at (`SWITCH_BY_S`)."""
+    """The clock time this run started at, or the update service's update it is a try of (`SWITCH_BY_S`)."""
+    floor: str | None = None
+    """`--floor`: the release the update service found noted when it checked its order (`update_floor`)."""
     systemd: bool = False
     """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
     LaunchDaemon."""
@@ -688,10 +763,13 @@ class Device:
     def workvms(self) -> bool:
         """The device has work VMs: their quota in the daemon's settings, or their installation - the volume of the slot
         homes mounted at `WORKVM_HOME` (a device installed without the setting, whose daemon serves them all the
-        same). The hub host runs no VM of any kind: none."""
+        same), or the installed wrapper, also while that volume is away: such a device starts no work VM, and it must
+        not pass for one that has none. The hub host runs no VM of any kind: none."""
         if self.systemd:
             return False
-        return self.quota is not None or self.system.mounted(WORKVM_HOME)
+        if self.quota is not None or self.system.mounted(WORKVM_HOME):
+            return True
+        return present(self.system.workvm_wrapper, "workvm_wrapper_unreadable")
 
     @property
     def images(self) -> list[str]:
@@ -1445,6 +1523,7 @@ def state_running(device: Device, state: Done) -> bool:
 
 
 def stop(device: Device) -> None:
+    device.facts["stopped"] = "asked"  # until a start: an unexpected fault meanwhile is exit 3 (`main`)
     if device.systemd:
         device.system.run(["systemctl", "stop", UNIT_NAME])
     else:
@@ -1475,8 +1554,9 @@ def start(device: Device) -> None:
         # reload an earlier run could not do never lets the old runner start under the new release's name
         device.must(["systemctl", "daemon-reload"], "bootstrap")
         device.must(["systemctl", "start", UNIT_NAME], "bootstrap")
-        return
-    device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")
+    else:
+        device.must(["launchctl", "bootstrap", "system", str(device.plist)], "bootstrap")
+    device.facts.pop("stopped", None)
 
 
 def stop_store(device: Device) -> None:
@@ -1601,10 +1681,15 @@ def checked(device: Device, sha: str) -> bool:
     migrates = plan(device, sha).store
     if device.exact and device.workvms:
         workvm_check(device, sha)
-    if device.exact and device.system.clock() > device.began + SWITCH_BY_S:
-        raise Red("switch_too_late")
+    in_time(device)
     update_floor(device, sha)
     return migrates
+
+
+def in_time(device: Device) -> None:
+    """Red `switch_too_late` when an update the device began itself may begin no switch any more (`SWITCH_BY_S`)."""
+    if device.exact and device.system.clock() > device.began + SWITCH_BY_S:
+        raise Red("switch_too_late")
 
 
 def link_release(device: Device, sha: str) -> None:
@@ -1616,7 +1701,8 @@ def link_release(device: Device, sha: str) -> None:
 
 @contextlib.contextmanager
 def timed(device: Device) -> Iterator[None]:
-    """In a run with `--exact`, which the update service ends at its own limit: every command ends within `STEP_S`."""
+    """In a run with `--exact`, which the update service ends at its own limit: every command ends within `STEP_S`, one
+    with a limit of its own (`probe`) within that."""
     system = device.system
     if device.exact:
         device.system = replace(system, run=lambda argv: system.probe(argv, STEP_S))
@@ -1654,35 +1740,41 @@ def switch(device: Device, sha: str) -> None:
 
 
 def exchange(device: Device, sha: str, previous: str, started: float, *, migrates: bool) -> None:
-    """The switch from `previous` to `sha` once every check passed: drain, stop, store clone, link, start and health
-    check, or the way back."""
-    pending = device.base / SWITCH_PENDING
+    """The switch from `previous` to `sha` once every check passed: drain, stop, store clone, link, the work VM
+    installation (`workvm_between`), start and health check, or the way back."""
     old = device.release(previous)
     before = "never"
     clone = device.store.with_name(STORE_CLONE)
     # `unknown` until the drain answered: a drain whose answer is unreadable may have set its marker, so it is ended
     drained = "unknown" if drain_supported(device, old) else "unsupported"
     ends = drain_supported(device, device.release(sha))  # read before anything changes: unreadable is red, exit 1
+    slots = workvm_between(device, sha, previous)  # likewise: once the switch record exists, `plan` refuses
+    in_time(device)  # once more: what was read since `checked` may have taken long, or the Mac slept
     # the marker holds MAX_DRAIN_S from here: the health check ends in time for the way back to stop the new daemon
     until = None if drained == "unsupported" else device.system.clock() + MAX_DRAIN_S - STOP_S - PG_STOP_S - MARGIN_S
     try:
+        owe_proof(device)
         if drained == "unknown":
             drained = drain(device, old)
-        if device.exact and device.workvms:  # again: an operation the drain waited for may have started a work VM
-            workvm_check(device, sha, tries=1)  # `checked` read the same files, so nothing has to come from GitHub
-        stop(device)
+        drained_idle(device, sha, slots)
+        stop_idle(device, sha, slots)
         # the old daemon's last hub connection, read after its stop (its PostgreSQL still runs): one during the drain
         # or the stop is no sign of the new runner (pattern of `install/update.py` `check`)
         before = last_connect(device, old, PROBE_S)  # bounded: no runner runs until the switch ends
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
         device.must(device.as_user(store_clone_argv(device, clone)), "store_clone")
-        device.must(device.as_user(["/usr/bin/touch", str(pending)]), "switch_record")
+        set_pending(device)
+    except Stopped:
+        raise
     except Red as red:
         keep_old(device, old, drained, red)
     reason, started_new = "unhealthy", False
     try:
         link_release(device, sha)
+        if slots is not None:
+            install_between(device, sha, until)
+        room(device, until)
         started_new = True  # from here the new daemon may run and reach the hub, also when its bootstrap is refused
         start(device)
         ok = healthy(device, sha, before, until)
@@ -1694,25 +1786,90 @@ def exchange(device: Device, sha: str, previous: str, started: float, *, migrate
     if started_new and migrates:
         no_way_back(device, sha, previous, reason)
     device.system.out(f"release.switch commit={sha[:12]} state={reason} way_back={previous[:12]}")
-    rollback(device, sha, previous, clone, before, rewind=not started_new)
+    # only an installation that began is taken back: a switch that failed before it changed none
+    tried = slots if device.facts.get("workvm_began") == sha else None
+    rollback(device, sha, previous, clone, before, rewind=not started_new, slots=tried)
     resume(device, old, drained)
-    device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
+    clear_pending(device)  # the way back is complete
     raise Red(reason, EXIT_ROLLED_BACK)
+
+
+def set_pending(device: Device) -> None:
+    """Record that nobody but a person starts the runner once it stopped (`SWITCH_PENDING`)."""
+    device.must(device.as_user(["/usr/bin/touch", str(device.base / SWITCH_PENDING)]), "switch_record")
+
+
+def clear_pending(device: Device) -> None:
+    """Drop that record. One left behind makes the next switch red `switch_unfinished` (runbook): never a wrong
+    green."""
+    pending = device.base / SWITCH_PENDING
+    if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
+        device.system.out(f"release.switch record_left={pending}")
+
+
+def stop_idle(device: Device, sha: str, slots: int | None) -> None:
+    """Stop the runner and look once more for work VMs (`stopped_idle`). When an installation follows (`slots`), the
+    record comes first: whatever ends this run from the stop on, `Stopped`, a fault or a signal, neither the update
+    service nor a later release command starts a runner beside a boundary that may be half changed. It goes only where a
+    runner may start (`keep_old`, `restart`, the end of a switch). A stop nobody confirmed is red as before, but where a
+    start could end a work VM (`start_ends`) the same look comes first: `keep_old` tries that start, and the runner may
+    have stopped."""
+    if slots is not None:
+        set_pending(device)
+    try:
+        stop(device)
+    except Red:
+        if start_ends(device, slots):
+            stopped_idle(device, sha, slots)
+        raise
+    stopped_idle(device, sha, slots)
+
+
+def room(device: Device, until: float | None) -> float | None:
+    """How long the switch may still take before it starts the new daemon; None without a drain. Red
+    `switch_out_of_time` when too little is left for the health check (`START_ROOM_S`): a daemon started that late could
+    execute held operations after the drain marker expired, and nobody could take it back in time."""
+    if until is None:
+        return None
+    left = until - min(START_ROOM_S, device.conf.health_timeout_s) - device.system.clock()
+    if left <= 0:
+        raise Red("switch_out_of_time")
+    return left
+
+
+def install_between(device: Device, sha: str, until: float | None) -> None:
+    """The work VM installation of a switch (`workvm_between`), within the time the drain leaves (`room`). On a device
+    that updates itself from root's own source; one that refused before it changed the boundary has not begun."""
+    left = room(device, until)
+    seconds = WORKVM_INSTALL_S if left is None else min(WORKVM_INSTALL_S, left)
+    device.facts["workvm_began"] = sha
+    if device.exact:
+        try:
+            own_workvm(device, sha, [], "workvm_install", EXIT_RED, seconds=seconds)
+        except Red as red:
+            if red.reason != "workvm_install":
+                del device.facts["workvm_began"]
+            raise
+    else:
+        release_workvm(device, sha, seconds)
+    device.facts["workvm"] = sha
 
 
 def switched(device: Device, sha: str, previous: str, drained: str, started: float, *, ends: bool) -> None:
     """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back.
     `drained` is the drain of the old release (the line reports it); `ends` says whether the new release can end it."""
-    pending = device.base / SWITCH_PENDING
     # only now: nothing ran twice if the way back had come (a release from before the drain has no `operations
     # resume`: `ends` is then false, decided by `switch` before it changed anything; the line still names the drain)
     resume(device, device.release(sha), drained if ends else "unsupported")
     device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
     link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
-    # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
-    if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
-        device.system.out(f"release.switch record_left={pending}")
+    clear_pending(device)
     device.facts["previous"] = previous
+    if device.facts.get("workvm") == sha:
+        with contextlib.suppress(Red):  # without its record `host` installs once more, which changes nothing
+            record(device, WORKVM_INSTALLED, sha)
+    with contextlib.suppress(Red):  # `host` notes it again
+        note_installation(device, sha)
     device.say("switch", started, commit=sha[:12], previous=previous[:12], drain=drained, state="running")
 
 
@@ -1736,6 +1893,7 @@ def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
     """Red before anything was switched: the old release runs on (started again if the stop got that far, `start_old`)
     and executes again. Exit 1; exit 3 when the old daemon cannot be started again: its drain is ended all the same,
     because a daemon whose state nobody could read may still run."""
+    clear_pending(device)  # nothing was changed: the update service may start the old daemon as well
     try:
         start_old(device)
     except Red as failed:
@@ -1752,6 +1910,7 @@ def start_old(device: Device) -> None:
         state = device.system.run(service_state(device))
         unknown = state.returncode == TIMED_OUT
         if not unknown and state_loaded(device, state):
+            device.facts.pop("stopped", None)
             return
         try:
             start(device)
@@ -1762,24 +1921,87 @@ def start_old(device: Device) -> None:
         device.system.sleep(1)
 
 
-def rollback(device: Device, sha: str, previous: str, clone: Path, before: str, *, rewind: bool) -> None:
+def rollback(
+    device: Device, sha: str, previous: str, clone: Path, before: str, *, rewind: bool, slots: int | None
+) -> None:
     """The way back after the switch: old `current`, start, health. A new daemon that was started may have reached the
     hub (its WebSocket, or pushes and registrations over HTTP), so its store stays - the runner store is forward-only
     (ADR-504 section 8) - and the previous release starts on it; the clone (`STORE_CLONE`) stays for a restore by hand.
-    Only when the new daemon was never started (`rewind`) does the clone go back, the store moved aside first."""
+    Only when the new daemon was never started (`rewind`) does the clone go back, the store moved aside first.
+    After a work VM installation of the new release that began (`slots`, `workvm_between`; also one that failed
+    halfway) the previous release installs its own before it starts; when that fails its runner runs, but nobody knows
+    its boundary (exit 3, `way_back_workvm`). That installation never ends a work VM: when one runs in a slot it would
+    take away - only a new daemon that was started can have started one there - the way back stops before it and no
+    runner runs (exit 3, `workvm_slots_busy`). None runs either when the previous installation failed and a work VM
+    runs: the boundary may be the new release's, also with the same slots, and the runner would end it
+    (`all_idle`)."""
+    boundary = True
     try:
         stop(device)
+        if slots is not None and not rewind and not device.exact:  # there the installation itself refuses
+            workvm_idle(device, sha, slots)
         base = before if rewind else connection(device, previous, sha)
         stop_store(device)
         if rewind:
             restore_clone(device, clone)
         switch_link(device, previous)
         back_login_image(device)  # the hub host: the previous release with the image it ran with
+        if slots is not None:
+            try:
+                back_workvm(device, previous)
+            except Red:
+                boundary = False
+                all_idle(device, sha)
         start(device)
     except Red as red:
         raise Red(red.reason, EXIT_BROKEN) from None
     if not healthy(device, previous, base):
         raise Red("way_back_unhealthy", EXIT_BROKEN)
+    if not boundary:
+        raise Red("way_back_workvm", EXIT_BROKEN)
+
+
+def restart(device: Device, sha: str, slots: int) -> None:
+    """The work VM installation of `sha`, which changes the slot accounts, while the runner that runs `sha` is stopped:
+    a runner counts its slots at its start and would take the new boundary for a broken one - it ends its work VMs and
+    starts none. No work VM runs beyond the first `slots` meanwhile (`slots_kept`), so none ends either when the
+    installation fails: the runner starts again and the next run installs again. The drain lasts until the new hub
+    connection, as in a switch. Exit 4 while the runner runs on, exit 3 when it does not come back, also because a work
+    VM runs that it would end (`Stopped`)."""
+    started = device.system.clock()
+    release = device.release(sha)
+    drained = "unknown" if drain_supported(device, release) else "unsupported"
+    table = slot_table(device)
+    try:
+        if drained == "unknown":
+            drained = drain(device, release)
+        drained_idle(device, sha, slots)
+        stop_idle(device, sha, slots)
+        before = last_connect(device, release, PROBE_S)
+    except Stopped:
+        raise
+    except Red as red:
+        code = EXIT_BROKEN if red.code == EXIT_BROKEN else EXIT_IMAGES
+        keep_old(device, release, drained, Red(red.reason, code))
+    failed: Red | None = None
+    try:
+        release_workvm(device, sha)
+    except Red as red:
+        failed = red
+        # the installation writes the slot accounts before the boundary: the same ones say it changed neither
+        if slot_table(device) != table:
+            all_idle(device, sha)
+    clear_pending(device)  # no work VM can end by a start any more
+    try:
+        start(device)
+    except Red as red:
+        raise Red(red.reason, EXIT_BROKEN) from None
+    if not healthy(device, sha, before):
+        raise Red("restart_unhealthy", EXIT_BROKEN)
+    resume(device, release, drained)
+    device.say("restart", started, commit=sha[:12], drain=drained, state="running")
+    if failed is not None:
+        raise failed
 
 
 def connection(device: Device, previous: str, sha: str) -> str:
@@ -1883,9 +2105,14 @@ def images_and_host(device: Device, sha: str, *, planned: bool) -> None:
     so a failed golden never leaves the work VM installation or Claude Code behind the switched runner. The build's
     failure is reported after them. A host part red with exit 4 as well is named on its own line (`release.host
     state=red reason=<reason>`) and the build's failure stays the red line; a host red with another exit code wins.
-    First the release is noted for the update service (`update_floor`): one that keeps the runner made no switch."""
+    First the release is noted for the update service (`update_floor`): one that keeps the runner made no switch. On a
+    device that updates itself a work VM installation its switch did not run comes before the image builds, which take
+    long."""
     if not plan(device, sha).runner or active(device) == sha:
         update_floor(device, sha)
+    if device.exact and plan(device, sha).workvm_host and active(device) == sha:
+        owe_proof(device, EXIT_IMAGES)
+        workvm_part(device, sha, sha)
     try:
         images(device, sha)
     except Red as failed:
@@ -1910,8 +2137,12 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     Claude Code on the host (runner-installation.md §1) when its version is not the golden's pin of the release or,
     on a device of the legacy path (`Device.login_path`), when it is missing; a stripped host without it
     gets none (`claude_code`); and the second agent program's login program by the same rule when it is not the
-    release's pin of the device's build (`program_login`); last the update service of a Mac (`update_service`). A
-    failure is exit 4: the runner runs."""
+    release's pin of the device's build (`program_login`); then the update service of a Mac (`update_service`). A
+    failure is exit 4: the runner runs.
+
+    A switch ran the work VM installation before the new runner started (`workvm_between`). Here it
+    runs beside a runner that runs on - one the release keeps, or the release again (`workvm_part`). Last, on a device
+    with work VMs, the runner proves that the network boundary holds and that a work VM starts (`workvm_proof`)."""
     started = device.system.clock()
     if planned and not (plan(device, sha).needed or plan(device, sha).host):
         # `all` decided before its switch: a device the release does not change keeps its host as it is (the release
@@ -1924,32 +2155,268 @@ def host(device: Device, sha: str, *, planned: bool = False) -> None:
     if wanted.runner and active(device) != sha:
         raise Red("not_switched")  # the host follows the runner the release switches to
     running = active(device)
+    owe_proof(device, EXIT_IMAGES)
     if not device.workvms:
         workvm = "not_installed"
     elif not wanted.workvm_host:
         workvm = "current"
     else:
-        workvm_install(device, sha if device.exact else running)
-        record(device, WORKVM_INSTALLED, running)
+        workvm_part(device, sha, running)
         workvm = "installed"
     claude = claude_code(device, sha)
     program = program_login(device, sha)
     update = update_service(device, sha)
     if update != "not_configured":
         device.system.out(f"release.host update={update}")
+    note_installation(device, sha)
+    if device.workvms:
+        workvm_proof(device, running)
     device.say("host", started, workvm=workvm, claude=claude, program=program)
 
 
-def workvm_install(device: Device, sha: str) -> None:
-    """`workvm install` of `sha` as root with the daemon's settings. The release command runs it from the release's
-    directory, a device that updates itself from root's own source (`own_workvm`)."""
-    if not device.exact:
-        assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
-        argv = [str(device.release(sha) / ".venv/bin/python"), "-m", "agent_runner", "workvm", "install"]
-        argv = ["/usr/bin/env", "-i", *assignments, *argv, "--runner-account", device.user]
-        device.must(argv, "workvm_install", EXIT_IMAGES)
+def workvm_part(device: Device, sha: str, running: str) -> None:
+    """`workvm install` as root with the daemon's settings beside the runner that runs `running`, unless this run did it
+    already, and its record. A device that updates itself runs it from root's own source (`own_workvm`), which keeps
+    the number of slots. The release command runs it from the release's directory; when it changes the slot accounts -
+    their number, or one is made anew - the runner is stopped for it (`restart`). An account the installed wrapper
+    names and that is gone answers like a lookup that failed: `workvm_slots_busy`, and a person installs."""
+    if device.facts.get("workvm") != running:
+        if device.exact:
+            own_workvm(device, sha, [], "workvm_install", EXIT_IMAGES)
+        else:
+            slots, created = planned_slots(device, running, EXIT_IMAGES)
+            kept = slots_kept(device, slots)
+            workvm_idle(device, running, kept, EXIT_IMAGES)
+            if slots == installed_slots(device) and not created:
+                release_workvm(device, running)
+            else:
+                restart(device, running, kept)
+        device.facts["workvm"] = running
+    record(device, WORKVM_INSTALLED, running)
+
+
+def root_workvm(device: Device, sha: str, words: Sequence[str], seconds: float) -> Done:
+    """`agent-runner workvm <words>` of the release `sha` as root with the daemon's settings, within `seconds`."""
+    assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
+    argv = [str(device.release(sha) / ".venv/bin/python"), "-m", "agent_runner", "workvm", *words]
+    return device.system.probe(["/usr/bin/env", "-i", *assignments, *argv], seconds)
+
+
+def release_workvm(device: Device, sha: str, seconds: float = WORKVM_INSTALL_S) -> None:
+    """`workvm install` with the command of the release `sha`, within `seconds`."""
+    done = root_workvm(device, sha, ["install", "--runner-account", device.user], seconds)
+    if done.returncode != 0:
+        device.system.out(f"release.host workvm_install_output {plan_cause(done)}")
+        raise Red("workvm_install", EXIT_IMAGES)
+
+
+def back_workvm(device: Device, previous: str) -> None:
+    """The work VM installation of the previous release on the way back; on a device that updates itself the one root
+    noted (`workvm_between`), never one the runner account names."""
+    if device.exact:
+        own_workvm(device, device.facts["way_back"], [], "workvm_install", EXIT_RED, seconds=WORKVM_INSTALL_S)
+    else:
+        release_workvm(device, previous)
+
+
+def planned_slots(device: Device, sha: str, code: int = EXIT_RED) -> tuple[int, int]:
+    """How many slots `workvm install` of the release `sha` would set up and how many of their accounts it would make,
+    by its own `--plan`, which changes nothing; red `workvm_slots_unknown` without an answer."""
+    done = root_workvm(device, sha, ["install", "--runner-account", device.user, "--plan", "--json"], STEP_S)
+    try:
+        found = facts(json.loads(done.stdout.strip().splitlines()[-1]), "workvm.plan")
+        fact = next(fact for fact in found if fact.get("step") == "accounts")
+        return int(str(fact["count"])), int(str(fact["create"]))
+    except (ValueError, TypeError, KeyError, IndexError, StopIteration):
+        device.system.out(f"release.host workvm_plan_output {plan_cause(done)}")
+        raise Red("workvm_slots_unknown", code) from None
+
+
+def workvm_idle(device: Device, sha: str, slots: int, code: int = EXIT_RED) -> None:
+    """Red `workvm_slots_busy` while a slot account beyond the first `slots` runs a work VM, also when that cannot be
+    told (`agent-runner workvm idle` of `sha`): an installation with that many slots would end it. A device that
+    updates itself asks from root's own source, and always about every slot."""
+    if device.exact:
+        own_workvm(device, sha, ["--idle"], "workvm_idle", code, tries=1)
         return
-    own_workvm(device, sha, [], "workvm_install", EXIT_IMAGES)
+    done = root_workvm(device, sha, ["idle", "--from", str(slots)], STEP_S)
+    if done.returncode != 0:
+        device.system.out(f"release.host workvm_idle_output {plan_cause(done)}")
+        raise Red("workvm_slots_busy", code)
+
+
+def workvm_between(device: Device, sha: str, previous: str) -> int | None:
+    """Whether a switch installs the work VM part between the stop of the old runner and the start of the new one: None,
+    or the number of slots whose work VMs may run on meanwhile (`slots_kept`), after a look that none runs beyond them
+    (`workvm_idle`); the way back installs the previous release's part again, so both releases count. A runner counts
+    its slots once, at its start, and knows only the boundary of its own release: an installation after its start leaves
+    it with one it does not know (`anchor_mismatch`), and it ends its work VMs and starts none until its next restart
+    (2026-12-26, every device). With fewer slots than installed, because the settings on disk changed, it is due also
+    when its code did not change: the runner that starts counts the fewer ones. A device that updates itself asks
+    about the slots on its own (`workvm_check`); here it only finds the release root noted as installed (red
+    `way_back_unapproved` without one) and loads its source, so that a way back needs nothing from GitHub."""
+    if not device.workvms:
+        return None
+    if device.exact:
+        noted = noted_installation(device)
+        if noted is None:
+            raise Red("way_back_unapproved")
+        device.facts["way_back"] = noted
+        with own_source(device, noted, EXIT_RED):
+            return installed_slots(device)
+    slots = planned_slots(device, sha)[0]
+    if slots >= installed_slots(device) and not plan(device, sha).workvm_host:
+        return None
+    slots = slots_kept(device, min(slots, planned_slots(device, previous)[0]))
+    workvm_idle(device, sha, slots)
+    return slots
+
+
+def noted_installation(device: Device) -> str | None:
+    """The approved release whose work VM installation the device has (`INSTALLATION`); None without a note of root's
+    own or when `current` moved since: the note then says nothing of the runner a way back would start."""
+    try:
+        words = read_trusted(device.system.update_base / INSTALLATION).decode("ascii").split()
+    except (OSError, ValueError):
+        return None
+    known = len(words) == 2 and all(SHA.fullmatch(word) for word in words) and words[1] == active(device)
+    return words[0] if known else None
+
+
+def note_installation(device: Device, sha: str) -> None:
+    """Note `sha`, the release this run was told to install, as the one whose work VM installation the device has: it
+    was installed, or `plan` found the same one. Only beside the update service, whose way back reads it. Red
+    `installation_record` is exit 4."""
+    base = device.system.update_base
+    if not device.workvms or not (device.exact or present(base / "config.json", "installation_record")):
+        return
+    try:
+        replace_file(base / INSTALLATION, f"{sha} {active(device)}\n".encode("ascii"), 0o644)
+    except OSError:
+        raise Red("installation_record", EXIT_IMAGES) from None
+
+
+def installation_unnoted(device: Device) -> bool:
+    """Whether a device with the update service lacks that note, without which it begins no update of its own."""
+    service = device.workvms and present(device.system.update_base / "config.json", "installation_record")
+    return service and noted_installation(device) is None
+
+
+def slots_kept(device: Device, slots: int) -> int:
+    """How many slots may run a work VM while an installation with `slots` slots begins: these, or none with fewer slots
+    than are installed. A runner that starts counts the fewer ones also when the installation failed; beside the old
+    boundary it would end every work VM, also in a slot that stays (`agent_runner.workvm.cli` `check_slots` refuses the
+    same on a device that updates itself)."""
+    return slots if slots >= installed_slots(device) else 0
+
+
+def drained_idle(device: Device, sha: str, slots: int | None) -> None:
+    """Once more after the drain, right before the stop: an operation it waited for may have started a work VM, and the
+    runner still runs on."""
+    if device.exact:
+        if device.workvms:
+            workvm_check(device, sha, tries=1)  # `checked` read the same files, so nothing has to come from GitHub
+    elif slots is not None:
+        workvm_idle(device, sha, slots)
+
+
+def stopped_idle(device: Device, sha: str, slots: int | None) -> None:
+    """And once the runner stopped, so no work VM starts any more. One that started in between, in a slot that goes,
+    would end with any runner started now when the number shrinks (`slots_kept`): then none starts (`Stopped`). A
+    device that updates itself is asked only about that (`workvm_check`)."""
+    ends = start_ends(device, slots)
+    if device.exact:
+        if device.workvms:
+            asked_again(device, lambda: workvm_check(device, sha, tries=1), ends=ends)
+    elif slots is not None:
+        asked_again(device, lambda: workvm_idle(device, sha, slots), ends=ends)
+
+
+def start_ends(device: Device, slots: int | None) -> bool:
+    """Whether a runner that starts before the installation could end a work VM: with fewer slots than are installed
+    (`slots_kept` is 0 then), and always on a device that updates itself, which does not say how many stay."""
+    return device.workvms if device.exact else slots == 0
+
+
+def all_idle(device: Device, sha: str) -> None:
+    """After an installation that failed and before a runner starts: nobody knows whether the boundary is the one that
+    runner will look for, and beside another one it ends every work VM. `Stopped` unless none runs."""
+    asked_again(device, lambda: workvm_idle(device, sha, 0), ends=True)
+
+
+def asked_again(device: Device, ask: Callable[[], None], *, ends: bool) -> None:
+    """`ask` while the runner is stopped, `START_TRIES` times: a lookup without an answer may have one a second later.
+    `ends`: a runner started now would end the work VM, so none starts (`Stopped`) and `SWITCH_PENDING`, written before
+    the stop (`stop_idle`), stays: beside it neither the update service (`self_update.py` `start_runner`) nor a release
+    command starts one."""
+    for left in reversed(range(START_TRIES)):
+        try:
+            ask()
+            return
+        except Red as red:
+            if left == 0 and not ends:
+                raise
+            if left == 0:
+                raise Stopped(red.reason, EXIT_BROKEN) from None
+        device.system.sleep(1)
+
+
+def slot_table(device: Device) -> str:
+    """The slot accounts with their UIDs, as the installed wrapper names them; empty without one."""
+    try:
+        text = device.system.workvm_wrapper.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return " ".join(f"{account}={uid}" for uid, account in WORKVM_SLOT.findall(text))
+
+
+def installed_slots(device: Device) -> int:
+    """The number of slot accounts the installed wrapper names; 0 without a wrapper or one without a table."""
+    return len(slot_table(device).split())
+
+
+def owe_proof(device: Device, code: int = EXIT_RED) -> None:
+    """Note, before an update changes a device with work VMs, that its runner owes the proof (`UNPROVEN`)."""
+    if device.workvms:
+        device.must(device.as_user(["/usr/bin/touch", str(device.base / UNPROVEN)]), "proof_record", code)
+
+
+def proof_of_switch(device: Device, sha: str, phase: str) -> None:
+    """The proof at the end of the phase `switch` on its own, also when `current` was the release before; `all` proves
+    last (`host`). It is owed before it is asked for: when it fails on a device whose `current` was the release and that
+    had nothing else to do, the next plan does not pass it by."""
+    if phase == "switch" and device.workvms and active(device) == sha:
+        owe_proof(device, EXIT_IMAGES)
+        workvm_proof(device, sha)
+
+
+def workvm_proof(device: Device, sha: str) -> None:
+    """The runner of `sha`, which runs, proves its work VMs (`agent-runner workvm prove`, `agent_runner.workvm.proof`):
+    a fresh look at the network boundary, a work VM that really starts and answers, and the boundary once more. Test
+    runs that outlived the restart may hold the room for that VM while the boundary holds: `occupied`, no fault of the
+    release, so the update goes on, but the proof stays owed (`UNPROVEN`). Anything else is red `workvm_proof_<cause>`
+    (exit 4) and stays owed as well; no answer at all is `workvm_proof_unanswered`. A release from before the proof has
+    none: its commit says so (`release_git`), never the release directory, which may be damaged."""
+    started = device.system.clock()
+    release, owed = device.release(sha), str(device.base / UNPROVEN)
+    known = release_git(device, "ls-tree", "--name-only", sha, "--", PROOF_MODULE)
+    if known.returncode != 0:
+        raise Red("release_unreadable", EXIT_IMAGES)
+    if not known.stdout.strip():
+        device.system.run(device.as_user(["/bin/rm", "-f", owed]))
+        device.say("proof", started, workvm="unsupported")
+        return
+    try:
+        found = next(iter(facts(device.document(release, ["workvm", "prove"], PROOF_S), "workvm.proof")), {})
+    except Red:
+        found = {}
+    state = found.get("state")
+    if state not in ("proven", "occupied"):
+        cause = str(found.get("cause"))
+        raise Red(f"workvm_proof_{cause if cause in PROOF_CAUSES else 'unanswered'}", EXIT_IMAGES)
+    if state == "proven":
+        device.system.run(device.as_user(["/bin/rm", "-f", owed]))  # one left behind costs one more proof
+    device.say("proof", started, workvm=state)
 
 
 def workvm_check(device: Device, sha: str, *, restarts: bool = True, tries: int = OWN_TRIES) -> None:
@@ -1961,13 +2428,34 @@ def workvm_check(device: Device, sha: str, *, restarts: bool = True, tries: int 
 
 
 def own_workvm(
-    device: Device, sha: str, words: Sequence[str], reason: str, code: int, *, tries: int = OWN_TRIES
+    device: Device,
+    sha: str,
+    words: Sequence[str],
+    reason: str,
+    code: int,
+    *,
+    tries: int = OWN_TRIES,
+    seconds: float | None = None,
 ) -> None:
-    """The work VM installation of `sha` on a device that updates itself, which never runs a file of the runner account
-    as root: it takes the source from the update service's own clone, which holds the commit the service proved, into a
-    directory of root's, and runs it with the Python of this script and nothing of the release's environment
-    (`agent_runner.workvm.cli` `main`). Red `reason` with `code`, or one of `WORKVM_SLOTS` and `workvm_source`."""
+    """The work VM installation of `sha` on a device that updates itself, from root's own source (`own_source`) with the
+    Python of this script and nothing of the release's environment (`agent_runner.workvm.cli` `main`), within `seconds`
+    when given. Red `reason` with `code`, or one of `WORKVM_SLOTS` and `workvm_source`."""
     assignments = [f"{key}={value}" for key, value in sorted(device.env.items())]
+    with own_source(device, sha, code, tries) as source:
+        argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source), "--runner-account", device.user, *words]
+        argv = ["/usr/bin/env", "-i", *assignments, *argv]
+        done = device.system.run(argv) if seconds is None else device.system.probe(argv, seconds)
+    if done.returncode != 0:
+        device.system.out(f"release.host {reason}_output {plan_cause(done)}")
+        named = [found.group(1) for found in map(WORKVM_SLOTS.match, done.stderr.splitlines()) if found]
+        raise Red(named[-1] if named else reason, code)
+
+
+@contextlib.contextmanager
+def own_source(device: Device, sha: str, code: int, tries: int = OWN_TRIES) -> Iterator[Path]:
+    """The runner's source of `sha` for a device that updates itself, which never runs a file of the runner account as
+    root: from the update service's own clone, which holds the commit the service proved, in a directory of root's.
+    Red `workvm_source` with `code`."""
     base = device.system.update_base
     try:
         for left in base.glob(".source.*"):  # a run that was killed or could not remove it
@@ -1982,12 +2470,7 @@ def own_workvm(
         tree = ["--work-tree", str(source), "read-tree", "-u", "--reset", f"{sha}:src"]
         if own_git(device, *tree, env=[f"GIT_INDEX_FILE={folder.name}/index"], tries=tries).returncode != 0:
             raise Red("workvm_source", code)
-        argv = [sys.executable, "-I", "-c", INSTALL_BOOT, str(source), "--runner-account", device.user, *words]
-        done = device.system.run(["/usr/bin/env", "-i", *assignments, *argv])
-        if done.returncode != 0:
-            device.system.out(f"release.host {reason}_output {plan_cause(done)}")
-            named = [found.group(1) for found in map(WORKVM_SLOTS.match, done.stderr.splitlines()) if found]
-            raise Red(named[-1] if named else reason, code)
+        yield source
 
 
 def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
@@ -1995,8 +2478,11 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
     changed (`workvm_host`, only on a device with work VMs), the second program's login program is not the release's
     pin (`program_wanted`), or the host's Claude Code is not the release's pin - also a missing one on a device of the
     legacy path (an unreadable pin counts: `host` reports it; a stripped host without Claude Code needs none,
-    `claude_code`), or the update service is not the release's (`update_wanted`)."""
-    if workvm_host or program_wanted(device, sha) or update_wanted(device, sha):
+    `claude_code`), or the update service is not the release's (`update_wanted`) or lacks the note of the work VM
+    installation (`installation_unnoted`), or the runner still owes the proof of its work VMs (`UNPROVEN`)."""
+    if device.workvms and present(device.base / UNPROVEN, "proof_unreadable"):
+        return True
+    if workvm_host or program_wanted(device, sha) or update_wanted(device, sha) or installation_unnoted(device):
         return True
     found = host_claude(device)
     if found is None and not device.login_path:
@@ -2104,7 +2590,7 @@ def same(path: Path, content: bytes) -> bool:
 def update_damaged(device: Device) -> bool:
     """Whether the service says that it cannot trust or read its own files (`UPDATE_NOT_READY`): the next release
     command writes all of them anew. A run the service started itself says nothing of it: the service then works, and
-    takes the mark away when it ends. A mark that cannot be read counts (never `Path.exists`, `present`)."""
+    took the mark away when it had read them. A mark that cannot be read counts (never `Path.exists`, `present`)."""
     try:
         return not device.exact and present(device.system.update_base / UPDATE_NOT_READY, "update_install")
     except Red:
@@ -2138,10 +2624,13 @@ def update_wanted(device: Device, sha: str) -> bool:
 
 
 def replace_file(path: Path, content: bytes, mode: int) -> None:
-    """A root-owned file in one step."""
+    """A root-owned file in one step, whole also after a power failure: the update service never repairs its own."""
     fresh = path.with_name(f".{path.name}.new")
     fresh.unlink(missing_ok=True)
-    fresh.write_bytes(content)
+    with fresh.open("wb") as opened:
+        opened.write(content)
+        opened.flush()
+        os.fsync(opened.fileno())
     fresh.chmod(mode)
     os.replace(fresh, path)
 
@@ -2155,7 +2644,9 @@ def update_floor(device: Device, sha: str) -> None:
     """Note the release this command starts to install where the runner account cannot change it: the update service
     takes no release that does not hold it, whatever becomes of this one (ADR-1821 section 14). A device without the
     service gets it with the service. A device that updates itself first compares the note once more: a release command
-    may have started a newer release after the service's checks and before this run took the lock."""
+    may have started another release after the service's checks (`Device.floor`) and before this run took the lock. A
+    newer one is refused as such; after an older one, a person's way back, the update ends as `busy`: it met another
+    release run."""
     base = device.system.update_base
     if device.systemd or not present(base / "config.json", "update_floor"):
         return
@@ -2165,8 +2656,15 @@ def update_floor(device: Device, sha: str) -> None:
         noted = sha
     except (OSError, ValueError):
         raise Red("update_floor") from None
-    if noted != sha and own_git(device, "merge-base", "--is-ancestor", noted, sha, tries=1).returncode != 0:
-        raise Red("older_than_installed")
+    if noted != sha:
+        ask = ("merge-base", "--is-ancestor", noted, sha)
+        found = own_git(device, *ask, tries=1).returncode
+        if found not in (0, 1):  # Git did not answer: that says nothing of the two releases
+            found = own_git(device, *ask).returncode
+        if found != 0:
+            raise Red("older_than_installed" if found == 1 else "update_floor")
+        if device.floor not in (None, noted):
+            raise Red("busy")
     try:
         replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
     except OSError:
@@ -2540,6 +3038,13 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--exact", action="store_true", help="switch the runner also when the release changes nothing it loads"
     )
+    parser.add_argument(
+        "--began",
+        type=float,
+        default=float("inf"),
+        help="when the update service began this update, in seconds since the device started (default: now)",
+    )
+    parser.add_argument("--floor", help="the release the update service found noted when it checked its order")
     parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
     parser.add_argument(
         "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
@@ -2547,7 +3052,7 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--plist", default=PLIST)
     parser.add_argument("--unit", default=UNIT, help="the systemd unit of the central executor on the hub host (Linux)")
     args = parser.parse_args(argv)
-    for value in (args.commit, args.previous):
+    for value in (args.commit, args.previous, args.floor):
         if value is not None and not SHA.fullmatch(value):
             parser.error("a commit is 40 lower-case hex digits")
     return args
@@ -2562,6 +3067,11 @@ def after_switch(phase: str, loaded: Sequence[Device], sha: str) -> bool:
         return active(loaded[0]) == sha
     except Red:
         return False
+
+
+def left_stopped(loaded: Sequence[Device]) -> bool:
+    """This run stopped the runner, also outside a switch (`restart`), and has not started it since."""
+    return any("stopped" in device.facts for device in loaded)
 
 
 def main(argv: Sequence[str], system: System | None = None) -> int:
@@ -2580,7 +3090,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
         definition = Path(args.unit if systemd else args.plist)
         device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
-        device.exact, device.began = args.exact, started
+        device.exact, device.floor, device.began = args.exact, args.floor, min(started, args.began)
         loaded_device.append(device)
         sha = args.commit
         if adopting:
@@ -2599,7 +3109,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
             switch(device, sha)
             # a switch only when `current` moved to the release in this run (not `unchanged`, not already current)
             switching, switched = False, before != sha and active(device) == sha
-            previous = device.facts.get("previous", previous)
+            proof_of_switch(device, sha, args.phase)
         # (a switch that ended green in this run is finished even when its record could not be removed: exit 4 rules)
         if args.phase in ("images", "cleanup", "all") and not switched and switch_pending(device):
             # `current` may name a release nobody checked and `previous` not yet the way back: neither build into its
@@ -2608,8 +3118,8 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         if args.phase in ("images", "all"):
             images_and_host(device, sha, planned=args.phase == "all")
         if args.phase in ("cleanup", "all"):
-            keep = (sha, active(device), recorded_previous(device), previous, args.previous)
-            cleanup(device, [name for name in keep if name])
+            kept = (recorded_previous(device), device.facts.get("previous", previous), args.previous)
+            cleanup(device, [name for name in (sha, active(device), *kept) if name])
     except Red as red:
         # after a green switch the new release runs - in `all`, or before `images`/`cleanup` run on their own: never
         # exit 1, which says nothing changed
@@ -2619,7 +3129,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         return code
     except Exception as exc:  # a fault of the script or the device: during a switch the state is not known
         after = switched or after_switch(args.phase, loaded_device, args.commit)
-        code = EXIT_BROKEN if switching else EXIT_IMAGES if after else EXIT_RED
+        code = EXIT_BROKEN if switching or left_stopped(loaded_device) else EXIT_IMAGES if after else EXIT_RED
         system.out(f"release.red phase={args.phase} reason=unexpected_{type(exc).__name__} exit={code}")
         return code
     system.out(f"release.green phase={args.phase} seconds={int(system.clock() - started)}")

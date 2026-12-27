@@ -16,6 +16,9 @@
 //   or failed opens none. A finding has no words of its own in the sealed parameters
 //   (`review_record.findings` holds class, harm and the reopened to-do only), so the page shows a finding by its clear
 //   facts.
+// - The text of a release record is the body of the `github.comment` that gave it (`params_github_comment` with
+//   `release_record`), found the same way: the session and task of its header, and in its body repository, number and
+//   the facts of `release_record`. `readReleaseTexts` hands every such body, since a refused try carries the same facts.
 // - The text of a to-do is an event of the workgroup whose `ref` is the to-do and whose `task` is its task
 //   (`contracts/ops/objects.json` `task_todo`), written by the writer that created the to-do: a person's to-do the
 //   event `task.todo` whose author is the to-do's `created_by`, which a person seals here when adding one (`sealTodo`)
@@ -55,7 +58,7 @@ import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { SendError } from '../tasks/send';
 import { TASK_TODO } from '../work/kinds';
-import type { PullRecord, Todo } from './model';
+import type { PullNote, PullRecord, Todo } from './model';
 
 /** The kind of the sealed parameters of an operation (`review.verdict` among them). */
 export const OPERATION_PARAMS = 'operation.params';
@@ -63,8 +66,12 @@ export const OPERATION_PARAMS = 'operation.params';
 export { TASK_TODO };
 /** The type of the operation whose parameters hold the text of a review record. */
 const REVIEW_VERDICT = 'review.verdict';
+/** The type of the operation whose parameters hold the text of a release record. */
+const GITHUB_COMMENT = 'github.comment';
 /** The type of the operation whose parameters hold the text of a session's to-do. */
 const TASK_TODO_ADD = 'task.todo_add';
+/** The type of the operation whose parameters hold the text of a note about a pull request (ADR-2925). */
+export const PULL_NOTE = 'pull.note';
 
 /** The most characters of a to-do's text; a summary is bounded by its writer (`review.verdict`: 4000). */
 export const TODO_MAX = 300;
@@ -288,6 +295,103 @@ export async function readRecordTexts(
     }
   }
   return found;
+}
+
+/** The words of the `pull.note` that wrote `note` about the pull request `repo` among `entries`, or null. */
+function noteWords(entries: readonly EventEntry[], repo: string, note: PullNote): string | null {
+  for (const entry of entries) {
+    if (!opened(entry)) continue;
+    const header = entry.header!;
+    if (header.ref !== note.id || header.session !== note.session_id || header.task !== note.task_id) continue;
+    const body = entry.body;
+    if (!isRecord(body) || body.type !== PULL_NOTE || body.operation_id !== note.id || !isRecord(body.params)) continue;
+    const params = body.params;
+    if (typeof params.repo !== 'string' || params.repo.toLowerCase() !== repo.toLowerCase()) continue;
+    return text(params.text, TEXT_MAX);
+  }
+  return null;
+}
+
+/**
+ * The texts of the notes `notes` of tasks about the pull request `repo`, by note (ADR-2925): a note's ID is its
+ * operation's ID, so its text is the one `operation.params` event of the author's workgroup with that `ref`. Each is
+ * taken from the store or read by that reference alone. A note of a workgroup whose events or keys the browser does not
+ * have, and one whose event does not verify, has no text here.
+ */
+export async function readNoteTexts(
+  context: TextContext,
+  org: string,
+  repo: string,
+  notes: readonly PullNote[],
+): Promise<Map<string, string>> {
+  const found = new Map<string, string>();
+  await Promise.all(
+    notes.map(async (note) => {
+      const kinds = [OPERATION_PARAMS];
+      const seen: Seen = new Map();
+      const words = (state: StoreState) => noteWords(held(state, note.wg_id, kinds, seen), repo, note);
+      try {
+        await walk(context, org, note.wg_id, { kinds, ref: note.id }, seen, (state) => words(state) !== null);
+      } catch {
+        // the note is shown by its clear facts
+      }
+      const value = words(context.store.getState());
+      if (value !== null) found.set(note.id, value);
+    }),
+  );
+  return found;
+}
+
+/** Whether `params` are those of the `github.comment` that gave the release record `record` of the pull request `repo`. */
+function isReleaseComment(params: Fields, repo: string, record: PullRecord): boolean {
+  const facts = isRecord(params.release_record) ? params.release_record : null;
+  return (
+    typeof params.repo === 'string' &&
+    params.repo.toLowerCase() === repo.toLowerCase() &&
+    params.number === record.number &&
+    facts !== null &&
+    facts.head_sha === record.head_sha &&
+    facts.type === record.release?.type &&
+    facts.outcome === record.release?.outcome &&
+    facts.findings === record.release?.findings
+  );
+}
+
+/**
+ * The texts of the comments that may have given the release record `record` of the pull request `repo`, a task of the
+ * workgroup `wg` (module comment): none when one of them is uncertain - an incomplete or failed walk, or an unopened
+ * event of the record's session. A refused try and the accepted one carry the same facts, so there may be several; the
+ * caller takes only what all of them say.
+ */
+export async function readReleaseTexts(
+  context: TextContext,
+  org: string,
+  wg: string,
+  repo: string,
+  record: PullRecord,
+): Promise<string[]> {
+  const { session_id: session, task_id: task } = record;
+  if (session === null || task === null) return [];
+  const seen: Seen = new Map();
+  try {
+    if (!(await walk(context, org, wg, { kinds: [OPERATION_PARAMS], session, task }, seen))) return [];
+  } catch {
+    // no access to the workgroup's events, or the hub did not answer: no text
+    return [];
+  }
+  const own = held(context.store.getState(), wg, [OPERATION_PARAMS], seen).filter((entry) =>
+    ofSession(clear(entry), record),
+  );
+  if (!own.every(opened)) return [];
+  return own.flatMap(({ body }) =>
+    isRecord(body) &&
+    body.type === GITHUB_COMMENT &&
+    isRecord(body.params) &&
+    typeof body.params.body === 'string' &&
+    isReleaseComment(body.params, repo, record)
+      ? [body.params.body]
+      : [],
+  );
 }
 
 /** The records a complete walk left without one text, per store and sign-in (a new sign-in starts empty). */

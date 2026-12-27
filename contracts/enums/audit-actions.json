@@ -878,6 +878,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.open_steps",
+      "group": "read"
+    },
+    {
       "action": "read.me.tasks.counts",
       "group": "read"
     },
@@ -1514,6 +1518,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_review_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -1643,6 +1651,10 @@
     },
     {
       "action": "read.task.worklogs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.sessions",
       "group": "read"
     },
     {
@@ -1934,6 +1946,14 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestration",
+      "group": "read"
+    },
+    {
+      "action": "read.me.orchestration_passes",
+      "group": "read"
+    },
+    {
       "action": "read.me.step_confirmations",
       "group": "read"
     },
@@ -2174,6 +2194,10 @@
       "group": "org"
     },
     {
+      "action": "org.unique_name",
+      "group": "org"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },
@@ -2243,6 +2267,18 @@
     },
     {
       "action": "read.milestone",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.prs",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.tasks",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone.items",
       "group": "read"
     },
     {
@@ -2554,8 +2590,36 @@
       "group": "read"
     },
     {
+      "action": "read.org.pull_notes",
+      "group": "read"
+    },
+    {
+      "action": "pr.note",
+      "group": "pr"
+    },
+    {
+      "action": "read.org.release_reviews",
+      "group": "read"
+    },
+    {
       "action": "read.org.deploy_attention",
       "group": "read"
+    },
+    {
+      "action": "orchestration.claim",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.lead",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.pass",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.watch",
+      "group": "orchestration"
     }
   ]
 }

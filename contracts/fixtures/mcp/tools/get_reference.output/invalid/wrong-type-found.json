@@ -1,0 +1,14 @@
+{
+  "found": "yes",
+  "name": "task.set_title",
+  "text": "- `task.set_title` sets the title.",
+  "allowed": true,
+  "parameters": [
+    {
+      "name": "title",
+      "type": "string",
+      "required": true,
+      "description": "one line"
+    }
+  ]
+}

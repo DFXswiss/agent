@@ -16,7 +16,7 @@ column is read as one that is not ignored.
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most 30
 days ahead at every moment a check reads it (`ignored` of `scripts/response_times.py`). When it may be used says
-`images/harness/RULES.md`, "What a pull request tests and measures". A pass that is entered takes the time back by
+`images/harness/topics/tests.md`. A pass that is entered takes the time back by
 itself, a failure leaves it. Nothing here changes a result.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
@@ -24,8 +24,10 @@ of one row changes no other line. `--column` gives the header and every row the 
 
     python3 scripts/last_test_results.py --resolve
 
-resolves the conflict markers a merge left in the file: each run gets the row of its newer run of the two sides, as if
-it was entered (`merged`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
+resolves the conflict markers a merge left in the file: each run gets the row of the side that changed it, and of its
+newer run when both sides did (`ours_stays`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
+Markers that do not show the common ancestor do not tell who changed a row: then the newer run stays. A row outside of
+the markers was merged by git and stays as it is, also with a time in the future.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -199,14 +201,16 @@ def junit(text: str, cores: str, root: Path) -> Cases:
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
             result = "fail" if bad else "" if case.find("skipped") is not None else "pass"
-            run = ran(suite.get("timestamp", ""), float(case.get("time", "0")), cores, result)
+            seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:
                 raise ReportError(f"{name}: not collected, so the report names no test")
             key = pytest_junit(classname, name, root)
-            # a failed test with an error in its teardown has two test cases
-            if key not in cases or result == "fail":
-                cases[key] = run
+            # a failed test with an error in its teardown has two test cases, the second with the teardown's time alone
+            if earlier := cases.get(key):
+                seconds += float(earlier.seconds)
+                result = "fail" if result == "fail" else earlier.result
+            cases[key] = ran(suite.get("timestamp", ""), seconds, cores, result)
     return some(cases)
 
 
@@ -555,6 +559,25 @@ def merged(old: Rows, found: Rows, names: Iterable[str], now: datetime) -> Rows:
     return rows
 
 
+def ours_stays(ours: Run, old: Run | None, theirs: Run, now: datetime) -> bool:
+    """Whether a merge keeps the run `ours` instead of `theirs`; `old` is the row of their common ancestor, None when
+    it is not known. A run that lies ahead of `now` and did not fail gives way to a real one of the other side, so it
+    never hides a failure. Else the side that changed the run stays, also with an older one; when both did, the newer
+    one, and of one start the failed one (`_test_wins` in `src/agent_runner/github/merge_lists.py`)."""
+    ahead = [run.last_run > now.strftime(TIME) and run.result != "fail" for run in (ours, theirs)]
+    if ahead[0] != ahead[1] and EMPTY.last_run not in (ours.last_run, theirs.last_run):
+        return ahead[1]
+    mine, base = times.bare(ours), times.bare(theirs)
+    before = None if old is None else times.bare(old)
+    if base in (mine, before):
+        return True
+    if mine == before:
+        return False
+    if ours.last_run == theirs.last_run and theirs.result == "fail" and ours.result != "fail":
+        return False
+    return ours.last_run >= theirs.last_run
+
+
 def resolved(text: str, names: Iterable[str], now: datetime) -> Rows:
     """The rows of a file with the conflict markers of a merge, one for each run of `names` (module docstring)."""
     mine, old, base = (table(side) if side.strip() else {} for side in times.sides(text))
@@ -564,7 +587,7 @@ def resolved(text: str, names: Iterable[str], now: datetime) -> Rows:
         if ours is None or theirs is None:
             rows[name] = ours or theirs or EMPTY
             continue
-        won = merged({name: times.bare(theirs)}, {name: times.bare(ours)}, [name], now)[name]
+        won = ours if ours_stays(ours, old.get(name), theirs, now) else theirs
         until = times.kept_until(ours, old.get(name, EMPTY), theirs, won, won.result == "pass")
         rows[name] = won._replace(ignored_until=until)
     return rows

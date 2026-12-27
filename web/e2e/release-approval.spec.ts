@@ -1,15 +1,18 @@
 // The one-step production release end to end against the real hub (ADR-1821 on ADR-849's mailbox) with Chromium's
-// virtual authenticator: a person with a live release grant sets up an approval key, registers the deploy target
-// agent-core/agent-hub in the workgroup's settings, and a simulated receiving device proposes the release of the pull
-// request staging -> main through the hub's device API. On the pull request's page:
-// - a key that is registered but not in the trusted allowlist is refused (`key_not_allowlisted`), nothing is ordered;
+// virtual authenticator, which holds only the passkey the person signs in with: no other key is created. A person with
+// a live release grant registers the deploy target agent-core/agent-hub in the workgroup's settings, and a simulated
+// receiving device proposes the release of the pull request staging -> main through the hub's device API. On the pull
+// request's page:
+// - the release review and the security review are offered, and a start of one shows it as running;
+// - the passkey is refused while it is not in the trusted allowlist (`key_not_allowlisted`), nothing is ordered;
 // - an unsafe trusted configuration is refused (`trust_unavailable`) and the page keeps the signed approval;
 // - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing, and
 //   with its next read the page itself locks the old head;
 // - the device's next proposal is a new request without an approval;
 // - its one approval orders exactly one merge request (origin release);
 // - a lost reply of each write (the sealed signature entry, the approval at the hub) is sent again from the page's
-//   memory: no second gesture, and exactly one order.
+//   memory: no second gesture, and exactly one order;
+// - afterwards the same passkey signs the person in again.
 // A request that collects several approvals, and its voiding in the background, are tested at the hub with a threshold
 // of two (`tests/platform/hub/release/`): with one approval no request stays open with a counting approval.
 //
@@ -86,7 +89,7 @@ async function gestures(page: Page, credential: string): Promise<number> {
   );
 }
 
-test('one allowlisted approval key releases once; a refused key, a new head and lost replies change nothing else', async ({
+test('the allowlisted sign-in passkey releases once and signs in again; a refused key, a new head and lost replies change nothing else', async ({
   page,
   baseURL,
 }) => {
@@ -95,8 +98,8 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   const origin = baseURL!;
   const trustDir = releaseTrustDir(laneOf(test.info().project.name));
   await page.addInitScript(COUNT_GESTURES);
-  // the person's own authenticator (sign-in passkey and, later, the approval key), a device for the task
-  await addAuthenticator(page);
+  // the person's own authenticator with their sign-in passkey, a device for the task
+  const platform = await addAuthenticator(page);
   await newDevice({});
   const user = await onboard(page, { origin });
   const api = await PageUser.open(page, user.recoveryCode);
@@ -119,11 +122,12 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
     release: true,
   });
 
-  // the one approval key a release needs, on this device
+  // the passkey the person signs in with is the key: nothing is created
   await visit(page, `/o/${user.org}/pulls`);
   await page.getByTestId('release.keys.open').click();
-  await page.getByTestId('release.keys.create').click();
   await expect(page.getByTestId('release.keys')).toHaveAttribute('data-step', 'done');
+  await expect(page.getByTestId('release.keys')).toHaveAttribute('data-count', '1');
+  await page.getByTestId('release.keys.close').click();
   // from here on the app is only navigated inside (a reload signs in again): leave the page and come back to read anew
   const go = async (path: string) => {
     await navigateInApp(page, `/o/${user.org}`);
@@ -131,10 +135,13 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   };
   const listed = (await api.request('GET', '/v1/me/approval-passkeys')) as {
     rp_id: string;
-    approval_passkeys: { credential_id: string; public_key: string }[];
+    approval_passkeys: unknown[];
+    sign_in_passkeys: { credential_id: string; public_key: string }[];
+    sign_in_unusable: number;
   };
-  expect(listed.approval_passkeys).toHaveLength(1);
-  const key = listed.approval_passkeys[0]!;
+  expect([listed.approval_passkeys.length, listed.sign_in_unusable]).toEqual([0, 0]);
+  expect(listed.sign_in_passkeys).toHaveLength(1);
+  const key = listed.sign_in_passkeys[0]!;
   const line = allowedSignersLine(fromB64u(key.public_key), listed.rp_id);
 
   // the deploy target in the workgroup's settings, with the receiving device's keys as its installer printed them
@@ -173,6 +180,25 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   await expect(page.getByTestId('release.approve.line')).toHaveCount(13);
   await expect(count).toHaveAttribute('data-count', '0');
 
+  // the two reviews of the release beside it (`ui/release/ReleaseReviews.tsx`): both offered to the person with the
+  // grant on a phone, a tablet and a desktop; one start is one running task, and the other review stays as it is
+  const review = (type: string) => page.locator(`[data-testid="release.reviews.row"][data-type="${type}"]`);
+  const size = page.viewportSize()!;
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const type of ['release_review', 'security_review']) {
+      await expect(review(type)).toHaveAttribute('data-state', 'not_started');
+      await expect(review(type).getByTestId('release.reviews.start')).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.setViewportSize(size);
+  await review('release_review').getByTestId('release.reviews.start').click();
+  await expect(review('release_review')).toHaveAttribute('data-state', 'running');
+  await expect(review('release_review').getByTestId('release.reviews.start')).toHaveCount(0);
+  await expect(review('release_review').getByTestId('release.reviews.task')).toBeVisible();
+  await expect(review('security_review')).toHaveAttribute('data-state', 'not_started');
+
   const resend = page.getByTestId('release.approve.resend');
   const pullPage = `/github/DFXswiss/agent/pull/${PULL}`;
   const approvalsPath = `/v1/workgroups/${wg}/release-approvals`;
@@ -183,7 +209,7 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
       }
     ).requests.filter((item) => item.number === PULL);
 
-  // (1) the key is registered, not allowlisted: once the hub read the trusted configuration, it refuses it
+  // (1) the key is not allowlisted: once the hub read the trusted configuration, it refuses it
   await page.waitForTimeout(TRUST_RELOAD_MS);
   await expect(give).toHaveAttribute('data-credential', key.credential_id);
   await give.click();
@@ -292,4 +318,9 @@ test('one allowlisted approval key releases once; a refused key, a new head and 
   const release = await merges();
   expect(release).toHaveLength(1);
   expect([release[0]!.origin, release[0]!.base, release[0]!.head_sha]).toEqual(['release', 'main', HEAD_2]);
+
+  // the same passkey, still the only one, signs in again after a reload
+  expect(await platform.credentials()).toHaveLength(1);
+  await visit(page, `/o/${user.org}/pulls`);
+  await expect(page.getByTestId('pulls.screen')).toBeVisible();
 });

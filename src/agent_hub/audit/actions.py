@@ -100,6 +100,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_records",  # pull request records (`agent_hub.records.routes`)
         "read.org.pull_record_findings",  # pull request records (`agent_hub.records.routes`)
         "org.pull_overview",  # ADR-1516
+        "org.unique_name",  # ADR-2813
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "read.platform.github_mirror",  # ADR-2032 S1
@@ -152,6 +153,12 @@ AUDIT_ACTIONS = frozenset(
         "org.merge_manager_end",  # ADR-1660, owner decision of 2026-12-18
         "auth.step_confirmation",  # ADR-1750 gap G1, decision of 2026-12-19
         "read.me.step_confirmations",  # ADR-1750 gap G1, decision of 2026-12-19
+        "orchestration.claim",
+        "orchestration.lead",
+        "orchestration.pass",
+        "orchestration.watch",
+        "read.me.orchestration",
+        "read.me.orchestration_passes",
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -162,6 +169,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
+        "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -180,6 +188,9 @@ AUDIT_ACTIONS = frozenset(
         "milestone.state",
         "read.milestones",
         "read.milestone",
+        "read.milestone.prs",
+        "read.milestone.tasks",
+        "read.milestone.items",
         "task.link",
         "task.unlink",
         "read.task.links",
@@ -254,6 +265,7 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        "read.task.sessions",  # every session of a task, page by page (#2892)
         # the to-do list of a task (pull-request-records.md, switch `task_todos`)
         "task.todo_add",
         "task.todo_done",
@@ -264,6 +276,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.repairs",  # ADR-2778
         "read.org.github",  # ADR-2895
         "read.org.github_entries",  # ADR-2895
+        "read.org.pull_notes",  # ADR-2925
+        "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
         "task.model_consent",
@@ -433,6 +447,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.assignee",
         "pr.conflict",
         "pr.unattended",
+        "pr.note",  # ADR-2925
         "pr.linked",
         "pr.outcome",
         "pr.involved",
@@ -495,6 +510,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.credentials",
         "read.me.devices",
         "read.me.invitees",
+        "read.me.open_steps",
         "read.me.pr_involvement",
         "read.me.quotas",
         "read.me.tasks.counts",

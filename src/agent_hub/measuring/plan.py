@@ -31,7 +31,8 @@ DEFAULT_CORES = 4
 UNKNOWN_SECONDS = 1800.0
 """The time of a test run that has none yet: early in the order, because it may be a long one."""
 NOT_READ = "not_read"
-"""The reason of a start that gave no run: the hub does not know the head of develop or its lists yet."""
+"""The reason of a start that gave no run: the hub does not know the newest head of develop or its lists yet, or the
+head of develop of a repository beside it."""
 NO_TASK = "no_task"
 """The reason of a start that gave no run: the organization has set no task for its measuring runs."""
 NOT_MEASURED = "not_measured"
@@ -43,9 +44,11 @@ LISTS_WITHIN = timedelta(minutes=15)
 changed list at most every five minutes."""
 
 _REPOSITORIES = (
-    "SELECT r.id, r.full_name, r.alias, b.lists_sha, ARRAY(SELECT l.seen_sha FROM hub.core_list l"
+    "SELECT r.id, r.full_name, r.alias, CASE WHEN b.head_sha = b.lists_sha THEN b.lists_sha END,"
+    " ARRAY(SELECT l.seen_sha FROM hub.core_list l"
     " WHERE l.repo_id = r.id AND l.branch = 'develop' AND l.list = ANY(%s) AND l.seen_sha IS NOT NULL"
-    " AND l.failed_at IS NULL ORDER BY l.list)"
+    " AND l.failed_at IS NULL ORDER BY l.list),"
+    " (SELECT m.id FROM hub.measuring_run m WHERE m.repo_id = r.id AND m.ended_at IS NULL)"
     " FROM hub.core_repo r"
     " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = 'develop' AND b.unlisted_at IS NULL"
     " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND r.coordinated"
@@ -53,17 +56,27 @@ _REPOSITORIES = (
 )
 
 
+_BESIDE = (
+    "SELECT r.id, b.head_sha FROM hub.core_repo r"
+    " JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = 'develop' AND b.unlisted_at IS NULL"
+    " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND r.coordinated AND b.head_sha IS NOT NULL"
+    " AND (r.full_name = ANY(%s) OR 'alias:' || r.alias = ANY(%s)) ORDER BY r.listed_at, r.id"
+)
+
+
 @dataclass(frozen=True)
 class Listed:
-    """A measured repository of an organization, with the head of its develop as the pull reader last read it and the
-    blob IDs of the lists there, which the reader keeps together. A push the reader has not followed yet is left out:
-    its lists are not known."""
+    """A measured repository of an organization, with the newest head of its develop, the blob IDs of the lists there
+    and the run under way. The pull reader keeps a head and its lists together; `head` is None while the hub knows a
+    push the reader has not followed yet, whose lists are not known. A push that does not begin at the kept head, as
+    after a lost delivery, moves the head only at the reader's next read: until then `head` is the one before it."""
 
     id: UUID
     full_name: str | None
     alias: str | None
     head: str | None
     lists: list[str]
+    running: UUID | None
 
     @property
     def named(self) -> dict[str, str | None]:
@@ -98,23 +111,49 @@ def repositories(connection: store.Connection, org_id: UUID, name: str | None = 
     return found if name is None else [repo for repo in found if name.lower() in (repo.full_name, repo.alias)]
 
 
+def _configured(full_name: str | None, alias: str | None) -> config.Repository | None:
+    keys = (full_name, f"alias:{alias}")
+    return next((repo for repo in config.measured() if repo.key in keys), None)
+
+
+def _beside(connection: store.Connection, org_id: UUID, repo: Listed) -> list[tuple[UUID, str]] | None:
+    """The repositories the measured one needs beside it (`config.Repository.beside`) with the head of their develop;
+    None while the hub does not know one of them."""
+    named = _configured(repo.full_name, repo.alias)
+    keys = [] if named is None else list(named.beside)
+    if not keys:
+        return []
+    rows = connection.execute(_BESIDE, (org_id, keys, keys)).fetchall()
+    return [(row[0], row[1]) for row in rows] if len(rows) == len(keys) else None
+
+
 def begin(connection: store.Connection, org_id: UUID, name: str | None, person: UUID, now: datetime) -> list[Outcome]:
     """Start a run of every measured repository of the organization by hand, or of the one named; none while the
-    organization has set no task its VMs belong to (`agent_hub.measuring.settings`)."""
-    found = repositories(connection, org_id, name)
-    if settings.read(connection, org_id) is None:
-        return [Outcome(repo, None, NO_TASK) for repo in found]
-    return [
-        Outcome(repo, None, NOT_READ)
-        if repo.head is None or len(repo.lists) != len(LISTS)
-        else Outcome(
-            repo,
-            store.start(
-                connection, org_id=org_id, repo_id=repo.id, head=repo.head, lists=repo.lists, now=now, person=person
-            ),
+    organization has set no task its VMs belong to (`agent_hub.measuring.settings`). A run under way is joined first:
+    it needs neither the task nor the lists of a newer head."""
+    task = settings.read(connection, org_id) is not None
+
+    def of(repo: Listed) -> Outcome:
+        if repo.running is not None:
+            return Outcome(repo, store.Started(repo.running, joined=True))
+        if not task:
+            return Outcome(repo, None, NO_TASK)
+        beside = _beside(connection, org_id, repo)
+        if repo.head is None or len(repo.lists) != len(LISTS) or beside is None:
+            return Outcome(repo, None, NOT_READ)
+        started = store.start(
+            connection,
+            org_id=org_id,
+            repo_id=repo.id,
+            head=repo.head,
+            lists=repo.lists,
+            now=now,
+            person=person,
+            beside=beside,
         )
-        for repo in found
-    ]
+        return Outcome(repo, started)
+
+    return [of(repo) for repo in repositories(connection, org_id, name)]
 
 
 def _cores(cores: int | None) -> int:
@@ -179,8 +218,7 @@ def _held(connection: store.Connection, run: Waiting) -> str | None:
 
 def _plan(connection: store.Connection, run: Waiting, now: datetime) -> bool:
     """Plan one run; False while its lists are not there."""
-    keys = (run.full_name, f"alias:{run.alias}")
-    named = next((repo for repo in config.measured() if repo.key in keys), None)
+    named = _configured(run.full_name, run.alias)
     if named is None:  # it left the file since the start
         return store.unplanned(connection, run.id, NOT_MEASURED, now)
     reason = _held(connection, run)

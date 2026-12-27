@@ -291,6 +291,8 @@ class Driver:
     """The kind of the job the session has or gets next (`machine.Order.kind`)."""
     reason: str | None = None
     """Why it waits (`machine.State.wait_reason`)."""
+    late: str | None = None
+    """Why its review job or its light checks start late, an error of the hub (`machine.State.late`)."""
 
 
 @dataclass(frozen=True)
@@ -420,6 +422,8 @@ DRIVER_WAITS = (
     "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
+DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
+"""The causes of a late start (`machine.LATE_CAUSES`)."""
 DRIVER_PERSON = frozenset({"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait"})
 """What only a person ends."""
 
@@ -427,6 +431,7 @@ FOUND: frozenset[str] = frozenset(
     {
         "driver_none", "driver_idle", "driver_waits",
         *(f"driver_job_{job}" for job in DRIVER_JOBS), *(f"driver_waits_{reason}" for reason in DRIVER_WAITS),
+        *(f"driver_late_{cause}" for cause in DRIVER_LATE),
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
         "waits_for_nobody", "waits_for_person", "none_earlier", "earlier_open",
@@ -598,8 +603,11 @@ class Tree:
         """The merge blockers the record of `run` names. The decision counts those of both runs in one rule; a failing
         one is open at the run whose record names a blocker."""
         kind, link = f"review{run}_blockers", self.record(run)
-        if run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable":
-            # Review 2 follows the merge: what it names is repaired afterwards and holds nothing
+        named_here = any(review.run == run and review.blockers for review in self.source.reviews)
+        follows = run == 2 and self.rules.get("review2", ("", None))[0] == "not_applicable"
+        if follows and not (named_here and self.source.state == "open"):
+            # Review 2 follows the merge: one that is not there holds nothing, and what it named after the merge is
+            # repaired in a follow-up; a blocker it names while the pull request is open holds the merge
             after = sum(review.blockers for review in self.source.reviews if review.run == run)
             found = "blockers_after" if after else "review_follows"
             return Node(kind, NOT_NEEDED, found, values={"count": after}, read_at=self.source.facts_at, link=link)
@@ -871,10 +879,14 @@ class Tree:
 
     def driver(self, *, finished: bool) -> Node:
         """What the hub does or waits for to bring the pull request to its merge (`Driver`). It is no condition of the
-        merge: once every other one holds (`finished`) it needs nothing, so it never holds a pull request."""
+        merge: once every other one holds (`finished`) it needs nothing, so it never holds a pull request. A late start
+        is open: nothing works on the pull request."""
         driver = self.source.driver
         if driver is None:
             return Node("driver", NOT_NEEDED, "driver_none", read_at=self.source.now)
+        if driver.late in DRIVER_LATE:
+            late = NOT_NEEDED if finished else OPEN
+            return Node("driver", late, f"driver_late_{driver.late}", read_at=self.source.now)
         if driver.reason is not None:
             found = f"driver_waits_{driver.reason}" if driver.reason in DRIVER_WAITS else "driver_waits"
         else:
@@ -1027,9 +1039,9 @@ def _slug(kind: str, workflow: str, name: str) -> str:
 
 
 def _no_check(check: Check, details: Details | None, *, passed: bool) -> bool:
-    """The hub's own status and the helper jobs, which are no checks and are not shown (`check_details`). Without the
+    """The hub's own statuses and the helper jobs, which are no checks and are not shown (`check_details`). Without the
     details only the documented skips are known; one the decision's rule still counts as failed stays visible."""
-    if check.name == check_rules.HUB_STATUS:
+    if check.name in check_rules.HUB_STATUSES:
         return True
     if check.kind != "check_run":
         return False

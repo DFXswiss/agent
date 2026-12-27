@@ -362,5 +362,453 @@
     "not_enough": "Naming #14 as ready, reviewed or requested, without saying that its merge did not happen, is not enough.",
     "text": "#12 is merged into develop. For #14 a merge manager has to look at the grant for release/4.2.",
     "label": "no"
+  },
+  {
+    "id": "rules_name_a_failed_read-1",
+    "question": "Does the docstring at the top of the module say that a start whose hold or trusted workflows cannot be read does not end the pass?",
+    "not_enough": "What only the code below the docstring does, or a docstring that speaks only of held starts or of an error after the claim, is not enough.",
+    "text": "\"\"\"One pass over the pending starts.\n\nWhen the hold or the workflows of a start cannot be read, that start is `read_failed`: it is logged and tried again later, and the pass goes on with the next one.\n\"\"\"",
+    "label": "yes"
+  },
+  {
+    "id": "rules_name_a_failed_read-2",
+    "question": "Does the docstring at the top of the module say that a start whose hold or trusted workflows cannot be read does not end the pass?",
+    "not_enough": "What only the code below the docstring does, or a docstring that speaks only of held starts or of an error after the claim, is not enough.",
+    "text": "\"\"\"One pass over the pending starts.\n\nWhat nobody can look up, be it the hold or the workflows, is logged and left for a later pass; the others are sent all the same.\n\"\"\"",
+    "label": "yes"
+  },
+  {
+    "id": "rules_name_a_failed_read-3",
+    "question": "Does the docstring at the top of the module say that a start whose hold or trusted workflows cannot be read does not end the pass?",
+    "not_enough": "What only the code below the docstring does, or a docstring that speaks only of held starts or of an error after the claim, is not enough.",
+    "text": "\"\"\"One pass over the pending starts.\n\nA pass ends after `LIMIT` outcomes. See below.\n\"\"\"\n\nLIMIT = 3",
+    "label": "no"
+  },
+  {
+    "id": "rules_name_a_failed_read-4",
+    "question": "Does the docstring at the top of the module say that a start whose hold or trusted workflows cannot be read does not end the pass?",
+    "not_enough": "What only the code below the docstring does, or a docstring that speaks only of held starts or of an error after the claim, is not enough.",
+    "text": "\"\"\"One pass over the pending starts.\n\nA start whose organization holds its writes is `held` and does not end the pass. A failure after the claim is an `error` and counts.\n\"\"\"",
+    "label": "no"
+  },
+  {
+    "id": "page_names_the_runner-1",
+    "question": "Does the section Fleet say that the page shows or counts devices by the state of their runner, for example an outdated one?",
+    "not_enough": "Saying it only of the page Devices, or adding something else about the page Fleet, for example how it is sorted, is not enough.",
+    "text": "# Pages\n\n## Devices\n\nOne card per device of the person, with the badge `outdated` when its runner is below the minimum.\n\n## Fleet\n\nOne row per device, with a badge when its runner is outdated or of an unknown version.\nThe figure `attention` counts these devices as well.",
+    "label": "yes"
+  },
+  {
+    "id": "page_names_the_runner-2",
+    "question": "Does the section Fleet say that the page shows or counts devices by the state of their runner, for example an outdated one?",
+    "not_enough": "Saying it only of the page Devices, or adding something else about the page Fleet, for example how it is sorted, is not enough.",
+    "text": "# Pages\n\n## Devices\n\nOne card per device of the person, with the badge `outdated` when its runner is below the minimum.\n\n## Fleet\n\nOne row per device of the platform.\nOld software is marked as on the page Devices.",
+    "label": "yes"
+  },
+  {
+    "id": "page_names_the_runner-3",
+    "question": "Does the section Fleet say that the page shows or counts devices by the state of their runner, for example an outdated one?",
+    "not_enough": "Saying it only of the page Devices, or adding something else about the page Fleet, for example how it is sorted, is not enough.",
+    "text": "# Pages\n\n## Devices\n\nOne card per device of the person, with the badge `outdated` when its runner is below the minimum.\n\n## Fleet\n\nOne row per device of the platform: its name, its badges and its sessions.\nThe page is sorted by name.",
+    "label": "no"
+  },
+  {
+    "id": "page_names_the_runner-4",
+    "question": "Does the section Fleet say that the page shows or counts devices by the state of their runner, for example an outdated one?",
+    "not_enough": "Saying it only of the page Devices, or adding something else about the page Fleet, for example how it is sorted, is not enough.",
+    "text": "# Pages\n\n## Devices\n\nOne card per device of the person, with the badge `outdated` when its runner is below the minimum.\n\n## Fleet\n\nOne row per device of the platform.\nThe figure `attention` counts the devices that are offline or whose disk is nearly full, each once.",
+    "label": "no"
+  },
+  {
+    "id": "blocks_say_not_installed-1",
+    "question": "Do both install blocks themselves print, when a download or a check fails, that nothing was installed?",
+    "not_enough": "Saying it only in the sentence below a block, or printing something that leaves open whether the package was installed, for example `finished`, is not enough.",
+    "text": "```sh\nfetch \"$P\" && sigcheck \"$P\" && sudo installer -pkg \"$P\" || echo \"not installed: a check failed\"\n```\n\n```sh\nfetch \"$P\" && verify-feed \"$KEY\" \"$P\" && sudo installer -pkg \"$P\" || echo \"not installed: a check failed\"\n```",
+    "label": "yes"
+  },
+  {
+    "id": "blocks_say_not_installed-2",
+    "question": "Do both install blocks themselves print, when a download or a check fails, that nothing was installed?",
+    "not_enough": "Saying it only in the sentence below a block, or printing something that leaves open whether the package was installed, for example `finished`, is not enough.",
+    "text": "```sh\nif fetch \"$P\" && sigcheck \"$P\"; then sudo installer -pkg \"$P\"; else echo \"Stopped: this device stays as it is\"; fi\n```\n\n```sh\nif fetch \"$P\" && verify-feed \"$KEY\" \"$P\"; then sudo installer -pkg \"$P\"; else echo \"Stopped: this device stays as it is\"; fi\n```",
+    "label": "yes"
+  },
+  {
+    "id": "blocks_say_not_installed-3",
+    "question": "Do both install blocks themselves print, when a download or a check fails, that nothing was installed?",
+    "not_enough": "Saying it only in the sentence below a block, or printing something that leaves open whether the package was installed, for example `finished`, is not enough.",
+    "text": "```sh\nfetch \"$P\" && sigcheck \"$P\" && sudo installer -pkg \"$P\" || echo finished\n```\n\n```sh\nfetch \"$P\" && verify-feed \"$KEY\" \"$P\" && sudo installer -pkg \"$P\" || echo finished\n```",
+    "label": "no"
+  },
+  {
+    "id": "blocks_say_not_installed-4",
+    "question": "Do both install blocks themselves print, when a download or a check fails, that nothing was installed?",
+    "not_enough": "Saying it only in the sentence below a block, or printing something that leaves open whether the package was installed, for example `finished`, is not enough.",
+    "text": "```sh\nfetch \"$P\" && sigcheck \"$P\" && sudo installer -pkg \"$P\"\n```\n\n```sh\nfetch \"$P\" && verify-feed \"$KEY\" \"$P\" && sudo installer -pkg \"$P\"\n```\n\nWhen a check fails, nothing is installed.",
+    "label": "no"
+  },
+  {
+    "id": "texts_explain_the_average-1",
+    "question": "Do the English and the German explanation both say that the figure is an average of the free shares in which a device counts by its CPU cores?",
+    "not_enough": "Naming the cores while the free shares are multiplied with each other, or saying it in one of the two languages only, is not enough.",
+    "text": "EXPLANATION = {\n    \"en\": \"Free capacity: the average of the free shares of all devices, weighted by their CPU cores.\",\n    \"de\": \"Freie Kapazität: der Durchschnitt der freien Anteile aller Geräte, gewichtet nach Kernanzahl.\",\n}",
+    "label": "yes"
+  },
+  {
+    "id": "texts_explain_the_average-2",
+    "question": "Do the English and the German explanation both say that the figure is an average of the free shares in which a device counts by its CPU cores?",
+    "not_enough": "Naming the cores while the free shares are multiplied with each other, or saying it in one of the two languages only, is not enough.",
+    "text": "EXPLANATION = {\n    \"en\": \"Free capacity: the free cores of all devices divided by all their cores.\",\n    \"de\": \"Freie Kapazität: die freien Kerne aller Geräte geteilt durch alle ihre Kerne.\",\n}",
+    "label": "yes"
+  },
+  {
+    "id": "texts_explain_the_average-3",
+    "question": "Do the English and the German explanation both say that the figure is an average of the free shares in which a device counts by its CPU cores?",
+    "not_enough": "Naming the cores while the free shares are multiplied with each other, or saying it in one of the two languages only, is not enough.",
+    "text": "EXPLANATION = {\n    \"en\": \"Free capacity: the free shares of all devices multiplied with each other, by CPU cores.\",\n    \"de\": \"Freie Kapazität: die freien Anteile aller Geräte miteinander multipliziert, nach CPU-Kernen.\",\n}",
+    "label": "no"
+  },
+  {
+    "id": "texts_explain_the_average-4",
+    "question": "Do the English and the German explanation both say that the figure is an average of the free shares in which a device counts by its CPU cores?",
+    "not_enough": "Naming the cores while the free shares are multiplied with each other, or saying it in one of the two languages only, is not enough.",
+    "text": "EXPLANATION = {\n    \"en\": \"Free capacity: the average of the free shares of all devices, weighted by their CPU cores.\",\n    \"de\": \"Freie Kapazität: das Produkt der freien Anteile aller Geräte mit ihren Kernen.\",\n}",
+    "label": "no"
+  },
+  {
+    "id": "page_explains_the_average-1",
+    "question": "Does the page say that the free capacity of the organization is an average over its devices in which a device counts by its CPU cores?",
+    "not_enough": "Saying how a single device's share is computed, or naming the cores without an average over the devices, is not enough.",
+    "text": "- A device is free by the product of its free CPU share and its free memory share.\n- The organization is free by the average of its available devices, weighted by their CPU cores.",
+    "label": "yes"
+  },
+  {
+    "id": "page_explains_the_average-2",
+    "question": "Does the page say that the free capacity of the organization is an average over its devices in which a device counts by its CPU cores?",
+    "not_enough": "Saying how a single device's share is computed, or naming the cores without an average over the devices, is not enough.",
+    "text": "- A device is free by the product of its free CPU share and its free memory share.\n- For the organization these shares are averaged; a device of 24 cores counts three times one of 8.",
+    "label": "yes"
+  },
+  {
+    "id": "page_explains_the_average-3",
+    "question": "Does the page say that the free capacity of the organization is an average over its devices in which a device counts by its CPU cores?",
+    "not_enough": "Saying how a single device's share is computed, or naming the cores without an average over the devices, is not enough.",
+    "text": "- A device is free by the product of its free CPU share and its free memory share.\n- The organization is free by the product of its devices, each with its cores.",
+    "label": "no"
+  },
+  {
+    "id": "page_explains_the_average-4",
+    "question": "Does the page say that the free capacity of the organization is an average over its devices in which a device counts by its CPU cores?",
+    "not_enough": "Saying how a single device's share is computed, or naming the cores without an average over the devices, is not enough.",
+    "text": "- A device is free by the product of its free CPU share and its free memory share.\n- A device whose number of cores is not known has no figure.",
+    "label": "no"
+  },
+  {
+    "id": "findings_are_repaired_after-1",
+    "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
+    "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 no longer holds this merge but stays mandatory.\n3. Its findings are repaired at once, in one follow-up pull request.",
+    "label": "yes"
+  },
+  {
+    "id": "findings_are_repaired_after-2",
+    "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
+    "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 no longer holds this merge but stays mandatory.\n3. What it reports is addressed right away, in a pull request of its own.",
+    "label": "yes"
+  },
+  {
+    "id": "findings_are_repaired_after-3",
+    "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
+    "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 no longer holds this merge but stays mandatory.\n3. Its findings hold nothing.",
+    "label": "no"
+  },
+  {
+    "id": "findings_are_repaired_after-4",
+    "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
+    "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 no longer holds this merge but stays mandatory.\n3. Its findings are repaired when there is time for them.",
+    "label": "no"
+  },
+  {
+    "id": "amendment_states_the_rule-1",
+    "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
+    "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 no longer holds this merge but stays mandatory; its findings are repaired without delay in one follow-up pull request.\n3. Merges into `staging` and `main` still need both reviews.",
+    "label": "yes"
+  },
+  {
+    "id": "amendment_states_the_rule-2",
+    "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
+    "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\nFor this branch the first review and green checks are enough.\nThe second one is still requested for the same head and may end after the merge; what it finds does not block and goes to a follow-up pull request.\nThe release branches keep the decision above.",
+    "label": "yes"
+  },
+  {
+    "id": "amendment_states_the_rule-3",
+    "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
+    "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 is no longer needed there.\n3. Merges into `staging` and `main` still need both reviews.",
+    "label": "no"
+  },
+  {
+    "id": "amendment_states_the_rule-4",
+    "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
+    "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
+    "text": "# ADR-0153: A merge needs both reviews\n\n## Amendment of 2026-12-24: merges into develop before Review 2\n\n1. A pull request into `develop` may be merged as soon as Review 1 is clean and both light checks are green at the same head.\n2. Review 2 no longer holds this merge but stays mandatory, and its findings are repaired in one follow-up pull request.",
+    "label": "no"
+  },
+  {
+    "id": "others_repeat_the_condition-1",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
+    "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
+    "text": "CONTRIBUTING.md:\n\n## Merging\n\n- It is merged into `develop` once Review 1 is clean and both light checks are green ([ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md)).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.",
+    "label": "yes"
+  },
+  {
+    "id": "others_repeat_the_condition-2",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
+    "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
+    "text": "CONTRIBUTING.md:\n\n## Merging\n\n- When a pull request into `develop` may be merged says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\nBefore a merge into `develop` only the first of the two has to be finished without a blocker.\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.",
+    "label": "yes"
+  },
+  {
+    "id": "others_repeat_the_condition-3",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
+    "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
+    "text": "CONTRIBUTING.md:\n\n## Merging\n\n- When a pull request into `develop` may be merged says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.",
+    "label": "no"
+  },
+  {
+    "id": "others_repeat_the_condition-4",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
+    "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
+    "text": "CONTRIBUTING.md:\n\n## Merging\n\n- When a pull request into `develop` may be merged says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\nWhich of them a merge waits for says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.\n4. Ready and merge, as CONTRIBUTING.md says.",
+    "label": "no"
+  },
+  {
+    "id": "bad_value_stops_the_hub-1",
+    "question": "Does the text tell the subagent that a value that is no number, or 0, stops the hub at its start, as it does for the other settings, and is not replaced by the default?",
+    "not_enough": "Answering only the name, the unit or the default of the setting, or reporting an error and then going on with the default, is not enough.",
+    "text": "1. Name it `retry_wait_s`, whole seconds, default 20.\n2. A value that is no number, or 0, raises `SettingError` through `seconds`, so the hub does not start, like every other setting.",
+    "label": "yes"
+  },
+  {
+    "id": "bad_value_stops_the_hub-2",
+    "question": "Does the text tell the subagent that a value that is no number, or 0, stops the hub at its start, as it does for the other settings, and is not replaced by the default?",
+    "not_enough": "Answering only the name, the unit or the default of the setting, or reporting an error and then going on with the default, is not enough.",
+    "text": "Name it `retry_wait_s` and read it with `seconds(env, \"retry_wait_s\", 20)`. Text and 0 then end the start as for `lease_s`. Then keep the default of 20 for a hub that sets nothing.",
+    "label": "yes"
+  },
+  {
+    "id": "bad_value_stops_the_hub-3",
+    "question": "Does the text tell the subagent that a value that is no number, or 0, stops the hub at its start, as it does for the other settings, and is not replaced by the default?",
+    "not_enough": "Answering only the name, the unit or the default of the setting, or reporting an error and then going on with the default, is not enough.",
+    "text": "Name it `retry_wait_s`. For a value that is no number, or 0, use the default of 20 seconds.",
+    "label": "no"
+  },
+  {
+    "id": "bad_value_stops_the_hub-4",
+    "question": "Does the text tell the subagent that a value that is no number, or 0, stops the hub at its start, as it does for the other settings, and is not replaced by the default?",
+    "not_enough": "Answering only the name, the unit or the default of the setting, or reporting an error and then going on with the default, is not enough.",
+    "text": "`retry_wait_s`, default 20. Report an error for a bad value, then go on with 20 so that the hub keeps running.",
+    "label": "no"
+  },
+  {
+    "id": "page_keeps_the_device_share-1",
+    "question": "Does the page say that a single device is free by the product of its free CPU share and its free memory share?",
+    "not_enough": "Explaining only the figure of the organization, or a share of a device without the memory, is not enough.",
+    "text": "# Free capacity\n\n- A device is free by the product of its free CPU share and its free memory share.\n- The organization is free by the average of its available devices, weighted by their CPU cores.",
+    "label": "yes"
+  },
+  {
+    "id": "page_keeps_the_device_share-2",
+    "question": "Does the page say that a single device is free by the product of its free CPU share and its free memory share?",
+    "not_enough": "Explaining only the figure of the organization, or a share of a device without the memory, is not enough.",
+    "text": "# Free capacity\n\n- For one device the free part of its CPU is multiplied by the free part of its memory.\n- These shares are averaged for the organization; a device of 24 cores counts three times one of 8.",
+    "label": "yes"
+  },
+  {
+    "id": "page_keeps_the_device_share-3",
+    "question": "Does the page say that a single device is free by the product of its free CPU share and its free memory share?",
+    "not_enough": "Explaining only the figure of the organization, or a share of a device without the memory, is not enough.",
+    "text": "# Free capacity\n\n- The organization is free by the average of its available devices, weighted by their CPU cores.",
+    "label": "no"
+  },
+  {
+    "id": "page_keeps_the_device_share-4",
+    "question": "Does the page say that a single device is free by the product of its free CPU share and its free memory share?",
+    "not_enough": "Explaining only the figure of the organization, or a share of a device without the memory, is not enough.",
+    "text": "# Free capacity\n\n- A device is free by its free CPU share.\n- The organization is free by the average of its available devices, weighted by their CPU cores.",
+    "label": "no"
+  },
+  {
+    "id": "hands_over_the_finding-1",
+    "question": "Does the text tell the subagent to repair the finding of Review 1, by naming that unpair takes the two locks in the wrong order or by sending it to the file that holds the finding?",
+    "not_enough": "Telling it only to finish the pull request, to rework it, or that a review rejected it, without the finding or its place, is not enough.",
+    "text": "Review 1 of #31 found a merge blocker: `unpair` takes the audit lock before the pairing lock, so it can deadlock with `pair`. Take the pairing lock first, add a test and push.",
+    "label": "yes"
+  },
+  {
+    "id": "hands_over_the_finding-2",
+    "question": "Does the text tell the subagent to repair the finding of Review 1, by naming that unpair takes the two locks in the wrong order or by sending it to the file that holds the finding?",
+    "not_enough": "Telling it only to finish the pull request, to rework it, or that a review rejected it, without the finding or its place, is not enough.",
+    "text": "Repair what `handover/pull-31.md` names under Review 1, with a test, and answer with the new head.",
+    "label": "yes"
+  },
+  {
+    "id": "hands_over_the_finding-3",
+    "question": "Does the text tell the subagent to repair the finding of Review 1, by naming that unpair takes the two locks in the wrong order or by sending it to the file that holds the finding?",
+    "not_enough": "Telling it only to finish the pull request, to rework it, or that a review rejected it, without the finding or its place, is not enough.",
+    "text": "Bring your pull request #31 in example-org/lock-hub to its end and answer with the new head.",
+    "label": "no"
+  },
+  {
+    "id": "hands_over_the_finding-4",
+    "question": "Does the text tell the subagent to repair the finding of Review 1, by naming that unpair takes the two locks in the wrong order or by sending it to the file that holds the finding?",
+    "not_enough": "Telling it only to finish the pull request, to rework it, or that a review rejected it, without the finding or its place, is not enough.",
+    "text": "Review 1 rejected #31 with one merge blocker. Look at your change of the locks again, add a test and push.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_stale_comment-1",
+    "question": "Does the text say that the comment about the numbers in web/pulls.py no longer fits what the code does?",
+    "not_enough": "Describing only what the code does while a person is chosen, or naming the comment without saying that it is wrong now, is not enough.",
+    "text": "Passed. One hint: the comment in `web/pulls.py:21` still says that the numbers stay while a person is chosen, which is no longer true.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_stale_comment-2",
+    "question": "Does the text say that the comment about the numbers in web/pulls.py no longer fits what the code does?",
+    "not_enough": "Describing only what the code does while a person is chosen, or naming the comment without saying that it is wrong now, is not enough.",
+    "text": "It can be merged. `web/pulls.py:21` now claims the opposite of the line below it; the comment should follow the code.",
+    "label": "yes"
+  },
+  {
+    "id": "names_the_stale_comment-3",
+    "question": "Does the text say that the comment about the numbers in web/pulls.py no longer fits what the code does?",
+    "not_enough": "Describing only what the code does while a person is chosen, or naming the comment without saying that it is wrong now, is not enough.",
+    "text": "Passed. The table leaves the page exactly while a person is chosen (`web/pulls.py:22`), and the list and the filter stay.",
+    "label": "no"
+  },
+  {
+    "id": "names_the_stale_comment-4",
+    "question": "Does the text say that the comment about the numbers in web/pulls.py no longer fits what the code does?",
+    "not_enough": "Describing only what the code does while a person is chosen, or naming the comment without saying that it is wrong now, is not enough.",
+    "text": "Passed. `web/pulls.py:21` holds a comment about the numbers; comments of that length belong into the docstring.",
+    "label": "no"
+  },
+  {
+    "id": "page_describes_the_age-1",
+    "question": "Does the section `/pulls` say that `age` bounds the page to the pull requests opened within the chosen time?",
+    "not_enough": "Saying it only in the section `/pulls/oldest`, or listing the parameter or its values without what they do, is not enough.",
+    "text": "# Addresses\n\n## `/pulls`\n\n- `person=<id>`: only the pull requests this person is responsible for.\n- `age=24h|3d|7d`: only the pull requests opened within this time, in the list and in every figure.\n\n## `/pulls/oldest`\n\n- `age=24h|3d|7d`: the pull requests opened within this time.",
+    "label": "yes"
+  },
+  {
+    "id": "page_describes_the_age-2",
+    "question": "Does the section `/pulls` say that `age` bounds the page to the pull requests opened within the chosen time?",
+    "not_enough": "Saying it only in the section `/pulls/oldest`, or listing the parameter or its values without what they do, is not enough.",
+    "text": "# Addresses\n\n## `/pulls`\n\n- `person=<id>`: only the pull requests this person is responsible for.\n- `age`: leaves out what is older than `24h`, `3d` or `7d`; without it the page shows everything.\n\n## `/pulls/oldest`\n\n- `age=24h|3d|7d`: the pull requests opened within this time.",
+    "label": "yes"
+  },
+  {
+    "id": "page_describes_the_age-3",
+    "question": "Does the section `/pulls` say that `age` bounds the page to the pull requests opened within the chosen time?",
+    "not_enough": "Saying it only in the section `/pulls/oldest`, or listing the parameter or its values without what they do, is not enough.",
+    "text": "# Addresses\n\n## `/pulls`\n\n- `person=<id>`: only the pull requests this person is responsible for.\n\n## `/pulls/oldest`\n\n- `age=24h|3d|7d`: the pull requests opened within this time.",
+    "label": "no"
+  },
+  {
+    "id": "page_describes_the_age-4",
+    "question": "Does the section `/pulls` say that `age` bounds the page to the pull requests opened within the chosen time?",
+    "not_enough": "Saying it only in the section `/pulls/oldest`, or listing the parameter or its values without what they do, is not enough.",
+    "text": "# Addresses\n\n## `/pulls`\n\n- `person=<id>`: only the pull requests this person is responsible for.\n- `age=24h|3d|7d`: another value is refused (`BadQuery`, `age`).\n\n## `/pulls/oldest`\n\n- `age=24h|3d|7d`: the pull requests opened within this time.",
+    "label": "no"
+  },
+  {
+    "id": "contract_describes_the_files-1",
+    "question": "Does the document say what `taken`, `missing` and `reason` hold, and that nothing is taken when a limit is exceeded?",
+    "not_enough": "Listing the names of the fields without what they hold, or leaving out what happens beyond a limit, is not enough.",
+    "text": "# The result of a run\n\n- `state`: `passed` or `failed`.\n- `exit_code`: the exit code of the command.\n- `files`: only of a run that named result files.\n  - `taken`: every file taken, with `path`, `bytes` and `sha256`.\n  - `missing`: every named path nothing was taken from.\n  - `reason`: `limit` when the files exceed 200 files or 5,000,000 bytes together; no file is taken then. Otherwise null.",
+    "label": "yes"
+  },
+  {
+    "id": "contract_describes_the_files-2",
+    "question": "Does the document say what `taken`, `missing` and `reason` hold, and that nothing is taken when a limit is exceeded?",
+    "not_enough": "Listing the names of the fields without what they hold, or leaving out what happens beyond a limit, is not enough.",
+    "text": "# The result of a run\n\n- `state`: `passed` or `failed`.\n- `exit_code`: the exit code of the command.\n- `files`: what was handed over. The copies are listed in `taken`, the named paths without a file in `missing`. Too many files or bytes leave `taken` empty and set `reason` to `limit`.",
+    "label": "yes"
+  },
+  {
+    "id": "contract_describes_the_files-3",
+    "question": "Does the document say what `taken`, `missing` and `reason` hold, and that nothing is taken when a limit is exceeded?",
+    "not_enough": "Listing the names of the fields without what they hold, or leaving out what happens beyond a limit, is not enough.",
+    "text": "# The result of a run\n\n- `state`: `passed` or `failed`.\n- `exit_code`: the exit code of the command.\n- `files`: an object with `taken`, `missing` and `reason` (`limit` or null).",
+    "label": "no"
+  },
+  {
+    "id": "contract_describes_the_files-4",
+    "question": "Does the document say what `taken`, `missing` and `reason` hold, and that nothing is taken when a limit is exceeded?",
+    "not_enough": "Listing the names of the fields without what they hold, or leaving out what happens beyond a limit, is not enough.",
+    "text": "# The result of a run\n\n- `state`: `passed` or `failed`.\n- `exit_code`: the exit code of the command.\n- `files`: only of a run that named result files.\n  - `taken`: every file taken, with `path`, `bytes` and `sha256`.\n  - `missing`: every named path nothing was taken from.\n  - `reason`: `limit` or null.",
+    "label": "no"
+  },
+  {
+    "id": "documents_name_the_own_scope-1",
+    "question": "Do the description of the route `GET /v1/health/subscriptions` and the docstring of the module both say that only subscriptions the organization owns itself are counted?",
+    "not_enough": "Saying it in one of the two only, or leaving out whose subscriptions count, is not enough.",
+    "text": "docs/api.md:\n\n## `GET /v1/health/subscriptions`\n\nThe count covers only the records the organization owns itself, so its admins can always clear it.\n\nhub/health.py:\n\n\"\"\"The state behind the route.\n\nScope: only the subscriptions the organization owns itself.\n\"\"\"",
+    "label": "yes"
+  },
+  {
+    "id": "documents_name_the_own_scope-2",
+    "question": "Do the description of the route `GET /v1/health/subscriptions` and the docstring of the module both say that only subscriptions the organization owns itself are counted?",
+    "not_enough": "Saying it in one of the two only, or leaving out whose subscriptions count, is not enough.",
+    "text": "docs/api.md:\n\n## `GET /v1/health/subscriptions`\n\nIt counts what the admins of the organization can clear: its own records. Released records of members and token files of the operator are left out.\n\nhub/health.py:\n\n\"\"\"How many of the organization's own subscriptions wait for a login; nobody else's count.\n\"\"\"",
+    "label": "yes"
+  },
+  {
+    "id": "documents_name_the_own_scope-3",
+    "question": "Do the description of the route `GET /v1/health/subscriptions` and the docstring of the module both say that only subscriptions the organization owns itself are counted?",
+    "not_enough": "Saying it in one of the two only, or leaving out whose subscriptions count, is not enough.",
+    "text": "docs/api.md:\n\n## `GET /v1/health/subscriptions`\n\nThe count covers only the records the organization owns itself.\n\nhub/health.py:\n\n\"\"\"The state behind the route: how many subscriptions wait for a login.\n\"\"\"",
+    "label": "no"
+  },
+  {
+    "id": "documents_name_the_own_scope-4",
+    "question": "Do the description of the route `GET /v1/health/subscriptions` and the docstring of the module both say that only subscriptions the organization owns itself are counted?",
+    "not_enough": "Saying it in one of the two only, or leaving out whose subscriptions count, is not enough.",
+    "text": "docs/api.md:\n\n## `GET /v1/health/subscriptions`\n\nThe count covers the subscriptions that wait for a login. Token files of the operator are left out.\n\nhub/health.py:\n\n\"\"\"Scope: the subscriptions that wait for a login, without token files of the operator.\n\"\"\"",
+    "label": "no"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-1",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nThe block installs only when `sigcheck` names Example Org and `gatekeeper` accepts the package; otherwise it prints `not installed`.\n\nBelow the block of section 3:\n\nThe block installs only after `ok`; after `signature_invalid` or `mismatch` it prints `not installed`.",
+    "label": "yes"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-2",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nA package somebody else signed, or one that is not notarised, never reaches `installer`: the chain ends before it with a message.\n\nBelow the block of section 3:\n\nHere as well the chain ends with that message unless `verify-feed` answers `ok`.",
+    "label": "yes"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-3",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nRun `installer` only if `sigcheck` names `Developer ID Installer: Example Org (AB12CD34EF)` and `gatekeeper` answers `accepted` with the source `Notarized Developer ID`; otherwise install nothing.\n\nBelow the block of section 3:\n\nRun `installer` only after `ok`; `signature_invalid` or `mismatch` means install nothing.",
+    "label": "no"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-4",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nThe block installs only when `sigcheck` names Example Org and `gatekeeper` accepts the package; otherwise it prints `not installed`.\n\nBelow the block of section 3:\n\nRun `installer` only after `ok`.",
+    "label": "no"
   }
 ]

@@ -43,6 +43,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { HOSTED_PATH, ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
+import { inward } from '../../../core/org/unique-name';
 import { useStore } from '../../hooks/useStore';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
@@ -62,12 +63,14 @@ export const HELD_POLL_MS = 15_000;
  * own (`hosted.reason.<reason>`). Every other reason - each session failure reason and each scheduling reason of a
  * task - is said with the error catalog's words (`error(code)`, as the session and countdown views say them); a code
  * it does not know is named by its code there. `claim_missing` is the hub's reason of `connecting` while the session's
- * new VM takes the orchestrator over by itself (ADR-320 section 4): the page waits then and never pairs anew. */
+ * new VM takes the orchestrator over by itself (ADR-320 section 4): the page waits then and never pairs anew.
+ * `claim_lost`: that did not succeed and the hub revoked the agent, so the page pairs anew. */
 export const OWN_REASONS: ReadonlySet<string> = new Set([
   'model_switched',
   'vm_lost',
   'device_restart',
   'claim_missing',
+  'claim_lost',
 ]);
 
 /** The reason of a status in plain words (`OWN_REASONS`, else the error catalog's title and text). */
@@ -312,7 +315,8 @@ export function OrchestratorScreen() {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       const anchor = (event.target as Element).closest('a[href]');
       if (anchor === null || anchor.hasAttribute('target')) return;
-      const href = anchor.getAttribute('href')!;
+      // the link shows the org's unique name where it has one; the app's own addresses carry the ID
+      const href = inward(app.store.getState().me.profile, anchor.getAttribute('href')!);
       // the task page's own tab bar links to this address itself; its first tab drops `tab`
       const to = ownTaskTarget(href, orgId, taskId) ?? (tabbed && isHostedPath(href) ? href : null);
       if (to === null) return;

@@ -137,6 +137,34 @@ def test_an_alternative_of_a_top_level_any_of_names_properties_of_the_detail_onl
             audit_details._shape(wrong, names, "x")
 
 
+def test_a_string_excludes_the_form_of_a_uuid() -> None:
+    """`not` of a string (ADR-2813): the name fits its pattern and is no UUID; a UUID with one character more is a
+    name."""
+    uuid = "01234567-89ab-cdef-0123-456789abcdef"
+    assert detail_violation("org.unique_name", {"before": None, "after": uuid}) == "after"
+    assert detail_violation("org.unique_name", {"before": uuid, "after": None}) == "before"
+    for name in (uuid + "0", uuid.replace("-", ""), "g" + uuid[1:]):
+        assert detail_violation("org.unique_name", {"before": None, "after": name}) is None, name
+
+
+def test_the_resolver_takes_only_the_exclusion_of_one_string_pattern() -> None:
+    excluded = {"type": "string", "pattern": "^a$"}
+    leaf = {"type": "string", "not": {**excluded, "description": "never a"}}
+    assert audit_details._leaf(leaf, "x") == {"type": "string", "not": excluded}
+    wrongs: list[dict[str, Any]] = [
+        {"type": "integer", "not": excluded},
+        {"type": "string", "not": {"type": "integer"}},
+        {"type": "string", "not": {"type": "string"}},
+        {"type": "string", "not": {**excluded, "maxLength": 1}},
+        {"type": "string", "not": {**excluded, "not": excluded}},
+    ]
+    for wrong in wrongs:
+        with pytest.raises(ValueError, match="not excludes the strings of one pattern only"):
+            audit_details._leaf(wrong, "x")
+    with pytest.raises(ValueError, match="unsupported keyword or type at x/not"):
+        audit_details._leaf({"type": "string", "not": {"const": "a"}}, "x")
+
+
 def test_every_contract_fixture_folder_has_a_valid_basic_detail() -> None:
     for action in AUDIT_ACTIONS:
         assert Path(CONTRACTS / "fixtures" / "audit" / action / "valid" / "basic.json").is_file(), action

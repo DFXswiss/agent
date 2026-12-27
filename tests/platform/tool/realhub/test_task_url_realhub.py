@@ -57,6 +57,36 @@ def test_every_result_that_names_a_task_carries_its_link(real: RealHub) -> None:
     assert (closed["task"]["task_id"], closed["task"]["url"]) == (task, link(task))
 
 
+def test_the_link_carries_the_unique_name_of_the_organization(real: RealHub) -> None:
+    """ADR-2813: `org unique-name` sets the name at the real hub, and every link carries it until it is removed."""
+    ada = person(real, "Ada")
+    pair(real, ada)
+    tool = ada.tool
+    created = run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")
+    org, wg = str(created["org_id"]), str(created["default_wg"])
+    task = str(run_ok(tool, "task", "capture", "--wg", wg, "--title", "Look at the logs")["task_id"])
+    before = run_ok(tool, "org", "unique-name", "--org", org)
+    assert (before["unique_name"], before["former_names"]) == (None, [])
+    assert before["address"] == f"{real.origin}/o/{org}"
+
+    named = run_ok(tool, "org", "unique-name", "--org", org, "--set", "Acme-Labs")
+    assert (named["unique_name"], named["address"]) == ("acme-labs", f"{real.origin}/o/acme-labs")
+    link = f"{real.origin}/o/acme-labs/t/{task}"
+    assert run_ok(tool, "task", "show", "--task", task)["task"]["url"] == link
+    assert [row["url"] for row in run_ok(tool, "task", "list", "--wg", wg)["tasks"]] == [link]
+    assert run_ok(tool, "org", "show", "--org", org)["unique_name"] == "acme-labs"
+    refused = tool.run("org", "unique-name", "--org", org, "--set", "no name")[1]
+    assert (refused["error"], refused["reason"]) == ("invalid_argument", "unique_name_invalid")
+
+    cleared = run_ok(tool, "org", "unique-name", "--org", org, "--clear")
+    assert (cleared["unique_name"], cleared["former_names"]) == (None, ["acme-labs"])
+    assert run_ok(tool, "task", "show", "--task", task)["task"]["url"] == f"{real.origin}/o/{org}/t/{task}"
+    # the name stays with the organization that had it
+    other = str(run_ok(tool, "org", "create", "--session-vm-cpus", "4", "--name", "Other")["org_id"])
+    taken = tool.run("org", "unique-name", "--org", other, "--set", "acme-labs")[1]
+    assert (taken["error"], taken["reason"]) == ("hub_refused", "name_taken")
+
+
 def test_the_other_commands_about_one_task_carry_its_link_too(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)

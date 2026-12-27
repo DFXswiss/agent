@@ -29,7 +29,7 @@ to take from its own settings.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -43,6 +43,7 @@ from agent_hub.db import kept
 from agent_hub.device import decisions
 from agent_hub.device import row as device_row
 from agent_hub.device.access import DeviceView, device_view_read
+from agent_hub.orgs.logs import member_orgs_at_head_read
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
 Connection = psycopg.Connection[Any]
@@ -97,6 +98,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "work_cap_scopes": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_purpose": lambda: OMIT,  # ADR-1836: always provided by the sessions area (`sessions.work_cap`)
     "report_vm_assignment": lambda: OMIT,  # FLEET-ASSIGNMENT: always provided by the sessions area (`work_cap`)
+    "report_job_disk": lambda: OMIT,  # JOB-DISK: always provided by the sessions area (`work_cap`)
     "run_vm_lifetime": lambda: OMIT,  # ADR-1849: always provided by the sessions area (`sessions.run_lifetime`)
     "test_run_files": lambda: OMIT,  # ADR-2488: always provided by the sessions area (`sessions.run_files`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
@@ -110,6 +112,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "measuring": lambda: OMIT,  # ADR-2852: the measuring VMs placed on a runner of `ci.measuring` (`measuring`)
     "guest_links": lambda: OMIT,  # ML-06: true to a platform device while `guest_hub_link` is on (`guestlink`)
     "mac_bookings": lambda: OMIT,  # ADR-1106: only while the switch `mac_booking` is on (`agent_hub.macbooking`)
+    "org_names": lambda: OMIT,  # ADR-2813: `agent_hub.orgs`, while an organization the device reads has or had a name
 }
 """The fields sections provide, with the value of a field no area provides."""
 
@@ -120,6 +123,11 @@ LIVE_SQL = (
 )
 """The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
 `session_device_open`."""
+
+
+def live_read(device: UUID) -> kept.Read:
+    """The read of `StateRequest.live_sessions`."""
+    return kept.Read(LIVE_SQL, (device,))
 
 
 @dataclass(frozen=True)
@@ -153,7 +161,7 @@ class StateRequest:
         return kept.once(
             self.connection,
             (LIVE_SQL, self.device_id),
-            lambda: [(row[0], row[1]) for row in self.connection.execute(LIVE_SQL, (self.device_id,)).fetchall()],
+            lambda: [(row[0], row[1]) for row in kept.rows(self.connection, live_read(self.device_id))],
         )
 
     def runner_below(self) -> bool:
@@ -166,10 +174,16 @@ class StateRequest:
 
 @dataclass(frozen=True)
 class Section:
-    """The fields one area provides and its provider."""
+    """The fields one area provides, its provider, and the lists that provider reads which are often empty (`lists`):
+    `active_state` counts the rows of all areas' lists in one statement, and the provider's `agent_hub.db.kept.rows`
+    then sends no statement for one without rows. Only a list whose values are known before any provider runs, and only
+    one that usually has no rows: any other is counted for nothing."""
 
     fields: tuple[str, ...]
     provide: Callable[[StateRequest], Mapping[str, Any]]
+    lists: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
+    ahead: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
+    """The reads every request of the provider needs and that usually have rows: all of them go out together."""
 
 
 _lock = threading.Lock()
@@ -207,10 +221,15 @@ def sections() -> tuple[Section, ...]:
     return current if current is not None else configure()
 
 
+def last_origin_seq_read(device: UUID) -> kept.Read:
+    """The read of `last_origin_seq`."""
+    return kept.Read("SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s", (device,))
+
+
 def last_origin_seq(connection: Connection, device: UUID) -> int:
     """The last accepted outbox `origin_seq` of the device (0 before the first item)."""
-    row = connection.execute("SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s", (device,)).fetchone()
-    return 0 if row is None else int(row[0])
+    found = kept.rows(connection, last_origin_seq_read(device))
+    return int(found[0][0]) if found else 0
 
 
 def pending_state(now: datetime) -> dict[str, Any]:
@@ -225,9 +244,13 @@ def active_state(
     key without one), required, so no caller leaves a section such as `guest_links` without it. The device's own row is
     read once and kept for every section (`agent_hub.device.row`: about twelve probes of it per request before,
     #2290), and so is what several sections read alike (`agent_hub.db.kept`). The transaction is a repeatable-read one
-    without JIT compilation (`agent_hub.device.routes.STATE_SNAPSHOT`)."""
-    with kept.snapshot(connection), device_row.kept(device_row.read(connection, device)):
-        return _active_state(connection, device, config, now, device_kind=device_kind)
+    without JIT compilation (`agent_hub.device.routes.STATE_SNAPSHOT`). A device without work waits for the database
+    twice: for its row, organizations and stream position, then for what the areas read for every device."""
+    with kept.snapshot(connection):
+        first = [device_row.row_read(device), member_orgs_at_head_read(str(device)), last_origin_seq_read(device)]
+        kept.foresee(connection, (), first)
+        with device_row.kept(device_row.read(connection, device)):
+            return _active_state(connection, device, config, now, device_kind=device_kind)
 
 
 def _active_state(
@@ -248,7 +271,16 @@ def _active_state(
     request = StateRequest(
         connection=connection, device_id=device, view=view, now=now, config=config, device_kind=device_kind
     )
-    for section in sections():
+    areas = sections()
+    kept.foresee(
+        connection,
+        [live_read(device), *(read for section in areas for read in section.lists(request))],
+        [
+            decisions.stored_read(device),
+            *(read for section in areas for read in section.ahead(request)),
+        ],
+    )
+    for section in areas:
         provided = dict(section.provide(request))
         if set(provided) != set(section.fields):
             raise RegistryError("a device-state section returned other fields than it declares")

@@ -6,12 +6,14 @@
 //   listed branches, `blocked`, the newest read and the reader's state (`ok`, `throttled` until a time,
 //   `not_configured`).
 // - `loadPulls`: `GET /v1/orgs/{org}/pulls?repo=…` - one repository's pull requests with the filters the route offers
-//   (class, author, `task=none`, `release=1`, `ignored=1`), one page of at most 1000, the next one after `next`.
+//   (class, author, `task=none`, `release=1`, `ignored=1`, or `counted_as`: exactly the pull requests behind a count of
+//   the overview page of a GitHub owner, ADR-2895), one page of at most 1000, the next one after `next`.
 // - `ignorePull`, `unignorePull`: the caller's own ignore list (ADR-1035 amendment 1 as ADR-1137 re-keys it):
 //   `POST /v1/orgs/{org}/pulls/ignores {repo, number}`, `GET …/pulls/ignores` and `POST …/ignores/{id}/remove`.
 //
 // The pages read again on the live frame `pulls` of the org (`store/slices/repos.ts`).
 import { isUuid7 } from '../encoding/ids';
+import { PULL_STATES } from '../github/owner';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 
@@ -31,6 +33,9 @@ export type Count = (typeof COUNTS)[number];
 /** The classes of a pull request in the hub's order (ADR-1137 section 5). */
 export const CLASSES = ['release', 'superseded', 'draft', 'conflict', 'red', 'merge_ready', 'waiting'] as const;
 export type PullClass = (typeof CLASSES)[number];
+/** The counts of a repository's open pull requests on the overview page of its GitHub owner. */
+export const COUNTED_AS = ['open', ...PULL_STATES] as const;
+export type CountedAs = (typeof COUNTED_AS)[number];
 export type CiState = 'success' | 'failure' | 'pending' | 'none';
 export type ReaderState = 'ok' | 'throttled' | 'not_configured';
 export type Review = 'approved' | 'changes_requested' | 'review_required' | 'none';
@@ -233,6 +238,9 @@ export interface PullQuery {
   readonly release?: boolean | undefined;
   /** Only the pull requests the caller ignores. */
   readonly ignored?: boolean | undefined;
+  /** Only those this count of the overview page counts, ignored ones too: it takes the place of `release` and
+   *  `ignored`. */
+  readonly countedAs?: CountedAs | undefined;
   /** The page after this pull request. */
   readonly after?: string | undefined;
 }
@@ -243,8 +251,11 @@ export function pullParams(query: PullQuery): URLSearchParams {
   if (query.cls !== undefined && CLASS_SET.has(query.cls)) params.set('class', query.cls);
   if (query.author !== undefined && query.author !== '') params.set('author', query.author);
   if (query.withoutTask === true) params.set('task', 'none');
-  if (query.release === true) params.set('release', '1');
-  if (query.ignored === true) params.set('ignored', '1');
+  if (query.countedAs !== undefined) params.set('counted_as', query.countedAs);
+  else {
+    if (query.release === true) params.set('release', '1');
+    if (query.ignored === true) params.set('ignored', '1');
+  }
   if (query.after !== undefined) params.set('after', query.after);
   return params;
 }

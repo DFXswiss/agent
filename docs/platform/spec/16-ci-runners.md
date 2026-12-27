@@ -2227,6 +2227,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`).
    A pull request that is a draft without the label
    `ci` (compared without case) is not attributed and gets no archive, status or VM.
+   Where the review records decide, a Review 1 record of its head without a merge blocker takes the place of the label, but not for a release rule's head (ADR-889 section 2 point 2).
    A head's light checks are queued
    while its pull request is not a draft or carries the label `ci` (also a release rule's head) and start only once the
    head's Review 1 comment exists (step 5, ADR-902; a release rule's head is not held); setting the label, or
@@ -2463,6 +2464,7 @@ Each head the controller accepts is a run with an ID of its own (`Head.run`, UUI
 Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1, `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start, end, duration, exit code,
 test counts and the log reference).
 The web shows the runs on the task's tab **CI**; one run alone is `<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`): the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`.
+`CiConfig.link` builds every link from `task_url` and puts the current unique name of the task's organization in place of the configured one (ADR-2813): the area hands it on from `org_names` of the device state with the op `retry` of every tick.
 The status of a definition that does not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with `unknown_op` (an older runner, whose page would stay empty), until the controller restarts.
 The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080, addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still shown; there is no live log.
 The final event of a red check also carries `tail`, its masked failure tail of step 5 (ADR-080, clarification of 2026-12-16), which the page shows under the check.
@@ -2534,10 +2536,24 @@ An administrator names the task and the share of every device's VM memory that s
    People's work may still arrive beside it; the VM checks itself for a disturbance and reports a disturbed row as not finished.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
+   Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
+   Beside the commit it downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
+   It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
+   `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
+   Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
+   A row without such a line has no result, and nothing runs twice.
+   Around every endpoint the program times a fixed piece of work of its own.
+   When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
    A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
-   A device ends the VM of a job its state lists no more.
+   A VM whose time limit cut a command is lost with the reason `time_up`: the cut row has no result, and entering that was cut names no change.
+   A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
+5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
+   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks still wait for a Review 1 record.
+   A person merges it.
+   A run that could not write it for six hours after its last VM fails with the reason.
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:

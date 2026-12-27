@@ -22,13 +22,15 @@ or the model catalog's list price, one source of truth with the comparison value
   entry in force at `start` (the greatest `valid_from` at or before it) and every later one starting before `end` - as
   `(price_id, begin, until)` periods covering the interval; `price_id` 0 where no entry was in force.
 - `add(connection, entry, now)`: a new entry, valid from now or later (never the past: what was priced keeps its price);
-  `entries(connection)`: every entry, newest valid-from first.
+  `entries(connection)`: every entry, newest valid-from first; `page(connection, now, window)`: one page of them;
+  `current(connection, now)`: per resource the entry in force now, for the answers with and without a page.
 - `AMOUNT_SQL`: the micro-USD of one `reservation_counter` row `r` joined with its price `p`, rounded once per row
   (half away from zero, PostgreSQL's `round(numeric)`): the read and the task list's order use the same expression.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -38,7 +40,10 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.errors import HubError
+from agent_hub.events import paging
 
 Connection = psycopg.Connection[Any]
 HOUR_MS = 3_600_000
@@ -193,6 +198,80 @@ def entries(connection: Connection) -> list[dict[str, Any]]:
     """Every entry, newest valid-from first (then resource)."""
     rows = connection.execute(f"SELECT {_COLUMNS} FROM hub.market_price ORDER BY valid_from DESC, resource").fetchall()
     return [entry_json(row) for row in rows]
+
+
+TOTAL_MAX = 10_000
+"""The most entries `page` counts exactly; a total of `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"."""
+_LISTED = ", ".join(f"r.{name.strip()}" for name in _COLUMNS.split(","))
+_PAGE = (
+    f"SELECT t.total, {_LISTED} FROM (SELECT count(*) AS total FROM (SELECT 1 FROM hub.market_price"
+    " ORDER BY resource, valid_from LIMIT %(bound)s) AS c)"
+    " AS t LEFT JOIN LATERAL (SELECT n.* FROM unnest(%(resources)s::text[]) AS u(name) CROSS JOIN LATERAL"
+    f" (SELECT {_COLUMNS} FROM hub.market_price WHERE resource = u.name"
+    " AND valid_from <= COALESCE(%(at)s::timestamptz, 'infinity')"
+    " AND (valid_from < COALESCE(%(at)s::timestamptz, 'infinity') OR resource > %(resource)s::text)"
+    " ORDER BY valid_from DESC LIMIT %(limit)s) AS n"
+    " ORDER BY n.valid_from DESC, n.resource LIMIT %(limit)s) AS r ON true"
+)
+"""A page: the newest entries of each resource before the cursor, at most a page of each, and of these the newest. The
+unique index on resource and valid-from holds them in this order, so a page reads its rows and not the whole table."""
+_NOW = (
+    "SELECT u.resource, (SELECT p.id FROM hub.market_price p WHERE p.resource = u.resource AND p.valid_from <= %(now)s"
+    " ORDER BY p.valid_from DESC LIMIT 1) FROM unnest(%(resources)s::text[]) AS u(resource)"
+)
+
+
+def current(connection: Connection, now: datetime) -> dict[str, int | None]:
+    """Per resource the entry in force at `now`: the greatest valid-from at or before it, None where none has begun.
+    PostgreSQL compares the exact times, to the microsecond; the answer's own times are cut to milliseconds."""
+    force = dict(connection.execute(_NOW, {"now": now, "resources": list(UNITS)}).fetchall())
+    return {name: force[name] for name in UNITS}
+
+
+def encode_cursor(at: datetime, resource: str) -> str:
+    """The cursor of an entry, that of `paging.encode_cursor`. A valid-from after the year 2255 is more microseconds
+    than canonical JSON has integers for: its cursor holds them as text."""
+    micros = (at - paging.EPOCH) // MICROSECOND
+    return b64u_encode(canonical({"at": micros if micros <= MAX_SAFE_INTEGER else str(micros), "id": resource}))
+
+
+def decode_cursor(text: str) -> tuple[datetime, str]:
+    """`(valid_from, resource)` of a cursor of `encode_cursor`; anything else is `400 request_invalid`."""
+    try:
+        data = json.loads(b64u_decode(text))
+        at, resource = paging.EPOCH + timedelta(microseconds=int(data["at"])), data["id"]
+        if resource not in UNITS or encode_cursor(at, resource) != text:
+            raise ValueError("not a cursor")
+        return at, resource
+    except (CryptoError, ValueError, TypeError, KeyError, OverflowError):
+        raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
+
+
+def page(connection: Connection, now: datetime, window: paging.Window) -> dict[str, Any]:
+    """One page of `entries` in the same order with `next_before`, the `total` of all entries, counted in the same
+    statement up to `TOTAL_MAX` + 1, and `in_force`, per resource the entry in force at `now` whatever the page holds
+    (contracts/changes/LISTS-BILLING.md). An entry is unique by its valid-from and resource: these are its cursor, and
+    the count reads the index of that constraint in its order."""
+    at, resource = (None, None) if window.before is None else window.before
+    found = connection.execute(
+        _PAGE,
+        {
+            "at": at,
+            "resource": resource,
+            "resources": list(UNITS),
+            "limit": window.limit + 1,
+            "bound": TOTAL_MAX + 1,
+        },
+    ).fetchall()
+    listed = sorted((row[1:] for row in found if row[1] is not None), key=lambda row: row[1])
+    listed.sort(key=lambda row: row[9], reverse=True)
+    rows, more = paging.cut(listed, window.limit)
+    return {
+        "prices": [entry_json(row) for row in rows],
+        "in_force": current(connection, now),
+        "next_before": encode_cursor(rows[-1][9], rows[-1][1]) if more else None,
+        "total": int(found[0][0]),
+    }
 
 
 Market = Mapping[str, list[tuple[int, datetime]]]

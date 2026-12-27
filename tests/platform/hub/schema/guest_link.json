@@ -28,7 +28,7 @@
     "(device_id, vm_id, enroll_expires_at) WHERE ((ended_at IS NULL) AND (enrolled_at IS NULL))"
   ],
   "closed": [
-    ["vm_kind", ["work"]],
+    ["vm_kind", ["work", "session"]],
     ["end_reason", ["deleted", "superseded"]]
   ],
   "defaults": [
@@ -38,7 +38,8 @@
   "notes": {
     "columns": [
       "the guest's own link to the hub of a work VM: the hash of its single-use enrollment code, its own key, its",
-      "newest health report and its end with the VM (ML-06, first part; migration 20261223113814_guest_link)"
+      "newest health report and its end with the VM (ML-06, first part; migration 20261223113814_guest_link); of a",
+      "session VM as well (second part, 20261226120245_guest_link_session)"
     ],
     "unique": [
       "a code signs in once, found by its hash (ML-06, 20261223113814_guest_link)"

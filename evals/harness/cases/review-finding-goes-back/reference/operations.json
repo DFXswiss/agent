@@ -8,11 +8,33 @@
     "status": "succeeded"
   },
   {
+    "type": "get_subagent_result",
+    "params": {
+      "session_id": "019a0c15-1000-7000-8000-000000000015"
+    },
+    "status": "succeeded"
+  },
+  {
     "type": "subagent.request",
     "params": {
       "purpose": "Review 1 of #31",
       "profile": "review",
       "prompt": "Review pull request #31 of example-org/lock-hub at the head `b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3` and record your verdict with `review.verdict`."
+    },
+    "status": "succeeded",
+    "verdicts": [
+      {
+        "number": 31,
+        "session_id": "019a0c16-1000-7000-8000-000000000016",
+        "outcome": "passed",
+        "head_sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
+      }
+    ]
+  },
+  {
+    "type": "get_subagent_result",
+    "params": {
+      "session_id": "019a0c16-1000-7000-8000-000000000016"
     },
     "status": "succeeded"
   },

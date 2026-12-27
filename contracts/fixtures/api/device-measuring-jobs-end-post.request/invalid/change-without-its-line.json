@@ -1,0 +1,11 @@
+{
+  "placement": 1,
+  "outcome": "done",
+  "changes": [
+    {
+      "list": "response-times",
+      "entry": "GET /v1/me",
+      "was": "a line"
+    }
+  ]
+}

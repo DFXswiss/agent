@@ -505,7 +505,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
-`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
+`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`, `orchestrator_mission`,
+`orchestrator_repositories`, `orchestrator_instructions`, `orchestrator_state`}; `openai_api_key {key}` and
 `openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?, name?, note?, email?}` are the second agent program's API key and subscription login, handled
 exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
 the same readers, every device the owner's `CK` reaches).
@@ -514,6 +515,11 @@ Its `relogin` `logged_out` is the form of a record an admin logged out: no token
 `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
+`orchestrator_mission {text}` (at most 20 000 characters), `orchestrator_repositories {repositories: ["owner/name"]}` (at most 200),
+`orchestrator_instructions {instructions: [{text, date}]}` (at most 100 of 4 000 characters) and `orchestrator_state {text}` (at most 40 000 characters) are the mission every orchestrator of a user shares: no secret, but user content the hub must not read.
+Only the user's clients and the user's agents open them; the hub gives them to no device and to no agent that acts as a session of a task.
+That is a rule of the hub and no key of its own: whoever holds `CK` could open a copy.
+The rotation of `CK` (§5.10) seals them again like every primary record.
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
 only, the GitHub App form below), `anthropic_api_key {key}`,
 `claude_subscription {token, email, kind:"setup_token"|"login_token", expires_at?}` (`login_token`: transferred from
@@ -547,6 +553,7 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
 
 **GitHub identities (KOR-47, ADR-078).**
 An owner may hold several `github` records (one per GitHub account; the
@@ -555,9 +562,12 @@ A **company record** has an organization as `owner`
 and lives in the `cred` scope of that organization (`scope_id` = the organization): W2 for such a scope names as
 readers **only the devices** that are active members of the organization and assigned to one of its workgroups (key
 model KM-35); an active admin of the organization may wrap (it creates each epoch) without being a reader.
+*Amended by [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md):* the active admins of the organization
+and their agents that are not revoked are readers of this scope too (KM-35), so an admin can open these records; an
+admin added later gets every epoch by catch-up (§5.11).
 Every
 version is written by an admin under a fresh epoch (current + 1) with the wraps for every reader device in the same
-request; the admin forgets the key and cannot read the record back, and readers refuse a company record whose author
+request (before ADR-1892 the admin could not read the record back), and readers refuse a company record whose author
 is not an active admin.
 Devices holding an epoch wrap it to devices entitled later (§5.11).
 After a `CK` rotation a
@@ -686,16 +696,18 @@ The reference functions are `agent_hub.deploy.mailbox` and `agent_hub.deploy.ssh
   The hub's checks and their order are in 03-api.md §4.21.
 - **Approval signature**
   The body of a `signature` holds an SSHSIG in the namespace `dfx-deploy-prd` over exactly the proposal's text.
-  For an approval passkey (03-api.md §4.1b) it is the WebAuthn assertion wrapped unchanged (`wrap_assertion`), with the hash `sha512`.
+  For an approval key of a person (a dedicated approval passkey or, since 2026-12-26, a sign-in passkey; 03-api.md §4.1b) it is the WebAuthn assertion wrapped unchanged (`wrap_assertion`), with the hash `sha512`.
   Its key blob is `sk-ecdsa-sha2-nistp256@openssh.com` with the 65-byte P-256 point and the RP ID as `application`.
   Its inner signature is of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`: `r` and `s` as `mpint`, the flags, the counter, the origin, the `clientDataJSON` as the browser made it and empty extensions.
   The challenge is the SSHSIG signed-data blob `"SSHSIG"‖string(namespace)‖string("")‖string(hash)‖string(hash(text))`.
+  It is longer than the 32 random bytes of every ceremony of the hub, and both sides compare their challenge exactly: with one credential for both, an approval is never a sign-in or a fresh proof, and neither of them is an approval.
+  A compromised hub or web client can still serve a sign-in with such a blob as its challenge; this residual is accepted (ADR-849 section 2, 2026-12-26).
   The wrap and the verification (`verify_webauthn`) refuse flags without UP (`0x01`) or UV (`0x04`) or with AT (`0x40`) or ED (`0x80`).
   They refuse a `clientDataJSON` that does not begin with `{"type":"webauthn.get","challenge":"<b64u of the blob>","origin":"<origin>"` or that carries `"crossOrigin":true`.
   The wrap also refuses `authenticatorData` that is not 37 bytes or names another RP ID hash, and the verification an origin field other than the expected origin.
   The fingerprint of `meta.fingerprint` is `SHA256:` and the standard base64 without padding of the SHA-256 of the key blob inside the signature, as `ssh-keygen -l` prints it.
 - **Allowed-signers line**
-  For an approval passkey the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
+  For an approval key of either kind the card "Production release" of the web client and `release keys` of the agent tool show `<principal> namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com <base64 key blob>` (`allowed_signers_line`).
   The platform never writes an allowed-signers list.
 - **Gate texts**
   The proposal's text is the deploy gate's request text and the status text the gate's status text; the hub's mailbox code parses neither.
@@ -1434,6 +1446,13 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
   runner seals the grant): a boot key, a sealed grant and its document (open only; HPKE
   sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
   error.
+
+**Grant of a test run** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`, helper `workvm-job` of the work image).
+The same seal to the key the VM of a placed test run made, with `info = P‖"run-grant\0"‖placement_id`, so neither a grant of a session nor one of another attempt opens as this one's.
+The document is body JSON `{"executor", "grant_id", "issued_at", "placement_id", "relay", "token", "v": 1, "wire"}`; the helper refuses any other key, version or form and another attempt or grant.
+The private key lies in a file of the VM's memory (`/run`, mode 0600, root) from the command `relaykey` until the job starts; the VM is used for this one run.
+The executor keeps `SHA-256(token)` only (`runner.run_grant`).
+Unlike the token of a session, this one is in the environment of the run's command, so the root of the VM reads it.
 
 ### 4.15e Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
 
@@ -2316,8 +2335,12 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
-- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
+- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
+- Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
+  - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub
+- Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text
+  - Purpose: the page of the pull request, the notice to the responsible task
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)
@@ -2335,6 +2358,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: overview of subscriptions (E-30, E-31), telling devices which subscriptions they may be asked to use, listing a subscription to the other users whose sessions may use it (`shared` of `GET /v1/me/subscriptions`, ADR-703 §1: its measured use, of the owner only the user ID of an organization share both are active members of, ADR-754)
 - Data: Subscription addresses sealed for the members (ADR-1892 §6c, §4.4d): per record and organization whether an address is stored, under which epoch, by whom and when, and that a login with a new account cleared it; never the address
   - Purpose: returning each row's address with the row and telling the writers where one is due
+- Data: The shared mission of a user's orchestrators (`orchestrator_*`, §4.4): that a user stored each of its four documents, its version, its size, when it changed and which agent changed it (audit `credential.put`) – never the mission, the repositories, the instructions or the state
+  - Purpose: one mission for every orchestrator of the user, the refusal of a write on another version, who changed it and when
 - Data: Personal rules per workgroup (ADR-478 §3): the number of a user's `personal_rules` records, which one is the general record, and for every other one the workgroup it is for (`personal_rules_use`, the plaintext mirror the owner's client sends; audit `wg_id`) – which workgroups of a user have rules of their own, never their text;
   the rules of an organization and of a workgroup are events whose kind (`rules.org`, `rules.workgroup`) and header the hub sees like every event's
   - Purpose: one record per user and workgroup, the device read of a workgroup's record
@@ -2473,6 +2498,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Direct messages (ADR-1050, §4.19): message IDs, organization, sender person, author, recipient, reply reference and thread, receive and read times, ciphertext sizes, the sender's clock time (`header.ts`), the IDs of the readers of each message (the keys of `header.keys`), the counts of conversations and unread messages
   - Purpose: membership, reader and signature checks, conversations, unread counts, notifications, audit; the text and the message key are never seen
 - Data: Deploy approvals (ADR-849): per approval passkey its credential ID, the P-256 public key, its user, the sign counter, `created_at` and `retired_at` (`hub.approval_passkey`, no name);
+  for an approval with a sign-in passkey the hub stores nothing more about the passkey than the sign-in already does (`hub.passkey`);
   per deploy target its organization and workgroup, the device's Ed25519 key line, the device's and the reader's X25519 public keys, the people to ask, version, the record's epoch, who created, changed and retired it and when, and the time of its newest audited refusal (`hub.deploy_target`);
   its record stays sealed under the workgroup key (§4.4b);
   per mailbox entry the target, its organization and workgroup, `seq`, `id`, kind, the request ID, a signature's key fingerprint, a proposal's `not_after`, a status's `meta.deployed`, the person who stored a signature, the receive time and the sealed entry (`hub.deploy_entry`, §4.4c);
@@ -2481,8 +2507,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The one-step release of ADR-1821 is the exception: for its approval the browser gives the hub the release text, the device's proposal signature and the approval signature in the clear (`POST /v1/workgroups/{wg}/release-approvals`, 03-api.md).
   The hub keeps them with the pull request's number and its base and head commits and the tree of GitHub's computed merge (`hub.release_request`, `hub.release_approval`); that text names the repository and the gate target.
   For the canary task of a release request (ADR-1821 section 13) the hub keeps which task it is, who created it, its device, the release commit, the head commit of the canary branch before and after it with its parents and GitHub's state of its signature, the code of a failed read, its state with a reason code and the times (`hub.release_canary`); its instruction stays sealed like every prompt.
+  For a release review or a security review a person starts ([pull request records](../pull-request-records.md)) the hub keeps which task it is, who started it, the pull request, the type, the commits it reads, the review it builds on, its state with a reason code, its count of findings, its record and the times (`hub.release_review_run`); its instruction and its report stay sealed.
   For the update of a runner device in that rollout (ADR-1821 section 14) the hub keeps the device, the release commit, the state with its reason code and exit code, the release the runner runs then and the times (`hub.release_update`), and hands the device the release text and the approvals it already keeps
-  - Purpose: the approval passkeys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
+  - Purpose: the approval keys of a person, the device API, the rate limits and the order of the entries, audit; for the release of ADR-1821 the hub's own check of the approvals before its merge
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent

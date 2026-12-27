@@ -142,8 +142,8 @@ from agent_runner.sync.runtime import runtime
 FORBIDDEN = (
     "The GitHub identity may not be used for this task (another person's account than the task owner's, or a company"
     " account not enabled for this workgroup). Next step: choose another GitHub account or Automatic for the task on"
-    " its page, or ask an admin of the organization (human.question, reason missing_access) to enable the company"
-    " account for this workgroup."
+    " its page, or an open step for an admin of the organization (person.request, reason missing_access): enable the"
+    " company account for this workgroup."
 )
 HUB_FAILED = "The GitHub identity could not be read from the hub."
 OTHER_ACCOUNT = "The GitHub identity's token belongs to another GitHub account than the identity; connect it again."
@@ -174,8 +174,8 @@ USE_WRITER = (
     " Next step: request the operation again with github_identity {identity} ({login}), which may write the repository."
 )
 NO_WRITER = (
-    " Next step: ask with human.question (reason missing_access) for write access of that account to the repository, or"
-    " for a company account of the organization that may write it, enabled for this workgroup."
+    " Next step: record an open step (person.request, reason missing_access): write access of that account to the"
+    " repository, or a company account of the organization that may write it, enabled for this workgroup."
 )
 OWN, TASK_ORG, OPERATOR = "own", "task_org", "operator"
 CHECKED = "github_identity_checked"
@@ -269,7 +269,10 @@ async def refuse_revoked(context: Any, found: Identity) -> None:
     except RecordRefused as refused:
         failed = revoked(found.id, refused)
         if failed is not None:
-            raise failed from None
+            try:
+                raise failed from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del failed
 
 
 def not_reader() -> CheckFailed:
@@ -474,7 +477,10 @@ async def opens(context: Any, operation: Any, found: Identity, *, operator: bool
             raise unverifiable(found.id, found.owner) from None
         refusal = own_refusal(refused_own(unavailable))
         if refusal is not None:
-            raise refusal from None
+            try:
+                raise refusal from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refusal
         return False
     except HubRefusal:
         return False
@@ -829,7 +835,10 @@ async def resolve(request: PrecheckRequest) -> Resolved:
     found = await _preferred(request, book, own) or own or await _operator(context, book, request, user)
     refusal = None if found is not None else own_refusal(REFUSED_OWN.get())
     if refusal is not None:
-        raise refusal  # only the owner's release or write access helps: not held
+        try:
+            raise refusal  # only the owner's release or write access helps: not held
+        finally:
+            del refusal
     if found is None:
         # waiting helps only a device that may receive H's credential key; any other never receives H's connection
         if not await waiting_helps(context, user):

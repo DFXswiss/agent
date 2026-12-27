@@ -145,7 +145,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a human.question, human.approval or person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH, which refuses AskUserQuestion with the same text instead of passing it on; the runner has no rule of its own; null while the switch is off and absent from an older hub, and then nothing is checked and every question passes as before; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
+          "description": "ADR-2194 (the switch work_through, contracts/changes/QUESTION-RULE.md): reasons, the closed list of what only a person can do; the runner refuses a person.request of a main session whose reason is none of them with question_needs_reason, and hands the rule with the start of a main session to a guest of the change WORK-THROUGH; a human.question, a human.approval and AskUserQuestion are refused whatever the rule (ADR-2911); the runner has no rule of its own; null while the switch is off and absent from an older hub, and then the reason of a person.request is not checked; a value the runner cannot read is handed to no start and logged with each start it concerns (runner.rules question_rule_unusable), never applied as a rule of the device's own; such a session is unchecked until its next start"
         },
         "run_vm_lifetime": {
           "anyOf": [
@@ -282,6 +282,11 @@
           "type": "boolean",
           "const": true,
           "description": "FLEET-ASSIGNMENT: this hub takes the assignment of a work VM (role, image, executing, the check of a CI VM) in its workvm metric samples; the runner names assignment only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
+        },
+        "report_job_disk": {
+          "type": "boolean",
+          "const": true,
+          "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
         "review2_models": {
           "type": "object",
@@ -559,6 +564,46 @@
           "minItems": 0,
           "maxItems": 1000
         },
+        "org_names": {
+          "type": "array",
+          "description": "ADR-2813 (agent_hub.orgs.device_state): the names in the addresses (/o/<name>) of the organizations whose content the device reads (assigned to a workgroup) and that have or had a name, by organization ID. A runner writes the current name, or the ID while there is none, into a link of its own to the organization; the former names tell it that a configured address is the organization's. Absent while no such organization has or had a name, and from an older hub: a configured address stays as it is",
+          "items": {
+            "type": "object",
+            "properties": {
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "unique_name": {
+                "description": "the current name, null after a removal",
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/org_unique_name"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "former_names": {
+                "type": "array",
+                "description": "every other name the organization ever had, newest first",
+                "items": {
+                  "$ref": "../common.json#/$defs/org_unique_name"
+                },
+                "maxItems": 20,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "org_id",
+              "unique_name",
+              "former_names"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1000
+        },
         "assigned": {
           "type": "array",
           "items": {
@@ -756,6 +801,34 @@
               "orchestrator_kept": {
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
+              },
+              "orchestrator_gate": {
+                "type": "object",
+                "description": "only on the main session of a hosted orchestrator's task whose newest orchestrator agent is active, or was revoked because its claim was lost (ADR-320 section 4, contracts/changes/ORCHESTRATOR-RESTORE-GATE.md): the runner hands the session no prompt while the VM it runs on now serves no claimed orchestrator, by the runner's own measurement in that VM; absent means no hold (a first pairing, any other session, an older hub)",
+                "additionalProperties": false,
+                "required": [
+                  "hold_s",
+                  "since"
+                ],
+                "properties": {
+                  "hold_s": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3600,
+                    "description": "how long the runner holds the prompts, counted from the first one it holds in the present VM; afterwards they are handed over with a sentence that names the missing tools; 0: the claim is lost, nothing is restored any more"
+                  },
+                  "since": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "when the claim was first reported missing, null before such a report"
+                  }
+                }
               },
               "rest_at_limit": {
                 "const": true,
@@ -1525,7 +1598,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record; 15 (ADR-2925): the hub also takes pull_note of pull.note and pull.note_list and plain_comment of a github.comment, and refuses such a comment with note_instead on a pull request of a listed and coordinated core repository"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1617,7 +1690,7 @@
             },
             "review2_after": {
               "type": "array",
-              "description": "ADR-1153, amendment of 2026-12-24: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on its Review 2. Absent (an older hub): none",
+              "description": "ADR-1153, amendments of 2026-12-24 and 2026-12-27: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on a Review 2 that is not there yet, but one with a merge blocker holds it. Absent (an older hub): none",
               "maxItems": 100,
               "items": {
                 "type": "object",
@@ -2445,6 +2518,71 @@
                       "org_id",
                       "owner_id",
                       "boot_key",
+                      "family",
+                      "access",
+                      "grant_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "runs": {
+                  "type": "array",
+                  "maxItems": 100,
+                  "description": "ADR-2970: the live placed test runs that asked for model access and whose VM named its key; the executor issues at most one grant for each and ends it once the run is listed no more, so the runs with a grant come first, then the oldest. A run whose grant another executor issued is not listed. Absent from an older hub",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "placement_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "session_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "org_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "owner_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "run_key": {
+                        "$ref": "../common.json#/$defs/b64u_32"
+                      },
+                      "model": {
+                        "$ref": "../common.json#/$defs/run_model"
+                      },
+                      "family": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      },
+                      "access": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/access_order"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "the current access order of the run's session; null while it has none"
+                      },
+                      "grant_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "placement_id",
+                      "session_id",
+                      "org_id",
+                      "owner_id",
+                      "run_key",
+                      "model",
                       "family",
                       "access",
                       "grant_id"

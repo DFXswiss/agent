@@ -63,7 +63,7 @@ every capture failed (`runner.ci capture_failed`).
    or another task.
    The first event of a run binds it: a device never writes into a run of another device, and a run
    never moves to another task.
-   The binding is checked again under a lock of the run after the scope heads are locked,
+   The binding is checked again under a lock of the run, which is taken before the scope heads,
    so two first events of one run that arrive at once (also in two workgroups) bind it once.
    Run IDs are random, and
    the controller reports a head's checks before it posts its statuses, so normally the run's first event is on its

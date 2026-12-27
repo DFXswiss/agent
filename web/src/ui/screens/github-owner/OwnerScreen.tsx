@@ -13,18 +13,18 @@
 // `pulls` of one of them; it computes no figure. An owner without a repository the user may see, and one of an
 // organization the user is no member of, read the same.
 import '../../../core/i18n/lazy/github-owner';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import {
   type Entry,
   type EntryFilter,
-  findOwner,
   LISTS,
   type ListFile,
   type ListName,
-  type OwnerFound,
+  type OwnerOutcome,
   type OwnerPage,
+  readOwner,
   type OwnerRepo,
   PULL_STATES,
   type PullState,
@@ -33,16 +33,19 @@ import {
   type Total,
 } from '../../../core/github/owner';
 import { formatNumber } from '../../../core/i18n';
+import { orgNames } from '../../../core/org/unique-name';
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
 import { type Figure, Overview } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
+import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { useOrgNames } from '../../subscriptions/orgNames';
 import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
 import { APP_START } from '../login/StartRedirect';
 import { BUTTON } from '../members/ActionDialog';
@@ -107,7 +110,8 @@ const TONES: Readonly<Partial<Record<Total, Tone>>> = {
   times_due: 'warn',
   times_slow: 'bad',
 };
-const REPOS_ID = 'repositories';
+/** The cards of the repositories of an organization: the page may show several of them. */
+const reposId = (org: string): string => `repositories-${org}`;
 
 function useFigures(page: OwnerPage): (names: readonly Total[]) => Figure[] {
   const { t, locale } = useI18n();
@@ -129,7 +133,9 @@ function useFigures(page: OwnerPage): (names: readonly Total[]) => Figure[] {
             // the whole tile is the target, not only its number
             <Link
               className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 after:absolute after:inset-0"
-              to={behind === undefined ? `#${REPOS_ID}` : entriesPath(page.owner, { ...behind, org: page.org })}
+              to={
+                behind === undefined ? `#${reposId(page.org)}` : entriesPath(page.owner, { ...behind, org: page.org })
+              }
             >
               {text}
             </Link>
@@ -188,6 +194,8 @@ function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number
   const { t } = useI18n();
   const result = useResult();
   const total = page.totals.ignored;
+  // no list at all is a fact of the repositories, not a read that is still to come
+  const none = page.repos.every((repo) => LISTS.every((list) => repo.lists.develop[list].state === 'none'));
   const columns: Column<Entry>[] = [
     {
       id: 'entry',
@@ -234,7 +242,13 @@ function Ignored({ page, now }: { readonly page: OwnerPage; readonly now: number
           columns={columns}
           rows={page.ignored.slice(0, IGNORED_SHOWN)}
           getKey={(entry) => `${entry.repo} ${entry.list} ${entry.entry}`}
-          empty={t(total === null ? 'github-owner.ignored.unknown' : 'github-owner.ignored.empty')}
+          empty={t(
+            total !== null
+              ? 'github-owner.ignored.empty'
+              : none
+                ? 'github-owner.entries.no-list'
+                : 'github-owner.ignored.unknown',
+          )}
           testId="github-owner.ignored.table"
         />
       </div>
@@ -266,28 +280,38 @@ function Facts(props: { label: string; children: ReactNode; testId: string; link
   );
 }
 
+/** The hub holds nothing of it: neither "none" nor a zero. */
+function NeverRead() {
+  const { t } = useI18n();
+  return <span className="text-gray-600">{t('github-owner.read.never')}</span>;
+}
+
+/** A count is a link and looks like one: its words take the link's colour and underline, its ring keeps the tone. */
+const COUNT = '[&>span]:text-blue-800 [&:hover>span>span:last-child]:underline';
+
 function Pulls({ org, repo }: { readonly org: string; readonly repo: OwnerRepo }) {
   const { t } = useI18n();
   const count = useCount();
   const { pulls } = repo;
   return (
-    <Facts label={t('github-owner.pulls')} testId="github-owner.pulls">
+    <Facts label={t('github-owner.pulls')} testId="github-owner.pulls" links={pulls !== null && pulls.open > 0}>
       {pulls === null ? (
-        <span className="text-gray-600">{t('github-owner.read.never')}</span>
+        <NeverRead />
       ) : pulls.open === 0 ? (
         <span className="text-gray-600">{t('github-owner.pulls.none')}</span>
       ) : (
         <>
-          <RepoLink org={org} repo={repo.repo}>
+          <RepoLink org={org} repo={repo.repo} counted="open">
             {count('github-owner.pulls.open', pulls.open)}
           </RepoLink>
           {PULL_STATES.filter((state) => pulls[state] > 0).map((state) => (
-            <StateLabel
-              key={state}
-              label={count(`github-owner.pulls.${state}`, pulls[state])}
-              tone={PULL_TONE[state]}
-              code={state}
-            />
+            <RepoLink key={state} org={org} repo={repo.repo} counted={state} className={COUNT}>
+              <StateLabel
+                label={count(`github-owner.pulls.${state}`, pulls[state])}
+                tone={PULL_TONE[state]}
+                code={state}
+              />
+            </RepoLink>
           ))}
         </>
       )}
@@ -304,9 +328,6 @@ const COUNTED: readonly { readonly name: EntryFilter; readonly tone: Tone }[] = 
   { name: 'ignored', tone: 'neutral' },
   { name: 'fresh', tone: 'good' },
 ];
-
-/** A count is a link and looks like one: its words take the link's colour and underline, its ring keeps the tone. */
-const COUNT = '[&>span]:text-blue-800 [&:hover>span>span:last-child]:underline';
 
 /** A list of a repository on `develop`: every count that is not zero, each a link to its rows, and its state. */
 function ListFacts(props: { page: OwnerPage; repo: OwnerRepo; list: ListName; file: ListFile; now: number }) {
@@ -349,6 +370,30 @@ function inFlow(branches: OwnerRepo['branches']): OwnerRepo['branches'] {
   return [...branches].sort((a, b) => place(a.name) - place(b.name) || a.name.localeCompare(b.name));
 }
 
+/** The age from which the hub calls the facts of a repository old (`STALE_SECONDS`). */
+const STALE_MS = 600_000;
+
+/** The CI of a branch: never a state of a branch the hub never read, and the age of one it has not read for long. */
+function Branch({ branch, now }: { readonly branch: OwnerRepo['branches'][number]; readonly now: number }) {
+  const { t } = useI18n();
+  const at = branch.readAt === null ? null : Date.parse(branch.readAt);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2" data-branch={branch.name}>
+      {branch.name}
+      {at === null ? (
+        <NeverRead />
+      ) : (
+        <StateLabel label={t(`github-owner.ci.${branch.ci}`)} tone={CI_TONE[branch.ci]} code={branch.ci} />
+      )}
+      {at !== null && now - at > STALE_MS && (
+        <span className="inline-flex items-center gap-1 text-xs text-gray-600" data-testid="github-owner.branch.age">
+          {t('github-owner.read-at')} <TimeLabel at={at} now={now} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 function RepoCard({ page, repo, now }: { readonly page: OwnerPage; readonly repo: OwnerRepo; readonly now: number }) {
   const { t } = useI18n();
   const name = bareName(repo.repo);
@@ -366,15 +411,15 @@ function RepoCard({ page, repo, now }: { readonly page: OwnerPage; readonly repo
       <dl className="flex min-w-0 flex-col gap-3 px-4 pb-4">
         <Pulls org={page.org} repo={repo} />
         <Facts label={t('github-owner.ci')} testId="github-owner.ci">
+          {repo.pulls === null && repo.branches.length === 0 && <NeverRead />}
           {inFlow(repo.branches).map((branch) => (
-            <span key={branch.name} className="inline-flex items-center gap-2" data-branch={branch.name}>
-              {branch.name}
-              <StateLabel label={t(`github-owner.ci.${branch.ci}`)} tone={CI_TONE[branch.ci]} code={branch.ci} />
-            </span>
+            <Branch key={branch.name} branch={branch} now={now} />
           ))}
         </Facts>
         <Facts label={t('github-owner.releases')} testId="github-owner.releases">
-          {repo.releases.length === 0 ? (
+          {repo.pulls === null && repo.releases.length === 0 ? (
+            <NeverRead />
+          ) : repo.releases.length === 0 ? (
             <span className="text-gray-600">{t('github-owner.release.none')}</span>
           ) : (
             <span className="flex min-w-0 flex-col gap-3">
@@ -407,8 +452,10 @@ function Owner({ page }: { readonly page: OwnerPage }) {
       <Summary page={page} />
       <Ignored page={page} now={now} />
       <section
-        id={REPOS_ID}
-        className="flex min-w-0 scroll-mt-4 flex-col gap-4"
+        id={reposId(page.org)}
+        // the figures of the head lead here: the next Tab goes on from the cards, as after every link to a place
+        tabIndex={-1}
+        className="flex min-w-0 scroll-mt-4 flex-col gap-4 outline-none"
         aria-label={t('github-owner.repos.title')}
       >
         {/* two cards side by side where both have room; a single one takes the whole width, as the cards above it */}
@@ -422,28 +469,107 @@ function Owner({ page }: { readonly page: OwnerPage }) {
   );
 }
 
-/** The answer of the read asked last (`request`); the former one stays on the page while a live frame reads again. */
-function useOwner(
-  owner: string,
-  orgs: string | null,
-): { readonly found: OwnerFound | null; readonly retry: () => void } {
+/** What the page shows, in the order of the organizations: `failed` are those whose newest read failed, `kept` says of
+ *  each whether it has a page of an older read. */
+interface Shown {
+  readonly pages: readonly OwnerPage[];
+  readonly failed: readonly { readonly org: string; readonly code: string; readonly kept: boolean }[];
+}
+
+/** What the reads of one organization brought: its newest answer, whose `page` is null when the organization does not
+ *  know the owner (any more), and its newest failure, each with the number of its read. */
+interface Reads {
+  readonly answer: { readonly read: number; readonly page: OwnerPage | null } | null;
+  readonly failure: { readonly read: number; readonly code: string } | null;
+}
+
+/** `before` with what the read number `read` brought; the order in which reads are answered makes no difference. */
+function add({ answer, failure }: Reads, outcome: OwnerOutcome, read: number): Reads {
+  if ('code' in outcome)
+    return { answer, failure: failure !== null && failure.read > read ? failure : { read, code: outcome.code } };
+  return { answer: answer !== null && answer.read > read ? answer : { read, page: outcome.page }, failure };
+}
+
+/** The newest answer of each organization, and the failure of those whose newest read failed after it; null until each
+ *  of them is known. So an older page still fills the place of a failed read, and never the one of an organization that
+ *  no longer knows the owner. */
+function show(reads: ReadonlyMap<string, Reads>, orgs: readonly string[]): Shown | null {
+  const pages: OwnerPage[] = [];
+  const failed: { org: string; code: string; kept: boolean }[] = [];
+  for (const org of orgs) {
+    const known = reads.get(org);
+    if (known === undefined) return null;
+    const { answer, failure } = known;
+    const page = answer?.page ?? null;
+    if (page !== null) pages.push(page);
+    if (failure === null || failure.read < (answer?.read ?? 0)) continue;
+    failed.push({ org, code: failure.code, kept: page !== null });
+  }
+  return { pages, failed };
+}
+
+/** What the page shows of the owner (`show`); it stays while a live frame reads again, and each organization counts as
+ *  soon as it answers. The state is of one owner and one set of organizations: `OwnerScreen` gives each its own `key`,
+ *  so nothing a former visit read is ever shown again. */
+function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
-  const subject = `${owner} ${orgs ?? ''}`;
-  const [answer, setAnswer] = useState<{ readonly subject: string; readonly found: OwnerFound } | null>(null);
+  const each = useMemo(() => (orgs === null || orgs === '' ? [] : orgs.split(' ')), [orgs]);
+  const [reads, setReads] = useState<ReadonlyMap<string, Reads>>(new Map());
+  const asked = useRef(0);
   useEffect(() => {
-    if (orgs === null) return undefined;
-    let live = true;
-    void findOwner(app.tasks, orgs === '' ? [] : orgs.split(' '), owner).then((found) => {
-      if (live) setAnswer({ subject, found });
-    });
-    return () => {
-      live = false;
-    };
-  }, [app, owner, orgs, subject, changes, attempt]);
+    const read = (asked.current += 1);
+    for (const org of each)
+      void readOwner(app.tasks, org, owner).then((outcome) =>
+        setReads((before) =>
+          new Map(before).set(org, add(before.get(org) ?? { answer: null, failure: null }, outcome, read)),
+        ),
+      );
+  }, [app, owner, each, changes, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  return { found: answer !== null && answer.subject === subject ? answer.found : null, retry };
+  const found = useMemo(() => (orgs === null ? null : show(reads, each)), [orgs, reads, each]);
+  return { found, retry };
+}
+
+/** Shows the cards an address names (`#repositories-<org>`) once those of that organization stand - also when only a
+ *  later read brings them -, and again for every such link opened. */
+function useSection(orgs: readonly string[]): void {
+  const { hash, key } = useLocation();
+  const ready = orgs.some((org) => hash === `#${reposId(org)}`);
+  useEffect(() => {
+    if (!ready) return;
+    const section = document.getElementById(hash.slice(1));
+    section?.scrollIntoView?.({ block: 'start' });
+    section?.focus({ preventScroll: true });
+  }, [ready, hash, key]);
+}
+
+/** That the newest read of an organization failed, by its name; it stands above the figures of that organization, which
+ *  are then those of an older read (`kept`), or above every other one while there are none. */
+function Failed(props: { org: string; code: string; kept: boolean; retry: () => void }) {
+  const { org, code, kept, retry } = props;
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  const known = useOrgNames([org])[0]?.[1] ?? '';
+  const unique = useStore((state) => orgNames(state.me.profile, org).current, app.store);
+  // never an ID as visible text (ADR-796 C9)
+  const name = known !== '' ? known : (unique ?? t('orgs.unnamed'));
+  return (
+    <div
+      role="alert"
+      className="flex flex-col items-start gap-2 text-sm text-red-800"
+      data-testid="github-owner.failed"
+      data-org={org}
+    >
+      <p data-code={code}>
+        {t(kept ? 'github-owner.failed.kept' : 'github-owner.failed', { org: name, error: error(code).title })}
+      </p>
+      <button type="button" className={BUTTON} onClick={retry} data-testid="github-owner.retry">
+        {t('github-owner.retry')}
+      </button>
+    </div>
+  );
 }
 
 /** An owner this user sees nothing of, in the frame of the error pages (module comment). */
@@ -466,8 +592,15 @@ export function NoOwner({ owner }: { readonly owner: string }) {
 export function OwnerScreen() {
   // the page names the owner as its address does: how GitHub spells it is not known here
   const { owner = '' } = useParams();
-  const { t, error } = useI18n();
-  const { found, retry } = useOwner(owner, useOrgs());
+  const orgs = useOrgs();
+  return <Visit key={JSON.stringify([owner, orgs])} owner={owner} orgs={orgs} />;
+}
+
+/** The page of one owner in one set of organizations, with a state of its own (`useOwner`). */
+function Visit({ owner, orgs }: { readonly owner: string; readonly orgs: string | null }) {
+  const { t } = useI18n();
+  const { found, retry } = useOwner(owner, orgs);
+  useSection(found?.pages.map((page) => page.org) ?? []);
   if (found !== null && found.pages.length === 0 && found.failed.length === 0) return <NoOwner owner={owner} />;
   return (
     <Page
@@ -501,25 +634,20 @@ export function OwnerScreen() {
           {t('github-owner.loading')}
         </p>
       )}
-      {found !== null && found.failed.length > 0 && (
-        <div
-          role="alert"
-          className="flex flex-col items-start gap-2 text-sm text-red-800"
-          data-testid="github-owner.failed"
-        >
-          {found.failed.map((item) => (
-            <p key={item.org} data-code={item.code}>
-              {t('github-owner.failed', { error: error(item.code).title })}
-            </p>
-          ))}
-          <button type="button" className={BUTTON} onClick={retry} data-testid="github-owner.retry">
-            {t('github-owner.retry')}
-          </button>
-        </div>
-      )}
-      {found?.pages.map((page) => (
-        <Owner key={page.org} page={page} />
-      ))}
+      {found?.failed
+        .filter((item) => !item.kept)
+        .map((item) => (
+          <Failed key={item.org} {...item} retry={retry} />
+        ))}
+      {found?.pages.map((page) => {
+        const failed = found.failed.find((item) => item.org === page.org);
+        return (
+          <Fragment key={page.org}>
+            {failed !== undefined && <Failed {...failed} retry={retry} />}
+            <Owner page={page} />
+          </Fragment>
+        );
+      })}
     </Page>
   );
 }
