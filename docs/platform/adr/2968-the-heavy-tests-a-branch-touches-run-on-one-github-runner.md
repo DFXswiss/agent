@@ -13,7 +13,7 @@ It amends point 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-te
 
 ## Context
 
-- A pull request has to renew the row of every heavy test run it touches (["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures)).
+- A pull request has to renew the row of every heavy test run it touches (["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md)).
 - Until this decision that worked only in a test VM of the platform, and the rule said "never on a GitHub runner".
   While the platform gives no test VM, no pull request can renew its rows, not even the one that repairs the platform.
 - The workflows of the heavy suites run a whole suite, which the rule forbids for a pull request.
