@@ -84,7 +84,7 @@ describe('the line of the task page', () => {
     // a session of the second agent program is held by the quota of that program, with the same line
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'openai', urgency: 'high', threshold: 3 })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Paused by its urgency “High”: the organization's free subscription quota of the second agent program is 4\.5%/,
+      /^Paused by its urgency “High”: the organization's free ChatGPT quota is 4\.5%/,
     );
     expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-variant', 'openai');
     // a malformed hold is none; and none at all
@@ -111,7 +111,7 @@ describe('the line of the task page', () => {
     );
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, variant: 'openai' })));
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
-      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent des zweiten Agent-Programms der Organisation ist gerade nicht gemessen;/,
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie ChatGPT-Kontingent der Organisation ist gerade nicht gemessen;/,
     );
   });
 
