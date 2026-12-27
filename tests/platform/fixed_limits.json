@@ -1102,6 +1102,9 @@
    "DEVICES_TOTAL_MAX": "page",
    "SEARCH_MAX": "size"
   },
+  "src/agent_hub/wraps/catchup.py": {
+   "ORG_CRED_MAX": "answer"
+  },
   "src/agent_hub/wraps/routes.py": {
    "MAX_EPOCH": "integer"
   },
