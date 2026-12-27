@@ -1568,6 +1568,7 @@ def test_pairs_of_a_list_and_a_clause_stand_behind_one_test_of_their_lists(desk:
         {"or": [{**of_first, "op": "not_in"}, doing]},
         {"or": [todo, {**of_third, "op": "not_in"}]},
     ]
+    tree: dict[str, Any]  # the trees of both loops below, which nest differently
     for tree, test, tests in (({"or": any_of}, "t.id IN (", 5), ({"and": all_of}, "t.id NOT IN (", 3)):
         (clause,), _params = query.condition(query.parse(json.dumps({"where": tree})), reader)
         assert clause.count(test) == tests, clause  # the one of all lists and one per pair
