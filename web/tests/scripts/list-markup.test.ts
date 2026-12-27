@@ -151,10 +151,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
-  'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
-    count: 1,
-    reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
-  },
   'src/ui/settings/sections/mailboxes/MailboxForm.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   // the agent vault (ADR-904 S1e); its items are the WindowedList `settings.vault`
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
@@ -174,7 +170,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/mailboxes/MailboxCard.tsx': {
     count: 1,
-    reason: 'workgroups of one release (at most 50, ADR-099 section 3)',
+    reason: 'the first ten workgroups of one release, with a link to the page of all of them (ADR-099 section 3)',
   },
   'src/ui/settings/sections/github/Accounts.tsx': {
     count: 2,

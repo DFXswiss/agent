@@ -850,6 +850,20 @@ const SUB_PAGES: Readonly<
   // every agent ever connected to the account and every row of its audit, from the two cards of the page "Account"
   '/settings/agents': { landing: '/settings', module: 'src/ui/settings/sections/agents/AgentsScreen.tsx' },
   '/settings/activity': { landing: '/settings', module: 'src/ui/settings/sections/agents/SecurityActivityScreen.tsx' },
+  // every mailbox of the user and the workgroups one is released to, from the card "Mailboxes"; every push device of
+  // the account, from the card "Push notifications"
+  '/settings/connections/mailboxes': {
+    landing: '/settings/connections',
+    module: 'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
+  },
+  '/settings/connections/mailboxes/workgroups': {
+    landing: '/settings/connections',
+    module: 'src/ui/settings/sections/mailboxes/MailboxWorkgroupsScreen.tsx',
+  },
+  '/settings/preferences/push': {
+    landing: '/settings/preferences',
+    module: 'src/ui/settings/sections/push/PushDevicesScreen.tsx',
+  },
   // the outdated VMs of one workgroup, from its row and the confirmation of "Switch now"
   '/o/:org/workgroups/:wg/vms': {
     landing: '/o/:org/workgroups',

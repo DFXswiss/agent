@@ -413,8 +413,17 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/settings/preferences`
   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
   - Right: user
+- Route: `/settings/preferences/push`
+  - Screen: every push device of the account, oldest first (§10.6)
+  - Right: user
 - Route: `/settings/connections`
   - Screen: GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5)
+  - Right: user
+- Route: `/settings/connections/mailboxes`
+  - Screen: every mailbox of the user, newest change first (§8.1)
+  - Right: user
+- Route: `/settings/connections/mailboxes/workgroups`
+  - Screen: every workgroup one mailbox is released to (`?mailbox=`, §8.1)
   - Right: user
 - Route: `/settings/connections/vault`
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
@@ -4957,12 +4966,15 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"
-(`settings/mailboxes`, core `core/credentials/mailboxes.ts`): every own mailbox (`GET /v1/me/mailboxes`, each record
-opened in the browser) as a card with name, address, purpose, the workgroups it is released to and "for the automatic
+(`settings/mailboxes`, core `core/credentials/mailboxes.ts`): the ten own mailboxes changed last
+(`GET /v1/me/mailboxes?limit=10`, each record opened in the browser), each with name, address, purpose, the workgroups it is released to and "for the automatic
 login" on the primary one; "Add a mailbox" (name, purpose, address, IMAP host, port 993, user, password), "Change"
 (the password field stays empty to keep the stored one), "Release" (checkboxes of the workgroups the user has access
 to; the sealed `use {wgs}` and its plaintext mirror), "Check" (device request `mailbox.check` with the mailbox body,
 sealed to the device) and "Remove" (one confirmation).
+"Show all {n}" with the hub's total leads to `/settings/connections/mailboxes`, which reads 25 a page from the hub while it is scrolled and searches the ones read.
+Of a release it names the first ten workgroups; "Show all" leads to `/settings/connections/mailboxes/workgroups`.
+A new name is compared with the mailboxes shown while it is typed and, when there are more, with every one before it is saved, because the names are sealed.
 Sessions of a released workgroup read the mailbox with
 `mail.find`; the password never leaves the record and the device.
 The view and its texts (area `mailbox`) are a chunk
@@ -5719,9 +5731,10 @@ No page has a footer link to it: the app shell has no footer, and the footer of 
   asks it to update and renews the subscription (`skipWaiting` and `clients.claim`: a new build takes over at once).
   The push code and the settings section load on demand, outside the first load (§12.2).
 - Push notifications (03-api.md §4.9): switched on per browser in Settings → Push notifications, which asks the
-  browser's permission only on the person's click; the section lists every push subscription of the account from the
-  hub (rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on the device)
-  and removes any of them.
+  browser's permission only on the person's click; the section lists the first ten push subscriptions of the account from the
+  hub (`limit=10`; rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on
+  the device), and "Show all {n}" with the hub's total leads to every one of them, `/settings/preferences/push`; any of
+  them is removed in both places.
   On an iPhone, push works only in the app added to the home screen; the section says so in
   Safari.
   The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page

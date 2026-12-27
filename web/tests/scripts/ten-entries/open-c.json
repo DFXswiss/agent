@@ -45,21 +45,8 @@
     "what": "WindowedList",
     "count": 1
   },
-  { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   {
     "file": "src/ui/settings/sections/confirmations/index.tsx",
-    "kind": "markup",
-    "what": "list-markup.test.ts",
-    "count": 1
-  },
-  {
-    "file": "src/ui/settings/sections/mailboxes/MailboxCard.tsx",
-    "kind": "markup",
-    "what": "list-markup.test.ts",
-    "count": 1
-  },
-  {
-    "file": "src/ui/settings/sections/mailboxes/MailboxesView.tsx",
     "kind": "markup",
     "what": "list-markup.test.ts",
     "count": 1
@@ -70,7 +57,12 @@
     "what": "passkeys.length",
     "count": 1
   },
-  { "file": "src/ui/settings/sections/push/PushView.tsx", "kind": "limit", "what": "devices.items.length", "count": 1 },
+  {
+    "file": "src/ui/settings/sections/vault/VaultPolicy.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
   { "file": "src/ui/subscriptions/AddSeveral.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/NotComparedNote.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/OrgManager.tsx", "kind": "limit", "what": "limit", "count": 1 },

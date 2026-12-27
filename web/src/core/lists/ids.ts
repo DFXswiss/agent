@@ -59,6 +59,11 @@ export const LIST_IDS = [
   'settings.agents.activity',
   // every agent ever connected to the account, the list page of the card "Connected agents"
   'settings.agents',
+  // every mailbox of the user, the workgroups one of them is released to, and every push device of the account, the
+  // list pages of the cards "Mailboxes" and "Push notifications"
+  'settings.mailboxes',
+  'settings.mailboxes.workgroups',
+  'settings.push',
   'monitoring.tree',
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)

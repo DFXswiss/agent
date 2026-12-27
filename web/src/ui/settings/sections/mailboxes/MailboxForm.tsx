@@ -1,12 +1,15 @@
 // Add or change a mailbox (KOR-74, ADR-099 section 2): name (unique among the own mailboxes), purpose, address, IMAP
 // server, port (993 by default), user and password. The password is write-only: a change shows it empty and keeps the
-// stored one while it stays empty.
+// stored one while it stays empty. The page holds only the mailboxes it shows, so the name is compared with those while
+// it is typed and, when there are more, with every one before it is saved: the names are sealed and the hub cannot
+// compare them.
 import { type FormEvent, useState } from 'react';
 import {
   addMailbox,
   EMPTY_FORM,
   formOf,
   formReady,
+  loadMailboxes,
   type Mailbox,
   type MailboxForm as Form,
   nameTaken,
@@ -25,15 +28,21 @@ type Field = (typeof FIELDS)[number];
 const TYPES: Partial<Record<Field, string>> = { imap_port: 'number', imap_password: 'password', email: 'email' };
 const LIMITS: Partial<Record<Field, number>> = { name: 64, purpose: PURPOSE_MAX };
 
+/** The mailboxes a page holds, and whether they are all of the user's. */
+export interface Known {
+  readonly items: readonly Mailbox[];
+  readonly whole: boolean;
+}
+
 export function MailboxForm({
   item,
-  items,
+  known,
   onSaved,
   onClose,
 }: {
   /** The mailbox to change, null to add one. */
   readonly item: Mailbox | null;
-  readonly items: readonly Mailbox[];
+  readonly known: Known;
   readonly onSaved: () => void;
   readonly onClose: () => void;
 }) {
@@ -45,13 +54,23 @@ export function MailboxForm({
     kind: 'idle',
   });
   const id = item?.id ?? null;
+  // every mailbox, once one of those the page does not hold has the name
+  const [all, setAll] = useState<readonly Mailbox[] | null>(null);
+  const items = all ?? known.items;
   const taken = nameTaken(items, values.name, id);
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setState({ kind: 'saving' });
     try {
-      if (id === null) await addMailbox(app.tasks, values, [], items);
-      else await updateMailbox(app.tasks, id, values, items);
+      const same = item !== null && item.name === values.name.trim();
+      const others = known.whole || same ? items : await loadMailboxes(app.tasks);
+      if (nameTaken(others, values.name, id)) {
+        setAll(others);
+        setState({ kind: 'idle' });
+        return;
+      }
+      if (id === null) await addMailbox(app.tasks, values, [], others);
+      else await updateMailbox(app.tasks, id, values, others);
       onSaved();
     } catch (error) {
       setState({ kind: 'error', code: requestErrorCode(error) });

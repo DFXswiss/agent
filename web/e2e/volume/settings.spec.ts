@@ -2,7 +2,7 @@
 // subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
 // "Credit and usage" of the organization, and the organization's "Task handling" of ADR-1012) and every settings
 // section on its page, for a member of a large org (the security activity reads the user's audit), and the list
-// pages of the cards of the pages "Account" and "Billing".
+// pages of the cards of these pages.
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import type { VolumeData } from './data.ts';
@@ -114,7 +114,10 @@ export const COVERS = [
   'route:/settings/agents',
   'route:/settings/activity',
   'route:/settings/preferences',
+  'route:/settings/preferences/push',
   'route:/settings/connections',
+  'route:/settings/connections/mailboxes',
+  'route:/settings/connections/mailboxes/workgroups',
   'route:/subscriptions/manage',
   'route:/subscriptions/access',
   'route:/o/:org/skills',
@@ -155,6 +158,9 @@ export const COVERS = [
   'list:billing.market',
   'list:settings.agents',
   'list:settings.agents.activity',
+  'list:settings.mailboxes',
+  'list:settings.mailboxes.workgroups',
+  'list:settings.push',
 ];
 
 for (const view of PAGES) {
@@ -198,6 +204,37 @@ test('route:/settings/activity', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('agents.activity.row').first(),
     primary: (page) => page.getByTestId('agents.activity.all.back'),
     also: ['list:settings.agents.activity'],
+  });
+});
+
+test('route:/settings/preferences/push', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/preferences/push',
+    path: '/settings/preferences/push',
+    ready: (page) => page.locator('[data-testid="push.all"]:not(:has([data-testid="push.devices.loading"]))'),
+    primary: (page) => page.getByTestId('push.all.back'),
+    also: ['list:settings.push'],
+  });
+});
+
+test('route:/settings/connections/mailboxes', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/mailboxes',
+    path: '/settings/connections/mailboxes',
+    ready: (page) => page.locator('[data-testid="mailboxes.all"]:not(:has([data-testid="mailboxes.loading"]))'),
+    primary: (page) => page.getByTestId('mailboxes.all.back'),
+    also: ['list:settings.mailboxes'],
+  });
+});
+
+// the member has no mailbox: the page of a release says that the mailbox is gone
+test('route:/settings/connections/mailboxes/workgroups', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/connections/mailboxes/workgroups',
+    path: '/settings/connections/mailboxes/workgroups?mailbox=0190f000-0000-7000-8000-0000000000a1',
+    ready: (page) => page.getByTestId('mailboxes.failed'),
+    primary: (page) => page.getByTestId('mailboxes.workgroups.back'),
+    also: ['list:settings.mailboxes.workgroups'],
   });
 });
 
