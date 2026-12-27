@@ -429,6 +429,11 @@ def _newer(own: Row, new: Row, header: Row) -> Row | None:
         if "result" not in header and NEVER not in (mine, theirs) and (mine > now) != (theirs > now):
             return own if theirs > now else new  # a measurement of a wrong clock is older than every other one
         return own if mine > theirs else new
+    return _of_one_time(own, new, header)
+
+
+def _of_one_time(own: Row, new: Row, header: Row) -> Row | None:
+    """The row that stays of two of one time (`_newer`)."""
     if "result" in header:
         at = header.index("result")
         return new if new[at] == "fail" != own[at] else own
