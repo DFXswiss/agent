@@ -21,8 +21,8 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Item | Where | Today on macOS | Target |
 |---|---|---|---|
 | Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
-| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 44 asyncio tasks in the runner process: 36 of `execution.json`, 8 of P8 to P12 | by class, next rows |
-| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`, `mac` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
+| Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 46 asyncio tasks in the runner process: 38 of `execution.json`, 8 of P8 to P12 | by class, next rows |
+| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `mac`, `workvm` and `workvm_` with `guard`, `health`, `disk`, `placed`, `proof` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 17 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
@@ -130,8 +130,8 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 |---|---|---|---|
 | Maintenance round | `install/daemons.py` `MAINTENANCE_INTERVAL_S` | every 900 seconds, root | removed |
 | Watcher round | `workvm/firewall.py` `WATCH_SECONDS` | every 2 seconds, root, starts `pfctl`, `warp-cli`, `route`, `pkill` | owner (O-2020-2); target none |
-| Work VM round | `workvm/tasks.py` `INTERVAL`, `run_workvm` | every 60 s and after a pool assignment: volume, guard, idle, pressure, slot, sweep, pool | hub decides; launcher start, stop, delete, report |
-| Boundary check of the runner | `workvm/manager.py` `guard_pass`, in the work VM round | every minute, six `pfctl` reads through `sudo -n` | removed |
+| Work VM round | `workvm/tasks.py` `INTERVAL`, `run_workvm` | every 60 s and after a pool assignment: volume, idle, pressure, slot, sweep, pool | hub decides; launcher start, stop, delete, report |
+| Boundary check of the runner | `workvm/manager.py` `guard_pass`, `workvm/tasks.py` `run_workvm_guard` | every minute, six `pfctl` reads through `sudo -n` | removed |
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
 | Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one poll of the hub per session's work VM on another device, no process (ML-18) | hub decides; the record of the VM goes with its session |

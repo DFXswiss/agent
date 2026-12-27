@@ -15,7 +15,7 @@ from agent_hub.pulls.github_app import GitHubAppError
 REPO = "o/r"
 HEAD = "a" * 40
 OLD = "b" * 40
-MOVED = f"the branch moved after the gate's check ({OLD} -> {HEAD}); post Review 1 for the new head"
+MOVED = f"the branch moved after the gate's check ({OLD} -> {HEAD}); the new head needs its own dispatch"
 APP_MOVED = (
     f"The branch moved after the gate's check (dispatched for {OLD}, the branch is at {HEAD}); post Review 1 for the"
     " new head."
