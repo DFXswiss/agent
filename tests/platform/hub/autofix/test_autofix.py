@@ -783,6 +783,38 @@ def test_a_prompt_during_the_wake_leaves_one_main_session(
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
+def test_a_task_handed_over_after_the_placement_was_decided_starts_no_session(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep's wake decides the placement before it takes the task's row: a task handed over to another member in
+    between (owner changed) starts no session with the placement decided for the former owner, also though the task is
+    open and its newest main session is still the same ended one; the order stays `ordered`, and the next pass decides
+    the placement again and wakes it."""
+    desk, reader = checkpoints.outbox.desk, checkpoints.scene.reader
+    pull, task, session = linked(checkpoints, pulls)
+    failed(checkpoints, session, "guest_unreachable")
+    assert decide(checkpoints, pull) == ["ordered"]
+    [(owner,)] = desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    placement, handed = hub_watch.placement, []
+
+    def hand_over_first(*args: Any, **kwargs: Any) -> Any:
+        # committed by another transaction after the wake read the task and before it takes the task's row
+        desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", reader.id, task)
+        handed.append(task)
+        return placement(*args, **kwargs)
+
+    monkeypatch.setattr(hub_watch, "placement", hand_over_first)
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert handed == [task]
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert desk.rows("SELECT state, started_session_id FROM hub.pr_fix WHERE task_id = %s", task) == [("ordered", None)]
+    assert desk.rows("SELECT state FROM hub.session WHERE id = %s", session) == [("failed",)]  # still the ended one
+    monkeypatch.undo()
+    desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", owner, task)
+    assert jobs.sweep(job(checkpoints)) == 1  # decided again: the wake starts the session
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+
+
 def test_an_order_no_longer_in_effect_ends_at_its_wake(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
     """Section 7: an order still `ordered` whose auto-fix was switched off before the wake looked at it ends `outdated`
     with its audit row, and no session is started."""
