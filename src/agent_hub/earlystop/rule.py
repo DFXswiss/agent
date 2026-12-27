@@ -137,16 +137,19 @@ _PARKED = (
     r"\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der|(?:the\s+)?(?:option|variant)|(?:die\s+)?variante)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|wähle?)\s+\(?[a-z0-9]\)?\s*(?:\([^)]*\)\s*)?(?:,|:|\bor\b|\boder\b)"
     r"|\byou\s+can\s+(?:choose|pick|select)\s+(?:between|(?:option|variant)\s+[a-z0-9])\b"
-    r"|\b(?:needs?|requires?|awaits?|awaiting|pending|braucht|benötigt)\s+(?:your|the\s+owner['’]s|deine)"
+    r"|\b(?:needs?|requires?|awaits?|awaiting|pending|brauch(?:t|e|en)|benötig(?:t|e|en))\s+(?:your|the\s+owner['\u2019]s|deine)"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
-    r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['’]s"
+    r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['\u2019]s"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b"
     r"|\b(?:braucht|benötigt)\s+eine\s+(?:entscheidung|freigabe)\b"
     r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
-    r"|the\s+user['’]s\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
-    r"|\bwartet\s+auf\s+(?:dich|dein\w*|eine\s+person|den\s+owner)\b"
+    r"|the\s+user['\u2019]s\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
+    r"|\bwarte[tn]?\s+auf\s+(?:dich|dein\w*|eine\s+person|den\s+owner)\b"
     r"|\b(?:is|are)\s+up\s+to\s+(?:you|the\s+owner)\b|\b(?:is|remains)\s+your\s+(?:decision|choice|call)\b"
-    r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
+    r"|\b(?:decision|choice|call)\s+is\s+(?:yours|the\s+owner['\u2019]s)\b"
+    r"|\bplease\s+(?:merge|approve|review|release|deploy|confirm|decide)\b"
+    r"|\bbitte\s+(?:mergen?|freigeben|genehmigen?|prüfen?|bestätigen?|entscheiden?)\b"
+    r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
     r"\s+(?:now\s+|still\s+)?(?:decide|choose|confirm|approve)\b"
     r"|\bdu\s+(?:musst|müsstest|solltest)\s+(?:\w+\s+){0,4}?(?:entscheiden|wählen|bestätigen|freigeben)\b"
 )
@@ -158,7 +161,7 @@ a product does with its user ("The dialog waits for the user to confirm.", "The 
 approval before a payout.") nor a text it quotes (`_QUOTED`). Phrases, not meaning: a park worded
 otherwise is missed, as with every cause (module docstring)."""
 _PROTECTED = (
-    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner['’]s|a\s+person['’]s|eine)"
+    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner['\u2019]s|a\s+person['\u2019]s|eine)"
     r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
     r"|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+(?:confirm|approve)\b"
     r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
@@ -166,25 +169,34 @@ _PROTECTED = (
 _PROTECTED_ACT = (
     r"\b(?:merg\w*|gemergt|main|releas\w*|deploy\w*|production|produktion|publish\w*|veröffentlich\w*"
     r"|passkeys?|grants?|root|mail\w*|e-mails?|telegram|send\w*|sent|gesendet|host|spend\w*|spent|purchas\w*|pay\w*"
-    r"|delet\w*|gelöscht|lösch\w*)\b"
+    r"|delet\w*|gelöscht|lösch\w*|switch\w*|schalter\w*|prd)\b"
 )
 _REPORT = (
-    r"^(?:[-*+>]\s+)*(?:i\s+(?:did\s+not|didn['’]t|could\s+not|couldn['’]t|have\s+not|haven['’]t)|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
-    r"(?!.*?(?:\?|\bopen\s+for\b|\boffen\b|\bstill\b|\bnoch\b|\byet\b|\bto-?dos?\b|\bremaining\b|\bnext\b"
+    r"^(?!.*?(?:\?|\bopen\s+for\b|\boffen\b|\bstill\b|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b"
     r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
+    r"(?:[-*+>]\s+)*(?:.{1,200}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
+    r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
+    r"|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
     rf"(?=.*?{_PROTECTED_ACT})"
-    rf".*?\b(?:because|weil|denn)\b.*?{_PROTECTED}.*$"
+    rf".*?(?:\b(?:because|since|weil|denn|da)\b|[:;\u2013\u2014]).*?{_PROTECTED}.*$"
 )
 """A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
 the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
 The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a mail, a deletion and the like), so
 ordinary work is never reported away with an approval, and an approval of the reader ("needs your approval") is always
 a park.
-`_NEGATED` takes the whole sentence out, so the report is no park. One that names open work, a next step, a question or
-a choice stays in and is read as every other."""
-_QUOTED = r"[\"“„«][^\"“”„«»]{1,80}[\"“”»]"
-"""A short text in double quotes, such as the label of a button (the card “Waiting for you” shows ten rows):
+`_NEGATED` takes the whole sentence out, so the report is no park. The report may follow a clause of the same sentence
+("The pull request is ready, but I did not merge it ..."). One that names open work, a next step, a question or a
+choice stays in and is read as every other; so is a reason in a sentence of its own, since the form is one sentence."""
+_QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
+"""A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows):
 `_NEGATED` takes it out, since it says nothing about the task."""
+_KEPT_TODO = (
+    r"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b[^,;]{0,80}(?:,\s*(?:because|since)\s+only\s+a\s+person\s+\w+\s+\w+)?"
+    r"|\bthe\s+to-?do\b[^.;]{0,80}?\bdoes\s+not\s+apply\s+any\s?more\b"
+)
+"""What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
+drops one: no open work."""
 _HANDED = re.compile(
     r"(?m)^[ \t>*+\-]*(?:other\s+work\s+worth\s+doing|weitere\s+lohnende\s+arbeit)\s*:"
     f"(?![^\\n]*?(?:{_PARKED}))[^\\n]*$"
@@ -202,7 +214,7 @@ _EN_GAP = r"(?:(?!(?:but|except|besides)\b)\w+\s+){0,3}?"
 "but", "except" or "besides" ("finished everything but the TODO" stays open work; "removed the parser TODO" and "fixed
 the only remaining TODO" pass)."""
 _NEGATED = re.compile(
-    f"{_REPORT}|{_QUOTED}|"
+    f"{_REPORT}|{_QUOTED}|{_KEPT_TODO}|"
     r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"

@@ -2,7 +2,7 @@
 
 The guest's own MCP server serves the tools (`server`), so names, descriptions, schemas and refusals of a malformed call
 are the platform's. An operation takes the steps of the platform in their order: type and parameters by the contract,
-the rights profile, the refusal of a question and the reasons of an open step, then the answer the case scripts and the
+the rights profile, the refusal of everything that turns to a person, then the answer the case scripts and the
 double's own behaviour. Every operation is recorded with its type, parameters and status.
 
 What the double cannot do answers with a refusal of the contract and is recorded as a gap (`Platform.gaps`): a gap is a

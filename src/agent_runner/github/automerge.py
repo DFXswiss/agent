@@ -647,8 +647,8 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     "stopped": (
         "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}); the"
-        " last refusal came from {refuser_lower}. A person decides now: once the cause is fixed, a person sets the pull"
-        " request's auto-merge again or merges it."
+        " last refusal came from {refuser_lower}. Fix the cause where it lies in the pull request and push it. The hub"
+        " tries this head no more, so say in your answer that it is not merged and why; ask nobody."
     ),
     "readied": (
         "Pull request {repo}#{number} is finished at head {head} (its reviews hold nothing back), so the hub had the"
