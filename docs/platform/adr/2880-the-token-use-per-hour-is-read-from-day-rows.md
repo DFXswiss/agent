@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar chart and each of its statements stay within 100 ms on every single request, for the longest range too.
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
-Amended by #3097 (2026-12-27): the first pass tries again what is held, a request reads a bounded number of hours that are not summed and says when others are missing, and slots before 1970 are summed into their own hour.
+Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, and a request reads a bounded number of hours that are not summed and says when others are missing.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -34,8 +34,10 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, a reques
    Beside requests a step takes one hour of the past, not six (`usagedays.BESIDE_HOURS`), so a request waits less for the processor; the rest takes longer to sum that way.
    Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.
    A mark, an hour or a subscription somebody holds costs a source only its turn: the pass goes on with the other source and tries the held one again, after a pause of 50 ms when nothing else is left.
+   The limit is a choice, because the release turns red when a new hub does not answer `GET /v1/health` ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6), and the hub answers only after this pass.
+   How long that check waits is set in the hub stack of the operator's infrastructure repository, not here, so this decision relies on no figure for it.
+   The one container health check of this repository belongs to the image of `agent_core` (`Dockerfile`: start period 15 s, interval 30 s, three failures) and could give up 75 seconds after the start at the earliest.
    The larger measured volume took 12.1 to 13.1 seconds on one kind of machine and 20.5 to 25.6 seconds on a slower one (Measured).
-   They are no figure of the deploy: how long its health check waits for a new hub is set in the stack of the environment, outside this repository ([platform-release](../runbooks/platform-release.md), step 6), so whoever raises the limit reads that first.
 3. **Late rows.**
    A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer; the job moves these rows into the day rows.
 4. **No row twice, none left out.**
@@ -77,9 +79,9 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, a reques
   Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
-- A rollback of the release restores the database of before its migration first ([platform-release](../runbooks/platform-release.md), step 6): triggers, marks and day rows are gone with it, the previous code never runs on them, and the next release sums the past again at its first start.
-- A slot before 1970 is summed into its own day and hour.
-  The first version of the sum rounded towards 1970, so it put such a slot into a wrong day or lost it; it was corrected before any release, so no stored day row holds that mistake.
+- The way back to the code before restores the restore point the release took before the migration, and only then starts the previous image ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6).
+  That database has neither the day tables nor the triggers, and the next release of this code migrates it and sums the whole past again.
+  The previous image is never started on the new schema.
 - The deletion of a subscription also removes its day rows, which makes it longer, up to about twice as long once the job has rewritten them many times (Measured).
   It is over 100 ms without this change too, because the history of its five-minute rows is written row by row (E-66); moving the day rows alone out of the request would not bring it under 100 ms.
   A repair moves the whole deletion out of the request ([V-PR2880](../hub-call-inventory/V-PR2880.md)); it is not part of this decision.
@@ -137,5 +139,5 @@ A third measurement holds for the bounded reads and the steps of one hour of #30
 - **The most hours a request can read** from the five-minute rows, set by hand at 1,270,080 rows: 90 days with six readers up to 161.3 / 61.5 ms.
 - **The first pass again**: 7.3 to 9.1 s at 259,200 rows and 20.5 to 25.6 s at 1,270,080.
 - **Deletion of a subscription** with 31,752 five-minute rows: 2,945.6 to 3,482.7 ms with its day rows and 1,339.7 to 1,704.1 ms without them.
-- **Withdrawal of a registration**: [V-PR3097-b](../hub-call-inventory/V-PR3097-b.md).
-- The cells still over 100 ms stand as open in [V-PR3097](../hub-call-inventory/V-PR3097.md).
+- **Withdrawal of a registration**: [V-PR3097](../hub-call-inventory/V-PR3097.md).
+- The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).

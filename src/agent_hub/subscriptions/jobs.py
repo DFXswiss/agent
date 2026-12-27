@@ -63,9 +63,8 @@ DAY_SECONDS = 1.0
 summed (ADR-2880). A pass without work reads its two marks and the late rows."""
 DAY_START_SECONDS = 30.0
 """How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
-1.27 million five-minute rows of each source, ADR-2880). A release turns red when the new hub does not answer the
-health check of its environment's stack in time (`docs/platform/runbooks/platform-release.md`, step 6); how long that
-check waits is set there and not in this repository, so raise this only after reading it."""
+1.27 million five-minute rows of each source, ADR-2880). The release turns red when a new hub does not answer its health
+check, whose limit is set in the hub stack, outside this repository; raise it only with that check."""
 DAY_HELD_SECONDS = 0.05
 """The pause of `start_usage_days` before it tries again what somebody holds now: a lock of a push, of a request or of
 another hub process, each short."""

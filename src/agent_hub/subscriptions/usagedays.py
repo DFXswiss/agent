@@ -42,6 +42,8 @@ Connection = psycopg.Connection[Any]
 
 HOUR = timedelta(hours=1)
 DAY_HOURS = 24
+EPOCH_DAYS = 2_440_588
+"""The days from the first one a time of PostgreSQL can name (4714-11-24 BC) to 1970-01-01."""
 LATE_ROWS = 500
 """The late rows one step moves into the day rows."""
 BACK_HOURS = 6
@@ -152,25 +154,26 @@ BACKWARD = "UPDATE hub.usage_day_fill SET folded_from = %(hour)s WHERE source = 
 def _sum(days: Days, rows: str) -> str:
     """Add the rows of the statement `rows` to the day rows of `days`: each slot to its hour for each of the twelve
     minutes. In the order of the minute first, so the rows a request reads of a day lie side by side. The minutes are
-    counted from 1970 in whole numbers and their day is rounded down, so a slot before 1970 has its own day and an hour
-    from 0 to 23 as every other one (a division of whole numbers rounds towards 1970). They are summed per hour before
-    they are spread over the 24 columns, so no row's time is computed once per column."""
+    counted in whole numbers from the first day a time can name (`EPOCH_DAYS`), not from 1970: the division of SQL cuts
+    toward zero and its remainder has the sign of the dividend, so a time before the origin would fall into the wrong
+    hour and day. The hours are summed before they are spread over the 24 columns, so no row's time is computed once per
+    column."""
     keys = ", ".join(days.keys)
     named = {place: ", ".join(f"{place}.{key}" for key in days.keys) for place in "hr"}
     figures = ", ".join(
         f"coalesce(sum(h.tokens) FILTER (WHERE h.hour = {hour}), 0)::bigint" for hour in range(DAY_HOURS)
     )
     added = ", ".join(f"{name} = t.{name} + EXCLUDED.{name}" for name in COLUMNS)
-    grouped = [str(place + 3) for place in range(len(days.keys) + 1)]
-    order, hourly = ", ".join(grouped[:-1]), ", ".join(grouped)
-    day = f"floor((r.at - g.minute) / {DAY_HOURS * 60}::float8)::int"
+    order = ", ".join(str(place + 3) for place in range(len(days.keys)))
+    counted = "(r.at - g.minute) / 60"
     return (
         f"INSERT INTO {days.table} AS t (minute, day, {keys}, {', '.join(COLUMNS)})"
         f" SELECT h.minute, date '1970-01-01' + h.day, {named['h']},"
-        f" {figures} FROM (SELECT g.minute, {day} AS day, (r.at - g.minute - {DAY_HOURS * 60} * {day}) / 60 AS hour,"
-        f" {named['r']}, sum(r.tokens) AS tokens FROM (SELECT {keys}, extract(epoch FROM slot)::bigint / 60 AS at,"
+        f" {figures} FROM (SELECT g.minute, {counted} AS counted, {named['r']},"
+        f" ({counted} / 24)::int - {EPOCH_DAYS} AS day, ({counted} %% 24)::int AS hour, sum(r.tokens) AS tokens"
+        f" FROM (SELECT {keys}, extract(epoch FROM slot)::bigint / 60 + {EPOCH_DAYS * DAY_HOURS * 60} AS at,"
         f" sum(tokens) AS tokens FROM ({rows}) s WHERE tokens <> 0 GROUP BY {keys}, slot) r"
-        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {hourly}) h"
+        f" CROSS JOIN generate_series(0, 55, 5) AS g(minute) GROUP BY 1, 2, {order}) h"
         f" GROUP BY 1, 2, {order} ORDER BY 1, 2, {order}"
         f" ON CONFLICT ({keys}, minute, day) DO UPDATE SET {added}"
     )

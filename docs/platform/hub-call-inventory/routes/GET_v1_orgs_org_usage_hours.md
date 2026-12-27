@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/orgs/{org}/usage/hours` | browser | plain | violation [V-PR3097](../V-PR3097.md) |
+| GET | `/v1/orgs/{org}/usage/hours` | browser | plain | violation [V-PR2880-b](../V-PR2880-b.md) |
