@@ -207,4 +207,40 @@ Slowest single request / slowest single statement in ms over both routes and eve
   So six requests at once share one core: at 17.2 ms each their answers take 103 ms together, which is why this cell lies around the bound on this machine.
   No read of rows that are not summed is part of it.
 - **The same without this change**: a request without `partial` runs the statement of #2880, so its cells are those of the code before #3097 on that machine, except the cell "beside the job and a writer of late rows": there the job ran with the one-hour steps of #3097.
-- The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).
+- The cells still over 100 ms in this measurement are those point 9 repairs, as the fifth one shows.
+
+A fifth measurement holds for the figures that are ordered and fetched (point 9): on 2026-12-27 with the hub code of commit e43b2a8e, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client.
+Slowest single request / slowest single statement in ms over both routes and 24 hours, 7, 30 and 90 days, the statements of the thread that makes the figures among them.
+
+| State | 1 reader | 6 readers | 10 readers | Longest time until the figures, 10 readers |
+|---|---|---|---|---|
+| no hour summed | 7.4 / 2.8 | 27.4 / 10.7 | 35.2 / 28.9 | 298 |
+| first pass cut after 2 s, 78 of 90 days not summed | 8.2 / 7.1 | 23.2 / 9.3 | 31.2 / 12.1 | 303 |
+| all summed | 18.4 / 13.1 | 21.0 / 13.0 | 33.5 / 23.2 | 299 |
+| a job that is late on both ends | 25.8 / 21.1 | 33.6 / 24.5 | 26.9 / 23.8 | 288 |
+| use of 30 days reported after its time was summed | 10.0 / 11.3 | 29.9 / 20.6 | 36.0 / 24.3 | 295 |
+| late rows | 7.2 / 5.3 | 19.1 / 14.9 | 38.5 / 27.4 | 304 |
+| beside the job and a writer of late rows | 9.3 / 7.7 | 28.3 / 22.2 | 30.9 / 19.1 | 295 |
+
+- **Until the figures are there**: 104 to 127 ms at the median in every cell; 100 ms of it are the client's first pause.
+  A client that just misses them asks once more after 150 ms, which is the longest time above.
+- **Beside the job that sums the rest**, 90 days with one reader: none of 9,745 requests over 100 ms (42.1 ms, slowest statement 31.5 ms), and as many with nothing beside them at most 31.9 / 23.8 ms.
+  The 199.4 ms of the fourth measurement did not come back; its cause was not found.
+- **Ten readers of the hours and one of the summary at once**, 90 days, three rounds of 150 requests per route, the same on the code before (99722cfa) and after:
+
+  | | Before | After |
+  |---|---|---|
+  | workspace, slowest request; over 100 ms | 130.4 ms; 37 of 450 | 51.9 ms; none |
+  | caller, slowest request; over 100 ms | 141.5 ms; 89 of 450 | 46.0 ms; none |
+  | summary, slowest request | 68.0 ms | 50.5 ms |
+  | slowest statement | 35.8 ms | 34.5 ms |
+  | figures of the hours, median | 82 to 95 ms | 110 to 121 ms |
+  | figures of the hours, longest | 143 ms | 548 ms |
+  | figures of the summary, median | 128 to 135 ms | 110 to 112 ms |
+  | figures of the summary, longest | 187 to 220 ms | 263 to 286 ms |
+
+  The one thread is no bottleneck of the summary: its figures come sooner at the median, and the longest time is the second question of a client.
+  The longest time of the hours belongs to readers of one user whose order was dropped, because more than eight waited (ADR-2721 point 10); they left a new one and got their figures.
+  With only two readers of the hours their figures were there after 15 to 23 ms at the median before and after 106 to 110 ms now: the chart pays the client's first pause, and no request waits.
+- **The first pass**: 15.5 s, slowest statement 60.2 ms.
+- **Same figures**: 240 questions were answered alike in every state in which the answer is whole, and 6 of 6 equal the sums of the five-minute rows.

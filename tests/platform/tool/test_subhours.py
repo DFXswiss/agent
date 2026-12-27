@@ -101,7 +101,7 @@ def _figures(hub: HubFake) -> None:
     """Figures for both commands."""
     state = state_of(hub)
     state.hours = {**SPAN, "hours": [{"start": SPAN["since"], "tokens": 3}], "prepared": True}
-    splits = {"people": [], "people_rest": None, "categories": [], "categories_rest": None}
+    splits: dict[str, object] = {"people": [], "people_rest": None, "categories": [], "categories_rest": None}
     state.workspace_hours = {**state.hours, "total": 3, **splits}
 
 
