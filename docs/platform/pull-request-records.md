@@ -405,7 +405,8 @@ This part is built and active without a switch.
   Every pass plans the heads with a clean Review 1 and no planned start first, so a record stored while the hub restarts gets its start from the next process.
   A head with a clean Review 1 record to which a start belongs and that got none within two minutes is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
-  A planned start still follows for an hour (`store.LIVE_WINDOW`) as soon as the hub can send it; then the recovery and the question `ci_lost` follow.
+  A planned start still follows for an hour (`store.LIVE_WINDOW`) as soon as the hub can send it; one that never left the hub is then planned again ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
+  The recovery and the question `ci_lost` follow only a start that was sent and brought no run.
   The workflow that listens for the comment ends with the comments, in the one activation.
   The rule itself does not change: no check with a runner before Review 1 of the current head.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
@@ -1180,7 +1181,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Built: the hub carries that start out itself (pull request #2441): the planner marks `ci_dispatch` and `ci_recover` with `records` under a key of their own and records them in the mode `live` (`plan.hub_starts`, `store.record_new`).
   The job `prflow.dispatch` sends them through the shared provider's role `coordinator` and its operation `actions.dispatch`, only for the provider's organization and the repositories of its scope, with the claim, revalidation and run rows of `prflow.live` (`src/agent_hub/prflow/dispatch.py`).
   The workflows are those of `light.LIGHT`, else the `lifecycle.light_workflows` of the repository's trusted `.github/pr-guard.json` that the reader keeps with the facts of the pull request (`src/agent_hub/mergepolicy/inputs.py`).
-  A head planned in the shadow before the switch gets its marked start from the next pass after it, without a push (`test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it`); a start the hub cannot send is held and tried again, and after `store.LIVE_WINDOW` it is recovered and then asked about with `ci_lost`.
+  A head planned in the shadow before the switch gets its marked start from the next pass after it, without a push (`test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it`); a start the hub cannot send is held and tried again, and after `store.LIVE_WINDOW` it is planned again.
   The job `prflow.ci_status` shows the state of these checks as the commit status `agent/light-checks` on the page of the pull request (#2915, `src/agent_hub/prflow/cistatus.py`).
 - `src/agent_runner/workvm/full_suite.py:112`: a device holds the full suite until a succeeded `github.comment` of the head counted as a defect-free Review 1.
   Replaced by: the Review 1 record of the head, read from the hub.

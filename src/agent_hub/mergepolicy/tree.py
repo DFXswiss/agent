@@ -421,9 +421,9 @@ DRIVER_JOBS = (
 )  # fmt: skip
 """The jobs of the coordinator (`machine.KINDS` but the hand-back, whose pull request it leads no more)."""
 DRIVER_WAITS = (
-    "checks_pending", "checks_held", "light_missing", "auto_fix", "conflict_list", "rerun_pending", "turn_open",
-    "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running", "other_job",
-    "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
+    "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
+    "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
+    "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
     "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
