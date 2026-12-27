@@ -75,9 +75,7 @@ ALARM_SECONDS = 240
 """How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
 OVERLAP_SECONDS = 5
 """How far `delivered` reads back behind the last measurement: a transition received before it may commit after it."""
-_PAID_SINCE = (
-    "CASE WHEN {paused} THEN (SELECT a.refilled_at FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
-)
+_PAID_SINCE = "CASE WHEN {paused} THEN (SELECT a.refilled_at FROM hub.credit_account a WHERE a.org_id = s.org_id) END"
 """SQL over `hub.session s`: when the used up credit of its organization was last filled up again, for a session
 suspended for model quota, which waits for that as well (`watchdog.QUOTA_PAUSED`). The account keeps that time from the
 moment of the change (`billing.credit`, `refilled_at`), whoever changed the balance; the history of the credits cannot

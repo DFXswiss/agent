@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -216,7 +216,7 @@ def test_due_lists_every_kind_of_work(bill: Bill) -> None:
 
 def _refilled(bill: Bill) -> datetime | None:
     [(found,)] = bill.rows("SELECT refilled_at FROM hub.credit_account WHERE org_id = %s", bill.org)
-    return found
+    return cast(datetime | None, found)
 
 
 def test_the_account_keeps_when_used_up_credit_was_filled_up_again(bill: Bill) -> None:
