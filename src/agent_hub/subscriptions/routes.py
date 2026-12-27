@@ -747,9 +747,10 @@ async def put_device_subscription(
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if change.stored:
-            # ADR-1892 section 6e: a login may name a new account, so it ends the stored addresses and brings its own;
-            # renewals and re-seals keep them, and an idempotent repeat stores no version
-            login = body.request_id is not None
+            # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
+            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals name none and
+            # keep them, and an idempotent repeat stores no version
+            account = body.request_id is not None or body.address is not None
             addresses.with_record(
                 connection,
                 addresses.Record(record_id, change.version, device, now),
@@ -762,8 +763,8 @@ async def put_device_subscription(
                     platform=platform_state(connection, root),
                     pooled=addresses.pooled(connection, record_id),
                 ),
-                replace=login,
-                required=(owner_id,) if login and org else (),
+                replace=account,
+                required=(owner_id,) if account and org else (),
             )
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change

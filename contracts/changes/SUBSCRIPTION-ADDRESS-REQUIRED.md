@@ -19,10 +19,10 @@ These requests take `address` (`owner_subscription_address`) and `addresses` (at
 `address` is required for a new record, for a login (`request_id`), for an upload of the user's own record and for a transfer; `epoch` is the epoch of the record in the same request.
 `addresses` must name the owning organization of an organization's new, logged in or moved record and every organization that `use` newly names.
 Any other organization of the writer may be named; one that is no target of the writer is left out, and one under an older epoch is stored and due.
-A login, a transfer, an upload of another account and a `PUT /v1/subscriptions/{id}` with `address` name the account anew, so the stored addresses of organizations they leave out end.
+A login, a transfer, an upload of another account and a `PUT /v1/subscriptions/{id}` or `PUT /v1/device/subscriptions/{id}` with `address` name the account anew, so the stored addresses of organizations they leave out end.
 A missing one is `400 request_invalid` with the pointer `/address` or `/addresses` and `detail.reason` `address_required`; nothing is stored.
 Both are refused for every other kind of credential (`params_invalid`).
-A write without a request (a renewal, a re-seal) may name `address` and `addresses`; without them the stored ones stay.
+A write without a request (a renewal, a re-seal, a new version of a pool secret) may name `address` and `addresses`; without them the stored ones stay.
 
 No client writes a record before its login completed: `claude.login` takes the subscription's own `mailbox` in its first request (mode `automatic` with `subscription_id`), and the device stores it with the login.
 

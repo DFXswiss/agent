@@ -40,7 +40,7 @@ the token. A logged-out login has no token, so its record is the only source and
 caller's own records (`own_addresses` of `GET /v1/me/subscriptions`), opened with the caller's `CK`; with `--org` those
 of the organization's records (`addresses` and `records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`), opened
 with the organization's credential key, for an admin. They are written with `PUT /v1/subscriptions/{id}/addresses`, in
-requests of at most `MAX_WRITE` addresses: beside the page the way of an organization whose own devices keep the
+requests of at most `MAX_WRITE` addresses: the way of an organization whose own devices keep the
 platform out; everywhere else the device that measures a subscription stores what is due by itself.
 Each write names the version in the signed header of the record the command opened and that record's signature
 (`sig`; never the `version` of the entry beside it, which the hub reads in another statement); a version a login

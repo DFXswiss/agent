@@ -199,6 +199,17 @@ def test_a_login_on_a_device_is_stored_only_with_both_addresses(desk: Any) -> No
     kept = client.put(url, json=renewed, extensions=ALONE)
     assert (kept.status_code, kept.json()) == (200, {"version": 2}), kept.text
     assert _reasons(studio, record) == [("written",)]
+    # a write without a request that names an address names the account anew (a pool secret of another account)
+    other = {
+        "owner_id": studio.org,
+        "record": _org_record(studio, record, 3, scene.device, _body(token="other")),
+        "expected_version": 2,
+        "address": {"epoch": 1, "sealed": "B" * 496},
+    }
+    _refused(client.put(url, json=other, extensions=ALONE), "/addresses")
+    named = client.put(url, json={**other, "addresses": [_sealed(studio, record)]}, extensions=ALONE)
+    assert (named.status_code, named.json()) == (200, {"version": 3}), named.text
+    assert _reasons(studio, record) == [("written",), ("login",), ("written",)]
 
 
 def test_a_login_of_the_second_program_on_a_device_is_stored_only_with_both_addresses(desk: Any) -> None:
