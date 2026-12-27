@@ -168,6 +168,7 @@ def test_repeated_refusals_use_up_one_refresh_token_at_most(store_dsn: str, stat
             double.queue(USAGE_PATH, status, {})
             await polls.tick(NEEDS, NOW)
             assert await quota_items(env) == []
+            double.token = renewed(1)[0]  # the double takes a scripted answer only for its own token
         first = NOW + 30 * spent
         for turn in range(4):
             double.queue(USAGE_PATH, status, {})
@@ -181,7 +182,6 @@ def test_repeated_refusals_use_up_one_refresh_token_at_most(store_dsn: str, stat
         assert len(double.requests) == 4 + spent
         assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, first)]
         # the refusal passes: the next reading ends it, and a later refusal may renew again
-        double.token = renewed(1)[0] if spent else TOKEN
         await polls.tick(NEEDS, first + 4 * POLL_S)
         last = (await quota_items(env))[-1]
         assert ("windows" in last, "need" in last) == (True, False)

@@ -118,7 +118,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, need, orgowned, outcomes
+from agent_hub.subscriptions import coursepages, history, orgowned, outcomes
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (

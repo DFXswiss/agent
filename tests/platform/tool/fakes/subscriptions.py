@@ -22,8 +22,9 @@ section 4.8):
 - `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
-  `outdated` (none) and `cli_missing` (`login.cli_missing`), `subscriptions.parallel` (KOR-73) for the devices in
-  `parallel`, `vnc` for those in `screens` and `login.program` for those in `programs`.
+  `outdated` (none) and `cli_missing` (`login.cli_missing`), both with `subscriptions.addresses` (ADR-1892 section 6e),
+  `subscriptions.parallel` (KOR-73) for the devices in `parallel`, `vnc` for those in `screens` and `login.program` for
+  those in `programs`.
 """
 
 from __future__ import annotations
@@ -265,9 +266,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                     row["features"] = (
                         []
                         if device in found.outdated
-                        else ["login.cli_missing"]
+                        else ["login.cli_missing", "subscriptions.addresses"]
                         if device in found.cli_missing
-                        else ["subscriptions"]
+                        else ["subscriptions", "subscriptions.addresses"]
                     )
                     if device in found.parallel and device not in found.cli_missing:
                         row["features"].append("subscriptions.parallel")

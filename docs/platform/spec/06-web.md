@@ -4979,12 +4979,13 @@ No subscription of either agent program is stored without the e-mail address of 
   A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
-- The client writes no record before its login is complete, and never an address somebody typed: the device stores the record with the address the account itself has.
+- The client writes no record before its login is complete, and the device stores the record with the address the account itself has, never one somebody typed.
+  The one exception is the setup-token login of the own first subscription: it names no account, so the device stores the address entered for it.
   The own mailbox of a new subscription goes with the login request (`mailbox` of `claude.login`, exactly the fields of `contracts/credentials/mailbox.json`, only with the mode `automatic` and `subscription_id`), sealed to the device, which signs in with it and stores it with the login; the client never stores, logs or shows it.
   The use for organizations is set once the login is done (`setSubscriptionUse`, `ui/subscriptions/CompleteSubscription.tsx`), with the address sealed for each of them; when that write fails the page says why and offers to try again, and the login stays.
   A dialog closed before the login ended sets no use: a login that still completes is a subscription without a use, listed as only measured.
   A login that fails or is given up leaves nothing behind, and a new attempt names the same record ID; this holds for both programs and for an organization's subscriptions.
-  An address is entered for an automatic login only, to sign in with.
+  An address is entered for an automatic login, to sign in with, and for that setup-token login, to be stored.
   The form of a pasted token takes only a token that names the address of its account and says so otherwise.
 - A login is offered only on a device that stores the address with it (it announced `subscriptions.addresses`; the hub names no login in `can` of any other one).
   Without such a device the page says that a newer release of the device is needed; a login the hub refuses with `409 peer_outdated` shows the text of that code.

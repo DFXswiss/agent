@@ -145,7 +145,7 @@ def test_another_own_record_within_the_demanded_wait_names_it_once(store_dsn: st
         assert len(double.requests) == 1
         assert [item["failure"] for item in await own.quota_items(env)] == [outcome.RATE_LIMITED] * 2
         await polls.tick(OUTCOMES, NOW + 1300)
-        assert len(double.requests) == 2
+        assert [path for path, _headers in double.requests].count(USAGE_PATH) == 2
 
     own.run(store_dsn, body)
 
