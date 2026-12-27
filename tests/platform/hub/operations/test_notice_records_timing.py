@@ -11,12 +11,12 @@ measured (the test hub's own, every feature on): `records_decide` changes nothin
 The scene is that of the H3f timing test (`test_review_records_timing._seed`); no volume is measured (the owner's
 decision of 2026-12-23), only the time of each single request and of each of its statements.
 
-Measured, `ROUNDS` times, each on a new head: an accepted close, its repetition, an accepted person-wait, a notice of a
-pull request the hub keeps no row of (`not_kept`, accepted without a record) and one without what it records
-(`notice_facts`, refused) - every single request through the hub app and at the hub (`agent_hub.http.timing`): every
-request and every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2).
-The test prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing
-(CONTRIBUTING, "Tests marked `timing`")."""
+Measured, `ROUNDS` times, each on a new head: an accepted close, its repetition, a refused person-wait (`waits_for`,
+#3317), a notice of a pull request the hub keeps no row of (`not_kept`, accepted without a record) and one without what
+it records (`notice_facts`, refused) - every single request through the hub app and at the hub
+(`agent_hub.http.timing`): every request and every statement of the route must hold the bound, no percentile and no
+second round (ADR-1191 section 2). The test prints the figures of the hub call inventory. Marked `timing`: CI runs it
+without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -59,8 +59,8 @@ def test_every_registration_of_a_notice_record_stays_below_100_ms(
         " AND kind = 'notice'",
         (repo,),
     ).fetchone()
-    # two records per round (the close and the person-wait) and the warm-up's
-    assert stored == (2 * ROUNDS + 1,)
+    # one record per round (the close) and the warm-up's
+    assert stored == (ROUNDS + 1,)
     print(f"{ROUTE}: H3h, {ROUNDS} rounds")
     _report(figures, took)
 
@@ -71,7 +71,11 @@ def _measured_round(ops: Ops, session: str) -> dict[str, float]:
     cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
         ("accepted", close, ACCEPTED),
         ("accepted repeated", close, (*ACCEPTED[:3], True)),
-        ("waits_for", update(ops, session, WAIT, closes=False, waits_for="owner-login"), ACCEPTED),
+        (
+            "waits_for",
+            update(ops, session, WAIT, closes=False, waits_for="owner-login"),
+            ("rejected", "params_invalid", {"refused": "notice_facts"}, False),
+        ),
         ("not_kept", update(ops, session, CLOSE, number=8), ("accepted", None, {"refused": "not_kept"}, False)),
         (
             "notice_facts",

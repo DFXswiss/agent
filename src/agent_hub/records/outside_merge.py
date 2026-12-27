@@ -188,8 +188,7 @@ builds."""
 HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:asked")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state
-and the read decide, and a head the
-hub asked for before and never asks for again, `ASKED_BEFORE`)."""
+and the read decide, and a head the hub asked for before and never asks for again, `ASKED_BEFORE`)."""
 ASKED_BEFORE = "asked"
 """The reason of a build that passes although the hub asked for the merge of its head before and that request ended: the
 hub asks once per head, so a person merges it (`_judge`)."""

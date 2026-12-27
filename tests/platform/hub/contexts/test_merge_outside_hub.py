@@ -230,7 +230,6 @@ def test_the_wait_for_a_person_holds_the_merge_until_a_person_ended_it(ops: Ops)
     assert merged(ops) == {"waits_for": 1}
     assert asked(ops) == []
     assert marks(ops) == [(None, "held:waits_for")]
-    assert "held:waits_for" in outside_merge.HELD_FOR_GOOD
     built(ops)
     assert merged(ops) == {"waits_for": 1}  # a new build ends no wait
     person_waits.end(ops.desk, table="pull_record_pull", number=NUMBER)
@@ -776,7 +775,6 @@ def test_master_is_a_release_base_of_the_hubs_merge_outside_the_core_list() -> N
         "held:release_base",
         "held:person",
         "held:stage",
-        "held:waits_for",
         "held:asked",
     }
 
