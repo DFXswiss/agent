@@ -810,8 +810,8 @@ def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_
 ) -> None:
     """ADR-3099 point 3: the reviewed head holds a commit of the base that a force-push of the base dropped; merged
     with the new base the diff holds that commit's file, which no review of the pull request read. The hub does not know
-    the force-push yet: its proved tip is still the dropped commit. The delivery of the head may name that commit or,
-    as GitHub is reported to do, an older one the new base holds: the proved tip shows the rewrite either way."""
+    the force-push yet: its proved tip is still the dropped commit. The base commit named beside it may be that commit
+    or an older one the new base holds: the proved tip shows the rewrite either way."""
     repo = history["repo"]
     before = _run(repo, "rev-parse", "develop")
     _run(repo, "checkout", "-q", "develop")
@@ -831,6 +831,9 @@ def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_
     started = before if delivered == "the commit before" else dropped
     assert _fetched(history) == base
     assert scope_of(repo, **named, reviewed_base=started, base_tip=dropped).head_class == FULL
+    # the hub got neither the push of that commit nor its reset, so its proved tip is the commit before; the tip
+    # its comparison read while the base still held the commit is the dropped one, which that tip and the base lack
+    assert scope_of(repo, **named, reviewed_base=dropped, base_tip=before).head_class == FULL
 
 
 @pytest.mark.parametrize(
