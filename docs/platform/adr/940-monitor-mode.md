@@ -663,6 +663,8 @@ The page "Monitors" opens with the hub's figures and the newest ten rows; its fu
 
 ### 10. The brief (harness section "Working mode: monitor")
 
+Since #3125 this brief is the section "Working modes" of `images/harness/RULES.md` and the topic `mode-monitor` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
+
 A session of a monitor:
 
 - writes and publishes the check (`monitor.set_check`) instead of looping, and never waits or sleeps in a loop;

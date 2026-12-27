@@ -92,6 +92,8 @@ BOUNDS: dict[str, str] = {
     # pull request records: `before` and `limit` (at most `records.lists.PAGE`, 50); the findings of one record by
     # `after` and `limit` (at most `records.lists.MAX_FINDINGS`, 50)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "paged",
+    # ADR-2925: a page of `records.notes.PAGE` (50) notes of tasks with its `next`
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes": "capped:50",
     # the to-dos of a pull request: a page of `records.lists.PAGE` (50) to-dos with its `next`; those of a task:
     # `after` and `limit`, at most the same page (#2825)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
@@ -125,6 +127,9 @@ BOUNDS: dict[str, str] = {
     "/v1/device/ci-starts": "capped:20",
     # the starts of checks of one pull request, `before` and `limit` (at most `cistart.store.SHOWN_MAX`, 50)
     "/v1/workgroups/{wg}/ci-starts": "paged",
+    # the newest `workflowruns.store.SHOWN` (30) kept runs of one repository, `cut` when older ones are left out
+    "/v1/orgs/{org}/workflow-runs": "capped:30",
+    "/v1/orgs/{org}/workflow-run-requests/{request}": ONE,
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
     # ADR-1821 section 14: the device's one open update, at most `release.update.SIGNATURES` (16) approvals

@@ -1190,7 +1190,7 @@ def test_a_store_that_hangs_holds_no_end_of_the_guard_up(
             async with asyncio.timeout(10):
                 while world.instances.get(name) == "Running":
                     await asyncio.sleep(0.01)
-            ended = world.instances[name]
+            ended = world.instances.get(name, "Stopped")  # a VM the guard deleted already has ended as well
             await other.rollback()
         with contextlib.suppress(TimeoutError):
             await guard

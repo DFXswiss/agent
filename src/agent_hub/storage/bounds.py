@@ -348,13 +348,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
         "audit_count": (
             "latest",
-            "one row per workgroup, organization, ten minutes and UTC day, action and result with audit rows: their"
-            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+            "one row per workgroup, organization, action and result in ten minutes, a UTC day and seven days"
+            " with audit rows: their number and seq range, written by the job audit.counts and the restore, and lowered"
+            " by hub.prune_audit_reads (V54, 20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (
             "latest",
             "one row per workgroup, organization, prefix of an action, ten minutes and UTC day with audit rows: their"
-            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+            " number and seq range, written by the job audit.counts and the restore, and lowered by"
+            " hub.prune_audit_reads (V54, 20261226113000_audit_counts)",
         ),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -444,9 +446,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operation_count": (
             "latest",
-            "one row per workgroup, UTC hour and day, type, state and error code with operations: their folded number,"
-            " written only by the job analysis.operation_counts, the row of a number that reaches 0 removed (V54,"
-            " 20261226160742_operation_counts)",
+            "one row per workgroup, UTC hour, day and seven days, type, state and error code with operations: their"
+            " folded number, written by the job analysis.operation_counts and the restore, the row of a number that"
+            " reaches 0 removed (V54, 20261226160742_operation_counts, 20261227042009_count_weeks)",
         ),
         "operation_count_delta": (
             "retention",
@@ -662,6 +664,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per record of a core pull request at a head, at most one review record per run and head, one local CI"
             " record per session and run at a head and one release record per type, head and task, append-only",
         ),
+        "pull_record_comparison": (
+            "record",
+            "at most one per run of a review and head of a pull request that moved on after it, append-only (ADR-2930)",
+        ),
         "pull_finding": ("record", "at most 50 per record of a core pull request, append-only"),
         "task_todo_item": ("entity", "one per to-do of a task, never deleted (E-66); at most 200 open per task"),
         "pull_record_pull": (
@@ -862,6 +868,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per start of heavy checks a member asked for, at most one open per pull request head",
         ),
+        "workflow_run_request": (
+            "entity",
+            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
+        ),
         "merge_operation": (
             "record",
             "the pinned answer of a session's github.merge, one per accepted operation, kept by decision (E-66,"
@@ -932,6 +942,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
         "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
         "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
+        "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),
         "release_review_run": ("entity", "at most one per task: the review of a release a person started"),
         "release_update": ("entity", "at most one per release request and platform device (ADR-1821 section 14)"),

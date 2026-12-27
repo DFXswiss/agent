@@ -178,6 +178,26 @@ describe('the token use per hour of the workspace', () => {
     cleanup();
   });
 
+  it('names the bars incomplete while the hub still sums hours of the range, and no longer once it did', async () => {
+    const t = await world(true);
+    t.client.on(ROUTE(t.org), (_body, target) => ({ ...answer(t.me.id), prepared: target !== first }));
+    const first = workspaceHoursTarget(t.org, DAY);
+    function Switching() {
+      const [id, setId] = useState('24h');
+      return <TokenUseChart range={historyRange(id)} onRange={setId} />;
+    }
+    mount(t, [{ path: '/subscriptions', element: <Switching /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('subscriptions.hours.incomplete')).toHaveTextContent(
+      'The token use is still being added up: older hours may be missing.',
+    );
+    expect(within(section).getByTestId('uplot')).toBeInTheDocument();
+    fireEvent.click(within(section).getByTestId('subscriptions.hours.range.7d'));
+    expect(await within(section).findByTestId('uplot')).toBeInTheDocument();
+    await waitFor(() => expect(within(section).queryByTestId('subscriptions.hours.incomplete')).toBeNull());
+    cleanup();
+  });
+
   it("names the hub's sum of further access kinds as one part", async () => {
     const t = await world(true);
     t.client.on(ROUTE(t.org), () => {
