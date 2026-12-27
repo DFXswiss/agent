@@ -156,15 +156,15 @@ def test_a_result_of_another_head_waits_until_the_pull_request_returns_to_it(pag
 
 
 def test_the_newest_review_of_the_commit_decides_whichever_pull_request_it_is_of(page: Page) -> None:
-    """Two release pull requests of the same head, one after the other: the pass of the first never reached GitHub, the
-    newer failure of the second did. The first opens again: its older pass is not written over the failure."""
+    """Two release pull requests of the same head: the pass of the first never reached GitHub, the newer failure of the
+    second did. The first opens again: its older pass is not written over the failure."""
     writer = Writer(page)
-    first, session = page.start()
-    page.result(session)
+    first, older = page.start()
     belongs(page, first, NUMBER + 1)
     page.desk.hub.clock.advance(MINUTE)
-    second, session = page.start()
-    page.result(session, findings=1)
+    second, newer = page.start()  # before the first passed: after it the commit takes no other review
+    page.result(older, number=NUMBER + 1)
+    page.result(newer, findings=1)
     assert run(page, writer) == {machine.DONE_WRITE: 1}
     assert writer.sent == [(HEAD, CONTEXTS[RELEASE], FAIL)]
     belongs(page, first, NUMBER)

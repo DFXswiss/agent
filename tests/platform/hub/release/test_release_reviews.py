@@ -314,9 +314,9 @@ def second_pull(page: Page) -> None:
     """A second open release pull request of the same head, `SECOND`."""
     page.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id, repo_id,"
-        " %s, title, author, draft, state, base, head, head_sha, created_at, updated_at, class, counted, merge_ready,"
-        " release, read_at, written_by FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, %s, title, author, draft, state, base, head, head_sha, created_at, updated_at, class, counted,"
+        " merge_ready, release, read_at, written_by FROM hub.core_pull WHERE repo_id = %s AND number = %s",
         *(new_id(), SECOND, repo_id(page.checkpoints), NUMBER),
     )
 
@@ -338,11 +338,15 @@ def test_the_result_of_the_commit_counts_on_the_page_of_every_release_of_it(page
     """A release gate reads the result from the commit: a failure of the other pull request is shown and may be reviewed
     again from here although this one's own review passed, and the pass started after it counts on both pages."""
     second_pull(page)
-    first, session = page.start()
-    assert of_second(page) == ("not_started", True, None)  # what runs on the other page is no result
+    failed, slow = page.start()
+    given_to_second(page, failed)
+    page.desk.hub.clock.advance(MINUTE)
+    passed, session = page.start()
     page.result(session)
-    assert of_second(page) == ("passed", False, first)
-    failed = first_failed(page)
+    assert (page.shown()["state"], page.shown()["task"]["id"]) == ("passed", passed)
+    assert of_second(page) == ("running", False, failed)
+    page.desk.hub.clock.advance(MINUTE)
+    page.result(slow, findings=1, number=SECOND)
     assert (page.shown()["state"], page.shown()["can_start"], page.shown()["findings"]) == ("failed", True, 1)
     assert (page.shown()["task"]["id"], of_second(page)) == (failed, ("failed", True, failed))
     page.desk.hub.clock.advance(MINUTE)
@@ -354,20 +358,12 @@ def test_the_result_of_the_commit_counts_on_the_page_of_every_release_of_it(page
     assert page.refused(page.body(page.asked())) == conflict("exists")
 
 
-def first_failed(page: Page) -> str:
-    """A review of `SECOND` that was started before the finished one of `NUMBER` and failed after it passed; its task."""
-    [(passed,)] = page.desk.rows("SELECT task_id::text FROM hub.release_review_run")
-    page.head(NEXT)  # there nothing passed yet, so the page offers a start
+def test_a_release_without_a_review_of_its_own_shows_the_result_of_the_commit(page: Page) -> None:
+    second_pull(page)
     task, session = page.start()
-    page.head(HEAD)
-    page.desk.execute(
-        "UPDATE hub.release_review_run v SET number = %s, head_sha = %s, created_at = p.created_at - interval '1 second'"
-        " FROM hub.release_review_run p WHERE v.task_id = %s AND p.task_id = %s",
-        *(SECOND, HEAD, task, passed),
-    )
-    page.desk.hub.clock.advance(MINUTE)
-    page.result(session, findings=1, number=SECOND)
-    return task
+    assert of_second(page) == ("not_started", True, None)  # what runs on the other page is no result
+    page.result(session)
+    assert of_second(page) == ("passed", False, task)
 
 
 def test_an_unfinished_review_of_this_pull_request_stands_before_the_result_of_the_commit(page: Page) -> None:
