@@ -5,15 +5,16 @@
 one GitHub page, `next_page` from the `Link` header (`pages.next_page`). Each entry carries number, title (cut to 1024
 characters, `truncated`), state, draft, author, the head and base branch names, the times and the URL; an entry that
 does not fit the contract (e.g. a head branch name outside the branch rules) is left out (`truncated`). The result
-stays within 200 KiB of body JSON (`pages.fit`). Read the files and comments of one with `github.get_pull_request`
-with `brief: false`.
+stays within 200 KiB of body JSON (`pages.fit`). The open pull requests by their creation, the default list, come from
+the hub's mirror while it is current (`mirror.pulls`, ADR-2032 S9b), without a request to GitHub. Read the files and
+comments of one with `github.get_pull_request` with `brief: false`.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.github import ops, pages
+from agent_runner.github import mirror, ops, pages
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import ANY_TEXT
 from agent_runner.github.pulls import MAX_TITLE, cut
@@ -54,6 +55,25 @@ def _entry(item: object) -> tuple[dict[str, Any], bool] | None:
     return entry, shortened
 
 
+def _as_github(item: object, home: str) -> dict[str, Any]:
+    """An entry of the hub's list in the shape of GitHub's; `home` is the repository's page."""
+    data = ops.obj(item)
+    named = {"user": {"login": data.get("author")}, "state": "open", "html_url": f"{home}/pull/{data.get('number')}"}
+    return {**data, **named, "head": {"ref": data.get("head")}, "base": {"ref": data.get("base")}}
+
+
+async def _page(
+    ctx: OperationContext, client: GitHubClient, query: dict[str, str | int]
+) -> tuple[list[Any], int | None]:
+    """The page and the number of the next one, from the hub's mirror where it answers (`mirror.pulls`), else GitHub."""
+    repo = str(ctx.params["repo"])
+    kept = await mirror.pulls(ctx, repo, query)
+    if kept is not None:
+        return [_as_github(item, f"{client.web_url}/{repo}") for item in kept["pulls"]], kept["next_page"]
+    answer = await client.request("GET", f"/repos/{repo}/pulls", params=query)
+    return pages.rows(answer), pages.next_page(answer.headers)
+
+
 async def list_pull_requests(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     params = ctx.params
     query: dict[str, str | int] = {
@@ -65,17 +85,17 @@ async def list_pull_requests(ctx: OperationContext, client: GitHubClient) -> dic
     }
     if "base" in params:
         query["base"] = str(params["base"])
-    answer = await client.request("GET", f"/repos/{params['repo']}/pulls", params=query)
+    listed, following = await _page(ctx, client, query)
     found: list[dict[str, Any]] = []
     truncated = False
-    for item in pages.rows(answer):
+    for item in listed:
         made = _entry(item)
         if made is None or len(found) >= MAX_PULLS:
             truncated = True
             continue
         found.append(made[0])
         truncated = truncated or made[1]
-    result = {"pull_requests": found, "next_page": pages.next_page(answer.headers), "truncated": truncated}
+    result = {"pull_requests": found, "next_page": following, "truncated": truncated}
     pages.fit(result, "pull_requests")
     return result
 

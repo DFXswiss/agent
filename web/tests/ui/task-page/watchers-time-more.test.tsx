@@ -16,6 +16,7 @@ import { taskWorld } from '../../core/tasks/world';
 import { appStandIn } from '../app-stand-in';
 import { mountWork, type WorkWorld, workWorld as workWorldOf } from '../work/world';
 import { chooseLogAction, held, logMenu, named, stored, TASK } from './kit';
+import { explained } from '../explained';
 
 /** People a test adds to those who read the workgroup (a large organization). */
 const more = vi.hoisted(() => ({ people: [] as string[] }));
@@ -377,6 +378,7 @@ describe('the edges of the forms and the logs', () => {
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     const refuse = async () => {
       fireEvent.click(await screen.findByTestId('task.time.estimate.open'));
+      expect(explained('task.time.estimate.info')).toContain('A day has 8 hours');
       fireEvent.change(screen.getByTestId('task.time.estimate.original'), { target: { value: '2h' } });
       fireEvent.click(screen.getByTestId('task.time.estimate.save'));
       return screen.findByTestId('task.time.estimate.refused');
@@ -438,6 +440,7 @@ describe('the edges of the forms and the logs', () => {
     mountWork(t, <TimeSection row={row} writer directory={selectDirectory(t.org)(t.store.getState())} />);
     fireEvent.click(await screen.findByTestId('task.time.log.open'));
     const duration = screen.getByTestId('task.time.log.form.duration');
+    expect(explained('task.time.log.form.info')).toContain('A day has 8 hours');
     fireEvent.change(duration, { target: { value: 'an hour' } });
     fireEvent.click(screen.getByTestId('task.time.log.form.save'));
     expect(screen.getByTestId('task.time.log.form.problem')).toHaveTextContent('between 1m and 168h');

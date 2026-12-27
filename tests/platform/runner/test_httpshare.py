@@ -1,12 +1,18 @@
-"""HOT-63: the runner's HTTP clients share one TLS context and a guest socket's transport; httpcore finds sniffio."""
+"""HOT-63: the runner's HTTP clients share one TLS context and a guest socket's transport, and what a call sent and got
+goes with its last use; httpcore finds sniffio."""
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import contextlib
+import gc
 import importlib.util
+import tempfile
 import time
 import tomllib
 from collections import OrderedDict
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,7 +24,8 @@ import pytest
 from agent_runner import httpshare
 from agent_runner.dfxdebug import client as dfxdebug_client
 from agent_runner.dfxdebug.access import SignIn
-from agent_runner.github.client import GitHubClient, RateGate
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.guestlink.client import GuestClient
 from agent_runner.orchestrator.journal import Relay, forward
 from agent_runner.quota import reader
 
@@ -93,3 +100,235 @@ def test_sniffio_is_installed_with_the_runner() -> None:
     package = ROOT / "scripts" / "macos-package"
     assert "sniffio>=1.3" in (package / "requirements.in").read_text(encoding="utf-8").splitlines()
     assert "sniffio==" in (package / "requirements.lock").read_text(encoding="utf-8")
+
+
+CALLS = 20
+"""How often a test repeats a call: one kept call of them is seen."""
+
+
+def kept() -> int:
+    """How many requests and answers of httpx the process holds."""
+    return sum(isinstance(item, httpx.Request | httpx.Response) for item in gc.get_objects())
+
+
+@contextlib.contextmanager
+def nothing_kept() -> Iterator[None]:
+    """Without a garbage collection the block leaves no request and no answer: a runner of many long-lived objects goes
+    hours without a full one, and the bodies it would free wait for it (HOT-63)."""
+    gc.collect()
+    gc.disable()
+    try:
+        before = kept()
+        yield
+        assert kept() == before
+    finally:
+        gc.enable()
+
+
+class Body(httpx.AsyncByteStream, httpx.SyncByteStream):
+    """An answer's body in two pieces; `fails` breaks it off between them, `hangs` never sends the second."""
+
+    def __init__(self, *, fails: bool = False, hangs: bool = False) -> None:
+        self.fails, self.hangs = fails, hangs
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for piece in self:
+            yield piece
+            if self.hangs:
+                await asyncio.Event().wait()
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b'{"message":'
+        if self.fails:
+            raise httpx.ReadError("broken off")
+        yield b'"x"}'
+
+
+def answer(request: httpx.Request) -> httpx.Response:
+    """The answer the path of `request` asks for."""
+    path = request.url.path
+    return httpx.Response(
+        422 if path == "/refused" else 200, stream=Body(fails=path == "/broken", hangs=path == "/hangs")
+    )
+
+
+def stream_of(response: httpx.Response) -> httpx.AsyncByteStream:
+    assert isinstance(response.stream, httpx.AsyncByteStream)
+    return response.stream
+
+
+async def read_whole(client: httpx.AsyncClient) -> None:
+    assert (await client.post("https://x.example/", content=b"sent")).json() == {"message": "x"}
+
+
+async def read_in_pieces(client: httpx.AsyncClient) -> None:
+    async with client.stream("POST", "https://x.example/", content=b"sent") as response:
+        assert b"".join([piece async for piece in response.aiter_bytes()]) == b'{"message":"x"}'
+    assert [piece async for piece in stream_of(response)] == []  # it let its stream go
+
+
+async def left_early(client: httpx.AsyncClient) -> None:
+    async with client.stream("GET", "https://x.example/") as response:
+        assert response.status_code == 200
+
+
+async def broken_off(client: httpx.AsyncClient) -> None:
+    with contextlib.suppress(httpx.ReadError):
+        await client.post("https://x.example/broken", content=b"sent")
+        raise AssertionError("the broken answer passed")
+
+
+async def cancelled(client: httpx.AsyncClient) -> None:
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(0.001):
+            await client.get("https://x.example/hangs")
+        raise AssertionError("the hanging answer passed")
+
+
+@pytest.mark.parametrize("call", [read_whole, read_in_pieces, left_early, broken_off, cancelled])
+def test_a_call_leaves_neither_its_request_nor_its_answer(call: Callable[[httpx.AsyncClient], Awaitable[None]]) -> None:
+    async def body() -> None:
+        async with httpshare.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            await call(client)  # what the first call builds once
+            await asyncio.sleep(0.01)  # the loop closes the generators of an answer left early, here and below
+            with nothing_kept():
+                for _ in range(CALLS):
+                    await call(client)
+                await asyncio.sleep(0.01)
+
+    asyncio.run(body())
+
+
+def test_httpx_itself_keeps_them() -> None:
+    """Why the runner has its own clients: once this fails, httpx has no cycle any more and they can go."""
+
+    async def body() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            with pytest.raises(AssertionError), nothing_kept():
+                await read_whole(client)
+
+    asyncio.run(body())
+
+
+def test_a_call_of_a_thread_leaves_neither_its_request_nor_its_answer() -> None:
+    def calls(client: httpx.Client) -> None:
+        assert client.post("https://x.example/", content=b"sent").json() == {"message": "x"}
+        with client.stream("GET", "https://x.example/") as response:
+            assert b"".join(response.iter_bytes()) == b'{"message":"x"}'
+        assert isinstance(response.stream, httpx.SyncByteStream)
+        assert list(response.stream) == []  # it let its stream go
+        with contextlib.suppress(httpx.ReadError):
+            client.get("https://x.example/broken")
+            raise AssertionError("the broken answer passed")
+
+    with httpshare.Client(transport=httpx.MockTransport(answer)) as client:
+        calls(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                calls(client)
+
+
+@pytest.mark.parametrize("path", ["/", "/refused", "/broken"])
+def test_a_github_call_leaves_nothing_also_when_it_is_refused(path: str) -> None:
+    """The failure's traceback holds the frame that raised it: a name of the failure in that frame keeps both bodies."""
+
+    async def call(client: GitHubClient) -> None:
+        with contextlib.suppress(GitHubError):
+            await client.request("POST", path, body={"content": "sent"})
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        await call(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("download", ["location", "download"])
+def test_a_refused_github_download_leaves_nothing(download: str) -> None:
+    async def call(client: GitHubClient) -> None:
+        with contextlib.suppress(GitHubError):
+            if download == "location":
+                await client.location("/refused")
+            else:
+                await client.download("/refused", lambda _piece: None, max_bytes=100)
+            raise AssertionError("the refusal passed")
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        await call(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_guest_call_leaves_nothing_over_its_socket() -> None:
+    """A push into a work VM names the known files of the workspace (1 MiB for 30,000), a journal page is as large as
+    its records: 128 sessions poll theirs all the time."""
+    page = b'{"records": [], "head": 0}'
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(page) + page)
+        await writer.drain()
+        writer.close()
+
+    async def body(path: str) -> None:
+        async with await asyncio.start_unix_server(serve, path):
+            for count in (1, CALLS):  # the first call builds the transport of the socket
+                with nothing_kept() if count > 1 else contextlib.nullcontext():
+                    for _ in range(count):
+                        async with GuestClient(path, "t") as guest:
+                            await guest.journal(0)
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:  # short: a socket's path has at most 104 bytes on macOS
+        asyncio.run(body(f"{directory}/guest.sock"))
+
+
+def own_clients(source: str) -> list[int]:
+    """The lines of `source` that take a client or a call of httpx itself; naming its type is no use."""
+    tree = ast.parse(source)
+    types: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        named = [getattr(node, "annotation", None), getattr(node, "returns", None)]
+        named += [node.slice] if isinstance(node, ast.Subscript) else []
+        types.update(part for item in named if item is not None for part in ast.walk(item))
+    used = {"AsyncClient", "Client", "delete", "get", "head", "options", "patch", "post", "put", "request", "stream"}
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "httpx"
+            and node.attr in used
+            and node not in types
+        )
+        or (isinstance(node, ast.ImportFrom) and node.module == "httpx")
+    ]
+
+
+def test_no_module_of_the_runner_uses_httpx_s_own_client() -> None:
+    assert own_clients("import httpx\ndef f(c: httpx.Client) -> httpx.Client: ...\nF = list[httpx.Client]\n") == []
+    assert own_clients("import httpx\nhttpx.AsyncClient()\ndef f(c=httpx.Client): ...\nhttpx.get('x')\n") == [2, 3, 4]
+    assert own_clients("from httpx import Client\n") == [1]
+    runner = ROOT / "src" / "agent_runner"
+    found = {
+        f"{path.relative_to(runner)}:{line}"
+        for path in runner.rglob("*.py")
+        if path != runner / "httpshare.py"
+        for line in own_clients(path.read_text(encoding="utf-8"))
+    }
+    assert found == set(), "take `AsyncClient` or `Client` of `agent_runner.httpshare`"

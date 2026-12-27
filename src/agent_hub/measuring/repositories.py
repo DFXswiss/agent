@@ -2,7 +2,7 @@
 repository joins by its entry there and by nothing else.
 
 - `repo` (`owner/name`) or `alias`, as `agent_hub.pulls.core_repos` names it;
-- `endpoints_per_vm`: how many endpoints one VM measures;
+- `endpoints_per_vm`: how many endpoints one VM measures, at most `rules.MAX_ROWS`;
 - `seconds_per_endpoint`: how long one measurement takes with its set-up, for the order of the VMs.
 """
 
@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+from agent_hub.measuring.rules import MAX_ROWS
 from agent_hub.pulls import core_repos
 
 PATH = Path(__file__).with_name("repositories.json")
@@ -43,6 +44,8 @@ def _entry(value: object, index: int, known: frozenset[str]) -> Repository:
     for name in _NUMBERS:
         if type(value[name]) is not int or value[name] < 1:
             raise RepositoriesInvalid(f"{where}: {name} is a whole number from 1")
+    if value["endpoints_per_vm"] > MAX_ROWS:
+        raise RepositoriesInvalid(f"{where}: endpoints_per_vm is at most {MAX_ROWS}")
     return Repository(key, value["endpoints_per_vm"], value["seconds_per_endpoint"])
 
 
