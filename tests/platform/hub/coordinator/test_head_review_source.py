@@ -34,7 +34,7 @@ from agent_hub.coordinator import carry, machine, store
 from agent_hub.ghmirror import compare
 from agent_hub.glance import read as glance_read
 from agent_hub.openpulls import store as openpulls
-from agent_hub.pulls import read, reader, review_source
+from agent_hub.pulls import read, reader, review_carry, review_source
 from agent_hub.pulls import store as pulls_store
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -197,6 +197,37 @@ def _first_job(ops: Ops, task: str, session: str) -> machine.State:
     _session(ops, session, "idle")
     assert _sweep(ops, now) == 1  # a job: the head is not reviewed
     return _state(ops, task)
+
+
+def test_a_review_carried_over_counts_for_the_new_head_and_a_lapsed_one_does_not(ops: Ops) -> None:
+    """ADR-2930: while the hub still compares the head with the head of a clean review record, the run is named as
+    compared; then the carried Review 1 is a review of the head, and the lapsed Review 2 is none."""
+    task, session = _on(ops)
+    repo, old = _pull(ops, task), "e" * 40
+    for run in (1, 2):
+        _review(ops, repo, run, "no_defect", at=_now(ops), comment=None, record=(task, session), head=old)
+
+    def facts(records: bool = True) -> machine.Facts:
+        with ops.hub.pool.connection() as connection:
+            found = store.facts(connection, UUID(task), _switches(ops, records), _now(ops))
+        assert found is not None
+        return found[0]
+
+    before = facts()
+    assert (before.comparing, before.review1, before.review2) == (frozenset({1, 2}), None, None)
+    assert facts(records=False).comparing == frozenset()
+    judged = {
+        1: review_carry.Judged("patch", None, "1" * 40, "2" * 40),
+        2: review_carry.Judged(reason="own_change"),
+    }
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        due = review_carry.due(connection, [UUID(repo)])
+        assert [found.run for found in due] == [1, 2]
+        for found in due:
+            review_carry.keep(connection, found, judged[found.run], switches=_switches(ops, True), now=_now(ops))
+    after = facts()
+    assert (after.comparing, after.review2) == (frozenset(), None)
+    assert after.review1 is not None
 
 
 def test_a_pull_request_open_at_the_activation_with_clean_review_comments_reads_as_not_reviewed(ops: Ops) -> None:
