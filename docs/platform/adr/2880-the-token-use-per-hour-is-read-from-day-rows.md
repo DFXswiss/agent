@@ -37,7 +37,7 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    The limit is a choice, because the release turns red when a new hub does not answer `GET /v1/health` ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6), and the hub answers only after this pass.
    How long that check waits is set in the hub stack of the operator's infrastructure repository, not here, so this decision relies on no figure for it.
    The one container health check of this repository belongs to the image of `agent_core` (`Dockerfile`: start period 15 s, interval 30 s, three failures) and could give up 75 seconds after the start at the earliest.
-   The larger measured volume took 12.1 to 13.1 seconds on one kind of machine and 20.5 to 25.6 seconds on a slower one (Measured).
+   The larger measured volume took 12.1 to 13.1 seconds on one kind of machine and 18.3 to 25.6 seconds on a slower one (Measured).
 3. **Late rows.**
    A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer; the job moves these rows into the day rows.
 4. **No row twice, none left out.**
@@ -136,9 +136,10 @@ A third measurement holds for the bounded reads and the steps of one hour of #30
 - **Beside the job that sums the rest**, 90 days with one reader at 1,270,080 rows: one of 2,068 requests was over 100 ms (102.1 ms), the next took 69.0 ms, and the rest was summed after 124.2 s.
   As many requests with nothing beside them took at most 51.7 / 22.7 ms; with steps of six hours the slowest took 230.8 ms, and the rest was summed after 50.7 s.
   At 259,200 rows one of 1,268 was over 100 ms beside the job (113.3 ms) and two of 1,268 at rest (125.6 ms).
+- **The same with the merged code**, 24399cf0, whose sum counts from the first day a time can name, at 1,270,080 rows: with the pass cut every request took at most 80.2 / 26.9 ms, and beside the job none of 2,030 was over 100 ms (68.7 / 54.8 ms).
 - **The past is summed**, 90 days with six readers at once: up to 102.5 / 36.2 ms at 1,270,080 rows and 126.4 / 43.2 ms at 259,200, so on this slower machine that cell of the table above is over the bound; with one reader every request took at most 68.1 ms.
 - **The most hours a request can read** from the five-minute rows, set by hand at 1,270,080 rows: 90 days with six readers up to 161.3 / 61.5 ms.
-- **The first pass again**: 7.3 to 9.1 s at 259,200 rows and 20.5 to 25.6 s at 1,270,080.
+- **The first pass again**: 7.3 to 9.1 s at 259,200 rows and 18.3 to 25.6 s at 1,270,080.
 - **Deletion of a subscription** with 31,752 five-minute rows: 2,945.6 to 3,482.7 ms with its day rows and 1,339.7 to 1,704.1 ms without them.
 - **Withdrawal of a registration**: [V-PR3097](../hub-call-inventory/V-PR3097.md).
 - The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).
