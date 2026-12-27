@@ -38,7 +38,7 @@ insbesondere wenn agents sehen dass andere session bereits daran arbeiten besond
 6. When a row may be ignored, what the pull request says about it and who repairs it stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) alone, for every core repository.
    The reviews and the jobs of the coordinator follow it.
 7. `--resolve` of each script resolves the conflicts of a merge in its list.
-   Each row keeps its newer run or measurement.
+   In the list of the test runs the side that changed a row stays, and the newer run when both did ([ADR-3037](https://github.com/DFXswiss/agent/blob/develop/docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md) point 2); a response time keeps its newer measurement.
    A good result that replaces another one brings its own `ignored_until`; otherwise the side that changed the time decides, and the later time when both did.
    So a pull request from before the column needs no change of its rows by hand.
 

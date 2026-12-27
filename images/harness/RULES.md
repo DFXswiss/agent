@@ -984,8 +984,8 @@ rule yet, it holds all the same.
   across topics does not count.
   A central file (configuration, shared helpers, dependencies, the database layer) touches no row by itself: a check
   names it as a hint and turns nothing red.
-  Markdown, and a merge of the base into your branch, touch no row; in a conflict of a list the newer run of each row
-  stays.
+  Markdown, and a merge of the base into your branch, touch no row; in a conflict of a list the side that changed a
+  row stays, and the newer run when both did.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
