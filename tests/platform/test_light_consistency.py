@@ -141,6 +141,7 @@ LISTED = {
         "tests/platform/test_environment_twin.py",
         "tests/platform/test_event_bounds.py",
         "tests/platform/test_fixed_limits.py",
+        "tests/platform/test_fleet_form.py",
         "tests/platform/test_guide_source.py",
         "tests/platform/test_heavy_results_check.py",
         "tests/platform/test_hub_call_inventory.py",

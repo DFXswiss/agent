@@ -48,8 +48,8 @@ repository's trusted `one_review_authors` waive it, no blocking second run, no o
 waived by the owner's line (`review2_waiver`: a comment of a listed account whose first line starts with the prefix
 and names the head commit, at least its first `SHA_MIN` digits). Any failure to read the guard's facts is a reason,
 never a pass. The files and the reviews are read by pull request, not by commit, so the facts count only when the guard
-judged the same head and the pull request still has it after every read (`HeadMoved` otherwise: nothing is published
-or released, and the next round judges the new head).
+judged the same head and the pull request still has it and the same base after every read (`HeadMoved` otherwise:
+nothing is published or released, and the next round judges the pull request as it is then).
 
 **Dismissal**: a check run belongs to one commit. A new head has no `agent/approval` until the gate judged it, so a
 push takes the approval away at once, without any request. A verdict that changes on the same head (a check turned
@@ -212,8 +212,8 @@ class Facts:
 
 
 class HeadMoved(Exception):
-    """The head of the pull request moved while its facts were read: nothing is judged on mixed facts, the pull
-    request is judged again in the next round."""
+    """The head or the base of the pull request moved while its facts were read: nothing is judged on mixed facts, the
+    pull request is judged again in the next round."""
 
 
 @dataclass(frozen=True)
@@ -831,9 +831,10 @@ async def read_facts(
         named = {**named, "records": True, "review_at": review_at}
     a38 = await _assessed(client, repo, number, head_sha, covered, context=context, **named) if inline else ()
     # every later read (files, reviews) names the pull request, not the commit: the facts belong to `head_sha` only
-    # while it is still the head after all of them
+    # while it is still the head after all of them, and to `base_ref` only while it is still the base: its rule, its
+    # required checks and whether Review 2 follows the merge were read for that base
     again = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
-    if ops.obj(again.get("head")).get("sha") != head_sha:
+    if ops.obj(again.get("head")).get("sha") != head_sha or ops.obj(again.get("base")).get("ref") != base_ref:
         raise HeadMoved
     mergeable = data.get("mergeable")
     state = checks_state(runs, statuses)

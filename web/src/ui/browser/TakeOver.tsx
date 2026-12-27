@@ -155,12 +155,20 @@ export function TakeOver({ session, browser, open }: TakeOverProps) {
   return <Screen key={screen} screen={screen} open={open && browser !== null} ask={ask} />;
 }
 
+/** The screen of a login (its `claude.login` request). */
+const loginScreenOf = (login: PreparedRequest): string => `login ${login.id}`;
+
+/** Whether the screen of `login` was asked for on this page. The connection's end arrives apart from the login's own,
+ *  so whoever shows such a login keeps it until the person closes it (`SubscriptionLogin`). */
+export const loginTakenOver = (store: object, login: PreparedRequest): boolean =>
+  HELD.get(store)?.has(loginScreenOf(login)) ?? false;
+
 /** The take-over of the login `login` (its `claude.login` request) while its check for humans waits (`open`); the
  *  reason of its end stays after the check is gone. */
 export function LoginTakeOver({ login, open }: { readonly login: PreparedRequest; readonly open: boolean }) {
   const { app } = useAppEnv();
   const ask = () => offerLoginScreen(app.tasks, login);
-  const screen = `login ${login.id}`;
+  const screen = loginScreenOf(login);
   return <Screen key={screen} screen={screen} open={open} ask={ask} login />;
 }
 

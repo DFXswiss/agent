@@ -279,6 +279,73 @@ def test_a_key_that_ended_while_its_end_was_being_opened_or_waited_holds_nothing
     asyncio.run(main())
 
 
+def test_after_a_gap_a_tunnel_is_paired_only_when_its_key_is_confirmed() -> None:
+    """The word of a revocation may be lost in a gap of the live bus while an end is still on its way or waits: the key
+    is looked up again before the pairing, whichever end comes last, and once more when a gap falls into the lookup."""
+
+    async def main() -> None:
+        clock, asked = Clock(), [0]
+        tunnels = Tunnels(clock=clock)
+        answers: list[Any] = []
+
+        async def valid() -> bool:
+            asked[0] += 1
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            if callable(answer):
+                answer()
+                await asyncio.sleep(0.02)
+                return True
+            return bool(answer)
+
+        async def pair(first: str, *found: Any) -> tuple[bool, list[int | None]]:
+            """Whether both ends were told of their pairing, and the codes both were closed with then."""
+            answers[:] = found
+            audits, ends = Audits(), {CLIENT: FakeEnd(), DEVICE: FakeEnd()}
+            running = []
+            for side in (first, relay.OTHER[first]):
+                named: dict[str, Any] = {"key": "agent-1", "valid": valid} if side == CLIENT else {}
+                run = tunnels.run(side, ends[side], REQUEST, seconds=60, audit=audits, **named)
+                running.append(asyncio.ensure_future(run))
+                await _until(lambda side=side: ends[side].accepted)
+            await _until(lambda: all(end.sent for end in ends.values()) or all(run.done() for run in running))
+            told = [end.sent for end in ends.values()] == [[PAIRED], [PAIRED]]
+            assert told or [end.sent for end in ends.values()] == [[], []]
+            codes = [end.closed for end in ends.values()]
+            ends[CLIENT].incoming.put_nowait({"type": "websocket.disconnect"})
+            await asyncio.wait_for(asyncio.gather(*running), 5)
+            assert answers == []
+            assert tunnels.pairs == {}
+            assert bool(audits.rows) == told
+            return told, codes
+
+        refused = (False, [relay.POLICY_VIOLATION] * 2)
+        assert await pair(CLIENT) == (True, [None, None])  # no gap: nothing is looked up
+        tunnels.gap()
+        for first in (CLIENT, DEVICE):
+            assert await pair(first, False) == refused
+            assert await pair(first, RuntimeError("no connection")) == refused
+            assert await pair(first, True) == (True, [None, None])
+        assert await pair(CLIENT, tunnels.gap, True) == (True, [None, None])
+        assert await pair(CLIENT, tunnels.gap, False) == refused
+        assert await pair(CLIENT, lambda: tunnels.close_keys(["agent-1"])) == refused
+        tunnels.ended.clear()
+
+        def leave() -> None:
+            waiting: Any = tunnels.pairs[REQUEST].ends[CLIENT]
+            waiting.incoming.put_nowait({"type": "websocket.disconnect"})
+
+        # the waiting end leaves during the lookup: the other one is let go
+        assert not (await pair(CLIENT, leave))[0]
+        before = asked[0]
+        clock.now += 2 * relay.PAIR_SECONDS
+        assert await pair(CLIENT) == (True, [None, None])  # every end of before the gap has left by now
+        assert asked[0] == before
+
+    asyncio.run(main())
+
+
 def test_a_device_that_joins_a_client_whose_key_just_ended_is_not_paired() -> None:
     """The revoked client end is still registered when the device's end arrives, which names no key of its own."""
 
