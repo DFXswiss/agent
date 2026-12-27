@@ -13,11 +13,12 @@ start is never judged only by the luck of its polls, and the next poll finds the
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
-tickets of one run operation bind its cores one after another; a request that meets the other one before its commit
-writes nothing, and the worker judges the ticket once that one committed); a refused grant is given back; a
-waiting ticket keeps its time. It gives no grant and sets no target. It takes no row of the task or the session either,
-because the start judged meanwhile holds them when it is one of the same task, and only its own ticket's row, `SKIP
-LOCKED`: a ticket another transaction holds is being judged, reported or closed right now, so nothing is left to write.
+tickets of one run operation bind its cores and its model access, `starts.first_access`, one after another; a request
+that meets the other one before its commit writes nothing, and the worker judges the ticket once that one committed); a
+refused grant is given back; a waiting ticket keeps its time. It gives no grant and sets no target. It takes no row of
+the task or the session either, because the start judged meanwhile holds them when it is one of the same task, and only
+its own ticket's row, `SKIP LOCKED`: a ticket another transaction holds is being judged, reported or closed right now,
+so nothing is left to write.
 Without the row of the session, whose stop may commit right after its read, it hands out no run attempt or placement
 made meanwhile either: the next poll answers that one under the rows (`starts._unjudged_run`, `work.unjudged`).
 A refusal that finds its ticket held changes nothing: the grant stands, the next poll answers it, and the device checks
@@ -132,15 +133,16 @@ SESSION_SQL = (
 """The first read of `_left`. It also bounds every lock wait of the rest of the request again (`occupancy.TRY_WAIT_MS`):
 the rollback of the judgement's savepoint took that bound back."""
 TICKET_SQL = (
-    "SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason,"
+    f"SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL},"
+    " w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason,"
     " EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
     " AND p.state IN ('placed', 'accepted', 'running'))"
     " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
     " FOR UPDATE OF w SKIP LOCKED"
 )
 AGE_SQL = (
-    "SELECT cpus, memory_mib, operation_id, created_at, retry_at FROM hub.work_start"
-    " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
+    f"SELECT w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL}, w.closed_at IS NOT NULL, w.created_at,"
+    " w.retry_at FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
 )
 """What binds a ticket whose row another transaction holds (`starts.same`) and the figures of `_poll_ms`, read without a
 lock."""
@@ -211,7 +213,14 @@ def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open ticket
         assert req.operation_id is not None
         runplace.served(now)
         runplace.check_operation(
-            db, req.operation_id, session_id=req.session_id, task_id=task_id, device=device, cpus=req.cpus, key=key
+            db,
+            req.operation_id,
+            session_id=req.session_id,
+            task_id=task_id,
+            device=device,
+            cpus=req.cpus,
+            key=key,
+            ask=req.ask(),
         )
         need, disk_need = starts._run_sizes(req.cpus, starts.run_classes(req.cpus, req.declared))
     elif placed:
@@ -236,8 +245,7 @@ def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open ticket
         reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
         seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
         if seq is not None:
-            rollout, _counted_from = starts._rollout(db, seq, now, now)  # it waits from its first poll on
-            return {**waits(req), **rollout}
+            return _opened(db, req, seq, now)
         # another request opened the ticket meanwhile: its row is checked like every ticket that is there
         row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
@@ -245,6 +253,17 @@ def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open ticket
         # another ticket of the same operation is being opened: the next poll opens it, or is refused
         return _unlocked(db, req, key, now, need) or waits(req)
     return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
+
+
+def _opened(db: room.Connection, req: starts.Request, seq: int, now: datetime) -> dict[str, Any]:
+    """The answer to the first poll, which has just opened the ticket `seq`: it waits from now on. The model access of a
+    run is judged and bound with its first ticket on this path too (`starts.first_access`), so its next poll names what
+    the operation is bound to; a refused one ends the ticket here, for good."""
+    refused = starts.first_access(db, req, seq, now)
+    if refused is not None:
+        return refused
+    rollout, _counted_from = starts._rollout(db, seq, now, now)
+    return {**waits(req), **rollout}
 
 
 def _unlocked(
@@ -255,8 +274,9 @@ def _unlocked(
     found = db.execute(AGE_SQL, key).fetchone()
     if found is None:
         return None
-    cpus, memory, operation, created, retry = found
-    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need)
+    cpus, memory, operation, ask, closed, created, retry = found
+    asked = runplace.ask_of(ask)
+    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, closed=closed)
     return waits(req, poll_ms=_poll_ms(now, created, retry))
 
 
@@ -272,11 +292,12 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     placed: bool,
 ) -> dict[str, Any]:
     """`left` for a ticket that is there: `row` is its row of `TICKET_SQL`, held by this transaction."""
-    seq, cpus, memory, operation, closed, created, retry, reason, live_placement = row
+    seq, cpus, memory, operation, ask, closed, created, retry, reason, live_placement = row
     lease = now + starts.LEASE
     # only a refusal of the device's own grant ends one; a placed start is refused by its target alone
     refusal = req.action == "refuse" and req.kind != "run" and not placed
-    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need)
+    asked = runplace.ask_of(ask)
+    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, closed=closed)
     if placed and live_placement:
         found = work.live(db, seq)
         live_placement = found is not None and work.settle(db, found, now) is not None

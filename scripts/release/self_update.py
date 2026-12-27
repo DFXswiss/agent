@@ -29,20 +29,25 @@ own ID and where the runner keeps its order and its active release.
 | `start_failed` | the process of the update could not start |
 | `busy` | another release run held the device |
 
-Then `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact`, without any other argument: the
-runner ends on this commit, also when the release changes nothing it loads (the hub asks for exactly it). It waits for
-the operations, keeps the running VMs and sessions and goes back to the previous release by itself when the new one does
-not come up. The commit is the floor of every later order from that moment on (`floor`), whatever becomes of the update;
-so is the last release a release command started to install (`Place.floor`, written by `runner_update.py`).
+Then `runner_update.py` of exactly that commit runs as `all --commit <commit> --exact --began <seconds> --floor <sha>`:
+the runner ends on this commit, also when the release changes nothing it loads (the hub asks for exactly it). `--began`
+is this service's own clock when the update began (`Place.began`), so every try shares one limit; `--floor` is the
+release a release command noted when the order was checked (`Config.floor`), which the script compares under the
+device's lock: another one since means that a person decided otherwise. It waits for the operations, keeps the running
+VMs and sessions and goes back to the previous release by itself when the new one does not come up. The commit is the
+floor of every later order from that moment on (`floor`), whatever becomes of the update; so is the last release a
+release command started to install (`Place.floor`, written by `runner_update.py`).
 
 Something that passes ends no order before its update began: a fetch that failed, a command that hung, a clock before
 the approval, a fault of a file or an update whose process could not start (`Passing`). The next run looks again, for
 `RETRY` in all; only then the order ends with the reason. An update that goes on without the service that started it is
 not called interrupted (`interrupted`).
 
-**What was checked may have changed since** (`ready`): right before every start of the update the order, the approval's
-time and the service's own configuration are looked at again, and one that changed starts nothing. While another release
-run works on the device, the update waits for it (`install`) and goes through every check anew before each further try.
+**What was checked may have changed since** (`ready`, `still`): right before every start of the update, after the last
+file was written for it, the order, the approval's time and the service's own configuration are looked at again, and
+one that changed starts nothing. While another release run works on the device, the update waits for it (`install`) and
+goes through every check anew before each further try. The approval's time and the update's limit are asked once more
+when nothing but the start of the process is left (`bounded`, `go`): no slow file lies between them and the start.
 
 An order counts only while the runner confirms it with the hub (`FRESH`), so one the hub gave up changes nothing. The
 runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote
@@ -104,11 +109,15 @@ BUSY_PAUSE_S = 60
 """How often and in which steps an update is started again while another release run works on the device."""
 STORE_TRIES = 3
 STORE_PAUSE_S = 5
+TAKE_BACK_TRIES = 60
+"""How often a start that never happened is taken back (`take_back`), five minutes in all: a start that stays written
+down ends the order as interrupted, although nothing ran."""
 INSTALL_S = 2 * 60 * 60
-"""The longest an update may take, well after the hub (`agent_hub.release.update.END_MAX`) and the rollout gave it up:
-it is killed then, so a step that hangs never keeps the service from every later order. `runner_update.py` begins no
-switch in the second half of that time (`SWITCH_BY_S`) and bounds every command of one (`STEP_S`); a runner that is
-stopped all the same is started again (`start_runner`)."""
+"""The longest an update may take with every wait and try (`Place.began`), well after the hub
+(`agent_hub.release.update.END_MAX`) and the rollout gave it up: it is killed then, so a step that hangs never keeps the
+service from every later order. `runner_update.py` begins no switch in the second half of that time (`SWITCH_BY_S` after
+`--began`) and bounds every command of one (`STEP_S`); a runner that is stopped all the same is started again
+(`start_runner`)."""
 KILLED_S = 10
 TIMED_OUT = 124
 """The return code of a command that hung or could not start (`command`)."""
@@ -190,6 +199,12 @@ PRESENT, VERIFIED, ATTESTED, EXTENDED = 0x01, 0x04, 0x40, 0x80
 HASHES = {b"sha512": hashlib.sha512, b"sha256": hashlib.sha256}
 
 
+def uptime() -> float:
+    """Seconds since the device started, also those it slept, which macOS leaves out of `time.monotonic`: the hub's
+    limits go on meanwhile. The same for every process and untouched by a corrected time."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
 class Refused(Exception):
     """The order is not carried out; `reason` is one of the module docstring's or `runner_update.py`'s."""
 
@@ -223,11 +238,14 @@ class Place:
     owner: int = 0
     """The account every trusted file belongs to."""
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
-    clock: Callable[[], float] = time.monotonic
-    """Seconds since the device started, the same for every process and untouched by a corrected time."""
+    clock: Callable[[], float] = uptime
     sleep: Callable[[float], None] = time.sleep
     limit: float | None = None
     """When the commands of this round of checks end (`within`)."""
+    began: float = 0.0
+    """When the update that runs now was started first (`clock`), before the hub could learn of it (`begin`)."""
+    launched: bool = False
+    """Whether that update had a process already (`attempts`)."""
     env: Mapping[str, str] = field(default_factory=lambda: dict(os.environ))
 
     @property
@@ -358,16 +376,21 @@ def load_result(place: Place) -> dict[str, Any]:
     return found
 
 
-def store_result(place: Place, result: Mapping[str, Any]) -> None:
-    """Write the result, in a few tries: what an update became is known only now."""
-    content = json.dumps(result, sort_keys=True).encode("utf-8")
-    for left in reversed(range(STORE_TRIES)):
+def tried(place: Place, action: Callable[[], None], tries: int) -> None:
+    """Do something with a file, in some tries `STORE_PAUSE_S` apart; the fault of the last one is raised."""
+    for rest in reversed(range(tries)):
         try:
-            return write_file(place.result, content, 0o644)
+            return action()
         except OSError:
-            if not left:
+            if not rest:
                 raise
             place.sleep(STORE_PAUSE_S)
+
+
+def store_result(place: Place, result: Mapping[str, Any], tries: int = STORE_TRIES) -> None:
+    """Write the result, in a few tries: what an update became is known only now."""
+    content = json.dumps(result, sort_keys=True).encode("utf-8")
+    tried(place, lambda: write_file(place.result, content, 0o644), tries)
 
 
 # --- the order and its text ---------------------------------------------------------------------------------------
@@ -604,34 +627,48 @@ def end(root: int, seen: Mapping[int, str]) -> None:
 
 
 def bounded(
-    argv: Sequence[str], env: Mapping[str, str], cwd: Path, seconds: float, stdin: bytes = b""
+    argv: Sequence[str],
+    env: Mapping[str, str],
+    cwd: Path,
+    seconds: float,
+    stdin: bytes | Callable[[], None] = b"",
 ) -> subprocess.CompletedProcess[bytes] | None:
-    """A command that ends within `seconds`; one that does not is killed with every process it started (`end`):
-    None. It reads `stdin` from a file: `communicate` does not go on with what a pipe did not take before a look.
-    `NotStarted` when there never was a process."""
+    """A command that ends within `seconds`, those the device sleeps meanwhile among them (`uptime`); one that does
+    not is killed with every process it started (`end`): None. It reads `stdin` from a file: `communicate` does not go
+    on with what a pipe did not take before a look. `NotStarted` when there never was a process; a fault of that file
+    once there is one says nothing. In place of the input a check may be given: it is asked when only the start of the
+    process is left, and what it raises starts nothing. The time counts from the call, with that start."""
+    limit = uptime() + seconds
+    given = None
     try:
-        with tempfile.TemporaryFile() as given:
+        given = tempfile.TemporaryFile()  # noqa: SIM115 - closed below, whatever its close answers
+        if callable(stdin):
+            stdin()
+        else:
             given.write(stdin)
             given.seek(0)
-            process = subprocess.Popen(
-                list(argv),
-                env=env,
-                cwd=cwd,
-                stdin=given,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-            )
+        process = subprocess.Popen(
+            list(argv),
+            env=env,
+            cwd=cwd,
+            stdin=given,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
     except OSError:
         raise NotStarted from None
+    finally:
+        if given is not None:
+            with contextlib.suppress(OSError):
+                given.close()
     with process:
-        limit = time.monotonic() + seconds
         seen: dict[int, str] = {}
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):
-                stdout, stderr = process.communicate(timeout=max(0, min(LOOK_S, limit - time.monotonic())))
+                stdout, stderr = process.communicate(timeout=max(0, min(LOOK_S, limit - uptime())))
                 return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
-            if time.monotonic() >= limit:
+            if uptime() >= limit:
                 break
             seen = descendants(process.pid, seen) or seen
         end(process.pid, seen)
@@ -643,7 +680,7 @@ def bounded(
 @contextlib.contextmanager
 def within(place: Place, seconds: float) -> Iterator[None]:
     """Every `command` inside ends within these seconds, all of them together."""
-    place.limit = time.monotonic() + seconds
+    place.limit = uptime() + seconds
     try:
         yield
     finally:
@@ -660,7 +697,7 @@ def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
-    left = COMMAND_S if place.limit is None else min(COMMAND_S, max(0.0, place.limit - time.monotonic()))
+    left = COMMAND_S if place.limit is None else min(COMMAND_S, max(0.0, place.limit - uptime()))
     try:
         done = bounded(argv, env, place.base, left, stdin)
     except (OSError, NotStarted):
@@ -748,8 +785,8 @@ def check_commit(place: Place, config: Config, order: Order, release: Release, f
         contained = answered(git(place, "merge-base", "--is-ancestor", known, order.commit)).returncode
         if contained == 1:  # the approved history does not hold it: it is a newer or a foreign one
             raise Refused("older_than_installed")
-        if contained != 0:  # Git could not tell
-            raise Passing("check_unanswered")
+        if contained != 0:  # Git could not tell: the clone may be damaged, so a second time starts a new one
+            raise Passing("fetch_failed")
     script = answered(git(place, "show", f"{order.commit}:{UPDATE_SCRIPT}"))  # git loads the file only now
     if script.returncode != 0 or not script.stdout:
         raise Passing("fetch_failed")
@@ -853,44 +890,66 @@ def ready(place: Place, content: bytes, last: Mapping[str, Any]) -> tuple[Order,
     return order, script
 
 
-def again(place: Place, path: Path, order: Order, last: Mapping[str, Any]) -> bool:
-    """Whether an update that met another release run may be tried again now: `ready` for what the runner confirms at
-    `path` now, which may name other approvals. False when that cannot be told at the moment or the hub does not name
-    the order; a `Refused` when it does not count any more, `busy` when the hub names another one."""
+def again(place: Place, config: Config, order: Order, last: Mapping[str, Any]) -> bool:
+    """Whether an update that met another release run may be tried again now: `ready` for the order the runner confirms
+    now, which may name other approvals. False when that cannot be told at the moment or the hub does not name the
+    order; a `Refused` when it does not count any more, `busy` when the hub names another one or that release run
+    started to install another release (`Config.floor`), so a person's way back is not undone."""
     try:
-        content = confirmed(place, path)
+        content = confirmed(place, config.order)
         found = ready(place, content, last) if content else None
+        floor = load_floor(place)
     except (Passing, OSError, ValueError, KeyError, TypeError):
         return False
     if found is None:
         return False
-    if (found[0].request, found[0].commit) != (order.request, order.commit):
+    named = (found[0].request, found[0].commit) == (order.request, order.commit)
+    if not named or floor not in (config.floor, order.commit):
         raise Refused("busy", UNCHANGED)
     return True
 
 
+def left(place: Place) -> float:
+    """What is left of `INSTALL_S` since the update was started first."""
+    return max(0.0, place.began + INSTALL_S - place.clock())
+
+
 def attempts(
-    place: Place, path: Path, order: Order, last: Mapping[str, Any]
+    place: Place, config: Config, order: Order, last: Mapping[str, Any]
 ) -> subprocess.CompletedProcess[bytes] | None:
     """Run `Place.script` for the commit of the order, and as long as another release run holds the device (`busy`)
-    again, `BUSY_TRIES` times at most and each time only after `again`; None when it was ended after `INSTALL_S`."""
+    again, `BUSY_TRIES` times at most and each time only after `again`. All tries share the time from `Place.began`
+    on: the script counts its own limit from there (`--began`), and None says that one was ended after `INSTALL_S`.
+    None starts once the approval ran out or no time is left (`go`), a `Refused`: the last answer before a start."""
+    release = parse_release(order.text)
+
+    def go() -> None:
+        in_time(place, release)
+        if not left(place):
+            raise Refused("update_timeout")
+
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
     argv = [sys.executable, "-I", str(place.script), "all", "--commit", order.commit, "--exact"]
-    done = bounded(argv, env, Path("/"), INSTALL_S)
+    argv += ["--began", repr(place.began), *(["--floor", config.floor] if config.floor else [])]
+    place.launched = False
+    done = bounded(argv, env, Path("/"), left(place), go)
+    place.launched = True
     for _ in range(BUSY_TRIES):
         if done is None or done.returncode != UNCHANGED or red(done) != "busy":
             break
         place.sleep(BUSY_PAUSE_S)
-        if again(place, path, order, last):
-            with contextlib.suppress(NotStarted):  # the last answer stays `busy`
-                done = bounded(argv, env, Path("/"), INSTALL_S)
+        if again(place, config, order, last):
+            with contextlib.suppress(Passing):  # the last answer stays `busy`
+                done = bounded(argv, env, Path("/"), left(place), go)
     return done
 
 
 def settle(place: Place, before: bool) -> None:
-    """No process of this update stopped the runner: nothing is owed for it, only what was owed `before`."""
+    """No process of this update stopped the runner: nothing is owed for it, only what was owed `before`. A file that
+    cannot be removed now costs one look at the runner in the next run (`start_runner`), nothing else."""
     if not before:
-        place.owed.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            place.owed.unlink(missing_ok=True)
 
 
 def install(place: Place, config: Config, order: Order, last: Mapping[str, Any], before: bool) -> None:
@@ -900,7 +959,7 @@ def install(place: Place, config: Config, order: Order, last: Mapping[str, Any],
     run. `Place.owed` lies there from before the update (`before`: also from an older one), so a look at the runner is
     also not lost when the service itself ends."""
     try:
-        done = attempts(place, config.order, order, last)
+        done = attempts(place, config, order, last)
     except Refused:  # it never started, or not again
         settle(place, before)
         raise
@@ -994,18 +1053,30 @@ def interrupted(place: Place, last: Mapping[str, Any]) -> dict[str, Any] | None:
 
 def take_back(place: Place, last: Mapping[str, Any], before: bool) -> None:
     """The start that was written down never happened: the result and what is owed are as before, so a later run starts
-    the same order."""
+    the same order. It is tried for longer than another result (`TAKE_BACK_TRIES`): a fault of the disk passes."""
     if last:
-        store_result(place, last)
+        store_result(place, last, TAKE_BACK_TRIES)
     else:
-        place.result.unlink(missing_ok=True)
+        tried(place, lambda: place.result.unlink(missing_ok=True), TAKE_BACK_TRIES)
     settle(place, before)
 
 
+def still(place: Place, config: Config, order: Order, digest: str) -> bool:
+    """Whether everything the checks proved holds at the very moment of the start: the runner confirms the same order,
+    the service's configuration is the one that was checked (else False), and the approval counts (`in_time`). Writing
+    the start down may have taken longer than the approval lasted."""
+    content = confirmed(place, config.order)
+    if content is None or hashlib.sha256(content).hexdigest() != digest or load_config(place) != config:
+        return False
+    in_time(place, parse_release(order.text))
+    return True
+
+
 def begin(place: Place, config: Config, order: Order, last: Mapping[str, Any], started: Mapping[str, Any]) -> bool:
-    """Write the start down and install; False when the order went away until then (`release_order.withdraw`): nothing
-    ran and the start is taken back, as after a process that could not start (`NotStarted`)."""
-    before = place.owed.exists()
+    """Write the start down and install; False when the order went away until then (`release_order.withdraw`) or the
+    service's configuration changed (`still`): nothing ran and the start is taken back, as after an approval that ran
+    out meanwhile, a fault of a file or a process that could not start (`Place.launched`)."""
+    before, place.began = place.owed.exists(), place.clock()
     write_file(place.owed, b"", 0o600)  # first: a start that is written down is never without it
     try:
         store_result(place, started)
@@ -1013,13 +1084,18 @@ def begin(place: Place, config: Config, order: Order, last: Mapping[str, Any], s
         settle(place, before)
         raise
     try:
-        content = confirmed(place, config.order)
-        if content is None or hashlib.sha256(content).hexdigest() != started["order"]:
-            take_back(place, last, before)
-            return False
-        install(place, config, order, last, before)
-    except NotStarted:
+        counts = still(place, config, order, started["order"])
+    except (Refused, OSError, ValueError, KeyError, TypeError):
         take_back(place, last, before)
+        raise
+    if not counts:
+        take_back(place, last, before)
+        return False
+    try:
+        install(place, config, order, last, before)
+    except Refused:
+        if not place.launched:
+            take_back(place, last, before)
         raise
     return True
 

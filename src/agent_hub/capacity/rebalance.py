@@ -9,8 +9,9 @@
   `requested_lately`):
   - an `idle` or `suspended` one between its turns, unless its task moved within `marks.MOVE_COOLDOWN` (a move only,
     `task.moved_at`; never after `busy` or a timeout; a task with `move_after_turn` does not wait for it), is bound to
-    its device or is busy (`marks.bound_to_device`, `marks.busy`); one that answered `busy` is asked again after
-    `marks.BUSY_WAIT` at the earliest (a task with `move_after_turn` at once);
+    its device or is busy (`marks.bound_to_device`, `marks.busy`); one that answered `busy` is asked again
+    `marks.BUSY_WAIT` after that answer at the earliest (a task with `move_after_turn` at once; `marks.RESTS_SQL`, read
+    again under the locks);
   - a `working` one whose task has a work start that had waited longer than `room.SLOW_QUEUE_SECONDS` in
     the device's queue when it was sampled (`room.waiting_work`),
     with a cut (section 6) when the bound holds (`marks.cut_prompt`) - the cut does not wait for the cooldown -;
@@ -109,7 +110,7 @@ def candidates(connection: Connection, device_id: str, now: datetime) -> list[tu
             "SELECT s.task_id, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.device_id = %s"
             f" AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'working') AND t.state <> 'closed' AND {_NEWEST}"
             f" AND NOT {marks.OPEN_SQL} AND NOT (s.state <> 'working' AND t.move_after_turn IS NULL"
-            " AND s.release_outcome IS NOT DISTINCT FROM 'busy' AND s.release_requested_at > %s)"
+            f" AND {marks.RESTS_SQL})"
             " ORDER BY s.release_requested_at ASC NULLS FIRST,"
             " (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.id",
             (device_id, now - marks.BUSY_WAIT),
@@ -139,6 +140,17 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     if (session[0] in WAITING and cools) or marks.bound_to_device(connection, task_id, session_id) is not None:
         return None
     return str(session[0])
+
+
+def _rests(connection: Connection, session_id: UUID, now: datetime) -> bool:
+    """Under the locks: the session answered `busy` within `marks.BUSY_WAIT` and its task does not wait for its move
+    after a turn - the rule of `candidates` again, for an answer that arrived after the round listed it."""
+    row = connection.execute(
+        f"SELECT t.move_after_turn IS NULL AND {marks.RESTS_SQL} FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+        (now - marks.BUSY_WAIT, session_id),
+    ).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def _cut(
@@ -212,7 +224,8 @@ def consider(
         prompt = _cut(connection, device, pair, now, queued=queued)
         due = prompt is not None
     else:
-        due = state in WAITING and marks.busy(connection, task_id) is None
+        rests = not queued and state in WAITING and _rests(connection, session_id, now)
+        due = state in WAITING and not rests and marks.busy(connection, task_id) is None
     target = room.pick(connection, chosen, now) if due else None
     if target is None:
         return False

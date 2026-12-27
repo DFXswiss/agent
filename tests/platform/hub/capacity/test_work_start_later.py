@@ -45,6 +45,7 @@ from agent_hub.scheduler import occupancy
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_run_model_access import ASK, session_with
 from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
@@ -84,10 +85,12 @@ class Start:
     def __init__(self, scene: Moves, kind: str, session: str, ticket: int = 1) -> None:
         self.scene, self.kind, self.session, self.ticket = scene, kind, session, ticket
         self.operation = operation(scene, session) if kind == "run" else ""
+        self.model: dict[str, Any] | None = None  # the model access a run asks for (ADR-2970)
 
     def body(self, action: str = "poll", cpus: int = 1) -> dict[str, Any]:
         if self.kind == "run":
-            return run(self.session, self.operation, self.ticket, cpus=cpus, action=action)
+            body = run(self.session, self.operation, self.ticket, cpus=cpus, action=action)
+            return body if self.model is None else {**body, "model": self.model}
         return sized(self.session, self.ticket, cpus, action=action)
 
     def post(self, action: str = "poll", cpus: int = 1) -> Any:
@@ -386,11 +389,14 @@ OTHER_SIZE = {"work": 400, "run": 409, "placed": 400}
 
 
 def opens(scene: Moves, db: Any, one: Start, cpus: int = 1) -> None:
-    """The first poll of `one` opens its ticket in the transaction of `db`, as `later.left` does it."""
+    """The first poll of `one` opens its ticket, and binds its model access, in the transaction of `db`, as `later.left`
+    does it."""
     asked = one.request(cpus=cpus)
     key = (asked.session_id, asked.ticket, uuid.UUID(scene.short.id), asked.kind)
     reason = starts.TURN if one.kind == "run" else None
-    assert starts.opened(db, asked, key, need=4096, disk_need=GIB, now=scene.now(), reason=reason) is not None
+    seq = starts.opened(db, asked, key, need=4096, disk_need=GIB, now=scene.now(), reason=reason)
+    assert seq is not None
+    assert starts.first_access(db, asked, seq, scene.now()) is None
 
 
 def overtaken(scene: Moves, monkeypatch: pytest.MonkeyPatch, by: Start, cpus: int = 1) -> None:
@@ -495,6 +501,125 @@ def test_a_ticket_overtaken_by_another_of_its_operation_with_other_cores_is_refu
         overtaken(scene, monkeypatch, first)
         assert second.post(cpus=2).status_code == 409
     assert tickets(scene) == [(f"{1:016x}", 1)]
+
+
+# --- the model access of a run (ADR-2970) ----------------------------------------------------------------------------
+
+
+OTHER_ASK = {**ASK, "max_tokens": 2}
+
+
+def asking(scene: Moves, model: dict[str, Any] | None = ASK, access: str | None = "subscription") -> Start:
+    """A run that asks for `model`, of a session whose current access is of the kind `access`."""
+    session, asked = session_with(scene, access, family=None if access is None else "claude")
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    run_placed(scene, scene.short, scene.room)
+    found = Start(scene, "run", session)
+    found.operation, found.model = asked, model
+    return found
+
+
+def bound(scene: Moves) -> list[tuple[Any, ...]]:
+    return scene.desk.rows("SELECT operation_id::text, session_id::text, models, max_tokens FROM hub.run_relay_ask")
+
+
+@pytest.mark.parametrize("lock_held", [True, False])
+def test_the_first_ticket_of_a_run_binds_its_model_access_on_both_paths(scene: Moves, lock_held: bool) -> None:
+    """Judged at once or left to the worker: the same binding, so the next poll is judged and never refused."""
+    found = asking(scene)
+    asked = [(found.operation, found.session, ASK["models"], ASK["max_tokens"])]
+    with held(scene) if lock_held else nullcontext():
+        first = found.post().json()
+        assert (first["state"], bound(scene)) == ("unplaced" if lock_held else "placed", asked)
+        if lock_held:
+            assert first == left("run")
+            assert found.post().json() == left("run") | {"reason": starts.TURN}
+    later.wait()
+    assert found.row("target IS NOT NULL, closed_at") == (True, None)  # by the worker, or by the first poll
+    assert found.post().json()["state"] == "placed"
+    assert bound(scene) == asked
+
+
+@pytest.mark.parametrize("lock_held", [True, False])
+def test_a_model_access_the_session_does_not_have_ends_the_first_ticket_on_both_paths(
+    scene: Moves, lock_held: bool
+) -> None:
+    found = asking(scene, access=None)
+    with held(scene) if lock_held else nullcontext():
+        answer = found.post().json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.MODEL)
+        assert later.POLL_AFTER not in answer
+        assert (found.row("closed_at, reason"), bound(scene)) == ((scene.now(), starts.INELIGIBLE), [])
+        # nothing is bound: the same poll again gets what became of its ticket, also while a report holds the row
+        assert found.post().json() == {"state": "closed"}
+        with row_held(scene, found):
+            assert found.post().json() == {"state": "closed"}
+
+
+@pytest.mark.parametrize(
+    ("model", "other"), [(ASK, None), (ASK, OTHER_ASK), (None, ASK)], ids=["none", "limit", "added"]
+)
+def test_a_poll_with_another_model_access_than_its_ticket_is_refused_on_every_path(
+    scene: Moves, model: dict[str, Any] | None, other: dict[str, Any] | None
+) -> None:
+    found = asking(scene, model)
+    kept = [] if model is None else [(found.operation, found.session, ASK["models"], ASK["max_tokens"])]
+    with held(scene):
+        assert found.post().json() == left("run")
+        found.model = other
+        assert found.post().status_code == 409  # the open ticket under its row
+        with row_held(scene, found):
+            assert found.post().status_code == 409  # read without the row
+    found.model = model
+    later.wait()
+    granted = found.post().json()
+    assert granted["state"] == "placed"
+    found.model = other
+    assert found.post().status_code == 409
+    with row_held(scene, found):
+        assert found.post().status_code == 409  # the live attempt, read without the ticket's row
+    with scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (found.session,))
+        assert found.post().status_code == 409  # and without the session's row
+    found.model = model
+    assert found.post().json()["placement_id"] == granted["placement_id"]
+    assert bound(scene) == kept
+
+
+@pytest.mark.parametrize("lock_held", [True, False])
+@pytest.mark.parametrize("ticket", [1, 2])
+def test_a_first_poll_overtaken_by_the_binding_of_its_model_access_goes_on(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, ticket: int, lock_held: bool
+) -> None:
+    """Another first poll of the ticket, or of another ticket of the operation, bound the same ask after this one had
+    read none: neither a refusal nor a second binding."""
+    first = asking(scene)
+    found = Start(scene, "run", first.session, ticket)
+    found.operation, found.model = first.operation, ASK
+    with held(scene) if lock_held else nullcontext():
+        overtaken(scene, monkeypatch, first)
+        waiting = lock_held or ticket == 2  # the second ticket waits its turn behind the first one
+        assert found.post().json()["state"] == ("unplaced" if waiting else "placed")
+        assert len(bound(scene)) == 1
+    later.wait()
+    assert first.post().json()["state"] == "placed"
+
+
+@pytest.mark.parametrize("lock_held", [True, False])
+@pytest.mark.parametrize("ticket", [1, 2])
+@pytest.mark.parametrize("other", [None, OTHER_ASK], ids=["none", "limit"])
+def test_a_first_poll_overtaken_by_the_binding_of_another_model_access_is_refused(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, other: dict[str, Any] | None, ticket: int, lock_held: bool
+) -> None:
+    first = asking(scene)
+    found = Start(scene, "run", first.session, ticket)
+    found.operation, found.model = first.operation, other
+    with held(scene) if lock_held else nullcontext():
+        overtaken(scene, monkeypatch, first)
+        assert found.post().status_code == 409
+    assert tickets(scene) == [(f"{1:016x}", 1)]
+    assert [row[3] for row in bound(scene)] == [ASK["max_tokens"]]
 
 
 def test_a_ticket_closed_meanwhile_is_left_to_its_next_poll(scene: Moves) -> None:

@@ -147,17 +147,20 @@ from typing import Any, Literal
 from uuid import UUID
 
 import psycopg
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent_hub.audit.chain import without_audit_lock
+from agent_hub.auth.fields import ModelId
 from agent_hub.capacity import disk, marks, rebalance, room
 from agent_hub.capacity.held import held_back
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError
 from agent_hub.features import PLACED_TEST_RUNS, Switches
+from agent_hub.runplace import relay as runrelay
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler.core import Candidate, Capacity, judge, order
 from agent_hub.scheduler.health import FAILING_THRESHOLD
 from agent_hub.sessions import work_cap
@@ -202,6 +205,8 @@ a poll answered before its retry time carries none, and the runner keeps the las
 WAIT = "wait"
 """The reason of the answer `impossible` when the backstop ended a wait (`BACKSTOP`); `disk` when no device can ever
 hold the size."""
+MODEL = "model"
+"""The reason of the answer `impossible` of a run whose model access the hub refuses (`_model_refused`, ADR-2970)."""
 BACKSTOP = timedelta(seconds=300)
 """The longest a ticket waits for the disk or for the move of its task (`BOUNDED`) from its first poll: then the hub
 ends it with `impossible` and the reason `wait`, whatever another device might give later or however often a move is
@@ -246,6 +251,22 @@ class Declared(BaseModel):
     disk_gib: int | None = Field(strict=True, ge=1, le=65536)
 
 
+class RunModel(BaseModel):
+    """The model access a `test.run` asks for (ADR-2970, `agent_hub.runplace.relay`): the models its command may call
+    and the tokens all its requests may use together."""
+
+    model_config = ConfigDict(extra="forbid")
+    models: list[ModelId] = Field(min_length=1, max_length=4)
+    max_tokens: int = Field(strict=True, ge=1, le=20_000_000)
+
+    @field_validator("models")
+    @classmethod
+    def _once(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("each model once")
+        return value
+
+
 class Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
     session_id: UUID
@@ -257,6 +278,12 @@ class Request(BaseModel):
     """The `test.run` operation of a start of kind `run` (required there, refused on any other kind)."""
     declared: Declared | None = None
     """The run's resource declaration (kind `run` only; null without one)."""
+    model: RunModel | None = None
+    """The model access the run asks for (kind `run` only; absent: none)."""
+
+    def ask(self) -> runplace.Ask | None:
+        """`model` as the hub binds it to the operation (`runplace.check_operation`)."""
+        return None if self.model is None else (tuple(self.model.models), self.model.max_tokens)
 
 
 def _admit(
@@ -615,7 +642,13 @@ def _admit_run(
     reads = disk.Reads(db, now)
     candidates = load.candidates(db, task.wg_id, now, online, run=True, reads=reads)
     classes, held = runplace.eligible_targets(
-        db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id
+        db,
+        caller,
+        [item.device_id for item in candidates],
+        seq,
+        now,
+        org=task.org_id,
+        platform_only=req.model is not None,
     )
     wanted = run_classes(req.cpus, req.declared)
     sized = {
@@ -746,10 +779,12 @@ def _run_sizes(cpus: int, classes: tuple[str, ...]) -> tuple[int, int]:
 
 
 RUN_TICKET_SQL = (
-    "SELECT seq,cpus,operation_id,closed_at,retry_at,created_at,reason FROM hub.work_start"
-    " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE SKIP LOCKED"
+    f"SELECT w.seq, w.cpus, w.operation_id, w.closed_at, w.retry_at, w.created_at, w.reason, {runplace.ASK_SQL}"
+    " FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+    " FOR UPDATE OF w SKIP LOCKED"
 )
-"""The row of a run ticket (`_dispatch_run`, read by `ticket`), held until the commit."""
+"""The row of a run ticket and the model access of its operation (`_dispatch_run`, read by `ticket`), held until the
+commit."""
 
 
 def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended and unjudged answer apart
@@ -772,11 +807,22 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
     for good: a poll, a retry or a close of the same ticket with another operation or other cores is `409 id_conflict`.
     Then the ticket's live attempt is answered (its lease settled: a lease that ran out ends the attempt, on another
     device or on the caller's own alike), a closed ticket answers the attempt that started, and an open ticket without
-    a live attempt is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement."""
+    a live attempt is judged by `_admit_run`. Nothing of this grants the caller a VM outside a placement.
+
+    A run that asks for model access (ADR-2970) is judged against the access of its session with its first ticket
+    (`first_access`) and bound to the operation; from then on every poll must name the same models and limit (`same`,
+    `409 id_conflict`), so neither a later ticket nor a changed poll widens it."""
     assert req.operation_id is not None
     runplace.served(now)  # a request of placed runs reached the hub: no lease lapses within one lease of a gap
     runplace.check_operation(
-        db, req.operation_id, session_id=req.session_id, task_id=task.id, device=device, cpus=req.cpus, key=key
+        db,
+        req.operation_id,
+        session_id=req.session_id,
+        task_id=task.id,
+        device=device,
+        cpus=req.cpus,
+        key=key,
+        ask=req.ask(),
     )
     need, disk_need = _run_sizes(req.cpus, run_classes(req.cpus, req.declared))
     row = ticket(db, RUN_TICKET_SQL, key)
@@ -788,10 +834,11 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
         assert judge
         seq, row = first(db, req, key, RUN_TICKET_SQL, need=need, disk_need=disk_need, now=now)
         retry, created, judged = now, now, None
+        if row is None and (refused := first_access(db, req, seq, now)) is not None:
+            return refused
     if row is not None:
-        seq, cpus, operation, closed, retry, created, judged = row
-        if cpus != req.cpus or operation is None or str(operation) != str(req.operation_id):
-            raise HubError("id_conflict")
+        seq, cpus, operation, closed, retry, created, judged, ask = row
+        same(req, cpus=cpus, operation=operation, ask=runplace.ask_of(ask), closed=closed is not None)
         if closed is not None:
             runplace.settle_started(db, seq, now)
             return runplace.ended_outcome(db, seq, now) or {"state": "closed"}
@@ -825,6 +872,34 @@ def _dispatch_run(  # noqa: PLR0911 - closed, duplicate, placed, waiting, ended 
         return _end(db, seq, reason, waited(None, disk_need, req.cpus, now - waiting_since, reason), now)
     db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, reason, seq))
     return {"state": "unplaced", "reason": reason, **rollout}
+
+
+def first_access(db: room.Connection, req: Request, seq: int, now: datetime) -> dict[str, Any] | None:
+    """The model access a run asks for with the ticket `seq`, which this transaction has just opened (`opened`), on the
+    judged path and in `agent_hub.capacity.later` alike: the final answer that ends the ticket when the hub refuses it
+    (`_model_refused`), else None, with the ask bound to the operation. An ask an earlier ticket bound stands: `opened`
+    compared it with this one. The operation's opening lock is held until the commit, so no other ticket binds the
+    operation meanwhile, and nothing here needs the placement lock or the audit lock. No statement for a run without an
+    ask."""
+    if req.model is None or req.operation_id is None or runrelay.bound(db, req.operation_id):
+        return None
+    refused = _model_refused(db, req, now)
+    return None if refused is None else _end(db, seq, INELIGIBLE, refused, now)
+
+
+def _model_refused(db: room.Connection, req: Request, now: datetime) -> dict[str, Any] | None:
+    """The answer `impossible` with the reason `model` when the hub refuses the model access a new run ticket asks for
+    (`runrelay.refusal`); else None, with the ask bound to the operation. No statement for a run without one."""
+    if req.model is None:
+        return None
+    assert req.operation_id is not None
+    settings = scheduler_settings.access()
+    allowed = {} if settings is None else settings.catalog.allowed
+    message = runrelay.refusal(db, req.session_id, req.model.models, allowed)
+    if message is not None:
+        return {"state": IMPOSSIBLE, "reason": MODEL, "message": message}
+    runrelay.bind(db, req.operation_id, req.session_id, req.model.models, req.model.max_tokens, now=now)
+    return None
 
 
 def _placed_run(db: room.Connection, seq: int, now: datetime) -> dict[str, Any] | None:
@@ -965,13 +1040,30 @@ def ticket(db: room.Connection, sql: str, key: tuple[Any, ...]) -> tuple[Any, ..
 
 
 def same(
-    req: Request, *, cpus: int, memory: int | None = None, operation: UUID | None = None, need: int | None = None
+    req: Request,
+    *,
+    cpus: int,
+    memory: int | None = None,
+    operation: UUID | None = None,
+    need: int | None = None,
+    ask: runplace.Ask | None = None,
+    closed: bool = False,
 ) -> None:
-    """Refuse a request that names another start than its ticket, with the errors of the judged path, before a ticket
-    read without its row's lock answers it: `id_conflict` for a run of another operation or other cores,
-    `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of a ticket of the kind `work` may be
-    that of another class because the hub placed it (`_foreign`), so it refuses nothing."""
-    if req.kind == "run" and (cpus != req.cpus or operation is None or str(operation) != str(req.operation_id)):
+    """Refuse a request that names another start than its ticket, with the same errors on the judged path and before a
+    ticket read without its row's lock answers it: `id_conflict` for a run of another operation, other cores or another
+    model access, `request_invalid` for other cores and, for the kind `ci`, another RAM. The RAM of a ticket of the kind
+    `work` may be that of another class because the hub placed it (`_foreign`), so it refuses nothing.
+
+    `ask`: the model access bound to the ticket's operation, read by the statement that read the ticket
+    (`runplace.ASK_SQL`): the transaction that opens a ticket binds its ask too (`first_access`), so a read that shows
+    the ticket shows it. An open ticket without one was opened by a poll that asked for none, so it gets none later. A
+    `closed` one may be the ticket whose ask the hub refused, which bound nothing: it answers what became of it."""
+    if req.kind == "run" and (
+        cpus != req.cpus
+        or operation is None
+        or str(operation) != str(req.operation_id)
+        or (ask != req.ask() and not (closed and ask is None))
+    ):
         raise HubError("id_conflict")
     if cpus != req.cpus or (req.kind == "ci" and memory != need):
         raise HubError("request_invalid")
@@ -1015,8 +1107,8 @@ def opened(
     until its commit, so the insert never waits for the row of an open transaction - which would last as long as the
     judgement in it - and never violates the unique key. With the operation's lock held no other ticket can bind the
     operation, so the check before the insert (`runplace.check_bound`, a statement of its own that sees every ticket
-    committed until then) holds until the commit: of two tickets with different cores the second is `409
-    id_conflict`."""
+    committed until then) holds until the commit: of two tickets with different cores or another model access the
+    second is `409 id_conflict`. Who opens a run's ticket binds its model access next (`first_access`)."""
     names = [_opening(key)]
     if req.operation_id is not None:
         names.append(str(req.operation_id))
@@ -1024,7 +1116,7 @@ def opened(
     if free is None or not free[0]:
         return None
     if req.operation_id is not None:
-        runplace.check_bound(db, req.operation_id, session_id=req.session_id, cpus=req.cpus, key=key)
+        runplace.check_bound(db, req.operation_id, session_id=req.session_id, cpus=req.cpus, key=key, ask=req.ask())
     row = db.execute(
         OPEN_SQL, (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id, reason)
     ).fetchone()
@@ -1423,7 +1515,7 @@ def _unjudged_locked(
 RUN_PEEK = (
     "SELECT w.closed_at IS NOT NULL, w.retry_at > %s, EXISTS (SELECT 1 FROM hub.run_placement p"
     " WHERE p.work_start = w.seq AND p.state IN ('placed','accepted','running')), w.seq, w.reason, w.cpus,"
-    " w.operation_id"
+    f" w.operation_id, {runplace.ASK_SQL}"
     " FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
 )
 """The unlocked read of a run ticket (`_unjudged_run`): closed, before its retry time, with a live attempt (the
@@ -1441,22 +1533,22 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     (`_dispatch_run` under the lock); one that became due after the unlocked read is handed over the same way, after the
     savepoint is rolled back, so the request takes the placement lock while it holds no row. While another transaction
     holds the ticket's row (a report, a judgement) its attempt is answered as an unlocked read finds it, under the
-    task's and the session's rows and only to a request of the ticket's own operation and cores (`same`); `Ended` when
-    the session is over then, the attempt is over and waits to be settled (`runplace.overdue`), or one of those two rows
-    is held as well and the attempt lives."""
+    task's and the session's rows and only to a request of the ticket's own operation, cores and model access
+    (`same`); `Ended` when the session is over then, the attempt is over and waits to be settled (`runplace.overdue`),
+    or one of those two rows is held as well and the attempt lives."""
     if req.action != "poll":
         return None
     key = (req.session_id, req.ticket, device, req.kind)
     peek = db.execute(RUN_PEEK, (now, *key)).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    closed, early, live, seq, reason, cpus, operation = peek
+    closed, early, live, seq, reason, cpus, operation, ask = peek
     if not (closed or early or live):
         return None  # due without a live attempt by the unlocked read: judged at once
 
     def unlocked(met: Held, *, owned: bool) -> dict[str, Any]:
         """The ticket as an unlocked read finds it; `owned`: this transaction holds the task and the session."""
-        same(req, cpus=cpus, operation=operation)
+        same(req, cpus=cpus, operation=operation, ask=runplace.ask_of(ask), closed=closed)
         attempt = runplace.live(db, seq, locked=False)
         if attempt is not None and (not owned or runplace.overdue(attempt, now) is not None):
             raise Ended from met
@@ -1515,7 +1607,8 @@ def dispatch(
     (`later.left`); False for the worker itself, which gets `Held` and tries again."""
     from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
 
-    if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and req.declared is not None):
+    of_run = req.declared is not None or req.model is not None  # the fields only a run may name
+    if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and of_run):
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
