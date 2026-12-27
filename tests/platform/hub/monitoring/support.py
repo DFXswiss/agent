@@ -39,6 +39,7 @@ SAMPLE_COLUMNS = (
     "uptime_seconds",
     "reachable",
     "state",
+    "free_vm_slots",
     "free_mem_bytes",
 )
 CPU_COLUMNS = (
@@ -67,6 +68,7 @@ def values(**overrides: Any) -> dict[str, Any]:
         "uptime_seconds": 60,
         "reachable": True,
         "state": "running",
+        "free_vm_slots": None,
         "free_mem_bytes": None,
     }
     found.update(overrides)

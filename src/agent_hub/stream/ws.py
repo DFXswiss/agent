@@ -58,7 +58,9 @@ UNSUPPORTED = 1003
 TOO_LARGE = 1009
 INTERNAL = 1011
 RESTART = 1012
-CAPACITY_KEYS = frozenset({"vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"})
+CAPACITY_KEYS = frozenset(
+    {"vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready"}
+)
 OPTIONAL_CAPACITY_KEYS = frozenset(
     {
         "cpus",
@@ -67,6 +69,8 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "vms_running",
         "sessions_active",
         "work_vms_running",
+        "sessions_per_vm",
+        "vms_max",
         "macs_total",
         "macs_free",
         "macs_assigned",
@@ -97,16 +101,7 @@ inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load me
 contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
 the free figure, contracts/changes/FREE-FIGURE.md)."""
 DROPPED_CAPACITY_KEYS = frozenset(
-    {
-        "cpu_load_pct",
-        "cpu_load_max_pct",
-        "disk_container_expected_mib",
-        "disk_work_expected_mib",
-        "vm_slots_total",
-        "vm_slots_free",
-        "sessions_per_vm",
-        "vms_max",
-    }
+    {"cpu_load_pct", "cpu_load_max_pct", "disk_container_expected_mib", "disk_work_expected_mib"}
 )
 """Counters the hub accepts and drops: they are checked as counters, then neither stored nor served nor read.
 
@@ -115,10 +110,7 @@ release before ADR-819: for the one roll-out step of ADR-819 section 9 such a de
 set and the contract once every device reports a load measurement.
 
 The two expected disk figures were sent by a runner of 2026-12-26 only and decide nothing
-(contracts/changes/DISK-FREE.md): a device that runs it stays connected.
-
-The four counts of VMs and sessions are sent by a runner before contracts/changes/VM-SLOTS.md: a device's capacity is
-its RAM, CPU and disk, never a number of VMs. They leave this set and the contract once no device sends them."""
+(contracts/changes/DISK-FREE.md): a device that runs it stays connected."""
 
 SESSION_STATES = frozenset(
     {
@@ -165,7 +157,7 @@ def _items(value: object, keys: tuple[str, str], pattern: re.Pattern[str], state
 
 
 def parse_heartbeat(text: str) -> dict[str, Any]:
-    """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the three counters, optionally the further
+    """The capacity of a heartbeat frame (`FrameInvalid` for anything else): the five counters, optionally the further
     counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
     `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""

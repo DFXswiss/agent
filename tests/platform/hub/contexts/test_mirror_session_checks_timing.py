@@ -126,7 +126,9 @@ def test_the_reads_of_a_commit_and_each_statement_stay_below_100_ms(
     statements = [item for item in figures_now.snapshot().statements if "github-mirror" in item.owner]
     for item in sorted(statements, key=lambda found: -found.largest)[:12]:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
-    print("without any check", [round(i.largest * 1000, 1) for i in statements if "gh_pull_event" in i.shape.text])
-    assert any("gh_pull_event" in item.shape.text for item in statements)
+    # the kept text of a statement is cut, its beginning is this one's alone
+    opened = [round(item.largest * 1000, 1) for item in statements if "SELECT g.created_at" in item.shape.text]
+    print("without any check", opened)
+    assert opened != []
     assert late == []
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []

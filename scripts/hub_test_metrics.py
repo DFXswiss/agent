@@ -63,6 +63,7 @@ SAMPLE_DEFAULTS: Json = {
     "uptime_seconds": 3600,
     "reachable": True,
     "state": "ready",
+    "free_vm_slots": None,
     "free_mem_bytes": None,
 }
 USAGE_DEFAULTS: dict[str, int] = {

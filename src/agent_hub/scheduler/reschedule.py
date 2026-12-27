@@ -6,7 +6,7 @@ A waiting session is a session in state `requested` without a device whose task 
 scheduler's inputs for each waiting session, by the urgency of its task first and then the oldest first (`ORDER`,
 ADR-2928) across workgroups, with the
 task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
-session there; a new VM it needs takes RAM, CPU and disk), so a device that comes back with room for one
+session there; a new VM it needs takes a slot), so a device that comes back with one free slot
 does not get every waiting session - that is room. The order balances the occupancy (ADR-1452): each session's
 transaction reads every candidate's work units again after the placement lock (`load.refreshed`), so the sessions
 placed before it - in this round or by any other path - count, and a round spreads over the eligible devices instead

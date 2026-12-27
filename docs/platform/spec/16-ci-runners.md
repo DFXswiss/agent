@@ -1283,8 +1283,9 @@ operator's machines become pool devices at which time is D-25:
 
 ### 11.1 Capacity model
 - The model for both workloads is §6.6.
-  The capacity is the device's RAM, CPU and disk ([05 §3.4](05-runner.md#34-capacity)); no number of VMs is counted, and the
-  report may carry `cpus` (optional, same section).
+  Today the runner capacity counts RAM only: `vm_slots_total =
+  floor(budget_mib / decisions.vm_size.memory_mib)` ([05 §3.4](05-runner.md#34-capacity)); the capacity report may carry `cpus`
+  (optional, same section).
   The report needs CPU, disk, the macOS counter and the use per workload kind.
 - Admission needs a CPU budget: vCPU per workload kind, class and device, no overcommit or a measured quota (D-10).
 - The operator's acceptance invariant "at most 20 % runtime deviation under load" [OPS] is the acceptance criterion;

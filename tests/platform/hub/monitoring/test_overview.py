@@ -35,9 +35,6 @@ USAGE = {
     "last_provider": "test-provider",
 }
 
-ROOMY = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 0, "pool_ready": 0, "memory_free_mib": 65536}
-"""The capacity of a device that reports its free RAM; one that does not is `unreported` (VM-SLOTS.md)."""
-
 
 def overview(watch: Watch, actor: Any, org: str | None = None) -> dict[str, Any]:
     response = actor.browser.get("/v1/monitoring/overview", params={"org": org or watch.mine.id})
@@ -68,8 +65,7 @@ def test_the_admin_sees_devices_vms_and_sessions(watch: Watch) -> None:
     watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(minutes=5), ended)
     watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(minutes=16), gone)
     add_usage(watch, session)
-    watch.desk.set_capacity(watch.own, ROOMY)
-    own_ts = watch.sample("device", watch.own.id, watch.own, age=20, cpu_ratio=1.25)
+    own_ts = watch.sample("device", watch.own.id, watch.own, age=20, cpu_ratio=1.25, free_vm_slots=3)
     watch.sample("device", watch.own.id, watch.own, age=40, cpu_ratio=0.25)
     watch.sample("vm", vm, watch.own, age=5)
     watch.sample("session", session, watch.own, age=5, state="working", mem_used_bytes=None)
@@ -81,8 +77,7 @@ def test_the_admin_sees_devices_vms_and_sessions(watch: Watch) -> None:
     own = devices[watch.own.id]
     assert (own["online"], own["capacity_low"], own["stale"]) == (True, False, False)
     assert own["latest"]["ts"] == own_ts.isoformat(timespec="milliseconds").replace("+00:00", "Z")
-    assert own["latest"]["cpu_ratio"] == 1.25
-    assert "free_vm_slots" not in own["latest"]
+    assert (own["latest"]["cpu_ratio"], own["latest"]["free_vm_slots"]) == (1.25, 3)
     assert (devices[watch.shared.id]["latest"], devices[watch.shared.id]["stale"]) == (None, True)
     vms = by(body["vms"], "vm_id")
     assert set(vms) == {vm, hidden_vm}
@@ -122,7 +117,7 @@ def test_a_shared_platform_device_shows_only_its_totals_to_each_org(watch: Watch
     other_vm = watch.vm(watch.shared, watch.other.default_wg)
     _, mine_session = watch.session(watch.shared, watch.mine.default_wg)
     _, other_session = watch.session(watch.shared, watch.other.default_wg, watch.other)
-    watch.sample("device", watch.shared.id, watch.shared, free_mem_bytes=1 << 30)
+    watch.sample("device", watch.shared.id, watch.shared, free_vm_slots=1, free_mem_bytes=1 << 30)
     for entity_kind, entity_id in (("vm", mine_vm), ("vm", other_vm), ("session", other_session)):
         watch.sample(entity_kind, entity_id, watch.shared)
     mine = overview(watch, watch.member)
@@ -139,12 +134,11 @@ def test_a_shared_platform_device_shows_only_its_totals_to_each_org(watch: Watch
 
 
 def test_stale_and_capacity_low(watch: Watch) -> None:
-    watch.desk.set_capacity(watch.own, ROOMY)
     watch.sample("device", watch.own.id, watch.own, age=60)
     watch.sample("device", watch.shared.id, watch.shared, age=60.001)
     watch.desk.set_capacity(
         watch.shared,
-        {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 65536, "pool_ready": 0, "memory_free_mib": 0},
+        {"vm_memory_budget_mib": 1, "vm_memory_used_mib": 0, "vm_slots_total": 20, "vm_slots_free": 1, "pool_ready": 0},
     )
     devices = by(overview(watch, watch.admin)["devices"], "device_id")
     assert (devices[watch.own.id]["stale"], devices[watch.own.id]["capacity_low"]) == (False, False)
@@ -202,7 +196,7 @@ def test_the_overview_serves_the_figures_of_the_shared_fixture(watch: Watch) -> 
     for key in ("score_pct", "cpu_pct", "memory_pct", "fresh"):
         assert device["load"][key] == expected["load"][key], key
     assert "cpu_use" not in device
-    for key in ("capacity_low", "capacity_reasons", "memory_use"):
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "session_limit"):
         assert device[key] == expected[key], key
     rates = ("net_rx_rate", "net_tx_rate")
     assert [device["latest"][key] for key in rates] == [expected["latest"][key] for key in rates] == [1000.0, 2000.0]

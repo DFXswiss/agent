@@ -186,8 +186,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             frame = env.hub.frames[0]
             assert frame["vms"] == [{"vm_id": "vm-0000abcd", "state": "running"}]
             assert frame["sessions"] == []
-            assert frame["capacity"]["pool_ready"] == 0
-            assert not {"vm_slots_total", "vm_slots_free", "sessions_per_vm", "vms_max"} & set(frame["capacity"])
+            assert frame["capacity"]["vm_slots_free"] == 0
             for hint in (
                 '{"type":"events","scope_id":"' + SCOPE + '","scope_seq":4}',
                 "not json",
@@ -212,7 +211,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
                 "model.program_records,ready.hub,review.ended,github.release_review,wait.self_pull,"
-                "mac.refusal,loki.pending,start.confirmed,subagent.beside,log.capacity,"
+                "mac.refusal,loki.pending,start.confirmed,subagent.beside,"
                 "central.requests,central.measurement,central.revocation"
             ]
             assert "runner.sync hint_invalid\n" in log

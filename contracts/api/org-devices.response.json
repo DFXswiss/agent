@@ -36,7 +36,7 @@
             "$ref": "../common.json#/$defs/version_text"
           },
           "capacity": {
-            "$ref": "../common.json#/$defs/capacity_served"
+            "$ref": "../common.json#/$defs/capacity"
           },
           "capacity_low": {
             "type": "boolean"
@@ -49,6 +49,9 @@
           },
           "load": {
             "$ref": "../common.json#/$defs/device_load"
+          },
+          "session_limit": {
+            "$ref": "objects.json#/$defs/session_limit"
           },
           "assigned_wgs": {
             "type": "array",
@@ -158,6 +161,7 @@
           "capacity_reasons",
           "memory_use",
           "load",
+          "session_limit",
           "assigned_wgs"
         ],
         "additionalProperties": false

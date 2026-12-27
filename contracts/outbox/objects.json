@@ -779,8 +779,7 @@
             {
               "type": "null"
             }
-          ],
-          "description": "tolerated only (VM-SLOTS.md, the old form of roll-out step 1): the number of VMs an older runner still computes; the hub accepts and drops it"
+          ]
         },
         "free_mem_bytes": {
           "anyOf": [
@@ -1139,6 +1138,7 @@
         "uptime_seconds",
         "reachable",
         "state",
+        "free_vm_slots",
         "free_mem_bytes"
       ],
       "additionalProperties": false

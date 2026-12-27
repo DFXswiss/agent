@@ -30,6 +30,8 @@ export interface VmRow extends Base {
   /** Name of the VM's workgroup; null when it has none or the name is not known. */
   readonly wgName: string | null;
   readonly count: number;
+  /** The hub's limit of sessions per VM of its device (`session_limit`); null without one or without a device. */
+  readonly limit: number | null;
   readonly open: boolean;
   readonly charts: boolean;
   readonly stale: boolean;
@@ -86,7 +88,7 @@ export const staleAt = (item: Sampled, now: number): boolean => freshness(item, 
 /** The rows below the nodes of one build: `vm` and `session` append a node with its open children to `rows`. */
 export interface Builder {
   readonly rows: TreeRow[];
-  readonly vm: (node: VmNode, level: number) => void;
+  readonly vm: (node: VmNode, level: number, limit: number | null) => void;
   readonly session: (item: MonitoredSession, level: number) => void;
 }
 
@@ -124,7 +126,7 @@ export function treeBuilder(input: TreeInput): Builder {
         stale: stale(child),
       });
   };
-  const vm = (node: VmNode, level: number) => {
+  const vm = (node: VmNode, level: number, limit: number | null) => {
     const item = node.vm;
     const open = opened.has(sessionsKey(item.vm_id));
     rows.push({
@@ -134,6 +136,7 @@ export function treeBuilder(input: TreeInput): Builder {
       item,
       wgName: item.wg_id === null ? null : (input.workgroups.get(item.wg_id) ?? null),
       count: node.sessions.length,
+      limit,
       open,
       charts: opened.has(chartsKey('vm', item.vm_id)),
       stale: stale(item),
@@ -150,7 +153,7 @@ export function treeBuilder(input: TreeInput): Builder {
  *  then sessions without a known VM. */
 export function unassignedRows(input: TreeInput): TreeRow[] {
   const build = treeBuilder(input);
-  for (const node of input.tree.vms) build.vm(node, 0);
+  for (const node of input.tree.vms) build.vm(node, 0, null);
   for (const item of input.tree.sessions) build.session(item, 0);
   return build.rows;
 }
@@ -159,7 +162,7 @@ export function unassignedRows(input: TreeInput): TreeRow[] {
 export function deviceChildren(build: Builder, node: DeviceNode): void {
   const id = node.device.device_id;
   if (node.vms.length === 0) build.rows.push({ kind: 'none', key: `nv ${id}`, level: 1, of: 'device', id });
-  for (const child of node.vms) build.vm(child, 1);
+  for (const child of node.vms) build.vm(child, 1, node.device.session_limit);
 }
 
 export const rowKey = (row: TreeRow): string => row.key;

@@ -77,13 +77,14 @@ function overview(w: OrgWorld, now: number) {
       {
         device_id: DEV,
         online: true,
-        capacity: { ...CAPACITY },
+        capacity: { ...CAPACITY, vm_slots_free: 0 },
         capacity_low: true,
         ...FIGURES,
-        capacity_reasons: ['memory'],
+        capacity_reasons: ['slots'],
         latest: sample(now - 5000, {
           reachable: false,
           uptime_seconds: null,
+          free_vm_slots: null,
           free_mem_bytes: null,
         }),
         stale: false,
@@ -372,7 +373,7 @@ describe('monitoring screen', () => {
     expect(screen.queryByTestId('devices.item')).toBeNull();
   });
 
-  it('names a stopped synchronisation of a device and the sessions of its VMs without a limit', async () => {
+  it('names a stopped synchronisation of a device and the session limit of its VMs', async () => {
     await setup({
       path: devicesPath,
       // the runner reports its free disk as well
@@ -389,7 +390,10 @@ describe('monitoring screen', () => {
         const disk = { disk_used_bytes: 25 * GIB, disk_limit_bytes: 100 * GIB, disk_share: null };
         return {
           ...body,
-          devices: [{ ...first, latest: { ...first!.latest, ...disk, state: 'sync_fatal' } }, second],
+          devices: [
+            { ...first, latest: { ...first!.latest, ...disk, state: 'sync_fatal' }, session_limit: 16 },
+            second,
+          ],
           vms: body.vms.map((item) =>
             item.vm_id === 'vm-00000001'
               ? { ...item, latest: sample(Date.now(), { reachable: false }), stale: false }
@@ -408,7 +412,7 @@ describe('monitoring screen', () => {
     expect(within(device(DEV2)).queryByTestId('devices.item.disk')).toBeNull();
     fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
     const vm1 = within(vm('vm-00000001'));
-    expect(vm1.getByTestId('monitoring.vm.sessions-toggle')).toHaveTextContent('Sessions (1)');
+    expect(vm1.getByTestId('monitoring.vm.sessions-toggle')).toHaveTextContent('Sessions (1 of 16)');
     expect(vm1.getByTestId('monitoring.vm.reachable')).toHaveTextContent('Unreachable');
     expect(vm1.getByTestId('monitoring.vm.reachable')).toHaveAttribute('data-reachable', 'false');
     expect(vm1.getByTestId('monitoring.vm.network')).toHaveTextContent('↓ 1,000 B ↑ 500 B total');
@@ -768,7 +772,7 @@ describe('the measured values of a device card as a collapsible section (06-web.
     const first = await setup({
       path: devicesPath,
       hub: (w) => [
-        hubRow(w.others.dev1.id, { capacity_low: true, capacity_reasons: ['memory'] }),
+        hubRow(w.others.dev1.id, { capacity_low: true, capacity_reasons: ['slots'] }),
         hubRow(w.others.dev2.id, { online: false }),
       ],
       locks: prefsCollapseLocks(page(), 'user-test'),
@@ -1491,9 +1495,7 @@ describe('monitoring tree rows', () => {
       const build = treeBuilder(input(['sessions vm-0000000a']));
       deviceChildren(build, tree.devices[0]!);
       expect(keys(build.rows)).toEqual(['1 v vm-0000000a', `2 s ${S1}`]);
-      expect(build.rows[0]).toMatchObject({ kind: 'vm', count: 1, open: true });
-      // a VM has no limit of sessions
-      expect(build.rows[0]).not.toHaveProperty('limit');
+      expect(build.rows[0]).toMatchObject({ kind: 'vm', limit: null, count: 1, open: true });
       const empty = treeBuilder(input());
       deviceChildren(empty, { ...tree.devices[0]!, vms: [] });
       expect(empty.rows).toEqual([{ kind: 'none', key: `nv ${CARD}`, level: 1, of: 'device', id: CARD }]);

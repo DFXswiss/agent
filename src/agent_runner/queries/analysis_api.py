@@ -98,6 +98,7 @@ METRICS = frozenset(
         "net_tx_bytes",
         "uptime_seconds",
         "reachable",
+        "free_vm_slots",
         "free_mem_bytes",
         "cpu_busy_ratio",
         "cpu_job_busy_ratio",
