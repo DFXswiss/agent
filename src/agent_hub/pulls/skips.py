@@ -58,7 +58,7 @@ GIVE_UP = timedelta(minutes=20)
 SKIP, TODO, FIXME, FAILING = "skip", "todo", "fixme", "failing"
 KINDS = (SKIP, TODO, FIXME, FAILING)
 MAX_MARKERS = 5000
-MAX_FILE_BYTES = 8 * 1024 * 1024
+MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024
 TIMEOUT = httpx.Timeout(30.0)
 CHUNK = 256 * 1024
@@ -84,15 +84,22 @@ _PYTHON = re.compile(
 _GUARD = re.compile(rb"[ \t}]*(?:if|elif|else|case|switch|catch|except)\b")
 _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 """A line that ends what a line of the same indent above it began, as the last one of a condition over several lines."""
-_STRING = rb"'(?:\\.|[^'\\\n])*'" + rb'|"(?:\\.|[^"\\\n])*"'
-_SCRIPT_ASIDE = re.compile(_STRING + rb"|//[^\n]*|(?<!\S)/\*.*?\*/", re.DOTALL)
+_STRING = rb"'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'?" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"?'
+_SCRIPT_ASIDE = re.compile(
+    _STRING + rb"|`[^`\\\n]*+(?:\\.[^`\\\n]*+)*+`?|//[^\n]*+|(?<!\S)/\*[^*]*+(?:\*(?!/)[^*]*+)*+(?:\*/)?", re.DOTALL
+)
 _PYTHON_ASIDE = re.compile(
-    rb"'''(?:\\.|[^\\])*?'''|" + rb'"""(?:\\.|[^\\])*?"""|' + _STRING + rb"|#[^\n]*",
+    rb"'''[^'\\]*+(?:(?:\\.|'(?!''))[^'\\]*+)*+(?:''')?|"
+    + rb'"""[^"\\]*+(?:(?:\\.|"(?!""))[^"\\]*+)*+(?:""")?|'
+    + _STRING
+    + rb"|#[^\n]*+",
     re.DOTALL,
 )
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
-comment."""
-_VISIBLE = re.compile(rb"[^\n]")
+comment. What nothing closes ends with its line or with the file, and no part is read twice (`*+`), so the time grows
+with the size of the file alone: a search holds every other thread of the hub (E-87)."""
+_BLANK, _CONTINUED = (bytes(byte if byte == 10 else fill for byte in range(256)) for fill in (32, 0))
+"""Every byte but a line's end as a space, or as NUL."""
 _LANGUAGES: Mapping[str, tuple[re.Pattern[bytes], re.Pattern[bytes]]] = {
     **dict.fromkeys(("cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"), (_SCRIPT, _SCRIPT_ASIDE)),
     "py": (_PYTHON, _PYTHON_ASIDE),
@@ -135,8 +142,8 @@ def _indent(line: bytes) -> int:
 def _blank(match: re.Match[bytes]) -> bytes:
     token = match[0]
     if token[:1] in b"/#":
-        return _VISIBLE.sub(b" ", token)
-    return _VISIBLE.sub(b"\0", token) if token[:3] in (b"'''", b'"""') else token
+        return token.translate(_BLANK)
+    return token.translate(_CONTINUED) if token[:3] in (b"'''", b'"""') else token
 
 
 def _guarded(text: bytes, start: int) -> bool:

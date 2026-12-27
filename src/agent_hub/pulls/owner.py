@@ -37,7 +37,8 @@ them. `total` of `entries` is null while the hub holds none of the lists asked f
 **The table of the ignored** (`_table`, ADR-3234): per repository how many response times and how many tests are
 ignored, the most first. A cell's `state` is `none` where the repository keeps nothing that could be ignored, neither
 a list nor a marker, `unread` until the hub knows it, `running`, `waiting` or `failed` while a figure is that of an
-older read (`read_at`), else `current`; the tests' figure is the sum of `runs` and `markers` as far as they are known.
+older read (`read_at`, never the time of a read that failed), else `current`; the tests' figure is the sum of `runs` and
+`markers` as far as they are known.
 The number of the markers was counted by the read itself (`hub.core_skip_read.markers`), never by a request; it is
 `waiting` once the branch has a newer head. The rows of a list whose file is gone are ignored nowhere: neither the table
 nor `skipped` counts or shows them.
@@ -294,8 +295,9 @@ def _list_cell(item: Mapping[str, Any], problem: str | None, read_at: str | None
     else:
         shown = "waiting" if state == "waiting" or problem is not None else "current"
     count = None if counts is None else counts["ignored"]
-    at = None if counts is None else read_at if state == "current" else item["written_at"]
-    return {"state": shown, "count": count, "read_at": at}
+    # a failed read moves the repository's `read_at` too (`store.set_read_error`); the list's own times stay
+    at = item["written_at"] if state != "current" else item["seen_at"] if shown == "failed" else read_at
+    return {"state": shown, "count": count, "read_at": None if counts is None else at}
 
 
 def _skip_cell(row: Sequence[Any] | None, now: datetime) -> Cell:

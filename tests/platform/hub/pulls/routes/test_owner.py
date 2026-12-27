@@ -704,6 +704,29 @@ def test_the_table_says_how_the_read_of_a_list_stands(
     assert (row["measurements"]["state"], row["measurements"]["count"]) == expected
 
 
+@pytest.mark.parametrize(
+    ("values", "facts", "read"),
+    [
+        ({}, {}, 0),  # GitHub named this file again when it was asked last
+        ({}, {"read_at": -1}, -1),
+        ({}, {"read_error": "not_installed"}, -5),  # the failed read moved the time of the repository
+        ({}, {"read_failure": "forbidden", "read_failure_at": 0}, -5),
+        ({"seen_sha": SHA_B}, {}, -7),
+        ({"failed_at": 0}, {}, -7),
+    ],
+    ids=str,
+)
+def test_a_number_never_has_the_time_of_a_read_that_failed(
+    desk: Desk, seed: Seed, values: Json, facts: Json, read: int
+) -> None:
+    def times(found: Json) -> Json:
+        return {name: seed.now + value * HOUR if name.endswith("_at") else value for name, value in found.items()}
+
+    held(seed, repo(seed, **times(facts)), lists.TIMES, **times({"seen_at": -5, "written_at": -7, **values}))
+    [row] = get(desk)["ignored_by_repo"]
+    assert (row["measurements"]["count"], row["measurements"]["read_at"]) == (0, format_time(seed.now + read * HOUR))
+
+
 def test_the_ignored_tests_of_a_repository_are_the_rows_behind_its_figure(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,6 +1,7 @@
 # ADR-3234: Ignored measurements and ignored tests per repository
 
 Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
+Amended on 2026-12-27 (#3421): the time of a number after a failed read (point 10), and how long one file may take (point 9).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -42,9 +43,11 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
    The read also counts the markers and keeps their number (`hub.core_skip_read.markers`), so no request counts them.
    Whether a row of a list is ignored depends on the time of the question, so the hub judges the rows it holds then, as for every other figure of the page.
 9. The job rests between two files once it computed for two milliseconds, because the hub is one process and a request must not wait for it ([E-87](../KONZEPT.md#e-87)).
+   No other thread of the hub runs while one file is searched, so the time of a search grows with the file's size alone, whatever the file holds, and a test file of more than 4 MiB is refused.
    A read breaks off when the hub stops, so a restart does not wait for it; the next hub reads again.
 10. **The table** stands in the answer of `GET /v1/orgs/{org}/github/{owner}` (`ignored_by_repo`), the repository with the most ignored entries first.
     Each number has its state and the time it was read: `current`, `running`, `waiting` (a newer state follows), `failed`, `unread`, or `none`.
+    After a failed read the older number keeps the time it was last known to be right, never the time of the failure.
     `none` says "none kept here": the repository has neither the list nor, for the tests, any marker.
     A repository that keeps the list and ignores nothing shows 0.
     The number of the markers waits as soon as the branch has a newer head than the one read, also where that read found none; then no number stands there, never a 0.
