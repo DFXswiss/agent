@@ -72,8 +72,6 @@
   "vm-state.deleted": "Deleted",
   "truncated": "Showing the {shown} most recently active of {total} sessions.",
   "devicesTruncated": "Showing the first {shown} devices; the hub has more.",
-  "tree.more": "{count} more rows – show",
-  "tree.above": "{count} rows above – show",
   "tree.top": "Back to the top",
   "chart.table.cut": "Showing the newest {shown} of {total} points.",
   "capacity.title": "Net free over time",

@@ -19,6 +19,8 @@ from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.github.quota import ResponseCache
 
+from .run10_kit import NoGit
+
 REPO = "octo-org/hello"
 HEAD = "a" * 40
 OLD = "b" * 40
@@ -240,7 +242,7 @@ class Answer:
         self.headers: dict[str, str] = {}
 
 
-class FakeGitHub:
+class FakeGitHub(NoGit):
     """GitHub as the rule reads it: the repository and its trusted files by path; anything else is GitHub's 404."""
 
     api_url = "https://api.github.com"

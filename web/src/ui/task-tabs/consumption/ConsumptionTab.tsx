@@ -324,6 +324,7 @@ function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
         newest="start"
         page={PAGE}
         maxRows={MAX_ROWS}
+        byHand
         testId="consumption.sessions.window"
         renderWindow={(rows) => (
           <ResponsiveTable

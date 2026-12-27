@@ -560,7 +560,7 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     made = _provider(world, key)
     made.verify()
     now = [0.0]
-    scope = Scope(TENANT, made.installed_repositories, pending=made.further_pending, clock=lambda: now[0])
+    scope = Scope(TENANT, reach=made.reach, clock=lambda: now[0])
     scope.refresh_installed()
     assert (scope.known, scope.reaches("dfxswiss/agent"), scope.reaches(GIFT)) == (True, True, False)
     # the own account is decided, the further one is not
@@ -574,6 +574,57 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     now[0] += INSTALLED_RETRY_SECONDS
     scope.refresh_installed()
     assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("nobody/site")) == (True, True, True)
+
+
+def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scope's answer lacks the further repositories, and the job's check verifies them right after it, before the
+    scope kept the answer: the answer still says that it may lack them."""
+    world.failing.append("gifts")
+    made = _provider(world, key)
+    made.verify()
+    answered = made.reach
+
+    def verified_after() -> tuple[frozenset[str], bool] | None:
+        found = answered()
+        world.failing.clear()
+        assert isinstance(made.verify_further()[7373], Further)
+        assert not made.further_pending()
+        return found
+
+    monkeypatch.setattr(made, "reach", verified_after)
+    now = [0.0]
+    scope = Scope(TENANT, reach=HubTokens(lambda: made).reach, clock=lambda: now[0])
+    scope.refresh_installed()
+    assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("DFXswiss/other")) == (False, False, True)
+    now[0] += INSTALLED_RETRY_SECONDS  # asked again as soon as after a failed read
+    scope.refresh_installed()
+    assert (scope.reaches(GIFT), scope.decides(GIFT)) == (True, True)
+
+
+def test_the_check_ends_with_a_refusal_of_the_own_binding_also_when_nothing_is_left_to_ask(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another check takes the installation off the list and the own binding is refused right after this one read it."""
+    bindings = Bindings()
+    made = _provider(world, key, bindings)
+    made.verify()
+    named = made._name_further
+
+    def refused_after(listed: Any) -> Any:
+        found = named(listed)
+        world.named = ()
+        named(listed)
+        bindings.bound.pop((TENANT, APP_ID))
+        with pytest.raises(DfxAppError, match="org_not_bound"):
+            made.verify()
+        return found
+
+    monkeypatch.setattr(made, "_name_further", refused_after)
+    with pytest.raises(DfxAppError, match="org_not_bound"):
+        made.verify_further()
+    assert world.gifts.calls == []
 
 
 def test_a_refusal_of_the_own_binding_during_the_check_gives_no_answer(world: World, key: rsa.RSAPrivateKey) -> None:
@@ -648,25 +699,27 @@ def test_a_rate_limit_of_the_further_account_holds_it_alone(
     assert _rest(reader, GIFT).data == {}
 
 
-def test_the_guard_and_the_meter_of_a_repository_are_those_of_its_installation(
+def test_the_guard_of_a_repository_and_the_meter_of_a_token_are_those_of_its_installation(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
     made = _verified(world, key)
     reader, tokens = _reader(world, made), HubTokens(lambda: made)
     assert reader.guard_on("Gift-Org/shop") is made.guard_of(7373) is not made.guard
-    assert tokens.meter_identity_on("Gift-Org/shop") == hub_meter.identity_of(7373)
     # the provider's own account, and one no installation is on
     for repo in ("DFXswiss/agent", "nobody/site"):
         assert reader.guard_on(repo) is made.guard
-        assert tokens.meter_identity_on(repo) == made.meter_identity
-    assert HubTokens(lambda: None).meter_identity_on(GIFT) is None
+    named, merge = {}, made.identity.operations["merge"].permissions
+    for repo in ("Gift-Org/shop", "DFXswiss/agent"):
+        token, named[repo] = tokens.metered_token(repo, merge, org=TENANT)
+        assert token == tokens.token(repo, merge, org=TENANT)  # the kept one
+    assert named == {"Gift-Org/shop": hub_meter.identity_of(7373), "DFXswiss/agent": made.meter_identity}
 
 
-def test_the_guard_and_the_meter_are_answered_while_github_is_asked(world: World, key: rsa.RSAPrivateKey) -> None:
+def test_the_guard_is_answered_while_github_is_asked(world: World, key: rsa.RSAPrivateKey) -> None:
     """The pull reader asks for the guard inside its transaction: it never waits for the provider's lock, which another
     thread holds during its requests to GitHub (`verify`)."""
     made = _verified(world, key)
-    reader, tokens = _reader(world, made), HubTokens(lambda: made)
+    reader = _reader(world, made)
     asked, answered = threading.Event(), threading.Event()
     handler = world.own.handler
 
@@ -682,14 +735,12 @@ def test_the_guard_and_the_meter_are_answered_while_github_is_asked(world: World
             assert asked.wait(30)
             repos = (GIFT, "DFXswiss/agent")
             guards = threads.submit(lambda: [reader.guard_on(repo) for repo in repos]).result(timeout=10)
-            meters = threads.submit(lambda: [tokens.meter_identity_on(repo) for repo in repos]).result(timeout=10)
             assert not verifying.done()
         finally:
             answered.set()
         verifying.result(timeout=30)
     assert guards[0] is made.guard_of(7373) is not made.guard
     assert guards[1] is made.guard
-    assert meters == [hub_meter.identity_of(7373), made.meter_identity]
 
 
 def test_a_graphql_limit_and_reading_of_the_further_account_go_to_its_own_guard(

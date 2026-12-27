@@ -1,7 +1,7 @@
 // The Sessions tab under volume in jsdom (06-web.md section 5.3, ADR-086 section 1): the flattened tree is a window
 // of at most `MAX_ROWS` rows with the depth as indentation, and one selector delivers the task's sessions and usage; the
 // presence of the task's devices is read once for the list (KOR-40 facts kept).
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { createI18n } from '../../src/core/i18n';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -15,6 +15,7 @@ import { sessionRow, SMALL_FIGURES, taskRow, taskWorld } from '../core/tasks/wor
 import { MAIN, mount, TASK } from './chat-world';
 import { appStandIn } from './app-stand-in';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
+import { readOn } from './reach';
 
 const OTHER_TASK = '0190f000-0000-7000-8000-000000000002';
 
@@ -75,10 +76,9 @@ describe('sessions tab under volume', () => {
     expect(within(nodes[1]!).getByTestId('sessions.link').parentElement).toHaveClass('pl-4');
     expect(within(nodes[2]!).getByTestId('sessions.link').parentElement).toHaveClass('pl-8');
     expect(nodes[2]).toHaveTextContent('Subagent 1.1');
-    expect(screen.getByTestId('sessions.tree.older')).toHaveTextContent(String(COUNT + 2 - WINDOW));
-    fireEvent.click(screen.getByTestId('sessions.tree.older'));
+    readOn('sessions.tree');
     expect(within(tree).getAllByTestId('sessions.node')).toHaveLength(WINDOW + PAGE);
-    for (let i = 0; i < 4; i += 1) fireEvent.click(screen.getByTestId('sessions.tree.older'));
+    for (let i = 0; i < 4; i += 1) readOn('sessions.tree');
     expect(within(tree).getAllByTestId('sessions.node').length).toBeLessThanOrEqual(MAX_ROWS);
   });
 

@@ -67,7 +67,13 @@ class Provider:
 
 
 class Reaches:
-    """The installation's scope (`github_access.Scope.reaches`): `REPO` only."""
+    """The installation's scope (`github_access.Scope.reaches`): `REPO` only, and it decides on every repository."""
+
+    def seen(self) -> Reaches:
+        return self
+
+    def decides(self, _repo: str) -> bool:
+        return True
 
     def reaches(self, repo: str) -> bool:
         return repo.lower() == REPO

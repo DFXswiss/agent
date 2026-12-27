@@ -261,6 +261,7 @@ EXPECTED = {
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
     "after_pulls": [],
     "summary_both": True,
+    "text_check": hubfacts.TEXT_VERSION,
 }
 
 
