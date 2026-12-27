@@ -806,8 +806,7 @@ export function WorkgroupList(props: {
   // the devices each shown row read (its "Where tasks run" cell), for "Switch now" in its row menu
   const [loaded, setLoaded] = useState<ReadonlyMap<string, WorkgroupDevices>>(NO_DEVICES);
   const onDevices = useCallback(
-    (wg: string, devices: WorkgroupDevices) =>
-      setLoaded((before) => (before.get(wg) === devices ? before : new Map(before).set(wg, devices))),
+    (wg: string, devices: WorkgroupDevices) => setLoaded((before) => new Map(before).set(wg, devices)),
     [],
   );
   const entries = useMemo(

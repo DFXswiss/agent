@@ -9,7 +9,7 @@
 // number in the rows the page holds (the hub reads no title).
 import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
-import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
+import { TASK_SORTS } from '../../../core/costs/costs';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
@@ -21,9 +21,9 @@ export function CostsPersonScreen() {
   const { org, user } = useParams() as { org: string; user: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const order = useHubSort<TaskItem, TaskSort>(TASK_SORTS);
+  const sort = useHubSort(TASK_SORTS);
   const text = useTaskText();
-  const read = useCostPerson(org, user, state.query, order.sort);
+  const read = useCostPerson(org, user, state.query, sort);
   const name = usePersonName(org)(user);
   const answer = read.answer;
   const items = taskItems(org, read.tasks, null, state.search);

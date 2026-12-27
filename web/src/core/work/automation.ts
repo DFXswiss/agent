@@ -447,7 +447,7 @@ export interface Creation {
 const canonical = (value: unknown): string =>
   JSON.stringify(value, (_key, item: unknown) =>
     item !== null && typeof item === 'object' && !Array.isArray(item)
-      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)))
       : item,
   );
 
@@ -595,13 +595,7 @@ export async function writeRuleProfile(
   allowed: () => boolean = () => true,
 ): Promise<void> {
   // the shared writer as it is, with a client that refuses each request once the access is gone
-  const guarded: TasksContext = {
-    store: context.store,
-    client: guardedClient(context.client, allowed),
-    refreshLog: (owner) => context.refreshLog(owner),
-    ingest: (owner, scopeId, items) => context.ingest(owner, scopeId, items),
-    now: () => context.now(),
-  };
+  const guarded: TasksContext = { ...context, client: guardedClient(context.client, allowed) };
   try {
     await changeOrgEvent(guarded, org, RULE_KIND, ref, () => ({ name, ...(description !== '' && { description }) }));
   } catch (error) {

@@ -205,7 +205,7 @@ describe('the one page "Pull Requests" (switch on)', () => {
     setLog(t.store, t.org, t.world.log!);
     await scene(t);
     switches(t, true);
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     const link = await screen.findByTestId('pulls.one.person');
     expect(screen.getByTestId('open-pulls.filter.select').tagName).toBe('INPUT');
     link.focus();

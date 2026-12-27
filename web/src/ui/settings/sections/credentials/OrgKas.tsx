@@ -820,11 +820,6 @@ export function KasMove({
   // organization; a preselected organization that changed (`autoChanged`, the move waits for a choice) ends it alike;
   // without any target (the user lost the role it was tried with) its words stay, its command does not
   if (failed !== null && failed.org !== org && (org !== null || (autoChanged && orgs.length > 0))) setFailed(null);
-  // the target of the newest render, for an answer that arrives after the target changed (`move`)
-  const target = useRef(org);
-  useEffect(() => {
-    target.current = org;
-  }, [org]);
   // a choice is shown unless the only target is the one team organization, nothing was chosen that is gone and the
   // preselected organization is the one shown before
   const choice = lost || autoChanged || !(orgs.length === 1 && targets.preselected !== null);
@@ -853,8 +848,8 @@ export function KasMove({
       await moveKasToOrg(app.tasks, tried);
       onMoved();
     } catch (error) {
-      // a late answer for an organization that is no longer the target says nothing about another one chosen now
-      if (target.current === tried || target.current === null) setFailed({ org: tried, code: requestErrorCode(error) });
+      // the choice waits while a move runs, so the target is still the tried organization or, that one lost, none
+      setFailed({ org: tried, code: requestErrorCode(error) });
     } finally {
       setBusy(false);
     }

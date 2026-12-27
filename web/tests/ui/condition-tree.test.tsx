@@ -2,7 +2,7 @@
 // everything closed at the start, three levels opened by a click or the arrow keys, the single fact at the lowest one,
 // the opened entry in the address, "Only open ones", and a changed state marked for a moment.
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { treeOf } from '../../src/core/merges/tree';
@@ -106,6 +106,29 @@ describe('the tree of the merge conditions', () => {
     expect(screen.getByTestId('address').textContent).toBe('');
     fireEvent.click(row('review2'));
     expect(isOpen('review2.review2_blockers')).toBe(false);
+  });
+
+  it('goes up by one level in the address when an entry below a point is closed', () => {
+    show(pointsWith(blockedReview()), '/?merge=review2.review2_blockers.blocker');
+    fireEvent.click(row('review2.review2_blockers'));
+    expect(screen.getByTestId('address')).toHaveTextContent('?merge=review2');
+    expect(isOpen('review2')).toBe(true);
+    expect(isOpen('review2.review2_blockers')).toBe(false);
+  });
+
+  it('opens the entry of a link followed on the page, and keeps what was open', () => {
+    render(
+      <MemoryRouter>
+        {view(pointsWith(mixedChecks()))}
+        <Link to="/?merge=checks.check-0000000003">To the check</Link>
+      </MemoryRouter>,
+    );
+    fireEvent.click(row('hub'));
+    expect(isOpen('checks')).toBe(false);
+    fireEvent.click(screen.getByRole('link', { name: 'To the check' }));
+    expect(isOpen('checks')).toBe(true);
+    expect(isOpen('checks.check-0000000003')).toBe(true);
+    expect(isOpen('hub')).toBe(true);
   });
 
   it('opens the entry a shared address names, and none for an address it does not know', () => {
@@ -247,6 +270,16 @@ describe('the tree of the merge conditions', () => {
     });
     show(pointsWith(group('hub', [failed])));
     expect(short('hub')).toBe('GitHub refused the merge. · 0 of 1');
+  });
+
+  it('says "Another reason" for a failed merge without a named one', () => {
+    show(pointsWith(group('hub', [leaf('last_attempt', 'open', 'attempt_failed')])));
+    expect(short('hub')).toBe('Another reason · 0 of 1');
+  });
+
+  it('keeps the count of a group whose state none of its entries has', () => {
+    show(pointsWith(group('hub', [leaf('assessor', 'met', 'assessor_ready')], { state: 'open' })));
+    expect(short('hub')).toBe('1 of 1 met');
   });
 
   it('names a protection rule the hub does not know', () => {

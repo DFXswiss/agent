@@ -82,7 +82,6 @@ const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
   failed: 'bad',
   cancelled: 'cancel',
 };
-const ringOf = (state: string): RingKind => STATE_RING[state as RequestState] ?? 'idle';
 /** The ring of the line of state. */
 const LINE_RING: Readonly<Record<Line, RingKind>> = { ...STATE_RING, closed: 'cancel', waits: 'wait' };
 /** The ended states at the shown head: the line says the reason and what happens next. */
@@ -214,7 +213,7 @@ function useHistoryColumns(): readonly Column<HistoryItem>[] {
       cell: ({ event }) => (
         <StateLabel
           label={t(`merge.state.${event.state}`)}
-          ring={ringOf(event.state)}
+          ring={STATE_RING[event.state]}
           wrap
           testId="merge.history.state"
         />
@@ -388,7 +387,7 @@ function Current({
           data-state={request.state}
           data-origin={request.origin}
         >
-          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />}
+          {!said && <StateLabel label={t(`merge.state.${request.state}`)} ring={STATE_RING[request.state]} wrap />}
           <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
           {request.cancel_requested && live && (
             <span className="basis-full text-gray-600" data-testid="merge.request.cancel_requested">

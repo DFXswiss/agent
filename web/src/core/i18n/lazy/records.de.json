@@ -188,6 +188,5 @@
   "todo.done_by": "Erledigt durch {pull}",
   "reason.todo_state": "Das To-do hat sich inzwischen geändert; lies die Liste neu.",
   "reason.todo_exists": "Dieses To-do ist bereits hinzugefügt; lies die Liste neu.",
-  "reason.open_todos_limit": "Der Task hat bereits 200 offene To-dos.",
-  "reason.pull_address_invalid": "Das ist keine Adresse eines Pull Requests."
+  "reason.open_todos_limit": "Der Task hat bereits 200 offene To-dos."
 }

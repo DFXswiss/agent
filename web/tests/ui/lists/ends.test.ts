@@ -1,7 +1,7 @@
 // U-WEB-lists-ends (ADR-086 section 1): when the reader is near an end of a windowed list - what is watched (the end of
 // the list, or the row at the edge of a box that scrolls inside the list), in which box, and which rows count as near.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { endMark, NEAR_END_MARGIN, nearView, scrollParent, watchEnds } from '../../../src/ui/lists/ends';
+import { endMark, NEAR_END_MARGIN, nearView, scrollParent, watchEnds, watchReturn } from '../../../src/ui/lists/ends';
 
 const box = (top: number, height: number) => () => ({ top, bottom: top + height, height }) as DOMRect;
 
@@ -154,5 +154,23 @@ describe('watchEnds', () => {
     expect(watchEnds(new Map([['older', build('page').end]]), onNear)()).toBeUndefined();
     expect(made).toEqual([]);
     expect(onNear).not.toHaveBeenCalled();
+  });
+
+  it('reports the return to the end at the top until one led to something, and forgets then that it was left', () => {
+    const { end } = build('page');
+    const below = { current: false };
+    const onReturn = vi.fn(() => false);
+    watchReturn(end, null, below, onReturn);
+    // past the end and back: nothing to do there yet, so the next return is reported again
+    made[0]!.report(false);
+    made[0]!.report(true);
+    expect(onReturn).toHaveBeenCalledTimes(1);
+    expect(below.current).toBe(true);
+    onReturn.mockReturnValue(true);
+    made[0]!.report(true);
+    expect(onReturn).toHaveBeenCalledTimes(2);
+    expect(below.current).toBe(false);
+    made[0]!.report(true);
+    expect(onReturn).toHaveBeenCalledTimes(2);
   });
 });

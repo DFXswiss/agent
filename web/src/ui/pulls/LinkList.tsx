@@ -138,7 +138,7 @@ export interface LinkEntry {
 }
 
 export function LinkRow({ item }: { readonly item: LinkEntry }) {
-  return <PullRow org={item.org} link={item.link} writer={item.writer} showTask={item.showTask} table />;
+  return <PullRow org={item.org} link={item.link} writer={item.writer} showTask={item.showTask} />;
 }
 
 export const linkKey = (entry: LinkEntry) => `${entry.link.epoch} ${entry.link.tag}`;

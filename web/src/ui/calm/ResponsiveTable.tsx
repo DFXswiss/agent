@@ -159,9 +159,6 @@ const INNER = {
   /** A capped table's frame: rounded like the card, so the rows scrolling under it stay inside the corners. */
   frame: 'md:rounded-[11px]',
 } as const;
-/** A header of the card table on a phone: only the sort buttons stay, in one line above the rows. */
-const KIND_HEAD_PHONE = 'max-md:p-0 max-md:border-0';
-
 /** A cell of the footer row: below `md` a filled one is a line of its card (as a cell of priority 1) and an empty one is
  *  no line (as a cell of priority 2); from its breakpoint each stays in its column, a column of priority 3 from `lg`. */
 const footCell = (priority: Priority, filled: boolean): string =>
@@ -231,17 +228,16 @@ function Footer<T>(props: {
   );
 }
 
-/** The classes of a header cell; `phoneHead`: the card table's head stays on a phone with its sort buttons only. */
-function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean, capped: boolean): string {
+/** The classes of a header cell. */
+function headClass<T>(column: Column<T>, kit: boolean, capped: boolean): string {
   const align = column.align === 'end' || column.kind === 'num' ? 'text-right' : 'text-left';
   const menu = column.kind === 'menu' ? ' md:w-[1%]' : '';
   const extra = kit && column.kind === 'extra' ? ' max-[1180px]:hidden' : '';
-  const phone = phoneHead ? (button ? ` ${KIND_HEAD_PHONE}` : ' max-md:hidden') : '';
   // the head of a capped table stays at the top of its frame, on the card's surface
   const sticky = capped ? ' md:sticky md:top-0 md:z-[2] md:bg-white' : '';
   return `border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${align}${menu}${extra} ${
     HEAD[column.priority ?? 1]
-  }${phone}${sticky}`;
+  }${sticky}`;
 }
 
 /** The classes of a body cell: the card table's by kind, else the stacked card's by priority. `rounded`: the last row's
@@ -373,7 +369,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={headClass(column, kit, false, button, capped)}
+                className={headClass(column, kit, capped)}
                 data-column={column.id}
               >
                 {button ? (

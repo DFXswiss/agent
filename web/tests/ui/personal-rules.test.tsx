@@ -125,6 +125,11 @@ describe('section', () => {
     page(t);
     expect(await screen.findByTestId('rules.input')).toHaveValue(TEXT);
     expect(screen.getByTestId('rules.version')).toHaveTextContent('Version 2');
+    // near the bound the count stands quietly, and the text can still be saved
+    fireEvent.change(screen.getByTestId('rules.input'), { target: { value: 'x'.repeat(RULES_MAX_CHARS) } });
+    expect(screen.getByTestId('rules.count')).toHaveClass('text-gray-500');
+    expect(screen.getByTestId('rules.count')).not.toHaveClass('text-red-800');
+    expect(screen.getByTestId('rules.save')).toBeEnabled();
     fireEvent.change(screen.getByTestId('rules.input'), { target: { value: 'x'.repeat(RULES_MAX_CHARS + 1) } });
     expect(screen.getByTestId('rules.count')).toHaveClass('text-red-800');
     expect(screen.getByTestId('rules.save')).toBeDisabled();

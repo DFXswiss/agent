@@ -460,7 +460,7 @@ export function Headline({ view }: { readonly view: CostView }) {
         </div>
         <div className={TILE} data-testid="costs.tasks-count">
           <dt className="text-sm text-gray-700">{t('costs.col.tasks')}</dt>
-          <dd className={TILE_VALUE}>{totals.tasks === null ? '–' : formatNumber(totals.tasks, locale)}</dd>
+          <dd className={TILE_VALUE}>{formatNumber(totals.tasks, locale)}</dd>
         </div>
       </dl>
       {/* what the figures leave out stays in sight (06-web.md section 12.3c, C15), across the card to stay low */}

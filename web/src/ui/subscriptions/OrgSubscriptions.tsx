@@ -21,7 +21,6 @@ import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
 import {
-  adminOrgIds,
   loadOrgSubscriptions,
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
@@ -31,12 +30,12 @@ import {
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { type AddressIssue, AddressNote, AddressOutcomes, issueLines, notesById } from './AddressOutcomes';
+import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
@@ -79,14 +78,11 @@ function useOrgAnswers(orgs: readonly string[]): {
           // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again, every other
           // record that was not stored is counted in its organization's section with the step and says why on its row
           const opened = new Map<string, OpenedAddress>();
-          void syncOrgAddresses(app.tasks, found, () => current, opened).then(
-            (addresses) => {
-              if (!current) return;
-              setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
-              if (reloadAfter(addresses)) reload();
-            },
-            () => undefined,
-          );
+          void syncOrgAddresses(app.tasks, found, () => current, opened).then((addresses) => {
+            if (!current) return;
+            setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
+            if (reloadAfter(addresses)) reload();
+          });
         },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
@@ -258,10 +254,8 @@ export interface OrgList {
 /** The subscriptions of the organizations (module comment); nothing for a person who is no active
  *  admin of one. */
 export function useOrgSubscriptions(): OrgList {
-  const { app } = useAppEnv();
-  // the joined IDs: a new list of the same organizations is no new value (no read again)
-  const joined = useStore((state) => adminOrgIds(state).join(','), app.store);
-  const ids = useMemo(() => (joined === '' ? [] : joined.split(',')), [joined]);
+  // a stable list: a new one of the same organizations is no new value (no read again)
+  const ids = useAdminOrgs();
   const { states, reload } = useOrgAnswers(ids);
   const [open, setOpen] = useState<Open>(null);
   // a second click on the open action closes it

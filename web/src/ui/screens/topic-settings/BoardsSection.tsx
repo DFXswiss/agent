@@ -42,6 +42,7 @@ import {
   changedFilters,
   checkedBoardName,
   checkedFilter,
+  type ColumnDraft,
   columnsBody,
   columnsDraft,
   type HeldProfile,
@@ -526,7 +527,7 @@ function SettingsDialog({
         done(true);
         return;
       }
-      const current = stored.current ?? board;
+      const current = stored.current!;
       const changed = current.mode !== mode || current.swimlane !== swimlane || current.estimateUnit !== unit;
       if (changed) {
         stored.current = await putChange(lost, () => putBoard(app.tasks, org, id, settingsBody(current, settings)));
@@ -706,8 +707,8 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
       columns: before.columns.map((item) => (item.id === id ? { ...item, [field]: text } : item)),
     }));
   // a column without a name is named by its statuses, else by its place
-  const columnLabel = (id: string, place: number) => {
-    const typed = draft.columns.find((item) => item.id === id)?.name.trim() ?? '';
+  const columnLabel = ({ id, name }: ColumnDraft, place: number) => {
+    const typed = name.trim();
     if (typed !== '') return typed;
     const shown = keys.filter((key) => draft.placement.get(key) === id).map((key) => statusLabel(key, statusNames, t));
     return shown.length > 0 ? shown.join(', ') : t('topicconfig.boards.column-place', { place });
@@ -736,8 +737,8 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
         // another writer's names since the dialog opened stay: only the names changed here are written
         await writeBoardProfile(app.tasks, org, board.id, (newest) => {
           const base = newest ?? opened;
-          const columns = changedColumnNames(base.columns, opened.columns, built.names, live);
-          return columns === null ? null : { ...base, columns };
+          // never null: a name changed (above), whatever the newest profile holds
+          return { ...base, columns: changedColumnNames(base.columns, opened.columns, built.names, live)! };
         });
       }
       onSaved('done', t('topicconfig.boards.columns-saved'));
@@ -870,7 +871,7 @@ function ColumnsDialog({ org, board, onClose, onSaved, onConflict }: DialogProps
                   className={`${INPUT} sm:w-60`}
                   options={[
                     { value: '', label: t('topicconfig.boards.no-column') },
-                    ...draft.columns.map((item, index) => ({ value: item.id, label: columnLabel(item.id, index + 1) })),
+                    ...draft.columns.map((item, index) => ({ value: item.id, label: columnLabel(item, index + 1) })),
                   ]}
                   value={draft.placement.get(key) ?? ''}
                   disabled={busy}

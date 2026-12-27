@@ -130,10 +130,10 @@ export function resultsText(t: Translate, locale: Locale, results: Readonly<Reco
 }
 
 /** The size a VM reserved: "4 × package (4 cores, 8.0 GiB)" for one of the packages of 1 CPU core, 2 GiB RAM, 15 GiB disk,
- * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it;
- * "–" for a run that names neither. */
+ * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it
+ * (a run names exactly one of the two, `parseTestRun`). */
 function sizeText(t: Translate, locale: Locale, row: TestRunRow): string {
-  if (row.cpus === null || row.memoryMib === null) return row.size ?? '–';
+  if (row.cpus === null || row.memoryMib === null) return row.size!;
   if (row.size === null)
     return t('consumption.size.package', {
       cpus: formatNumber(row.cpus, locale),
@@ -304,11 +304,6 @@ function sessionColumns(t: Translate, locale: Locale, open: (id: string) => void
   ];
 }
 
-/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
-function Unused(): null {
-  return null;
-}
-
 /** The sessions of the task as the design's table below the figures, every figure of a session in its sheet. */
 function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
   const { t, locale } = useI18n();
@@ -320,7 +315,6 @@ function SessionTable({ items }: { readonly items: readonly SessionItem[] }) {
         listId="task.sessions"
         items={items}
         getKey={itemKey}
-        Row={Unused}
         newest="start"
         page={PAGE}
         maxRows={MAX_ROWS}

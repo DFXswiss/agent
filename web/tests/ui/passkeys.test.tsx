@@ -113,6 +113,18 @@ describe('passkeys section', () => {
     expect(hub.users.get(userId)!.credentials.size).toBe(1);
   });
 
+  it('closes the dialog of "Add a passkey" without adding one', async () => {
+    const { hub, userId } = await settingsPage();
+    fireEvent.click(screen.getByTestId('passkeys.add.open'));
+    expect(screen.getByTestId('passkeys.add.dialog')).toBeVisible();
+    fireEvent.click(screen.getByTestId('passkeys.add.close'));
+    expect(screen.queryByTestId('passkeys.add.dialog')).toBeNull();
+    expect(hub.users.get(userId)!.credentials.size).toBe(1);
+    // the tool opens it again
+    fireEvent.click(screen.getByTestId('passkeys.add.open'));
+    expect(screen.getByTestId('passkeys.add.this-device')).toBeVisible();
+  });
+
   it('asks for a roaming authenticator for a passkey on another device', async () => {
     const { auth } = await settingsPage();
     fireEvent.click(addOn('other-device'));

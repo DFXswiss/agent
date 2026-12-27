@@ -11,7 +11,6 @@
 // figure is the hub's answer for the period of the address (`useCosts.ts`); a head orders only the rows the page holds.
 import '../../../core/i18n/lazy/costs';
 import '../../../core/i18n/lazy/calm';
-import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { Card } from '../../calm/Card';
@@ -61,11 +60,9 @@ function CostList<T>(props: {
 }) {
   const { t, locale } = useI18n();
   const shown = props.items.slice(0, OVERVIEW_ROWS);
-  // the card stands at half the width from `lg` (`PAIR`): the overview leaves out the `extra` columns (a person's share,
-  // a task's person) at every width, as the table does up to 1 180 px anyway, so the names keep their room; the full
-  // list one link away shows them
-  const columns = useMemo(() => props.columns.filter((column) => column.kind !== 'extra'), [props.columns]);
-  const sorted = useTableSort(columns, shown, { locale });
+  // the card stands at half the width from `lg` (`PAIR`): its columns leave out a person's share and a task's person at
+  // every width, so the names keep their room; the full list one link away shows them
+  const sorted = useTableSort(props.columns, shown, { locale });
   return (
     <section className="min-w-0" data-testid={props.testId}>
       <Card title={props.title} count={props.items.length === 0 ? null : props.total}>
@@ -77,7 +74,7 @@ function CostList<T>(props: {
           <>
             <ResponsiveTable
               label={props.label}
-              columns={columns}
+              columns={props.columns}
               rows={sorted.rows}
               getKey={props.getKey}
               limit={OVERVIEW_ROWS}

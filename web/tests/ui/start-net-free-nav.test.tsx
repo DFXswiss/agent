@@ -210,6 +210,37 @@ describe('the red counts of Home and Tasks', () => {
     // the description of the link names it, as on Home
     expect(screen.getByTestId('shell.nav.work')).toHaveAccessibleDescription('3 waiting for your decision');
   });
+
+  it('"Tasks" shows nothing before the first answer of the hub and reads its number again after a reconnect', async () => {
+    const t = await world(true);
+    let mine = 3;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const route = `GET /v1/orgs/${t.org}/attention/summary`;
+    t.client.on(route, async () => {
+      await held;
+      return { ...SUMMARY, needs_decision_mine: mine };
+    });
+    setActiveOrg(t.store, t.org);
+    render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <Nav entries={tasksNav} />
+        </MemoryRouter>,
+      ),
+    );
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(1));
+    expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '3'));
+    // the frames sent while the channel was down are not replayed: the counters are read again
+    mine = 5;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '5'), {
+      timeout: 4000,
+    });
+  });
 });
 
 describe('the sub-pages of the situation view', () => {

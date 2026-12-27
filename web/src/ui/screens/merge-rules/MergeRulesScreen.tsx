@@ -186,7 +186,8 @@ function RuleForm({ org, value, put }: FormProps) {
   const { t } = useI18n();
   const reason = useReason();
   const id = useId();
-  const [repo, setRepo] = useState(value.repos[0] ?? '');
+  // the page shows the form only with a repository to choose
+  const [repo, setRepo] = useState(value.repos[0]!);
   const [base, setBase] = useState(BASE);
   // the choices of the admin; null: as stored for this repository and base
   const [choice, setChoice] = useState<{ readonly mergeAfter: MergeAfter; readonly pulls: Pulls } | null>(null);

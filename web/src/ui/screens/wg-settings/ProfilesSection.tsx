@@ -54,6 +54,7 @@ export function ProfilesSection({
     setFailed(null);
     work.then(reload, (caught: unknown) => setFailed(sendErrorCode(caught)));
   };
+  const profiles = list?.profiles ?? [];
   const types = Object.keys(list?.classes ?? {}).sort();
   const valid = NAME_RE.test(name) && (scope === 'wg' ? writer : admin);
   return (
@@ -73,7 +74,7 @@ export function ProfilesSection({
         </p>
       )}
       {/* the prototype's profiles table: name, where it is defined, what it reads, its operations, Delete in the menu */}
-      {(list?.profiles ?? []).length > 0 && (
+      {profiles.length > 0 && (
         <div className="-mx-4 border-y border-gray-200">
           <ResponsiveTable<Profile>
             label={t('profiles.title')}
@@ -145,8 +146,8 @@ export function ProfilesSection({
                   ) : null,
               },
             ]}
-            rows={list?.profiles ?? []}
-            limit={(list?.profiles ?? []).length}
+            rows={profiles}
+            limit={profiles.length}
             getKey={(item) => `${item.scope} ${item.name}`}
             rowAttributes={(item) => ({
               'data-testid': 'wg-settings.profile',

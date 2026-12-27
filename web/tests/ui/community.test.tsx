@@ -31,7 +31,6 @@ import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { CommunityScreen, LONG_WAIT_MS } from '../../src/ui/screens/community/CommunityScreen';
 import { lastName } from '../../src/ui/screens/community/MutedUsers';
 import { communityHidden, communityUnread, nav } from '../../src/ui/screens/community/nav';
-import { dayLabel } from '../../src/ui/screens/community/parts';
 import { routes } from '../../src/ui/screens/community/routes';
 import { AccountSection, section } from '../../src/ui/settings/sections/account';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -366,10 +365,13 @@ describe('community messages', () => {
     expect(screen.getByTestId('community.message.mark')).toHaveTextContent(mark);
   });
 
-  it('labels days in German', () => {
-    const t = createI18n('de').t;
-    expect(dayLabel(NOON.getTime(), NOON.getTime(), 'de', t)).toBe('Heute');
-    expect(dayLabel(NOON.getTime() - DAY, NOON.getTime(), 'de', t)).toBe('Gestern');
+  it('names the day of a message in German', () => {
+    const w = world();
+    ready(w.store, { messages: [message(1, { at: NOON.getTime() - DAY }), message(2, { at: NOON.getTime() })] });
+    mount(w, 'de');
+    const times = screen.getAllByTestId('community.message.time').map((time) => time.textContent);
+    // the newest message first
+    expect(times).toEqual(['12:00', 'Gestern 12:00']);
   });
 
   it('loads older messages and reports a failure', async () => {

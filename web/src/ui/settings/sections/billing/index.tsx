@@ -294,7 +294,8 @@ interface PriceLine {
   readonly price: string;
 }
 
-function Prices({ billing }: { readonly billing: OrgBilling }) {
+/** The price list in force, `version` (an organization without one has no such card). */
+function Prices({ billing, version }: { readonly billing: OrgBilling; readonly version: number }) {
   const { t, locale } = useI18n();
   const usd = (value: number) => formatUsd(value * 1_000_000, locale);
   const lines: PriceLine[] = [
@@ -354,11 +355,9 @@ function Prices({ billing }: { readonly billing: OrgBilling }) {
       // the version of the price list in words behind the card's (i): a calm card shows no sentence under its title,
       // and its count slot holds the number of rows only
       info={
-        billing.version === null ? undefined : (
-          <Info topic={t('billing.prices')} testId="billing.prices.info">
-            {t('billing.prices.version', { version: billing.version })}
-          </Info>
-        )
+        <Info topic={t('billing.prices')} testId="billing.prices.info">
+          {t('billing.prices.version', { version })}
+        </Info>
       }
       testId="billing.prices"
     >
@@ -671,7 +670,7 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
       <Summary billing={billing} />
       <Usage billing={billing} org={org} />
       <Credits billing={billing} />
-      {billing.version !== null && <Prices billing={billing} />}
+      {billing.version !== null && <Prices billing={billing} version={billing.version} />}
     </>
   );
 }

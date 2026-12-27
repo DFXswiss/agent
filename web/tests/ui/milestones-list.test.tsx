@@ -83,6 +83,37 @@ describe('the overview', () => {
     expect(screen.queryByTestId('milestones.tiles.clear')).toBeNull();
   });
 
+  it('orders by title, reads one workgroup from the hub, and takes each choice back', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t, { id: M2 }), milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => answer);
+    const { router } = open(t, `/o/${t.org}/milestones`);
+    const titles = () => screen.getAllByTestId('milestones.row.link').map((link) => link.textContent);
+    const choose = (field: string, value: string) =>
+      fireEvent.change(screen.getByTestId(`milestones.filter.${field}`), { target: { value } });
+    // the hub's order by target until the order by title is chosen, and again once it is taken back
+    await waitFor(() => expect(titles()).toEqual(['Title e2', 'Title e1']));
+    choose('sort', 'title');
+    await waitFor(() => expect(titles()).toEqual(['Title e1', 'Title e2']));
+    choose('sort', '');
+    await waitFor(() => expect(titles()).toEqual(['Title e2', 'Title e1']));
+    expect(router.state.location.search).toBe('');
+    choose('wg', t.wg);
+    await waitFor(() => expect(lastList(t)).toBe(`${listPath(t)}?state=open&wg=${t.wg}&limit=10`));
+    await waitFor(() => expect(screen.getByTestId('milestones.filter.wg')).toHaveValue(t.wg));
+    choose('wg', '');
+    await waitFor(() => expect(lastList(t)).toBe(`${listPath(t)}?state=open&limit=10`));
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    choose('search', 'e1');
+    await waitFor(() => expect(titles()).toEqual(['Title e1']));
+    // it applies while typing: Enter neither leaves the page nor drops it
+    expect(fireEvent.submit(screen.getByTestId('milestones.filters'))).toBe(false);
+    expect(titles()).toEqual(['Title e1']);
+    choose('search', '');
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(router.state.location.search).toBe('');
+  });
+
   it('names the hub\'s number of the open list in "Show all {n}" and of the ended ones on their line', async () => {
     const t = await milestoneWorld();
     const answer = await listAnswer(t, [milestoneRow(t)]);

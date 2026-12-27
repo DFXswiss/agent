@@ -325,6 +325,11 @@ describe('readPull', () => {
     const view = await readPull(t.context, t.org, FIXTURE_REF);
     expect(view.head[0]!.record.review!.carried).toEqual(carried.head_records[0]!.review.carried);
     expect(view.carry).toEqual(pullReviewCarried.review_carry);
+    // a carry out of contract is no carry: the whole answer is refused
+    const [first, ...others] = carried.head_records;
+    const broken = { ...first!, review: { ...first!.review, carried: { ...first!.review.carried, proof: 'other' } } };
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => ({ ...carried, head_records: [broken, ...others] }));
+    await expect(readPull(t.context, t.org, FIXTURE_REF)).rejects.toMatchObject({ code: 'unavailable' });
     t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullReviewLapsed);
     const lapsed = await readPull(t.context, t.org, FIXTURE_REF);
     expect(lapsed.head).toEqual([]);

@@ -1,9 +1,12 @@
 // U-WEB-ui-security: the build helpers of the security page (hash of the manifest bytes, grouped hex, root key
 // fingerprint, manifest shape) and the page itself (06-web.md section 10.5) against a manifest that matches the
 // compiled root key, one that names another key, and a missing one.
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../src/core/encoding/b64u';
+import { VerifiedPlatformLog } from '../../src/core/log/platform';
+import { pairKey } from '../../src/core/log/state';
+import { setPlatform } from '../../src/core/store/slices/orgs';
 import {
   groupHex,
   loadBuild,
@@ -12,7 +15,10 @@ import {
   rootKeyFingerprint,
   sha256Hex,
 } from '../../src/ui/screens/security/build';
+import { SecurityScreen } from '../../src/ui/screens/security/SecurityScreen';
 import { CONFIG, SimHub } from '../core/account/hub';
+import { taskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
 import { renderApp } from './harness';
 
 const encode = (value: unknown) => new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value));
@@ -111,6 +117,22 @@ describe('security page', () => {
     expect(screen.getByTestId('shell.layout')).toBeInTheDocument();
     expect(screen.queryByTestId('shell.footer')).toBeNull();
     expect(document.querySelector('footer')).toBeNull();
+  });
+
+  it('leads a platform admin to the devices of the platform, and nobody else', async () => {
+    const t = await taskWorld();
+    const { fetch } = hubWithManifest({ bytes: encode(await manifest()) });
+    const routes = [{ path: '/security', element: <SecurityScreen /> }];
+    mount(t, routes, '/security', 'en', undefined, undefined, { config: CONFIG, fetch });
+    await waitFor(() => expect(screen.getByTestId('security.version')).toHaveTextContent('0.1.0'));
+    expect(screen.queryByTestId('security.devices.fleet')).toBeNull();
+    // the verified platform log makes the reader an operator
+    const current = t.store.getState().orgs.platform!;
+    const state = current.state.with({ roles: new Map([[pairKey(t.me.id, 'operator'), 1]]) });
+    act(() => setPlatform(t.store, new VerifiedPlatformLog(current.entries, [...current.states, state])));
+    const link = within(screen.getByTestId('security.devices')).getByTestId('security.devices.fleet');
+    expect(link).toHaveTextContent('Devices and VMs of the platform');
+    expect(link).toHaveAttribute('href', '/platform/fleet');
   });
 
   it('flags a manifest that names another root key', async () => {

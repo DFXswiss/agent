@@ -156,9 +156,9 @@ test('workgroup boards follow wg write and read; no project level @R-12.1 @R-12.
   // a workgroup Bob cannot read is not found
   await navigateInApp(bob.page, `/o/${org}/w/0190f000-0000-7000-8000-00000000abcd/whiteboard`);
   await expect(bob.page.getByTestId('whiteboard.not-found')).toBeVisible();
-  // an org this browser never verified stays loading
+  // an org Bob does not belong to is the not-found page, whether it exists or not (ADR-2813)
   await navigateInApp(bob.page, `/o/0190f000-0000-7000-8000-00000000abcd/whiteboard`);
-  await expect(bob.page.getByTestId('whiteboard.loading')).toBeVisible();
+  await expect(bob.page.getByTestId('notfound.page')).toBeVisible();
 });
 
 test.describe('on a phone', () => {

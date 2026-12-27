@@ -245,6 +245,23 @@ describe('monitoring screen', () => {
     await cards();
   });
 
+  it('reads the overview at once with "Read again" and shows what the hub answers then', async () => {
+    let low = 1;
+    const t = await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        return { ...body, summary: { ...body.summary, capacity_low: low } };
+      },
+    });
+    expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('on 1 device(s)');
+    const reads = () => t.w.client.of('GET /v1/monitoring/overview').length;
+    const before = reads();
+    low = 2;
+    fireEvent.click(screen.getByTestId('monitoring.reload'));
+    await waitFor(() => expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('on 2 device(s)'));
+    expect(reads()).toBe(before + 1);
+  });
+
   it('reads no task titles on the monitoring page, which shows no session, but on the page of the devices', async () => {
     const t = await setup();
     const wg = t.w.world.defaultWg;

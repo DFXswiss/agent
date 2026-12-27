@@ -390,6 +390,30 @@ describe('platform overview: the landing page', () => {
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
   });
 
+  it('copies the ID of a device from its menu, also where the browser refuses the clipboard', async () => {
+    const w = await adminWorld();
+    const writeText = vi.fn<(text: string) => Promise<void>>();
+    writeText.mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      mount(w, at, '/platform/fleet');
+      await waitFor(() => expect(devices()).toHaveLength(2));
+      const copy = async (index: number) => {
+        fireEvent.click(within(devices()[index]!).getByTestId('platform-fleet.device.menu.more'));
+        await act(async () => {
+          fireEvent.click(within(devices()[index]!).getByTestId('platform-fleet.device.copy-id'));
+        });
+      };
+      // a refusal of the browser changes nothing on the page
+      await copy(0);
+      expect(devices()).toHaveLength(2);
+      await copy(1);
+      expect(writeText.mock.calls).toEqual([[DEVICE], [OTHER_DEVICE]]);
+    } finally {
+      delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
   it('orders the devices by a click on a column: a number with the most first, a second click turns it', async () => {
     const w = await adminWorld();
     w.client.on(GET, () =>

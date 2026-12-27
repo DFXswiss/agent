@@ -182,6 +182,33 @@ describe('device list', () => {
     expect(screen.queryByTestId('devices.detail')).toBeNull();
   });
 
+  it('orders the devices by each column, one the hub reports nothing of last', async () => {
+    const { w, pdev } = await deviceWorld({ private: true });
+    const { dev1, dev2 } = w.others;
+    mount(w, at, `/o/${w.org}/devices`);
+    // the platform device has no row of the hub: neither memory nor a last contact
+    await waitFor(() => expect(within(deviceRow(dev1.id)!).getByTestId('devices.item.meter')).toBeVisible());
+    expect(within(deviceRow(pdev.id)!).queryByTestId('devices.item.meter')).toBeNull();
+    const order = (column: string) => {
+      const heads = screen.getAllByTestId('devices.table.sort');
+      fireEvent.click(heads.find((button) => button.dataset.column === column)!);
+      return screen.getAllByTestId('devices.item').map((node) => node.dataset.device);
+    };
+    // Own device before Platform device, and round
+    expect(order('kind').at(-1)).toBe(pdev.id);
+    expect(order('kind')[0]).toBe(pdev.id);
+    // limited, offline, unknown
+    expect(order('state')).toEqual([dev1.id, dev2.id, pdev.id]);
+    // the fullest first, then the emptiest; without a figure last both times
+    expect(order('capacity')).toEqual([dev1.id, dev2.id, pdev.id]);
+    expect(order('capacity')).toEqual([dev2.id, dev1.id, pdev.id]);
+    // "Default" twice before "Default, One"
+    expect(order('workgroups').at(-1)).toBe(dev1.id);
+    // dev2 was never seen
+    expect(order('seen')[0]).toBe(dev1.id);
+    expect(order('seen')[0]).toBe(dev1.id);
+  });
+
   it('names a device without a label by its hardware name, a label always first', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, { name_hint: 'MacBook Pro M4 Max' });
@@ -821,6 +848,59 @@ describe('admin controls', () => {
     await waitFor(() =>
       expect(screen.getAllByTestId('devices.invites.error').at(-1)).toHaveAttribute('data-code', 'unavailable'),
     );
+  });
+
+  it('orders the open invitations by their workgroups and their expiry', async () => {
+    const { w, one } = await deviceWorld();
+    mount(w, at, `/o/${w.org}/devices`);
+    const add = async (count: number) => {
+      fireEvent.click(await screen.findByTestId('devices.add.submit'));
+      await screen.findByTestId('devices.add.code');
+      fireEvent.click(screen.getByTestId('devices.add.done'));
+      await waitFor(() => expect(screen.getAllByTestId('devices.invites.item')).toHaveLength(count));
+    };
+    fireEvent.click(screen.getByTestId('devices.add.open'));
+    await add(1);
+    fireEvent.click(screen.getByTestId('devices.add.open'));
+    fireEvent.click(screen.getByTestId(`devices.add.wg.${w.world.defaultWg}`));
+    fireEvent.click(screen.getByTestId(`devices.add.wg.${one}`));
+    fireEvent.change(screen.getByTestId('devices.add.expiry'), { target: { value: '72' } });
+    await add(2);
+    const labels = () => screen.getAllByTestId('devices.invites.label').map((node) => node.textContent);
+    // the newest first until a column is chosen
+    expect(labels()).toEqual(['One', 'Default']);
+    const orderBy = (column: string) =>
+      fireEvent.click(
+        screen.getAllByTestId('devices.invites.rows.sort').find((button) => button.dataset.column === column)!,
+      );
+    orderBy('invitation');
+    expect(labels()).toEqual(['Default', 'One']);
+    // the longest valid first
+    orderBy('expires');
+    expect(labels()).toEqual(['One', 'Default']);
+  });
+
+  it('names an open invitation by its workgroups, by "Workgroup" without a name and by none it no longer has', async () => {
+    const { w, one } = await deviceWorld();
+    mount(w, at, `/o/${w.org}/devices`);
+    fireEvent.click(screen.getByTestId('devices.add.open'));
+    fireEvent.click(screen.getByTestId('devices.add.submit'));
+    await screen.findByTestId('devices.add.code');
+    fireEvent.click(screen.getByTestId('devices.add.done'));
+    const text = () => screen.getByTestId('devices.invites.label').textContent;
+    await waitFor(() => expect(text()).toBe('Default'));
+    const entry = orgEntry(w.store.getState().orgs, w.org).log!;
+    const [invite] = [...w.hub.invites.values()];
+    const id = invite!.invite_id;
+    const known = entry.state.invites.get(id)!;
+    const unnamed = await idOf('wg without a name');
+    const show = (invites: typeof entry.state.invites) =>
+      act(() => setLog(w.store, w.org, { ...entry, state: entry.state.with({ invites }) } as never));
+    show(new Map(entry.state.invites).set(id, { ...known, wgs: { [one]: 'device', [unnamed]: 'device' } }));
+    expect(text()).toBe('One, Workgroup');
+    // a newer log that no longer holds it: the list still shows the row until it is read again
+    show(new Map([...entry.state.invites].filter(([other]) => other !== id)));
+    expect(text()).toBe('Not assigned to a workgroup');
   });
 
   it('invites devices only once a workgroup is unlocked, but assigns to every workgroup (ADR-058)', async () => {

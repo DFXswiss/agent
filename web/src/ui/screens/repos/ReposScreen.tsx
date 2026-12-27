@@ -75,7 +75,7 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
       summary.repos.filter(
         (row) =>
           (tile !== 'blocked' || row.blocked) &&
-          (tile !== 'superseded' || (row.counts.superseded ?? 0) > 0) &&
+          (tile !== 'superseded' || row.counts.superseded > 0) &&
           (needle === '' || repoLabel(row).toLowerCase().includes(needle)),
       ),
     [summary, tile, needle],
@@ -107,7 +107,7 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
       id: 'superseded',
       label: t('repos.figure.superseded'),
       ring: 'warn',
-      value: press('superseded', summary.totals.superseded ?? 0),
+      value: press('superseded', summary.totals.superseded),
     },
   ];
   return (

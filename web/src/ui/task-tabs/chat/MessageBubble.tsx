@@ -12,7 +12,8 @@ export type Sender = 'agent' | 'me' | 'person';
 /** The short sign of a person's name: the first letters of its first two words ("Ada Lovelace" -> "AL"). */
 export function initials(name: string): string {
   const words = name.trim().split(/\s+/u).filter(Boolean);
-  const letters = words.slice(0, 2).map((word) => Array.from(word)[0] ?? '');
+  // no word is empty (`filter`)
+  const letters = words.slice(0, 2).map((word) => Array.from(word)[0]!);
   return letters.join('').toLocaleUpperCase() || '?';
 }
 

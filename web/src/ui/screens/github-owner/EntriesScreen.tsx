@@ -53,6 +53,8 @@ type Status =
       readonly old: string | null;
     };
 
+type Ready = Extract<Status, { readonly kind: 'ready' }>;
+
 const LOADING: Status = { kind: 'loading' };
 /** A status with the query it is of. */
 interface Held {
@@ -233,31 +235,34 @@ function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
     );
   }, [app, owner, orgs, list, repo, branch, state, of, changes, turn, enter, setStatus]);
 
-  const loadMore = useCallback(() => {
-    if (status.kind !== 'ready' || status.more || status.page.next === null) return;
-    setStatus({ ...status, more: true, failed: false });
-    if (lane.current.of !== null) {
-      lane.current.more = true;
-      return;
-    }
-    const { current, end } = enter();
-    const { org, page, entries } = status;
-    loadEntries(app.tasks, org, owner, { list, repo, branch, state, after: page.next! }).then(
-      (next) => {
-        if (!current()) return;
-        const all = append(entries, next.entries);
-        shown.current = { of, rows: all.length };
-        setStatus({ ...status, page: next, entries: all, more: false, failed: false });
-        end();
-      },
-      () => {
-        if (!current()) return;
-        // the rows stay, and the list says it at its end
-        setStatus({ ...status, more: false, failed: true });
-        end();
-      },
-    );
-  }, [app, owner, list, repo, branch, state, of, status, enter, setStatus]);
+  /** The page after the rows of `from`; the list asks for it only while there is one and none is being read. */
+  const loadMore = useCallback(
+    (from: Ready) => {
+      setStatus({ ...from, more: true, failed: false });
+      if (lane.current.of !== null) {
+        lane.current.more = true;
+        return;
+      }
+      const { current, end } = enter();
+      const { org, page, entries } = from;
+      loadEntries(app.tasks, org, owner, { list, repo, branch, state, after: page.next! }).then(
+        (next) => {
+          if (!current()) return;
+          const all = append(entries, next.entries);
+          shown.current = { of, rows: all.length };
+          setStatus({ ...from, page: next, entries: all, more: false, failed: false });
+          end();
+        },
+        () => {
+          if (!current()) return;
+          // the rows stay, and the list says it at its end
+          setStatus({ ...from, more: false, failed: true });
+          end();
+        },
+      );
+    },
+    [app, owner, list, repo, branch, state, of, enter, setStatus],
+  );
   const retry = useCallback(() => setTurn((value) => value + 1), []);
   // the repositories to choose from stay while the rows of another filter are read
   const repos = held.status.kind === 'ready' ? held.status.page.repos : undefined;
@@ -415,7 +420,7 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
       ready={ready !== null && ready.page.total !== null}
       hasMore={ready !== null && ready.page.next !== null}
       loading={ready !== null && ready.more}
-      onLoadMore={loadMore}
+      {...(ready !== null && { onLoadMore: () => loadMore(ready) })}
       failed={ready !== null && ready.failed}
       intro={
         ready !== null && (

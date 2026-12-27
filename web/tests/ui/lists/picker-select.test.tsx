@@ -139,7 +139,7 @@ describe('PickerSelect', () => {
     // the chosen one again closes only
     key('ArrowUp');
     expect(screen.getAllByTestId('pick.option')[1]).toHaveAttribute('aria-selected', 'true');
-    key('ArrowDown');
+    expect(marked()).toBe('Name 1');
     key('Enter');
     expect(shown()).toEqual([]);
     expect(seen).toHaveBeenCalledTimes(1);
