@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner hands the hosted orchestrator's prompts over before its tools are restored in a new virtual machine"}
