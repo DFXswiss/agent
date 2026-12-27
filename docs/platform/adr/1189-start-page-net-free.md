@@ -5,6 +5,7 @@ Behind the feature switch `start_net_free` (ADR-906 §11; its switches are in `s
 While the switch is on it amends [ADR-796](796-calm-pages.md) (the start page of WP-1), [ADR-076](076-situation-view-and-attention-categories.md) (the situation view as the start page) and [ADR-095](095-main-agents-with-names.md) §5 ("By person" on the start page).
 It also amends [ADR-097](097-process-analysis.md) §6 ("Optimize processes" on the start page) and [ADR-642](642-every-view-in-one-place.md) §6 (a second place of the figure and the chart).
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (§1 and §7): while the feature `start_device_capacity` is on, the page also shows the device capacity between the chart and the overview of the tasks, and the parts stand under headings.
+Amended 2026-12-26 (section 11; §1, §2, §7 and §10): the start page also shows the chart "Token use per hour", directly below the chart "Net free over time" in the full width.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -54,7 +55,7 @@ While the switch is on, the route `/o/:org` (right `org:member`) shows the page 
 
 Nothing else stands on the page.
 No link to "My subscriptions" stands on it.
-The chart is the general variant: the switch "Fable" (ADR-091 §3a) and the chart "Token use per hour" stay on "My subscriptions" only.
+The chart is the general variant: the switch "Fable" (ADR-091 §3a) stays on "My subscriptions" only; the chart "Token use per hour" stood only there as well until section 11.
 The page is a calm page (rule E-70): the figure of net free and the summary of the tasks, no list, the chart open (the exception of ADR-796 section 8 point 1 to C6 holds for this chart here as well).
 
 While the switch is off, `/o/:org` is the situation view of 06-web.md §4.0 as before, and nothing of this ADR applies.
@@ -63,7 +64,7 @@ While the switch is off, `/o/:org` is the situation view of 06-web.md §4.0 as b
 
 The figure and the course are the hub's (rule E-58, CONTRIBUTING.md "The frontend shows what the database holds"): for them the page reads exactly what "My subscriptions" reads, `GET /v1/me/subscriptions` and `GET /v1/me/subscriptions/summary` with the window of the chosen range, and computes nothing.
 The numbers of the situations come from the counters of the situation view (section 9).
-Both pages use the same components of `web/src/ui/subscriptions/NetFree.tsx`: `useSubscriptionsRead` (the reads, the load state, the sign-in of a locked session), `useFreeFigure` (the figure) and `NetFreeChart` (the chart below its controls).
+Both pages use the same components of `web/src/ui/subscriptions/NetFree.tsx`: `useSubscriptionsRead` (the reads, the load state, the sign-in of a locked session) and `NetFreeChart` (the two charts below their controls, section 11).
 So the two places show the same number from the same answer, and a change of the figure or the chart changes both.
 
 ### 3. Rights and states
@@ -161,7 +162,7 @@ The owner's order of 2026-12-14 is the owner's written exception for exactly thi
 Its scope: while the switch is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" stand on the start page as well, from the same hub answer and the same components (section 2), with no second computation.
 Everything else of the subscriptions stays at its one place, "My subscriptions".
 The milestones "When free again" stay there as well.
-`web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
+`web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this section and section 11 as the reason.
 The numbers of the situations have their one place on the start page (section 9), the summary it had before this ADR, back by the owner's order of 2026-12-15; "Tasks" shows no second form of them and links no situation.
 `web/tests/ui/one-place.test.tsx` names `NetFreeTasks` as a view of `NetFreeScreen.tsx` only and lists every module that links `/o/:org/situation`, so a second form on "Tasks" fails it.
 
@@ -191,12 +192,41 @@ The start page reads no further route for them: no route of one organization and
 
 ### 10. The compact form of the chart
 
+*Since section 11 the figure stands in the summary row of the card "Model availability" and no longer beside the controls (`lead` is gone); the rest of this section holds for both charts.*
+
 The owner ordered on 2026-12-15 that the block of the figure, the range and the switch "Preview" „soll viel weniger Platz einnehmen“, that the link "Data table" and the section „Wann wieder frei - ohne weiteren Verbrauch“ leave the start page, and that its heading "Home" and its link "Go to your AI subscriptions" go.
 The start page sets the compact form of `NetFreeChart` (`compact`, `lead`), which "My subscriptions" does not set, so that page stays as it is:
 
 - the figure stands in one row with the range and the switch "Preview" (`lead`, `home.netfree.chart.head`), which wraps where the width ends, in the inline form of the summary (`Overview` with `inline`), and the rows of the section are closer (`gap-2`); the controls keep their touch target of 44 px (06-web.md §12.1), so the block is compact by its layout, not by smaller controls;
 - the milestones "When free again – without further use" (`PreviewMilestones`) are not rendered; the sentence of the subscriptions that do not recover without an action (`PreviewHeld`) and the preview's sentence behind the (i) stay;
 - the control "Data table" of the chart (`Chart` with `quietTable`) is out of sight (`sr-only`) until it has the keyboard focus, and stays in sight while the table is open: a screen reader and the Tab key reach it as before and open the same accessible data table (06-web.md §9.1), seen it takes no space.
+
+### 11. Amendment 2026-12-26: the token use per hour below the course
+
+The charts "Net free over time" and "Token use per hour" never stand side by side, and the start page shows both.
+
+- **One below the other, everywhere.**
+  On "My subscriptions" and on the start page the charts "Net free over time" and "Token use per hour" stand one below the other at every width, each over the full width of its section (this restores [ADR-796](796-calm-pages.md) section 8 point 6 where the page had set them side by side from `lg`).
+- **The card "Model availability" shows both charts**, in both forms of the start page (`NetFreeScreen`, `HomeScreen`), below its head and its summary row.
+  They take the place of the small line of the last 24 hours of that card, which had no range and no axis a second chart could share.
+  They are `NetFreeChart` in its compact form (section 10) from the reads of "My subscriptions" (`useSubscriptionsRead`, `useTokenUse`): no second implementation and no second computation.
+  `NetFreeChart` renders both charts itself, so no page can order them otherwise.
+- **One range switch and one switch "Preview" for both**, first the last 24 hours.
+- **One time axis.**
+  Both plots begin and end at the same x: the value axis of each is as wide as the wider one of the two (`web/src/ui/charts/gutter.ts`).
+  Both charts share the axis with the switch "Preview" on and off, in the drawings below 861 px too: without the preview it ends where the last step of the course ends, one step after its last point.
+- **The full width below 861 px too.**
+  On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x (`fullSpark` of `ChartProps`).
+  Only these two charts set it: every other sparkline of the app stays the small drawing beside its label.
+- **States as on "My subscriptions".**
+  Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
+- **Nothing waits for it.**
+  The hours are asked for beside the figures, the code of the charts beside both; a slow or failed read of the hours leaves every other part of the page standing.
+- **Exceptions.**
+  This section is the written exception from rule E-61 for the second chart ([KONZEPT E-61](../KONZEPT.md#e-61), "Exception of 2026-12-26") and from C6 (both charts open).
+  It is also the exception from C2, as [ADR-796](796-calm-pages.md) section 8 point 6 is for `/subscriptions`: two charts one below the other in the full width do not fit into the limit of 1 385 px at 1470 × 923.
+  `C2_ACCEPTED` of `web/e2e/volume/calm.ts` therefore names `route:/o/:org` next to `route:/o/:org (start_net_free)`; every other criterion applies.
+  Measured on 2026-12-26 at 1470 × 923 with both task cards filled (12 open tasks) and without the card of the devices: 1 774 px before and 2 493 px after the change, with `start_net_free` on and off alike.
 
 ## Consequences
 
