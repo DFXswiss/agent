@@ -81,7 +81,7 @@ hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
 hub/contexts: merge obligations,2026-12-27T05:19:04Z,367.046,2,pass,
 
-hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
+hub/contexts: pull request links and people,2026-12-27T11:46:55Z,425.881,2,fail,
 
 hub/contexts: pull request watch,2026-12-27T11:11:28Z,448.337,4,pass,
 
