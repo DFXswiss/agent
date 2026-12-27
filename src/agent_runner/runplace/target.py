@@ -45,8 +45,8 @@ attempts itself, while its hub client still works (`stop`, `agent_runner.runplac
 job had ended to its sealed result within `STOP_S`. One that takes longer is cut off and goes on in the next daemon as
 well: before its end was kept with the VM and its job, afterwards (`TestRuns._keep_end`) from that end. A run that was
 cut off after the hub's `go` but before its job ends `error` (`start_failed`, `CUT_OFF`), also when the next daemon
-finds that the job it was to follow never began. Without a record, or once the VM is gone before the end was kept,
-an attempt the hub still lists `running` is not taken up (`follow`; the hub does not renew the lease of a running
+finds that the job it was to follow never began. One whose VM is gone before its end was kept ends `vm_lost` with the
+output kept last. Without a record an attempt the hub still lists `running` is not taken up (`follow`; the hub does not renew the lease of a running
 attempt on a repeated `accepted` either), so the hub's lease ends it `lost`. A started run is never started again; a
 kept result is reported `ended` again and offered until taken (`resume`), so a lost answer or acknowledgement
 never makes a command run twice. A report of `ended` the hub did not confirm (it was away) is sent again before every
@@ -193,13 +193,15 @@ class Target:
                 self.tasks[placement] = asyncio.ensure_future(self.carry(order))
 
     async def _take_up(self, resumed: asyncio.Future[None]) -> None:
-        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once the runs of the daemon before
-        this one were judged and its kept results are known. One the hub does not list any more is stopped by the next
-        `follow`; of one whose sealed result is kept only the record is left, which goes."""
-        await self.runs.settled.wait()
+        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once they and the kept results of
+        the daemon before this one are known, and never only after the device's own runs were judged (`settled`): that
+        may take longer than a lease. One the hub does not list any more is stopped by the next `follow`; of one whose
+        sealed result is kept only the record is left, which goes."""
+        await self.runs.placed_known.wait()
         await asyncio.wait({resumed})
         found = dict(self.runs.placed_here)
         self.runs.placed_here.clear()
+        self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
         for placement, here in found.items():
             if placement not in self.kept:
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))

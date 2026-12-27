@@ -115,8 +115,9 @@ class Runs:
         self.store = SimpleNamespace(now=lambda: NOW, db=Db())
         # nothing kept and nothing left by a runner before this one
         self.keep = None
-        self.settled = asyncio.Event()
+        self.placed_known = asyncio.Event()
         self.placed_here: dict[str, Any] = {}
+        self.carrying: set[str] = set()
 
 
 class Db:
@@ -510,10 +511,10 @@ def test_the_cancel_watch_ends_with_a_job_cancelled_otherwise() -> None:
 
 def test_a_restarted_target_never_starts_an_attempt_again_that_runs(tmp_path: Path) -> None:
     """After a restart of the daemon the hub may still list an attempt `running` whose job this device does not know
-    (no record, or its VM is gone): the target never carries it again - no VM, no report - so the lease ends it `lost`
-    and the run never starts twice; an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
+    (no record): the target never carries it again - no VM, no report - so the lease ends it `lost` and the run never
+    starts twice; an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
     made, _logs = make(tmp_path, Hub([{"state": "cancelled"}]))
-    made.runs.settled.set()
+    made.runs.placed_known.set()
 
     async def body() -> list[str]:
         made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene

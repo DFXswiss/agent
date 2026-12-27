@@ -932,7 +932,10 @@ ASKED, OTHER_STATE = "a" * 64, "b" * 64
         (2, None, True),  # its record was never written, or went
         (1, None, False),
         (1, {"digest": ASKED, "anew": True, "requested": None}, True),  # nobody knows the requested state
-        (0, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),  # it joined another operation's run
+        (3, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),  # it joined another operation's run
+        (3, None, True),  # the same without its record
+        (4, None, False),
+        (0, {"digest": OTHER_STATE, "anew": True, "requested": ASKED}, True),  # a run without a row
         (0, None, False),
     ],
 )
@@ -946,12 +949,22 @@ def test_the_answer_says_on_which_state_its_own_run_ran(
         _, runs = runner(world, vms.deps.db)
         assert runs.keep is not None
         with psycopg.connect(world.dsn, autocommit=True) as conn:
-            for number, digest in enumerate((ASKED, OTHER_STATE), 1):
+            ran = ((OP, ASKED), (OP, OTHER_STATE), (OP_B, OTHER_STATE), (OP_B, ASKED))
+            for number, (operation_id, digest) in enumerate(ran, 1):
                 conn.execute(
                     "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind,"
                     " command, cwd, cpus, timeout_seconds, digest, state, started_at) VALUES (%s, %s, %s, %s, %s, %s,"
                     " 'unit', 'pytest', '/workspace', 4, 60, %s, 'error', %s)",
-                    (f"tr-{number:012}", OP, SESSION, TASK, WG, WG, digest, START + timedelta(seconds=number)),
+                    (
+                        f"tr-{number:012}",
+                        operation_id,
+                        SESSION,
+                        TASK,
+                        WG,
+                        WG,
+                        digest,
+                        START + timedelta(seconds=number),
+                    ),
                 )
         if snapshot is not None:
             await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, snapshot)
