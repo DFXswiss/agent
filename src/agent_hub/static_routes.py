@@ -217,7 +217,6 @@ SPA_ROUTES = (
     "/github/{owner}/tests",
     "/github/{owner}/endpoints",
     "/github/{owner}/ignored",
-    "/github/{owner}/ignored-by-repo",
     # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
     "/github/{owner}/{repo}/pull/{number}",
     "/github/{owner}/{repo}/pull/{number}/all",
@@ -231,9 +230,7 @@ SPA_ROUTES = (
     # its sub-page of every approval key of the person (calm pages C3 and C4)
     "/deploy/{target}/{request}/keys",
 )
-DEEP_LINK = re.compile(
-    r"/github/[^/]+(?:/(?:tests|endpoints|ignored(?:-by-repo)?)|/[^/]+/pull/[^/]+(?:/all)?)?/?", re.IGNORECASE
-)
+DEEP_LINK = re.compile(r"/github/[^/]+(?:/(?:tests|endpoints|ignored)|/[^/]+/pull/[^/]+(?:/all)?)?/?", re.IGNORECASE)
 """Every spelling of the page of a GitHub owner, of the deep link of a pull request and of their sub-pages the web
 client opens: its routes match the static segments without case and with or without a trailing slash, so the page of
 such an address loads with 200 like its route of `SPA_ROUTES`; whether the owner, name and number form a pull request,

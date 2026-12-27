@@ -390,9 +390,6 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored`
   - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
   - Right: user (every repository: org:member)
-- Route: `/github/:owner/ignored-by-repo`
-  - Screen: the full list of its table "Ignored per repository": every maintained repository with its ignored measurements and tests, with search (§5.6c, ADR-796, ADR-3234)
-  - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -3951,11 +3948,9 @@ Until the setting names a task no run can start, and the page says so.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
-- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row per maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
+- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row for every maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
   Each number is the link to its entries (`/github/:owner/endpoints?state=ignored&repo=<name>`, `/github/:owner/tests?state=skipped&repo=<name>`), with the time it was read beside it.
   A number that is not the newest says why in a word (being read, newer state to follow, last read failed); "none kept here" stands where the repository has no such list and, for the tests, no marker, and "not read yet" where the hub knows nothing, never a 0.
-  The table shows the first ten repositories; with more, "Show all {n}" with the hub's number of maintained repositories leads to `/github/:owner/ignored-by-repo`.
-  That page is the shared sub-page shell (list `github-owner.by-repo`) with every row and a search by the name of the repository; it reads the answer of the overview, and a failed read says so above the rows as there.
 - Ignored test runs and endpoints: at most five of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
   The expiry is the local date itself (`10.1.2027`, in English `1/10/2027`; `shortDate`) and beside it the time left ("in 2 Wochen", "in 2 wk."), here and in the lists.
   The time of an ignored endpoint has a neutral mark, because the hub does not judge it.
@@ -3981,10 +3976,9 @@ Until the setting names a task no run can start, and the page says so.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`, `.all.show-all`),
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`),
   `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
   `github-owner.failed` (`data-org`), `github-owner.retry`.
-- Test IDs of the list of the table: `github-owner.by-repo.all` (`.back`, `.info`, `.loading`, `.rows`), `github-owner.by-repo.entry`.
 - Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`, `.marker`).
 
 ## 6. Whiteboards and notifications

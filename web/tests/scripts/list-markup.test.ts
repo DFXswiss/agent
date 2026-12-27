@@ -44,12 +44,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'handful) and in each card its pull request states and two lists (closed lists), its branches (at most three in ' +
       'that file) and the release pull requests between them, and the organisations of the user (a handful)',
   },
-  'src/ui/screens/github-owner/ByRepoScreen.tsx': {
-    count: 2,
-    reason:
-      'the two kinds one repository ignores (response times and tests, a closed list) and the organisations of the ' +
-      'user whose read failed (a handful); the repositories are the WindowedList github-owner.by-repo',
-  },
   'src/ui/screens/github-owner/holds.tsx': {
     count: 2,
     reason:

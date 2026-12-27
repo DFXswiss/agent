@@ -185,7 +185,6 @@ export const VIEW_PATTERNS = {
     '/github/:owner/tests',
     '/github/:owner/endpoints',
     '/github/:owner/ignored',
-    '/github/:owner/ignored-by-repo',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
     '/deploy/:target/:request/keys',

@@ -2,7 +2,6 @@
 
 Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
 Amended on 2026-12-27 (#3421): the time of a number after a failed read (point 10), and how long one file may take (point 9).
-Amended on 2026-12-27 (#3485): the overview shows ten rows of the table, and a page of its own shows every one (point 12).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -60,8 +59,7 @@ Amended on 2026-12-27 (#3485): the overview shows ten rows of the table, and a p
     The measurements open the list of endpoints with `state=ignored`.
     The tests open the list of test runs with the new `state=skipped`: the ignored runs of `develop` with their date, and the markers with file, line and kind.
     A marker has no date, because the code holds none.
-12. The overview shows the first ten rows of the table; with more, "Show all {n}" with the hub's number of maintained repositories leads to `/github/:owner/ignored-by-repo`, which shows every row with a search by name.
-    So the table keeps the owner's rule of ten entries of 2026-12-26 (ADR-796 criterion C3), as every other list of the page.
+12. The table is a closed list of the maintained repositories, so it shows every row.
     The overview shows five ignored entries below it instead of eight, so that the page keeps its height (criterion C2 of 06-web.md section 12.3c); this changes ADR-2895 point 11.
 13. The table has no feature switch.
 14. The number of ignored measurements also stands on the repository's card further down, beside the other states of that list.

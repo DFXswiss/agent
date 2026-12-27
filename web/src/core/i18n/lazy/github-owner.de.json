@@ -174,7 +174,6 @@
   "entry.ignored-until": "Ignoriert bis",
   "entry.due-at": "Fällig",
   "by-repo.title": "Ignoriert je Repository",
-  "by-repo.all": "{owner} · Ignoriert je Repository",
   "by-repo.table.info": "Ignorierte Messungen sind Antwortzeiten. Ignorierte Tests sind Testläufe der Liste und Tests, die der Code selbst überspringt; eine übersprungene Gruppe zählt einmal, ein nur unter einer Bedingung übersprungener Test zählt nicht. Die Listen sind die von develop. Die übersprungenen Tests zählt der Hub im Hintergrund auf develop, ohne develop auf dem Standard-Branch.",
   "by-repo.measurements": "Ignorierte Messungen",
   "by-repo.tests": "Ignorierte Tests",
