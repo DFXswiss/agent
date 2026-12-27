@@ -441,6 +441,82 @@ def test_a_vm_whose_ending_fails_loses_its_processes_all_the_same(
     assert world.run(body) == ["Stopped"]
 
 
+def test_a_vm_that_ended_is_not_ended_again_when_the_store_fails_after_it(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3189: the store failed after `limactl stop -f`, and a second one, given over without the VM's lock,
+    could meet the VM once it was started again."""
+    halts: list[str] = []
+    halt, update = FakeLima.halt, records.update
+
+    def counted(lima: FakeLima, name: str) -> None:
+        halts.append(name)
+        halt(lima, name)
+
+    async def failing(*args: Any, **named: Any) -> Any:
+        if named.get("state") == "stopped":
+            raise psycopg.OperationalError
+        return await update(*args, **named)
+
+    async def body(vms: WorkVms) -> tuple[list[str], str]:
+        await vms.request(session(), {"cpus": 4})
+        world.boundary = False
+        with monkeypatch.context() as patched:
+            patched.setattr(FakeLima, "halt", counted)
+            patched.setattr(records, "update", failing)
+            assert await vms.guard_pass() == []
+            await drain()
+        world.boundary = True
+        await vms.slot_pass()
+        return list(world.instances.values()), rows(world)[0]["state"]
+
+    assert world.run(body) == (["Stopped"], "stopped")
+    assert len(halts) == 1
+
+
+def test_a_pool_entry_whose_deletion_fails_is_stopped(world: World) -> None:
+    """Review 2 of #3189: `limactl delete` refused, the entry was out of the pool and its VM ran on."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+
+    async def body(vms: WorkVms) -> list[str]:
+        assert await vms.pool_pass() == 1
+        [entry] = await records.pool(vms.deps.db)
+        world.boundary = False
+        world.fail.add("delete")
+        await vms.guard_pass()
+        return [world.instances[entry.lima_name]]
+
+    assert world.run(body) == ["Stopped"]
+
+
+def test_a_refused_deletion_of_the_guard_stops_the_vm(world: World) -> None:
+    """Review 1 of #3189: the guard deletes the VM of a test run; `limactl delete` refused and the VM ran on."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.obtain(session(), scope="run", cpus=4)
+        world.boundary = False
+        world.fail.add("delete")
+        assert await vms.guard_pass() == []
+        return list(world.instances.values())
+
+    assert world.run(body) == ["Stopped"]
+
+
+def test_an_ending_cut_off_before_it_began_ends_the_vm(world: World) -> None:
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.request(session(), {"cpus": 4})
+        live = await records.live(vms.deps.db)
+        before = asyncio.all_tasks()
+        ending = asyncio.create_task(vms._guard_ends(live, [], [], []))
+        await asyncio.sleep(0)
+        await lifecycle._finish_stray_tasks(0.5, before)
+        await drain()
+        assert ending.cancelled()
+        return list(world.instances.values())
+
+    assert world.run(body) == ["Stopped"]
+
+
 def test_a_failed_start_keeps_the_mark_of_a_vm_without_unsaved_files(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

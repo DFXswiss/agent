@@ -156,10 +156,17 @@ async def blocking[T](call: Callable[..., T], /, *args: Any, **keywords: Any) ->
     return await asyncio.wrap_future(_submit(functools.partial(call, *args, **keywords)))
 
 
-def begin(call: Callable[..., object], /, *args: Any) -> None:
-    """Hand a blocking call to the same pool without waiting for it: for a caller that is being cancelled. `drain` waits
-    for it before the event loop ends; its result and its failure are not read."""
-    _submit(functools.partial(call, *args))
+_cut_off: set[str] = set()
+"""The instances `cut_off` ends: no start of this process brings one up again (`Lima.start`). Never emptied: the process
+ends."""
+
+
+def cut_off(lima: Lima, name: str) -> None:
+    """End the instance's processes (`Lima.halt`) without waiting for it, for a caller that is cancelled because the
+    daemon ends. `drain` waits for the call before the event loop ends; its result and its failure are not read. A start
+    of the instance that still runs in its thread tries no further attempt, and stops it again when it came up."""
+    _cut_off.add(name)
+    _submit(functools.partial(lima.halt, name))
 
 
 async def settled[T](call: Callable[..., T], /, *args: Any, **keywords: Any) -> T:
@@ -458,7 +465,8 @@ class Lima:
         shares it). A start that failed because Lima's host agent came up too late or
         ended during the start (`start_reason`, the failures of a device under load) is stopped (`stop -f`) and tried
         again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
-        the number of attempts (`LimaError.attempts`)."""
+        the number of attempts (`LimaError.attempts`). An instance the end of the daemon cuts off (`cut_off`) is not
+        started any more (`lima_cut_off`)."""
         argv = ["start", "-y"]
         for key, value in sorted((params or {}).items()):
             if not _PARAM_RE.fullmatch(key) or not _PARAM_VALUE_RE.fullmatch(value):
@@ -469,6 +477,8 @@ class Lima:
         while True:  # every attempt returns, raises or pauses for the next one: the last one never pauses
             attempt += 1
             with self.start_gate:
+                if own in _cut_off:
+                    raise LimaError("lima_cut_off", "start")
                 # `limactl start NAME` of a missing instance would create one from template:default (it mounts the
                 # host's home): refuse it - checked right before every attempt, after the wait for the gate, since the
                 # instance may have been deleted meanwhile (a cancelled start whose thread still waited; review of
@@ -476,7 +486,10 @@ class Lima:
                 self._require(name, "start")
                 try:
                     self._call("start", [*argv, own], timeout=timeout)
-                    return
+                    if own not in _cut_off:
+                        return
+                    self.halt(own)
+                    continue  # refused above
                 except LimaError as exc:
                     exc.attempts = attempt
                     if exc.reason not in TRANSIENT_REASONS or attempt == START_ATTEMPTS:

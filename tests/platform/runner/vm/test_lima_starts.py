@@ -3,6 +3,7 @@ up too late or ended, and the reason of a start that failed in the end."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -128,6 +129,29 @@ def test_an_instance_deleted_while_its_start_waited_is_never_started() -> None:
     with pytest.raises(lima.LimaNotFound):
         Lima(again, prefix=PREFIX, start_gate=threading.BoundedSemaphore(1), pause=delete_on_pause).start("wp-test-a")
     assert again.ops() == ["start -y", "stop -f"]
+
+
+@pytest.mark.parametrize("came_up", [False, True])
+def test_a_start_does_not_bring_up_an_instance_the_end_of_the_daemon_cut_off(
+    monkeypatch: pytest.MonkeyPatch, came_up: bool
+) -> None:
+    """Review 1 of #3189: the daemon ended the instance while its start ran in a thread. The start took the end of the
+    host agent for a passing failure and brought the VM up again, without the network boundary."""
+    monkeypatch.setattr(lima, "_cut_off", set())
+
+    class CutOff(Answers):
+        def __call__(self, argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+            found = super().__call__(argv, timeout)
+            if argv[0] == "start":
+                lima.cut_off(home, "wp-test-a")
+            return found
+
+    answers = CutOff((0, "") if came_up else (1, KILLED))
+    home = made(answers, [])
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        home.start("wp-test-a")
+    asyncio.run(lima.drain())
+    assert answers.ops() == ["start -y", "stop -f", "stop -f"]
 
 
 def test_reasons_are_closed_values_without_paths() -> None:
