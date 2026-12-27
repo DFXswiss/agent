@@ -141,13 +141,13 @@ hub/models: organization programs,2026-12-24T20:45:20Z,576.170,1,pass,
 
 hub/models: private admin access,2026-12-26T20:33:24Z,258.960,2,fail,2027-01-10T00:00:00Z
 
-hub/models: program limits and quotas,2026-12-26T23:59:32Z,334.506,4,fail,2027-01-24T00:00:00Z
+hub/models: program limits and quotas,2026-12-27T03:10:47Z,270.001,4,pass,
 
 hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-27T02:29:05Z,661.897,4,fail,2027-01-24T00:00:00Z
 
-hub/models: subscriptions,2026-12-27T00:44:21Z,608.099,4,fail,2027-01-24T00:00:00Z
+hub/models: subscriptions,2026-12-27T04:27:00Z,324.292,4,pass,
 
 hub/monitor operations,2026-12-27T01:30:00Z,186.587,4,pass,
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T00:37:22Z,563.458,4,fail,2027-01-20T00:00:00Z
+hub/subscriptions,2026-12-27T04:23:25Z,280.538,4,pass,
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
@@ -229,7 +229,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-26T20:45:03Z,86.895,2,fail,2027-01-10T00:00:00Z
+hub/usage,2026-12-27T03:09:13Z,147.437,4,pass,
 
 hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
@@ -403,7 +403,7 @@ tool/sessions,2026-12-27T02:33:32Z,163.349,4,pass,
 
 tool/setup,2026-12-27T00:06:15Z,158.563,4,pass,
 
-tool/subscriptions,2026-12-27T02:35:04Z,345.570,4,pass,
+tool/subscriptions,2026-12-27T03:05:59Z,344.776,4,pass,
 
 tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
@@ -419,7 +419,7 @@ web core/agents and chat,2026-12-27T01:27:24Z,6.088,4,pass,
 
 web core/basics,2026-12-27T02:38:06Z,5.227,4,pass,
 
-web core/costs and subscriptions,2026-12-26T21:13:03Z,10.783,4,pass,
+web core/costs and subscriptions,2026-12-27T03:05:36Z,9.982,4,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
