@@ -59,7 +59,8 @@ _REPOSITORIES = (
 class Listed:
     """A measured repository of an organization, with the newest head of its develop, the blob IDs of the lists there
     and the run under way. The pull reader keeps a head and its lists together; `head` is None while the hub knows a
-    push the reader has not followed yet, whose lists are not known."""
+    push the reader has not followed yet, whose lists are not known. A push that does not begin at the kept head, as
+    after a lost delivery, moves the head only at the reader's next read: until then `head` is the one before it."""
 
     id: UUID
     full_name: str | None

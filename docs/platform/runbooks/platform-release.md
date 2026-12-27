@@ -77,6 +77,8 @@ production the operator decides the next attempt, and every attempt needs the ap
     Migration `20261214164819_routing_indexes` builds five indexes this way, three of hub.audit and two of hub.session_transition.
     In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) the first four took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the file with them 10.5 s; each build of hub.audit reads the table about twice.
     The fifth, `audit_task_action`, was added later and measured on another copy (12 million audit rows in 5.5 GB; cold): 3.4 s, where `audit_session_action` took 2.8 s, so expect about as long as each other build of hub.audit.
+    Migration `20261226200200_event_expiry_index` builds one partial index of hub.event this way while the hub is stopped; it reads the rows of the table (14 GB on 2026-12-26, without their TOAST) about twice.
+    No measurement of it exists; at the rate of the builds of hub.audit above it takes in the order of ten seconds.
     Migration `20261214231626_insert_vacuum_routing_tables` runs in the transaction of the other files: it sets storage parameters of hub.audit and hub.session_transition under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, without a rewrite.
   - Red means: `failed <step>`; the commit is marked.
     Step 2 had nothing pending: the schema is the old one (at most the one-time widening of `hub.schema_version.version`, which the previous image accepts), start the previous image, no restore.

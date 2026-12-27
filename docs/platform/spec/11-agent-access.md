@@ -457,7 +457,9 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: only the user's own identity holds it (a browser
 session, or the agent tool that signs with the user's identity, ADR-106 section 1); an agent with its own identity -
-also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39).
+also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39),
+unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a).
+`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -635,8 +637,9 @@ commands and options as `agent-platform <group> --help` lists them):
     Without `--return-code`: polls every 2 s for at most `--timeout` (default 120, max 600) and returns `"state":"waiting"` or `"state":"confirmed"` (next: ask the user for the code the page shows).
     With `--return-code`: fetches and opens the handover, checks the code, only then claims, stores the state and returns like `pair`; a pairing started without `--replace` that finds a pairing stored here meanwhile (the person confirmed it; the agent stored before stays active until it is revoked, ADR-432) is stored and journaled with a fixed reason (ADR-082 §9.14).
     Expired: `pairing_timeout`; a handover that does not open or a wrong code: `pairing_failed`
-- Command: `status`
-  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices
+- Command: `status [--steps]`
+  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices.
+    `--steps` lists the user's open steps across all their tasks instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
     the listener answers on `127.0.0.1` and `::1`), `http://127.0.0.1:<free port>` for Google and any other provider; the listener is the pairing's (`pairing.serve_loopback`, loopback only, every connection bounded by the time left); the provider's page opened like `pair` (`AGENT_PLATFORM_BROWSER`) and printed on stderr, at most 300 s;
@@ -766,7 +769,8 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `vnc (--login R | --session S | --task T) [--wait S]`
   - Effect: ADR-106: the user takes over the screen of a check for humans (a login's sandbox) or of an open platform browser: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool with the port only (Screen Sharing on macOS with `open vnc://127.0.0.1:<port>`, else `vncviewer`;
     the one-time password on stderr for the person, never in another program's arguments), only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
-    Only the user's own identity (`invalid_argument` `human_only` otherwise); no link to click
+    Only the user's own identity takes a screen over.
+    A tool with an identity of its own (every pairing since ADR-082) opens for `--session` and `--task` the page of the session's browser in the person's web browser, where the person presses "Bildschirm übernehmen" (`opened: web_page`, `url`; ADR-106 section 3a); `--login` and `--mac` are `invalid_argument` `human_only` for it
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
     `--subagent-model` is the model of the person's subagents (ADR-1032, `settings.subagent_model_id`): a child session a main agent starts without naming a model runs it, before the task's model - `default` clears it (like the main agent), without the option the body names no such field and the hub keeps the stored one,
@@ -828,7 +832,8 @@ commands and options as `agent-platform <group> --help` lists them):
     slot = the window), starts the person's `ssh` against a loopback port joined with the hub's tunnel and gives this terminal to it - for a device that announced `terminal.files` through a pseudo terminal of the window that passes the keys on and looks at them only for a file dragged in or an image pasted with Ctrl+V (`windowfiles`, `ptyrelay`;
     ADR-544 section "Files into the window"): such a file is uploaded as a prompt attachment of the task's workgroup (`task:write`, the limits of `task prompt --file`), named in a follow-up `{session, files}` of the window's `terminal.attach` request, and the pane gets its path in the VM;
     a refusal is one line on the terminal's last row: `Ctrl-b d` ends the window, a broken connection is made again by itself, an ended pane waits for the task's next session; a reader watches (`tmux attach -r`); without a terminal a Terminal window runs `open`, and without Terminal the command is named (`opened: none`);
-    `url <link>` is what the handler runs for a link of the button: it takes only `dfx-agent://open?task=<task>&session=<session>` with two UUIDv7 (anything else `invalid_argument` `link_invalid`, nothing run), asks the hub nothing and opens a Terminal window with `window open <task> --session <session>`;
+    `url <link>` is what the handler runs for a link of the button: it takes only `dfx-agent://open?task=<task>&session=<session>` with two UUIDv7, or the screen link below (anything else `invalid_argument` `link_invalid`, nothing run), asks the hub nothing and opens a Terminal window with `window open <task> --session <session>`;
+    for the link of the button "Bildschirm übernehmen", `dfx-agent://screen?request=<request>&pass=<pass>&key=<key>` (ADR-106 section 3a), it opens the client end `GET /v1/vnc/{request}`, signed with its own key and with the person's one-time pass, and Screen Sharing on a loopback port, and the person types the one-time password of the page there;
     `log <task>` prints the task's text log from its beginning and live (`task follow`, control characters removed, times in the computer's local time) and its situation in words.
     Errors `ssh_missing`, `install_failed` (the handler, see above), `terminal_refused` (`osascript` failed, mostly a refused macOS question whether the program may control Terminal; the handler's applet then shows an alert)
 - Command: `credentials list|set-api-key|set-mailbox|set-kas|show-kas|reveal-kas|move-kas|delete-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `program login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
@@ -1051,6 +1056,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `todo list` reads a to-do of origin `order` only from the event its `text_event_id` names (the hub's answer of every to-do, DFXswiss/agent#2412), with the to-do's `ref` and its `created_by` as author; an event that does not open, or an answer without `text_event_id`, gives no text, never another event.
 - Command: `task list|create|prompt|show|follow|close|operations|overview|charges|usage|github-identity|model-consent`, `task overview|list --order tokens|value|core_time|memory_peak|runtime|equivalent`
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs and jobs with their waiting and run time from the task's sealed events (`machines`;
+    since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the runtime of the work VMs is the measured one, and `machines` names the test runs alone;
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):

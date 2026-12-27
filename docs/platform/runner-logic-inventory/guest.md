@@ -209,16 +209,16 @@
 - adr538: none
 - risk: low
 
-### GU-05  AskUserQuestion becomes the operation `human.question`
-- where: `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201)
-- names: `agent_guest.control_routes.hooks:_ask`, `agent_guest.control_routes.hooks:QUESTION_TYPE`, `agent_guest.policy:question_text`, `agent_guest.policy:QUESTION_MAX`, `agent_guest.policy:ASK_TOOL`
+### GU-05  AskUserQuestion is denied
+- where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
+- names: `agent_guest.policy:ASK_TOOL`, `agent_guest.questions:ASK_REFUSED`
 - kind: policy-check
-- decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied.
-- inputs: the tool name, the session's depth, the question text.
-- hub knows today: the outcome (the operation arrives like any other and the hub decides on it).
-- two devices differ: an older guest drops the question instead of passing it on.
+- decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead (ADR-2911).
+- inputs: the tool name, the session's depth.
+- hub knows today: the audit `hook.denied`.
+- two devices differ: an older guest whose start held no question rule passes the question on as an operation, which the hub refuses.
 - verdict: stays
-- why: only the hook inside the VM sees the tool call; the guest translates it and the hub still decides on the operation.
+- why: only the hook inside the VM sees the tool call; the hub refuses the operations that ask by itself.
 - adr538: none
 - risk: low
 

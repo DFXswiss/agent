@@ -8,15 +8,17 @@ request with 300 heads of 2 review records of 50 findings each and 2 notices eac
 at its head (1,202 records, 30,000 findings).
 
 Measured, `ROUNDS` times each: the pull request of 20 pull requests and of the busy one, every page of the records of
-the busy one and of 5 others, and the findings of 40 records of the busy one - every single request through the hub app
-as a member's signed request, from the client's call to its answer. Every request and every statement of the routes the
-hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second round (ADR-1191 section 2). The
-test prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING,
-"Tests marked `timing`")."""
+the busy one and of 5 others, each with its total, the first pages of 10 of every head and of the earlier heads
+(`heads=earlier`), and the findings of 40 records of the busy one, whole and the first 10 by class - every single
+request through the hub app as a member's signed request, from the client's call to its answer. Every request and every
+statement of the routes the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no second
+round (ADR-1191 section 2). The test prints the figures of the hub call inventory. Marked `timing`: CI runs it without
+coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 import psycopg
@@ -125,6 +127,25 @@ SEEDED = ("hub.core_repo", "hub.core_pull", "hub.pull_record", "hub.pull_finding
 """The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
+def pages_of_ten(
+    timed: Callable[..., tuple[dict[str, Any], float]], pulls: list[str], findings: list[str]
+) -> list[float]:
+    """The milliseconds of the first pages of 10: the records of every head and of the earlier heads of `pulls`, the
+    busy one first, and the findings by class of each path of `findings`."""
+    took: list[float] = []
+    for pull in pulls:
+        whole, ms = timed(f"{pull}/records", limit="10")
+        earlier, earlier_ms = timed(f"{pull}/records", limit="10", heads="earlier")
+        assert (len(whole["records"]), len(earlier["records"])) == (10, 10)
+        assert earlier["total"] == ((BUSY_HEADS - 1) * 4 if pull == pulls[0] else 10)
+        took += [ms, earlier_ms]
+    for path in findings:
+        answer, ms = timed(path, limit="10", order="class")
+        assert (len(answer["findings"]), answer["total"]) == (10, 50)
+        took.append(ms)
+    return took
+
+
 @pytest.mark.timing
 def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -187,6 +208,7 @@ def test_every_request_of_the_records_of_a_pull_request_stays_below_100_ms(
             answer, ms = timed(f"{base}/records/{record}/findings")
             assert len(answer["findings"]) == 50
             took.append(ms)
+        took += pages_of_ten(timed, pulls[:6], [f"{base}/records/{record}/findings" for record in reviews])
     snapshot = figures.snapshot()
     for route in ROUTES:
         statements = [kept for kept in snapshot.statements if kept.owner == route]
