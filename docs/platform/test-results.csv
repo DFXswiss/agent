@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-26T19:27:53Z,503.040,2,fail,2027-01-10T
 
 hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
 
-hub/core,2026-12-26T20:39:32Z,375.217,4,pass,
+hub/core,2026-12-26T23:50:28Z,408.065,4,fail,2027-01-10T00:00:00Z
 
 hub/credentials,2026-12-26T18:07:13Z,124.653,2,fail,2027-01-10T00:00:00Z
 
@@ -411,7 +411,7 @@ tool/work management,2026-12-26T12:08:56Z,151.815,4,pass,
 
 web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
-web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
+web core/account and organization,2026-12-26T23:41:27Z,8.904,4,pass,
 
 web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,2027-01-09T00:00:00Z
 
@@ -421,7 +421,7 @@ web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
-web core/monitoring and release,2026-12-26T20:43:31Z,1.631,4,pass,
+web core/monitoring and release,2026-12-26T23:41:35Z,1.748,4,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
@@ -443,7 +443,7 @@ web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24
 
 web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,
 
-web e2e devices/github and pulls,2026-12-26T20:46:35Z,69.228,4,pass,
+web e2e devices/github and pulls,2026-12-26T23:58:22Z,54.819,4,pass,
 
 web e2e devices/models and subscriptions,2026-12-26T19:37:02Z,456.059,4,fail,2027-01-24T00:00:00Z
 
@@ -499,7 +499,7 @@ web e2e/work management,2026-12-26T14:10:28Z,415.893,4,fail,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T20:44:05Z,115.283,4,pass,
+web ui/basics,2026-12-26T23:40:32Z,97.854,4,pass,
 
 web ui/calm pages and shell,2026-12-26T20:45:21Z,5.937,4,pass,
 
