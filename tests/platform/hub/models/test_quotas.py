@@ -349,6 +349,7 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
         ("max-08", "exhausted", 100),
         ("max-09", "exhausted", 100),
     ]
+    assert {entry["provider"] for entry in found["operator"]["subscriptions"]} == {"claude"}  # ADR-1882
     assert found["operator"]["subscriptions"][1]["resets_at"] is None  # the seven-day window is the fullest
     # for using Fable only (ADR-091 section 3a, 2026-12-02): the fullest of the 5 hours, the week and the week of Fable
     # - never freer than the general value - and the release of the last used-up one of them
