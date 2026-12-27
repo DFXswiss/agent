@@ -292,7 +292,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `subscriptions add --for-org --program --name --note` (then `program login --request --wait` for the second program)
   - State: done
 - Action: subscriptions-transfer
-  - Screen: settings/subscription-logins and settings/credentials: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
+  - Screen: settings/subscription-logins: "Move to an organization" of an own subscription of either agent program and "Move back to me" (ADR-1882 as amended on 2026-12-25)
   - Command: `subscriptions transfer --org --id --back --program --domain --job --dry-run`
   - State: done
 - Action: subscriptions-addresses

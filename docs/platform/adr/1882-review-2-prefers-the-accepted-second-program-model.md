@@ -17,6 +17,7 @@ Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a 
 Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext; more comes in parts, like more than 222 records.
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
+Amended on 2026-12-27 by the owner's order to treat both kinds of subscription the same in every part (section "Built: one list and one shape"): one list, one shape and one set of routes by ID for both providers.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -321,6 +322,7 @@ This amendment follows that rule for the organization's record of the second pro
    The hub's `MINIMUM` stays 6 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), so an older runner keeps its work and refuses only those two forms (`contracts/changes/org-program-subscription.md`).
 5. **The same list and the rotation.**
    `GET /v1/orgs/{org}/subscriptions` carries the organization's record as `program_records` (one statement, at most one row), which `agent-platform subscriptions org` shows and `agent-platform subscriptions org-rotate` seals again with the organization's other records.
+   *Amended 2026-12-27 (section "Built: one list and one shape"): the clients read it in the one list; `program_records` stays for older ones.*
 6. **The device's check of the request.**
    The runner lets the reviewer request of decision 4 through as the amendment of 2026-12-22 "the runner judges no subagent's model" below says.
    A `subagent.request` passes the runner with the form of its `model_id` checked only, under every profile, and the hub decides it in check H4b ([ADR-820](820-a-device-decides-nothing.md)); the device reads no Review 2 model for it.
@@ -456,7 +458,7 @@ It must work in production as it is now, without the relay.
 5. **Display.**
    The list of the organization's subscriptions a member's sessions may use (`subscriptions.shared.usable_by`) names the organization's record beside its first-program subscriptions.
    So "My subscriptions" (`GET /v1/me/subscriptions` `shared`, `GET /v1/me/subscriptions/summary`) shows it to every member as a subscription of the organization (source `shared`, provider of the family), and never as the person's own subscription ("Dein ChatGPT-Abo", source `program`).
-   The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`).
+   The session page names it by its ID to such a member, as the organization's other subscriptions (`models.explain`); `agent-platform subscriptions org` lists it under the organization (`program_subscriptions`, since 2026-12-27 in the one list `subscriptions`).
 6. **What stays.**
    ADR-775 section 3 holds unchanged: a task that read production logs gets no session of the family and no reviewer (`review_child.LOGS_READ`), whichever record exists; for such tasks the isolated review of DFXswiss/agent#2221 remains.
    No model, program or credential falls back to another (decision 9).
@@ -641,6 +643,7 @@ These points bind the changes that build the rest; "Not built" below names what 
    So the volume of those figures cannot occur there; switching it off again removes no stored record.
 3. **The list.**
    `program_records` of `GET /v1/orgs/{org}/subscriptions` names every record with its reading, state and need, the primary one first; an older client reads `kind` and `record` as before.
+   *Amended 2026-12-27 (section "Built: one list and one shape"): a client that asks with `list=one` gets one array for both kinds.*
 4. **The login.**
    A `program.login` may name its subscription (`subscription_id`, and `slot` in plaintext); without one it is the primary record's.
    Logins of different records run side by side.
@@ -882,8 +885,35 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
 
+### Built: one list and one shape
+
+The owner's order of 2026-12-27: a subscription of the second provider and one of the first are treated the same in every part of the platform, with no path, right, limit, state, text or figure for one and not for the other.
+It supersedes every older sentence of this record that states such a difference for the lists, the figures and the routes by ID.
+
+Defect: an organization's list answered two arrays, `subscriptions` and `program_records`, with different fields, and mixed the KAS login into the second one.
+A person's own login of the second provider was in the figures alone, with the source `program`, and in no list; it was managed by its kind.
+
+1. **One list.**
+   `GET /v1/me/subscriptions` and `GET /v1/orgs/{org}/subscriptions` answer with `list=one` every subscription of the owner in one array, newest change first, each with the same fields (`agent_hub.subscriptions.onelist`, `contracts/changes/PR-3381.md`).
+   A value a provider cannot have is null in the same field: `fable_state`, because the second provider has no such week, and `duplicate`, because the hub keeps no account of its records yet.
+2. **No subscription, no row.**
+   The organization's KAS login stands in `kas`; the sealed records of both kinds come in one array with `records=sealed`.
+3. **The figures.**
+   With `list=one` the summary names a caller's own record `record`, whatever its provider: `source` says what the record is to the caller.
+4. **The routes by ID** serve a person's own record of the second provider too: its read, its limits, its addresses and its removal.
+   Its write by ID follows with the change that lets a person hold several of them; until then it is written through `/v1/me/credentials/openai_subscription`.
+5. **Older clients and older hubs.**
+   Without the parameter every answer is as before, field by field.
+   A hub from before refuses the parameter; the agent tool (`agent_platform.sublist`) and the web (`core/subscriptions/onelist.ts`) ask once more without it and map the answer of before, each in one module.
+   Chosen over a new route, because the rights, the reads and the checks are the same, and over a changed answer, because an older client would lose its fields.
+6. **The order.**
+   The list has one order for both providers, the newest change first, and no primary one before the others.
+   So a second login of one account is marked on the later entry of that order (`same_account_as`).
+7. **The switches** stay as they are: while `multi_agent` is off a person's list and routes by ID name no record of the second provider, and its removal works.
+
 ### Not built yet
 
+- A person holds one record of the second provider, and its `use`, mailbox and duplicate check are missing: these belong to the changes of the limits, the sharing and the logins of the same order.
 - Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; removing it for both programs, with the migration of the stored records, is the next change of this order.
 - The login options, `use` and `mailbox` of the second program and the display follow after it.
 

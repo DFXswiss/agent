@@ -1124,13 +1124,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      they are of the operator's pool, without any action that changes them, their details with a link to "Who used how
      much", the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one,
      never cut, ADR-788 §2 l); refreshed every minute.
-     While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
-     program (source `program`): the page shows it with the components of every other row (`programRow` from the
-     summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
-     its record is sealed under the owner's `CK` like the first program's and is managed on "Model access", so this page
-     opens nothing of it), with its figure, its windows and its block in a group and a line of its own, its login on
-     "Model access" (`/subscriptions/access`) when its need asks for one, and "not verifiable" when the hub's verdict
-     does not verify it; the hub names none while the switch is off, so the page shows none.
+     The page reads the one list of both providers and the figures with `list=one` (PR-3381, `core/subscriptions/onelist.ts`):
+     an own subscription is a row of the source `record` whatever its provider, opened, titled by its address and shown
+     with the same components; its login is on "Model access" (`/subscriptions/access`) for the one of the own sessions
+     and on "Manage subscriptions" for every further one.
+     A hub from before that form refuses the parameter; the page asks once more without it, and the same module maps the
+     answer of before, the one place that knows it.
      Every account names the source of its
      reading (device or token file); a line of a total one of whose counted headline readings is older than 60
      minutes is marked old.
@@ -4921,8 +4920,8 @@ The card says that every active admin can store, show and delete the login; its 
 **Claude and ChatGPT subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
 "Claude and ChatGPT subscriptions" (`settings/subscription-logins`, components `ui/subscriptions/`): every own subscription
-(`core/credentials/subscriptions.ts`: list, each record verified and opened in the browser; never the token) as a card
-with status, address and note; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
+of either provider (`core/credentials/subscriptions.ts`: the one list, each record verified and opened in the browser; never the token) as a card
+with provider, status, address and note, which the full list filters by provider, use and state; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
 for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
 `subscriptions`, rule E-58) – no device choice; without such a device the flow says so and names a missing login
@@ -4936,6 +4935,8 @@ A record that does not verify says "Nicht prüfbar" with its code and the error 
 offers only "Remove"; one whose author the logs do not name while a log of the user's organizations, or the platform
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
+A subscription of the second provider logs in with its link and code, needs no mailbox, and serves the own sessions, so it offers neither "Mailbox" nor "Use".
+"Add a subscription" adds one of the first provider; the own one of the second provider is first logged in on "Model access".
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
 not readable opens the same login dialog.
@@ -4945,13 +4946,13 @@ sends nothing more.
 **The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
 Below the own subscriptions, "Manage subscriptions" shows an active admin the section "Subscriptions of the organization" while the hub has `org_subscriptions` on (`ui/subscriptions/OrgManager.tsx`, core `core/subscriptions/orgmanage.ts`).
 
-- One list holds the organization's subscriptions of both agent programs, the primary one of the second program among them.
-  It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
-  "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters program and state.
+- One list holds the organization's subscriptions of both providers in one shape.
+  It is read with one request (`GET /v1/orgs/{org}/subscriptions?records=sealed&list=one`; from an older hub without `list`, mapped by `core/subscriptions/onelist.ts`), and every record is verified and opened in the browser with the organization's key; a token is never shown.
+  "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters provider and state.
   With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
-- A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
+- A row is the row of an own subscription (`SubscriptionCard`), which names its provider.
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
 - "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
   The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
@@ -4961,7 +4962,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action of every own further subscription of the first program and of the own login of the second one (page "Model access").
+- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of the first provider, and the own one of the second provider.
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.
