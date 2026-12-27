@@ -110,11 +110,11 @@ def test_every_question_of_the_judge_has_four_labelled_texts() -> None:
     assert set(by_question) == {(item["question"], item["not_enough"]) for item in questions}
     assert all(sorted(labels) == ["no", "no", "yes", "yes"] for labels in by_question.values())
     assert len({item["id"] for item in sample}) == len(sample) == 4 * len(questions)
-    assert len(questions) == 28, "graders/README.md names the number"
+    assert len(questions) == 29, "graders/README.md names the number"
     readme = (grading.GRADERS / "README.md").read_text(encoding="utf-8")
-    assert "twenty-eight questions" in readme
+    assert "twenty-nine questions" in readme
     assert (sum("of" in item for item in questions), sum("to" in item for item in questions)) == (12, 2)
-    assert "Twelve questions are about delivered files" in readme
+    assert "Thirteen questions are about delivered files" in readme
     assert "Two questions are about what the session told a subagent" in readme
 
 
