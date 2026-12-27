@@ -724,6 +724,41 @@ def test_a_target_the_hub_refuses_busy_joins_while_its_source_still_waits(
     assert [call[3] for call in vm.calls] == ["version"]
 
 
+def test_a_newer_hint_ends_the_join_the_hub_still_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source left and opened a new stream while the target's end is refused `busy`: that end gives up and the
+    target joins once for the new hint, not once more after it for a source that is gone."""
+    monkeypatch.setattr(calls, "BUSY_SECONDS", 0.0)
+    logs: list[str] = []
+
+    async def scene() -> int:
+        hub, asked = Hub(), 0
+        hub.placed(SimVm(tmp_path / "vm"), tmp_path)
+        held = hub.target.calls
+        assert held is not None
+
+        @contextlib.asynccontextmanager
+        async def connect(_placement: str, _phase: str, _role: str) -> AsyncIterator[stream.Socket]:
+            nonlocal asked
+            asked += 1
+            if asked == 1:
+                held.join(PLACEMENT)
+            if asked:
+                raise stream.StreamBroken("busy" if asked == 1 else "not_found")
+            yield cast(Any, None)
+
+        held.connect, held.log = connect, logs.append
+        assert held.join(PLACEMENT) is not None
+        await asyncio.sleep(0.2)
+        task = held.placed[PLACEMENT].task
+        assert task is not None
+        assert task.done()
+        return asked
+
+    assert asyncio.run(scene()) == 2
+    ended = f"runner.workvm calls_ended placement={PLACEMENT} reason="
+    assert logs == [f"{ended}busy", f"{ended}not_found"]
+
+
 @pytest.mark.parametrize(("reason", "tries"), [("busy", calls.JOIN_TRIES), ("not_found", 1)])
 def test_a_target_gives_up_a_join_after_the_time_its_source_waits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str, tries: int

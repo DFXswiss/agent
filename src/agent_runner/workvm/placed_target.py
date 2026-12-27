@@ -60,9 +60,10 @@ from agent_runner.runplace.target import REPORT_SECONDS, REPORT_TRIES, UNTIL_ANS
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, records, remote
 from agent_runner.workvm.calls import Calls, call_fields
-from agent_runner.workvm.manager import PLACED_SCOPE, WorkVms
+from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import workvms_for
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 REPORT = "/v1/device/work-placements/report"
 SECTION = "work_placements"
@@ -318,7 +319,9 @@ class PlacedTarget:
     def _shell(self, vm: WorkVm, holder: LocalSession) -> jobs.Shell:
         """The VM's own shell for its placement's calls: each counts as a call in progress and as the VM's last use, as
         a tool call of a session of this device does (`WorkVms._call`), and finds the VM running (`_ready`). A call that
-        started a job marks the VM as one in which a job runs (`WorkVms.placed_jobs`)."""
+        started a job marks the VM as one in which a job runs (`WorkVms.placed_jobs`). A start whose VM was not ready
+        `START_WITHIN` seconds after the call came is refused, as one no process was started for: its source waits no
+        longer and forgets it at `manager.START_SETTLED`, so it must not run after that."""
         workvms, turn = self.workvms, asyncio.Lock()
 
         async def call(
@@ -329,17 +332,21 @@ class PlacedTarget:
             limit: int,
             out: Path | BinaryIO | None = None,
         ) -> jobs.ShellResult:
+            came, starts = workvms.deps.now(), remote.classify(argv) == "start"
             # counted before the state is read: an idle stop either sees the call or the call sees the VM stopping
             workvms.calls[vm.id] += 1
             try:
                 async with turn:  # one resume at a time; the calls themselves run side by side
                     running = await self._ready(vm, holder)
+                if starts and (workvms.deps.now() - came).total_seconds() > START_WITHIN:
+                    self.log(f"runner.workvm start_too_late workvm_id={vm.id}")
+                    return jobs.ShellResult(EXIT_REFUSED, b"", False)
                 workvms.last_call[vm.id] = workvms.deps.now()
                 try:
                     result = await workvms.deps.shell_for(running)(
                         argv, stdin=stdin, timeout=timeout, limit=limit, out=out
                     )
-                    if result.returncode == 0 and remote.classify(argv) == "start":
+                    if result.returncode == 0 and starts:
                         workvms.placed_jobs.add(vm.id)
                     return result
                 finally:

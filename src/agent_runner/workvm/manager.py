@@ -283,9 +283,17 @@ GUEST_MARGIN = 5.0
 GUEST_MAX = 33.0
 LIMA_REASON_LIMIT = 200
 START_TIMEOUT = 30.0
-START_SETTLED = timedelta(seconds=2 * (START_TIMEOUT + remote.MARGIN))
-"""After this time a start sent to another device takes effect no more: its call ends at the latest after its time and
-the margin of its stream, and what the device began then ends within as long again (`Run.unsure_until`)."""
+START_WITHIN = START_TIMEOUT + remote.MARGIN
+"""How long a start sent to another device is waited for, in seconds: its own time and the margin of its stream. The
+device refuses one whose VM was not ready within as long after it arrived (`placed_target.PlacedTarget._shell`)."""
+START_SETTLED = timedelta(seconds=3 * START_WITHIN)
+"""After this time a start sent to another device counts as one that takes effect no more (`Run.unsure_until`). It
+arrives there within `START_WITHIN` or never, its VM is ready within as long again or it is refused, and its command
+ends within `START_TIMEOUT`. The rest is a margin, no proof: a `limactl` that was cut off does not say when the helper
+in the VM ended."""
+SILENT_HUB_S = 4.0
+"""How long a start this device cannot take asks a hub that does not answer (`WorkVms._heard`), in seconds: three polls
+`QUEUE_POLL` apart, then the device names its own reason."""
 GIB = 1024**3
 """Bytes of a GiB (`Instance.disk_bytes` of `limactl list --json` in GiB, `_clone_disk`)."""
 _LIMA_MESSAGE = re.compile(r'\bmsg="((?:[^"\\]|\\.)*)"')
@@ -668,6 +676,8 @@ class Waiter:
     elsewhere: bool = False
     """This device could start no new work VM when it was made (`UNREADY`): it waits only for the hub to place it on
     another device, and its polls name why (`WorkVms._elsewhere`, ML-18)."""
+    silent_since: datetime | None = None
+    """When the first of its polls was sent the hub has not answered since (`WorkVms._heard`); None: it answered."""
 
 
 class NotPlaced(Exception):
@@ -2536,7 +2546,8 @@ class WorkVms:
         on another device is recorded and the ticket polled on until the hub says that it runs (`placed_source`). The
         queue deadline counts from the last answer that says a rollout holds the device closed (`rollout`, PR 3021):
         the hub decides how long such a wait may last. A start this device cannot take now (`Waiter.elsewhere`) names in
-        each poll what the device lacks then (`unready`), nothing once it lacks nothing any more."""
+        each poll what the device lacks then (`unready`), nothing once it lacks nothing any more, and does not wait for
+        a silent hub (`_heard`)."""
         send = self.deps.start_request
         assert send is not None
         request = {
@@ -2554,11 +2565,13 @@ class WorkVms:
             while self.deps.now() < deadline:
                 lacks = await self._lacks(waiter)
                 self._withdrawn_meanwhile(waiter)
+                asked = self.deps.now()
                 answer = await self._ask_hub(waiter, {**request, "action": action, **lacks}, send)
                 state = _hub_held(waiter, answer)
                 if isinstance(answer, Mapping) and answer.get("rollout") is True:
                     deadline = self.deps.now() + limit
                 self._withdrawn_meanwhile(waiter)
+                self._heard(waiter, state, asked)
                 if state == PLACED and self.deps.placed and waiter.build and not isinstance(answer, str):
                     found = await self.deps.placed.take(self, waiter, answer)
                     if found is not None:
@@ -2598,6 +2611,18 @@ class WorkVms:
                 await self._abandon_placed(waiter)
             finally:
                 await self._end_ticket(waiter, request, send)
+
+    def _heard(self, waiter: Waiter, state: str, asked: datetime) -> None:
+        """Note the hub's answer to the poll sent at `asked`. A start this device cannot take (`Waiter.elsewhere`) ends
+        `NotPlaced` once the hub has not answered for `SILENT_HUB_S`, so the session gets the device's own reason soon.
+        One with a placement polls on: its VM may run on the other device."""
+        if state != NO_ANSWER:
+            waiter.silent_since = None
+            return
+        waiter.silent_since = waiter.silent_since or asked
+        silent = (self.deps.now() - waiter.silent_since).total_seconds()
+        if waiter.elsewhere and waiter.placement is None and silent >= SILENT_HUB_S:
+            raise NotPlaced
 
     async def _ask_hub(
         self, waiter: Waiter, body: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
@@ -6389,7 +6414,8 @@ class WorkVms:
         ended, the VM ends here and the tool error says so: of a command whether it ran (`CallFailed.ran`, marked from
         the moment its start is sent), of a job what `lost_jobs` keeps (`call`). A `workvm_sync` is not tied to that
         answer, as on this device: an export may outlast it and the stream's idle time, so its next call opens a stream
-        again and goes on for its own time (`SYNC_TIMEOUT`) or until the hub said that the placement ended."""
+        again, at most `remote.ATTEMPTS` times. While a stream holds it has its own time (`SYNC_TIMEOUT`), and it ends
+        once the hub said that the placement ended."""
         placed = self.deps.placed
         if vm.remote_placement is None or placed is None:
             yield
@@ -6910,8 +6936,9 @@ class WorkVms:
             )
         except BaseException as failed:
             # the job did not start: its agent connection ends at once. One that may run on another device keeps its
-            # keys; its relay ends with it, or by itself when no job starts (`workvm-job agent`)
-            may_run = isinstance(failed, CommandLost) and failed.ran is not False
+            # keys, also when the call was cancelled after its start was sent (`_start_job` follows it from then on);
+            # its relay ends with it, or by itself when no job starts (`workvm-job agent`)
+            may_run = job_id in self.runs or (isinstance(failed, CommandLost) and failed.ran is not False)
             if forwarding is not None and not may_run:
                 await forwarding.stop("not_started")
             raise
@@ -7124,11 +7151,12 @@ class WorkVms:
 
     async def _wait(self, vm: WorkVm, arguments: Mapping[str, Any], command: str | None = None) -> JobView:
         """The job as its VM names it now. That settles a start whose answer was lost (`Run.unsure_until`): it ran, or
-        it never did when the VM does not know the job once its start can take effect no more."""
+        it never did when the VM, asked once its start can take effect no more, does not know the job. The time of the
+        question counts, not that of its answer, which may be older than the start."""
         job_id = str(arguments["job_id"])
         limit = int(arguments.get("limit", jobs.OUTPUT_LIMIT))
         wait = float(arguments.get("wait_seconds", 30 if command is None else 0))
-        shell = self.deps.shell_for(vm)
+        shell, asked = self.deps.shell_for(vm), self.deps.now()
         result = await shell(
             jobs.wait_argv(job_id, arguments.get("offset"), limit, wait),
             stdin=None,
@@ -7141,7 +7169,7 @@ class WorkVms:
         try:
             view = jobs.parse_wait(result, job_id=job_id, command=label, limit=limit)
         except WorkVmError as error:
-            if error.code == "workvm_job_unknown" and unsure is not None and self.deps.now() >= unsure:
+            if error.code == "workvm_job_unknown" and unsure is not None and asked >= unsure:
                 self.runs.pop(job_id, None)
             raise
         if run is not None:

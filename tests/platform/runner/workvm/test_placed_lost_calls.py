@@ -613,6 +613,28 @@ def test_an_uncertain_start_is_followed_until_its_vm_settles_it(world: World, ar
 
 
 @pytest.mark.usefixtures("_one_job")
+def test_an_answer_to_a_question_from_before_the_deadline_does_not_forget_the_job(world: World) -> None:
+    """The VM is asked while the start may still take effect and answers only after that: the start may lie between."""
+    silent(world, "start", None, ended=False)
+
+    def late(seen: World) -> None:
+        if seen.shell_calls[-1][1] == "wait":
+            seen.now += manager_module.START_SETTLED
+
+    async def body(vms: WorkVms) -> None:
+        await running(world, vms)
+        assert await failed(vms, "workvm_exec", EXEC) == ("unavailable", NO_ANSWER[None])
+        world.on_shell = late
+        await failed(vms, "workvm_output", {"job_id": JOBS[0], "wait_seconds": 0})
+        assert set(vms.runs) == {JOBS[0]}
+        world.on_shell = None
+        await failed(vms, "workvm_output", {"job_id": JOBS[0], "wait_seconds": 0})
+        assert vms.runs == {}
+
+    world.run(body)
+
+
+@pytest.mark.usefixtures("_one_job")
 @pytest.mark.parametrize("ended", [True, False], ids=["vm-ended", "vm-runs"])
 @pytest.mark.parametrize(("code", "ran"), [(EXIT_TIMEOUT, None), (EXIT_REFUSED, False), (255, None)])
 @pytest.mark.parametrize("tool", ["workvm_exec", "workvm_browse"])
@@ -683,6 +705,50 @@ def test_a_command_that_may_run_keeps_its_ssh_keys(
     assert [row["detail"]["result"] for row in relays.rows] == ["stopped" if kept else "not_started"]
     assert due["start"] is not None
     assert due.get("wait") is None
+
+
+def test_a_command_cancelled_after_its_start_was_sent_keeps_its_ssh_keys(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job may run on the other device, so its agent connection is not ended as one of a job that never started."""
+
+    async def open_keys(_context: Any, _session_id: str, item_ids: list[str]) -> list[ssh.Key]:
+        return [make_key(item_id) for item_id in item_ids]
+
+    monkeypatch.setattr(ssh, "open_keys", open_keys)
+    relays = Relays()
+
+    async def body(vms: WorkVms) -> None:
+        await running(world, vms)
+        relays.wire(vms)
+        kit, sent = vms.deps.shell_for, asyncio.Event()
+
+        def shell_for(vm: Any) -> Any:
+            shell = kit(vm)
+
+            async def call(argv: Any, **options: Any) -> ShellResult:
+                if argv[3] == "start":
+                    sent.set()
+                    await asyncio.Event().wait()
+                return await shell(argv, **options)
+
+            return call
+
+        vms.deps.shell_for = shell_for
+        command = asyncio.ensure_future(vms.call(ENV, session(), "workvm_exec", EXEC | {"ssh_keys": [ITEM]}))
+        await asyncio.wait_for(sent.wait(), 10.0)
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+        [(_vm, _argv, relay)] = relays.started
+        assert relay.killed is False
+        [forwarding] = vms.ssh_agents.running.values()
+        relay.end()
+        assert forwarding.task is not None
+        await forwarding.task
+
+    world.run(body)
+    assert [row["detail"]["result"] for row in relays.rows] == ["stopped"]
 
 
 def dues(world: World) -> dict[str, float | None]:

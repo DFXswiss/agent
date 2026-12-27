@@ -123,6 +123,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   `retryable:false`).
   Once the runner's connection announced `work.placed` (ML-18, every runner since contracts/changes/ML-18-ANNOUNCED.md) it asks the hub first, also while the volume of the slot homes is away: its polls name the reason as `unready`, and the hub places the start on another device (`WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md).
   A device that becomes unready only between that look and the check of the start asks the hub as well before it refuses.
+  A hub that has not answered such a start for 4 s and placed nothing for it is asked no longer: the device names its own reason then.
   When no other device gives it a VM, the device's own checks answer: the session gets the true reason, with the code and message above, or a start here by a new ticket if the device can start again.
   This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
   The time already waited for another device comes on top of the time of these checks and of that new ticket.
@@ -1411,14 +1412,16 @@ machine-id at first boot (cloud-init new instance-id).
   Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
-  A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again and goes on for its own 600 s or until the hub says that the placement ended.
+  A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
+  While a stream holds it has its own 600 s, and it ends as soon as the hub says that the placement ended.
   The VM of an ended placement is deleted with that call, not at the next pass; `workvm_exec` starts a new one once the hub took that end.
   The session hears once what became of a command whose call got no answer: it did not run, it ran, or it is not known whether it ran.
   "Did not run" is said only when its start was not sent whole or its device started no process for it; only such a command may be run again without a look at what it did.
   While its VM may still run, the sentence names the job, whose result `workvm_output` gives; only the end of the VM makes a result lost.
   `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
-  So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it 120 s after the start, or ends.
+  So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.
+  Its device refuses a start whose VM was not ready within 60 s after the call reached it.
   No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
   No runner writes `workvm.run` or `workvm.state`, here and wherever this document names one, and the hub acknowledges those of an older runner without storing them.

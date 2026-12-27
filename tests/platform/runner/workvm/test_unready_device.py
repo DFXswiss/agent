@@ -24,7 +24,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
-from agent_runner.sync.http import HubRefusal
+from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, service
 from agent_runner.workvm.jobs import WorkVmError
@@ -189,7 +189,7 @@ def test_a_device_ready_again_after_the_hub_placed_nothing_takes_the_start(
 @pytest.mark.parametrize("missing", ["feature", "hub", "placements"])
 @REASONS
 def test_without_the_feature_the_refusal_is_the_one_from_before(world: World, reason: str, missing: str) -> None:
-    """Not announced (every runner today), no hub, or no placements taken up: the hub is never asked, and the code,
+    """Not announced (an older runner), no hub, or no placements taken up: the hub is never asked, and the code,
     the message and the wait for the volume are those of the device's own checks."""
     lack(world, reason)
 
@@ -297,6 +297,52 @@ def test_a_device_that_can_start_again_names_nothing_and_takes_the_start(world: 
     assert first != second
     assert rows(world) == [("running", None, None, False)]
     assert "clone" in {name for name, _ in world.calls}
+
+
+SILENT = pytest.mark.parametrize(
+    "silence",
+    [HubTransportError("hub_unreachable"), HubRefusal(429, "rate_limited"), HubRefusal(503, "unavailable")],
+    ids=["unreachable", "429", "503"],
+)
+
+
+@SILENT
+@REASONS
+def test_a_silent_hub_holds_the_devices_own_refusal_back_only_shortly(
+    world: World, reason: str, silence: Exception
+) -> None:
+    """Three polls without an answer, not the whole time of the queue; then the device's own checks answer."""
+    lack(world, reason)
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
+        hub = HubSide(standing=silence)
+        asking(world, vms, hub)
+        return await refused(vms), hub
+
+    failed, hub = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", False, MESSAGES[reason])
+    assert hub.actions == ["poll", "poll", "poll", "close"]
+    assert world.sleeps.count(manager_module.QUEUE_POLL) * manager_module.QUEUE_POLL == manager_module.SILENT_HUB_S
+    assert (rows(world), world.calls) == ([], [])
+
+
+@SILENT
+@pytest.mark.parametrize("before", ["placed", "waiting"])
+def test_a_start_the_hub_answered_goes_on_through_a_silence(world: World, before: str, silence: Exception) -> None:
+    """Once a placement exists its VM may run there, however long the hub is silent; and an answer between two
+    silences begins the time anew."""
+    world.boundary = False
+    placed = [answer("placed"), silence, silence, silence, answer("running")]
+    waiting = [silence, "waiting", silence, silence, answer("running")]
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(*(placed if before == "placed" else waiting))
+        asking(world, vms, hub)
+        assert (await vms.request(session(), {"cpus": 4}))["created"] is True
+        return hub
+
+    assert world.run(body).actions == ["poll"] * 5 + ["close"]
+    assert rows(world) == [("running", None, PLACEMENT, True)]
 
 
 @REASONS

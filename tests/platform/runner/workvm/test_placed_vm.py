@@ -25,8 +25,9 @@ from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import calls, hints, jobs, placed_target, reconcile, records, remote
-from agent_runner.workvm.manager import PLACED_SCOPE, WorkVms
+from agent_runner.workvm.manager import PLACED_SCOPE, START_WITHIN, WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
+from agent_runner.workvm.shell import EXIT_REFUSED
 from agent_runner.workvm.work_cap import Cap
 
 from ..runplace.test_stream_wiring import context as device_context
@@ -221,6 +222,35 @@ def test_the_scratch_files_of_a_placement_are_sealed_with_its_tasks_key(world: W
         await shell.close()
         assert sealfile.seal_for(scratch) is None
         await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize(("late", "ran"), [(0, True), (1, False)], ids=["in-time", "too-late"])
+def test_a_start_whose_vm_is_ready_too_late_starts_no_process(world: World, late: int, ran: bool) -> None:
+    """Its source waits no longer and forgets the start later, so it may not run then; any other call goes on."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target = carrier(vms, reports)
+        await started(target, reports)
+        ready = target._ready
+
+        async def slow(*args: Any) -> records.WorkVm:
+            world.now += timedelta(seconds=START_WITHIN + late)
+            return await ready(*args)
+
+        target._ready = slow  # type: ignore[method-assign]
+        shell = target.calls.placed[PLACEMENT].shell
+        argv = jobs.start_argv(jobs.new_job_id(), "/workspace", None)
+        found = await shell(argv, stdin=jobs.start_input("make", [], None), timeout=30.0, limit=4096)
+        assert found.returncode == (0 if ran else EXIT_REFUSED)
+        assert len(world.started) == int(ran)
+        assert bool(vms.placed_jobs) is ran
+        looked = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(looked) == jobs.HELPER_VERSION
+        target.follow([])
+        await over(target)
 
     world.run(body)
 

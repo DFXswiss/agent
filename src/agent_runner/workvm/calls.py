@@ -139,9 +139,15 @@ def verify_key(source_public: bytes, placement: Mapping[str, object], sealed: by
 
 @contextlib.asynccontextmanager
 async def _end(
-    client: Any, placement: str, role: str, tries: int, connect: stream.Connect | None
+    client: Any,
+    placement: str,
+    role: str,
+    tries: int,
+    connect: stream.Connect | None,
+    stale: Callable[[], bool] = lambda: False,
 ) -> AsyncIterator[stream.Socket]:
-    """One paired end of the phase `calls`, opened up to `tries` times while the hub refuses it `busy`."""
+    """One paired end of the phase `calls`, opened up to `tries` times while the hub refuses it `busy`, and no more once
+    it is `stale`."""
     while True:
         tries -= 1
         manager = stream.opened(client, placement, PHASE, role, connect=connect)
@@ -151,6 +157,8 @@ async def _end(
             if str(error) != "busy" or tries < 1:
                 raise
             await asyncio.sleep(BUSY_SECONDS)
+            if stale():
+                raise
             continue
         break
     try:
@@ -281,8 +289,13 @@ class Calls:
             self.join(placement)
 
     async def _serve(self, placement: str, found: _Placed) -> None:
+        """One end of the target. A hint that comes while the hub still refuses it `busy` stands for a newer stream of
+        the source: this end gives up and `_ended` joins for that hint, so no end is left over to wait for nobody. The
+        end of the placement cancels it at once (`remove`)."""
         try:
-            async with _end(self.client, placement, "target", JOIN_TRIES, self.connect) as link:
+            async with _end(
+                self.client, placement, "target", JOIN_TRIES, self.connect, stale=lambda: found.again
+            ) as link:
                 kind, body = await stream.receive(link, KEY_SECONDS)
                 if kind != KEY:
                     raise stream.StreamBroken("record_invalid")
