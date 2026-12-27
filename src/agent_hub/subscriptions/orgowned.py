@@ -35,7 +35,7 @@ another user's record.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -48,6 +48,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.orgs import rights
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
@@ -139,6 +140,45 @@ def program_rows(
         sealed = records.record_json(identity.header_text, identity.ct, identity.sig)
         second.append({"kind": identity.kind, "record": sealed, **shown})
     return first, second
+
+
+PARTS = ("subscriptions", "program_records")
+"""The lists of `GET /v1/orgs/{org}/subscriptions` a request with `part` reads page by page."""
+
+
+def limited(
+    held: Sequence[records.Identity],
+    kas: Sequence[dict[str, Any]],
+    wanted: ordered.Wanted,
+    rows_of: Callable[[list[records.Identity]], list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """The two lists of an answer with `limit` or `part`: `held` every record (`org_records`), `kas` the KAS login after
+    them, `rows_of` the rows of the records of a page (`store.rows_for`), so only a page's rows are read."""
+    answer: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
+    for part in PARTS if wanted.part is None else (wanted.part,):
+        items: list[records.Identity | dict[str, Any]] = [
+            identity for identity in held if (identity.kind == KIND) == (part == "subscriptions")
+        ]
+        if part == "program_records":
+            items += kas
+        page = ordered.page(items, _listed, LISTED, before=wanted.before, limit=wanted.limit)
+        kept = [item for item in page.rows if isinstance(item, records.Identity)]
+        rows, program = program_rows(kept, rows_of(kept))
+        logins = [item for item in page.rows if not isinstance(item, records.Identity)]
+        answer[part] = [*rows, *program, *logins]
+        answer |= {f"{part}_total": page.total} if wanted.part is None else page.extra()
+    return answer
+
+
+LISTED = (int, int, int)
+"""The types of `_listed`, for the cursor of a page."""
+
+
+def _listed(item: records.Identity | dict[str, Any]) -> tuple[int, int, int]:
+    """The place of a row in its list: as `org_records` orders the records, the KAS login after them."""
+    if not isinstance(item, records.Identity):
+        return (2, 0, 0)
+    return (int(not item.primary), *ordered.newest(item.updated_at, item.id))
 
 
 SEALED = (

@@ -41,6 +41,9 @@ memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a sta
 assigned to no listed device or VM (VMs of an unlisted device, sessions without a listed VM; a device the cap of the
 device list cut is no unlisted one, `_UNKNOWN_DEVICE`).
 
+Each device carries `vms_total` and `sessions_total`, the listed VMs on it and the visible sessions on them, and each VM
+its `sessions_total`: counted without the session cap and in the snapshot of the lists.
+
 **Unassigned entries.** `part=unassigned` answers only those entries, page by page (`unassigned`): first the VMs of an
 unlisted device, newest first, then the sessions without a listed VM, the most recently active first. `limit` (at most
 `agent_hub.events.paging.LIST_MAX`) counts these entries, `before` is the opaque cursor of the last one (`next_before`),
@@ -90,6 +93,7 @@ from __future__ import annotations
 import itertools
 import math
 import re
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -497,6 +501,8 @@ class OrgView:
     samples (`memory_alarmed`)."""
     devices_truncated: bool = False
     """The device list's cap cut the devices."""
+    vm_sessions: dict[str, int] = field(default_factory=dict)
+    """The number of visible sessions per VM, counted without the cap; a VM without one is absent."""
     workvms: list[tuple[str, str, str]] = field(default_factory=list)
     """`(workvm_id, device_id, session_id)` of the visible sessions' work VMs (KOR-29), newest sample first."""
 
@@ -584,6 +590,12 @@ order probed the newest transition of each and `count(*) OVER ()` kept every row
 sessions on a work VM with 1 core, up to 83 ms on a slower one, V57), and no writer updates a shared row. A session
 without a VM is counted under `''`, which no listed VM matches."""
 
+_VM_SESSIONS_SQL = (
+    f"WITH {_ENDED_CTE}, {_COUNTED_CTE} SELECT x.vm_id, sum(x.sessions) FROM (SELECT c.vm_id, c.sessions FROM counted c"
+    " UNION ALL SELECT e.vm_id, 1 FROM ended e) x WHERE x.vm_id <> '' GROUP BY x.vm_id"
+)
+"""The number of the visible sessions of each VM, as `_SESSIONS_SQL` counts all of them."""
+
 SESSION_COUNTS_SECONDS = 10.0
 """The interval of the job `monitoring.session_counts` (`fold_session_counts`)."""
 
@@ -619,7 +631,10 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
     workvms = _workvms_of(connection, listed_sessions, now)
     total = int(sessions[0][5]) if sessions else 0
     alarmed: int | None = None
+    on_vm: dict[str, int] = dict(Counter(session[4] for session in listed_sessions if session[4] is not None))
     if total > len(sessions):
+        # the cap cut the sessions: their number per VM from the counts, read in the snapshot of the list (`overview`)
+        on_vm = {str(vm): int(number) for vm, number in connection.execute(_VM_SESSIONS_SQL, params).fetchall()}
         # the cap cut the sessions: the work VMs of every visible session (not only the listed ones) whose newest
         # sample is fresh and raised an alarm, the newest sample of each from `hub.metric_latest`, its alarms by the
         # sample's key (V57); only the alarmed ones probe their session by its key (`OFFSET 0` keeps the probe per
@@ -640,6 +655,7 @@ def org_view(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         vms=[(str(row[0]), str(row[1]), str(row[2]), str(row[3])) for row in vms],
         sessions=listed_sessions,
         workvms=workvms,
+        vm_sessions=on_vm,
         sessions_total=total,
         vms_unassigned=sum(1 for row in vms if row[4]),
         sessions_unassigned=int(sessions[0][6]) if sessions else 0,
@@ -766,6 +782,9 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
         # session) passed the JIT threshold, and compiling took 10 of its 14 ms at 21,000 sessions of a workgroup; no
         # statement of the overview gains from it (`agent_hub.monitoring.capacity._no_jit`,
         # `tests/platform/hub/monitoring/test_overview_workvm_timing.py`)
+        # one snapshot of every statement: the lists and the numbers beside them (`sessions_total`, those per device
+        # and VM) belong together, also while sessions start and end
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         connection.execute("SET LOCAL jit = off")
         view = org_view(connection, org, user, now, online_seconds)
         device_latest = latest_samples(connection, "device", (item["device_id"] for item in view.devices))
@@ -786,6 +805,10 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
             {"latest": latest, "stale": is_old(latest)}
             for latest in (workvm_latest.get(workvm[0]) for workvm in view.workvms)
         )
+    device_vms = Counter(vm[1] for vm in view.vms)
+    device_sessions = Counter[str]()
+    for vm in view.vms:
+        device_sessions[vm[1]] += view.vm_sessions.get(vm[0], 0)
     devices = []
     for item in view.devices:
         latest = device_latest.get(item["device_id"])
@@ -796,10 +819,12 @@ def overview(connection: Connection, org: UUID, user: UUID, now: datetime, onlin
                 **{key: item[key] for key in CAPACITY_FIELDS},
                 "latest": latest,
                 "stale": is_old(latest),
+                "vms_total": device_vms[item["device_id"]],
+                "sessions_total": device_sessions[item["device_id"]],
                 **({"name_hint": item["name_hint"]} if "name_hint" in item else {}),
             }
         )
-    vms = [_vm_json(vm, vm_latest, is_old) for vm in view.vms]
+    vms = [{**_vm_json(vm, vm_latest, is_old), "sessions_total": view.vm_sessions.get(vm[0], 0)} for vm in view.vms]
     sessions = [_session_json(session, session_latest, usage, is_old) for session in view.sessions]
     workvms = _workvms_json(view.workvms, view.sessions, workvm_latest, is_old)
     return {

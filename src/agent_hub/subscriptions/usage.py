@@ -43,6 +43,9 @@ Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions`
 workspace's in the order of `shared` (newest change first), then the others by owner and ID; people by tokens
 (descending), then user ID.
 
+With `limit` (1 to 200) at most that many rows of each list, with `part` (`subscriptions`, `people`) one page of that
+list (`_limited`); every figure stays the one of the whole answer.
+
 Per person across every subscription of the answer (`people` and `people_total`, `people_of`; the owner's decision of
 2026-12-11: "ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat
 ist absolutes detail"): each person listed in any entry once, with the sums of the entry rows' requests and token
@@ -95,6 +98,7 @@ from agent_hub.analysis.reads import period
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
@@ -104,7 +108,7 @@ from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
-from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
+from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, Shared, usable_by, without_device
 from agent_hub.subscriptions.store import owner_records, reading_of, readings_of
 from agent_hub.subscriptions.usagehours import USED_SPANS, hour_of, whole_from
 
@@ -350,16 +354,20 @@ def answer(
     *,
     narrow: Narrow = Narrow(),
     platform: PlatformState | None = None,
+    wanted: ordered.Wanted | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/usage` (module docstring); `platform` the verified platform state (the operator's pool
-    counts for the caller's workspace only with it)."""
+    counts for the caller's workspace only with it); `wanted` the request of `limit`, `part` and `before`
+    (`_limited`)."""
 
     def span_of(record: UUID, owner: UUID, primary: bool) -> Span:
         return fixed if fixed is not None else window_span(name, reading_of(connection, record, owner, primary), now)
 
     found = []
+    places: dict[str, tuple[int, int, int]] = {}
     pairs: dict[str, set[str]] = {}
     for identity in owner_records(connection, caller):
+        places[str(identity.id)] = (OWN, *ordered.newest(identity.updated_at, identity.id))
         span = span_of(identity.id, caller, identity.primary)
         entry = subscription_usage(
             connection,
@@ -385,6 +393,7 @@ def answer(
             if shared.id not in used:
                 continue
             listed.add(shared.id)
+            places[str(shared.id)] = (WORKSPACE, 0, shared.id.int)
             entry = subscription_usage(
                 connection,
                 record=shared.id,
@@ -417,10 +426,54 @@ def answer(
     if len(found) > MAX_ANSWER:
         LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
     people, people_total = people_of(found, pairs)
-    result: dict[str, Any] = {"period": name, "subscriptions": found, "people": people, "people_total": people_total}
+    result: dict[str, Any] = {"period": name}
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
-    return result
+    if wanted is not None:
+        return {**result, **_limited(found, people, people_total, places, wanted)}
+    return {**result, "subscriptions": found, "people": people, "people_total": people_total}
+
+
+PARTS = ("subscriptions", "people")
+"""The lists of the answer a request with `part` reads page by page."""
+OWN, WORKSPACE, OTHER = range(3)
+"""The groups of `subscriptions` in the order of a page."""
+
+
+def _limited(
+    found: list[dict[str, Any]],
+    people: list[dict[str, Any]],
+    people_total: dict[str, Any],
+    places: Mapping[str, tuple[int, int, int]],
+    wanted: ordered.Wanted,
+) -> dict[str, Any]:
+    """The lists of an answer with `limit`: at most `limit` rows of each, `subscriptions_total` beside
+    `people_total.people`, and of the lists inside a row at most as many with their number (`people_count`,
+    `subscriptions_count`); with `part` one page of that list. Every figure is the one of the whole answer. `places`:
+    the order of the pages, the own subscriptions as in the whole list, then the workspace's, then the others, by ID."""
+
+    def place(entry: dict[str, Any]) -> tuple[int, int, int]:
+        name = entry["subscription_id"]
+        return places.get(name) or (OTHER, 0, UUID(name).int)
+
+    def entry_of(entry: dict[str, Any]) -> dict[str, Any]:
+        rows = entry["people"]
+        return {**entry, "people": rows[: wanted.limit], "people_count": len(rows)}
+
+    def person_of(person: dict[str, Any]) -> dict[str, Any]:
+        rows = person["subscriptions"]
+        return {**person, "subscriptions": rows[: wanted.limit], "subscriptions_count": len(rows)}
+
+    answer: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
+    if wanted.part in (None, "subscriptions"):
+        entries = ordered.page(found, place, (int, int, int), before=wanted.before, limit=wanted.limit)
+        answer["subscriptions"] = [entry_of(entry) for entry in entries.rows]
+        answer |= {"subscriptions_total": entries.total} if wanted.part is None else entries.extra()
+    if wanted.part in (None, "people"):
+        page = ordered.page(people, _consumed, (int, float, int, str), before=wanted.before, limit=wanted.limit)
+        answer["people"] = [person_of(person) for person in page.rows]
+        answer |= {"people_total": people_total} if wanted.part is None else page.extra()
+    return answer
 
 
 def _fullest(item: Mapping[str, Any]) -> tuple[bool, float, int, str]:
@@ -430,10 +483,10 @@ def _fullest(item: Mapping[str, Any]) -> tuple[bool, float, int, str]:
     return (estimated is None, -(estimated or 0.0), -item["tokens"], item["subscription_id"])
 
 
-def _consumed(person: Mapping[str, Any]) -> tuple[bool, float, int, str]:
+def _consumed(person: Mapping[str, Any]) -> tuple[int, float, int, str]:
     """The order of `people`: the most consumed first (null last), the most tokens, the user ID."""
     quota = person["quota_percent"]
-    return (quota is None, -(quota or 0.0), -person["tokens"], person["user_id"])
+    return (int(quota is None), -float(quota or 0), -person["tokens"], person["user_id"])
 
 
 def people_of(
@@ -636,9 +689,32 @@ def shared_rows(
     and the caller's tasks of every subscription are read once for all of them (owner rule 2026-12-12: the page loads
     within 100 ms, also with hundreds of shared subscriptions); `brief` (`?shared=brief`, SUB-SHARED-BRIEF): the rows
     without `mine`, `tasks` and `tasks_truncated`, which are then not read."""
+    return {"shared": _shared_rows(connection, caller, now, usable_by(connection, caller, platform), brief=brief)}
+
+
+def shared_page(
+    connection: Connection,
+    caller: UUID,
+    now: datetime,
+    platform: PlatformState | None,
+    wanted: ordered.Wanted,
+    *,
+    brief: bool = False,
+) -> ordered.Page[dict[str, Any]]:
+    """One page of `shared` by ID (`limit`, or `part=shared`): only its rows are read, whatever the number of the
+    subscriptions the caller's sessions may use."""
     usable = usable_by(connection, caller, platform)
+    page = ordered.page(usable, lambda shared: (str(shared.id),), (str,), before=wanted.before, limit=wanted.limit)
+    rows = _shared_rows(connection, caller, now, page.rows, brief=brief)
+    return ordered.Page(rows, page.next_before, page.total)
+
+
+def _shared_rows(
+    connection: Connection, caller: UUID, now: datetime, usable: list[Shared], *, brief: bool
+) -> list[dict[str, Any]]:
+    """The rows of the subscriptions `usable` in their order."""
     if not usable:
-        return {"shared": []}
+        return []
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
@@ -668,11 +744,11 @@ def shared_rows(
             }
         )
     if brief:
-        return {"shared": found}
+        return found
     spans = [{name: window_span(name, readings.get(shared.id), now) for name in WINDOWS} for shared in usable]
     pairs = [(shared.id, span) for shared, each in zip(usable, spans, strict=True) for span in each.values()]
     uses = iter(_window_uses(connection, [pair[0] for pair in pairs], [pair[1] for pair in pairs], caller))
     tasks = _shared_tasks(connection, [shared.id for shared in usable], [each["week"] for each in spans], caller)
     for row, each, (listed, cut) in zip(found, spans, tasks, strict=True):
         row.update({"mine": {name: next(uses) for name in each}, "tasks": listed, "tasks_truncated": cut})
-    return {"shared": found}
+    return found
