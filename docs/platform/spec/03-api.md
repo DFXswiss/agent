@@ -7777,7 +7777,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{branch,onto,upstream,old_sha,new_sha,base_sha,commits,up_to_date,url,written?}`: the branch's commits replayed onto the tip of `onto` the check read (`base_sha`; a repeated attempt writes the same commits), each signed (an identity whose commits cannot be signed is refused at the check, FIX-03);
-    `written` when the branch was moved: `[{sha,verification:{verified,reason}}]`, GitHub's verification of each commit written, newest first (FIX-03); a conflict is `conflicts_unresolved` and moves nothing; the ref is moved with force only while still at the head read (lease, `non_fast_forward`) (FIX-02, 05-runner.md section 12.1)
+    `written` when the branch was moved: `[{sha,verification:{verified,reason}}]`, GitHub's verification of each commit written, newest first (FIX-03); a conflict is `conflicts_unresolved` and moves nothing; the ref is moved from exactly the head the check read, which GitHub compares as it moves it (lease, `non_fast_forward`) (FIX-02, 05-runner.md section 12.1)
 - Type: `github.list_issues`
   - Params: `{repo,state?,labels?,sort?,direction?,per_page?,page?}`
   - Formal checks (runner): allow-list (when set); `state` `open`(default)/`closed`/`all`; `labels` ≤ 20 names (1–100 chars, no comma, no control character; only issues carrying all of them); `sort` `created`(default)/`updated`/`comments`; `direction` `desc`(default, newest first)/`asc`; `per_page` 1–100 (30); `page` 1–1000 (1)

@@ -1386,7 +1386,14 @@
   "src/agent_runner/github/gitdata.py": {
    "REFS_LIMIT": "size"
   },
+  "src/agent_runner/github/gitfiles.py": {
+   "CONTENTS_MAX": "external",
+   "ENTRIES_MAX": "size",
+   "PATH_MAX": "size",
+   "TREES_MAX": "size"
+  },
   "src/agent_runner/github/gitsend.py": {
+   "CONTENT_LIMIT": "size",
    "OFFER_LIMIT": "size",
    "REPORT_LIMIT": "size",
    "STALE_MAX": "answer"
@@ -1419,7 +1426,8 @@
    "UNREACHABLE_LIMIT": "page"
   },
   "src/agent_runner/github/gitwire.py": {
-   "MAX_PKT": "external"
+   "MAX_PKT": "external",
+   "OBJECTS_MAX": "size"
   },
   "src/agent_runner/github/issues.py": {
    "MAX_ASSIGNEES": "answer",

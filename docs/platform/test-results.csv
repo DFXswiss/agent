@@ -1,5 +1,5 @@
 test,last_run,duration_seconds,cpu_cores,result,ignored_until
-doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
+doubles/github and mail,2026-12-27T09:07:08Z,46.242,4,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
@@ -313,23 +313,23 @@ runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
 
 runner/github,2026-12-27T09:12:37Z,142.431,8,pass,
 
-runner/github: a38 and approvals,2026-12-27T06:22:37Z,43.413,4,pass,
+runner/github: a38 and approvals,2026-12-27T09:06:54Z,75.895,4,pass,
 
 runner/github: app and connection,2026-12-26T23:52:18Z,118.661,2,pass,
 
-runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
+runner/github: commits and checkouts,2026-12-27T09:07:35Z,113.350,4,pass,
 
 runner/github: merges,2026-12-27T06:18:34Z,121.982,4,pass,
 
 runner/github: pull requests and reviews,2026-12-27T06:19:52Z,66.405,4,pass,
 
-runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
+runner/github: quota and budgets,2026-12-27T09:07:34Z,127.389,4,pass,
 
-runner/github: watch,2026-12-27T03:28:32Z,64.970,2,pass,
+runner/github: watch,2026-12-27T09:07:56Z,101.567,4,pass,
 
 runner/guest link and inbox,2026-12-27T07:59:22Z,155.586,4,pass,
 
-runner/install and metrics,2026-12-26T22:25:49Z,73.987,2,pass,
+runner/install and metrics,2026-12-27T09:07:40Z,54.883,4,pass,
 
 runner/login,2026-12-26T22:37:46Z,206.063,4,pass,
 

@@ -164,7 +164,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-008 | src/agent_runner/github/identity.py | may_write | REST | `GET /repos/{r}` | Signing-first scan (`keyed_writer`) of the `PREFERRING` types, note 3 | Once per candidate record; the fresh window or the ETag avoids it. | caller's lane, core | `permissions.push` of a candidate signing record. | Minutes; a new grant must show soon. |
 | R-009 | src/agent_runner/github/precheck.py | verified_connection | REST | `GET /user` | Pre-check of `github.request_connection` | Once per pre-check run. | read, `github.request_connection`, core | The token is still valid and names the same account. | Now; a revoked token must be seen. |
 | R-010 | src/agent_runner/github/precheck.py | repo_access | REST | `GET /repos/{r}` | Pre-check of every type with `repo`, note 4 | Once per pre-check run; none while fresh (300 s or 600 s). | caller's lane, core | Access, `permissions`, `allow_forking`. | Minutes. |
-| R-011 | src/agent_runner/github/access.py | repository | REST | `GET /repos/{r}` | Pre-checks of checkout, commit, push, bundle, merge_base, rebase, rerun | Once per pre-check; none while fresh. | caller's lane, core | Access, default branch, `html_url`, `private`, `fork`, `parent`. | Minutes. |
+| R-011 | src/agent_runner/github/access.py | repository | REST | `GET /repos/{r}` | Pre-checks of checkout, commit, push, bundle, merge_base, rebase, rerun; before R-098 (`_set`) | Once per pre-check; none while fresh. | caller's lane, core | Access, default branch, `html_url`, `private`, `fork`, `parent`, `node_id`. | Minutes. |
 | R-012 | src/agent_runner/github/fork.py | login | REST | `GET /user` | `fork.route` and `pull_route` when the identity may not push | Once per pre-check of a write type; the ETag is kept. | write, calling type, core | The login that owns the fork. | Low; stable per token. |
 | R-013 | src/agent_runner/github/fork.py | _same_name | REST | `GET /repos/{login}/{name}` | Fork search, the shortcut | Once per search; the fresh window applies. | write, calling type, core | Whether the repository of the same name is the fork. | Minutes. |
 | R-014 | src/agent_runner/github/fork.py | find | REST | `GET /repos/{r}/forks` (paginated) | Fork search when the shortcut fails | Per page of 100 until found. | write, calling type, core | The identity's fork of the repository. | Minutes. |
@@ -251,7 +251,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-095 | src/agent_runner/github/rebase.py | _commit_tree | REST | `GET /repos/{r}/git/commits/{sha}` | Same | Not sent since #2313 (note 22). | write, `github.rebase`, core | The tip's tree. | None; immutable. |
 | R-096 | src/agent_runner/github/rebase.py | written_before | REST | `GET /repos/{r}/git/commits/{sha}` | Same, for an App identity on a repeated attempt | Up to `MAX_COMMITS`, cached; fallback (note 24). | write, `github.rebase`, core | The commits an earlier attempt wrote. | None; immutable. |
 | R-097 | src/agent_runner/github/rebase.py | _made | REST | **WRITE** `POST /repos/{r}/git/commits` (two call sites) | Same, per replayed commit | One per commit, up to `MAX_COMMITS`. | write, `github.rebase`, core | The replayed commit. | A write. |
-| R-098 | src/agent_runner/github/rebase.py | _set | REST | **WRITE** `PATCH /repos/{r}/git/refs/heads/{b}` with `force: true` (two call sites) | Same, when commits were written | Once; fallback (note 24). | write, `github.rebase`, core | Moves the branch with a lease. | A write. |
+| R-098 | src/agent_runner/github/rebase.py | _set | GraphQL | **WRITE** mutation `updateRefs` with `beforeOid` (`MOVE`, two call sites) | Same, when commits were written | Once; fallback (note 24). | write, `github.rebase`, graphql | Moves the branch with a lease. | A write. |
 | R-099 | src/agent_runner/github/merge_base.py | _pull | REST | `GET /repos/{r}/pulls/{n}` | Pre-check of `github.merge_base` | Once. | write, `github.merge_base`, core | Open, head ref and SHA, base ref, head repository. | Now. |
 | R-100 | src/agent_runner/github/merge_base.py | _tip | REST | `GET /repos/{r}/git/ref/heads/{base}` | Same; background helper | Once; from the round's batch in the background; fallback (note 24). | caller's lane, core | The base's real tip. | Now; the pull request's `base.sha` lags. |
 | R-101 | src/agent_runner/github/merge_base.py | _compared | REST | `GET /repos/{r}/compare/{tip}...{head}` | Same | Once; cached (two SHAs); fallback (note 24). | caller's lane, core | The merge base commit. | None once the tips are known. |
@@ -357,6 +357,9 @@ Notes:
     The commit graph (`gitdata.merge_base`, `gitdata.contains`, `gitdata.line`): R-090, R-094, R-096, R-101, R-102 and the comparison of R-078.
     Trees (`gitdata.listings`): R-085, R-103 and the directory of R-078.
     Contents (`objects.fetch`, `archives.plain`): R-080 and R-104.
+    Since #3066 also single files and directories by path (`gitfiles.contents`, through `absent.contents`): R-035, R-044, R-060, R-111, R-112, R-113, R-127 and the file of R-049.
+    Since #3066 also the paths a new pull request changes (`gitfiles.changed`): R-036.
+    A link or a submodule on the path, a file above 1 MiB and, for R-036, 300 paths or more are asked over REST.
     New blobs and trees (`gitsend.held`): R-086, R-087 and R-105 of a commit or a rebase come with one push of a temporary ref that is deleted again.
     Moves of a branch (`gitsend.move`): R-076, R-091 and R-098.
     What stays counted: R-088 and R-097, one per commit, since GitHub signs a commit or takes its signature only there.
@@ -672,7 +675,7 @@ Every write of this part, with the reads it does before and after itself:
 - R-076, create a branch: before R-075, [R-077, R-078]; after R-089 only on a retry that finds the branch.
 - R-086, R-087, R-088, the blobs, the tree and the commit: before R-083, R-085; after none that is counted (note 12).
 - R-091, create or move a ref: before R-089, [R-090]; after [R-089 to settle] and R-092 per brought commit that R-090 did not list (none after a move of up to 250 commits).
-- R-097 and R-098, the replayed commits and the forced move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-077, R-078]; after [R-089 to settle] and R-092 per commit.
+- R-097 and R-098, the replayed commits and the move: before R-089 twice, R-094, R-103, R-104, [R-096], R-089, [R-077, R-078]; after [R-089 to settle] and R-092 per commit.
   - Before them also [R-086] and R-087 per commit, and for an App the recovery's R-089 before [R-096].
 - R-105, a hidden blob: before R-099 to R-104; after none.
 - R-124, re-run: before R-011, R-118, R-123, R-118; after none.
@@ -854,7 +857,10 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - N5: `create` and `delete` carry no commit ID (cap 28 of `webhook-facts.md`), so the head of a branch and the commit of a tag come from `push` only.
   A short commit ID is still resolved once per ID and kept (R-079, R-081, R-119).
 - N4: a tip read before a write that is not forced stays `a`, because GitHub itself refuses an update that is no fast-forward.
-  Only the tip read of `github.rebase` right before its `PATCH` with `force: true` (`rebase.rebase`, then `rebase._move`) is `c-direct`: a mirror that is one delivery lag old would let the rebase overwrite a foreign push.
+  Only the tip read of `github.rebase` right before it moves the branch by force (`rebase.rebase`, then `rebase._set`) is `c-direct`.
+  Since #3066 both ways of that move name the commit they expect: the push of the ref (`gitsend.move`) and the GraphQL mutation `updateRefs` with `beforeOid` (R-098).
+  So a foreign push is never overwritten, also when that read is old; GitHub refuses the move.
+  The read stays direct because it tells whether an earlier attempt moved the branch already, which a mirror one delivery lag old would not know.
 
 ### Rows that needed judgement
 
