@@ -1,6 +1,6 @@
 """Whether a user may start or re-run a workflow on a branch now (`agent_hub.workflowruns`): `check` is the one place
-that judges a target, for the request (`store.create`) and again for its claim (`jobs`); `moved` asks the pull request's
-facts once more right before the write (`sender`).
+that judges a target, for the request (`store.create`), again for its claim and once more right before the write
+(`jobs`).
 
 - The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`).
 - `develop`, `staging` and `main` (`catalog.LEADS`) are decided before any pull request, so a release pull request's
@@ -100,19 +100,24 @@ PUSHES = (
     "WITH late AS MATERIALIZED (SELECT w.seq, w.event, w.repository, w.size FROM hub.github_delivery_raw w"
     " WHERE w.received_at >= %(since)s ORDER BY w.received_at DESC LIMIT %(look)s),"
     " pushes AS (SELECT l.seq, sum(l.size) OVER () AS bytes FROM late l WHERE l.event = 'push'"
-    " AND l.repository = %(name)s)"
+    " AND l.repository = %(name)s AND COALESCE((SELECT"
+    r""" substring(encode(substring(w.body FROM 1 FOR 300), 'escape') FROM '^\{"ref" *: *"([A-Za-z0-9._/-]+)"')"""
+    " FROM hub.github_delivery_raw w WHERE w.seq = l.seq), %(ref)s) = %(ref)s)"
     " SELECT (SELECT count(*) FROM late) >= %(look)s, p.seq, CASE WHEN p.bytes <= %(bytes)s THEN"
     " (SELECT w.body FROM hub.github_delivery_raw w WHERE w.seq = p.seq) END"
     " FROM (SELECT 1) o LEFT JOIN pushes p ON true"
 )
 """The pushes of the repository that arrived since a time, as stored: whether more deliveries arrived than are looked
-through, and each push with its body, NULL when the bodies together are larger than `PUSH_BYTES`."""
+through, and each push that may be one of the ref, with its body, NULL when the bodies together are larger than
+`PUSH_BYTES`. GitHub writes the ref first, so the head of a body tells a push of another ref and its body is not read;
+one whose head does not tell a whole plain ref (300 bytes hold the longest branch of a request) is read."""
 LOOK = 5000
 """The deliveries looked through at most. The time is at most two reconciliations (`PULLS`) and `GRACE` back, so 15
 minutes, in which about 1,600 arrive at the measured peak (`agent_hub.ghmirror.projector.PASS_LIMIT`)."""
 PUSH_BYTES = 2 * 1024 * 1024
-"""The bodies of pushes read at most, so that the request stays within its 100 ms. The 30 pushes a repository gets in
-those 15 minutes at 120 an hour (ADR-1137) may have 70 kB each."""
+"""The bodies of pushes read at most, so that the request stays within its 100 ms: those of the asked branch in these
+15 minutes, so large pushes of other branches hold nothing. The 30 pushes a whole repository gets then at 120 an hour
+(ADR-1137) may have 70 kB each."""
 NUMBERS = (
     "SELECT p.number FROM hub.core_pull p LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s"
     " AND g.number = p.number AND g.owner = %(owner)s WHERE p.repo_id = %(repo)s AND p.state = 'open'"
@@ -274,7 +279,8 @@ def _pushed(connection: Connection, found: Repository, branch: str, pull: Open) 
     read after the grace does."""
     if pull.confirmed is None:
         return True
-    values = {"since": pull.confirmed - GRACE, "look": LOOK, "name": found.name, "bytes": PUSH_BYTES}
+    own = f"refs/heads/{branch}"
+    values = {"since": pull.confirmed - GRACE, "look": LOOK, "name": found.name, "ref": own, "bytes": PUSH_BYTES}
     for full, seq, body in connection.execute(PUSHES, values).fetchall():
         if full:
             return True
@@ -284,7 +290,7 @@ def _pushed(connection: Connection, found: Repository, branch: str, pull: Open) 
         ref = None if payload is None else payload.get("ref")
         if payload is None or not isinstance(ref, str):
             return True
-        if ref == f"refs/heads/{branch}" and payload.get("after") != pull.head_sha:
+        if ref == own and payload.get("after") != pull.head_sha:
             return True
     return False
 
@@ -304,22 +310,6 @@ def _pull(
     if doubt is not None:
         raise Refused(doubt)
     return Target(found, branch, pull.head_sha, pull.number, pull.base)
-
-
-def moved(connection: Connection, aim: Target, *, records: bool, now: datetime) -> str | None:
-    """Why the claimed target of a pull request does not stand any more, None while it does: read right before the
-    write, after everything that can take time. develop, staging and main carry no review of a head."""
-    if aim.number is None:
-        return None
-    try:
-        pull = _only(connection, aim.repository, aim.branch, records=records, now=now)
-    except Refused as refusal:
-        return refusal.reason
-    if pull.number != aim.number:
-        return "no_open_pull"
-    if pull.head_sha != aim.head_sha:
-        return "not_the_head"
-    return _doubt(connection, aim.repository, aim.branch, pull)
 
 
 def check(

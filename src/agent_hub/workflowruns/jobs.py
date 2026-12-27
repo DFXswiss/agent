@@ -10,10 +10,11 @@ oldest first, each at most once.
    `led_by_other` when another orchestrator leads that one by now, `expired` after `store.OPEN_FOR`). While the hub
    cannot write for the organization (`sender.Sender.held`) the request waits. Otherwise the claim is committed before
    the call.
-3. Outside every transaction the write (`sender.Sender.send`). It asks once more, right before the call to GitHub,
-   whether the pull request of the target still stands at the claimed head (`target.moved`) and nobody else leads it:
-   the calls of the requests before it and a token may have taken their time. A second transaction records its end on
-   the claimed row.
+3. Outside every transaction the write (`sender.Sender.send`). Once it holds its token, right before the call to
+   GitHub, the whole judgement of step 2 runs once more on the claimed row (`_gone`), since the token may have taken its
+   time: the right, the repository, the pull request with its review and lead, the exact attempt of a re-run and the
+   slot, which the claimed request itself does not hold. What no longer applies ends `refused` with the reason of
+   step 2, and nothing is sent. Another transaction records the end on the claimed row.
 
 Every end is audited with the user and the agent that asked.
 """
@@ -129,6 +130,19 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
     return Order(row[1], entry, aim, row[9], bool(row[11])) if changed is None else changed
 
 
+def _gone(connection: Any, row: Any, order: Order, now: datetime, switches: store.Switches) -> str | None:
+    """Why the claimed `order` no longer applies, None while it does: step 2 once more, and the same repository at
+    GitHub (its ID) and the same head of the pull request as claimed. develop, staging and main carry no review of a
+    head."""
+    again = _judged(connection, row, now, switches)
+    if isinstance(again, str):
+        return again
+    if again.target.repository != order.target.repository:
+        return "rights_lost"
+    moved = again.target.number is not None and again.target.head_sha != order.target.head_sha
+    return "not_the_head" if moved else None
+
+
 def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any) -> tuple[str, Any, Any]:
     """Step 2 for one request: the name it is counted by, and the held row and its order when it was claimed."""
     row = connection.execute(HELD, (ident,)).fetchone()
@@ -149,9 +163,7 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
 
     def still() -> str | None:
         with transaction(pool) as connection:
-            at = clock()
-            gone = target.moved(connection, order.target, records=switches.records, now=at)
-            return "led_by_other" if gone is None and _led(connection, row, order.target.number, at) else gone
+            return _gone(connection, row, order, clock(), switches)
 
     try:
         with transaction(pool) as connection:

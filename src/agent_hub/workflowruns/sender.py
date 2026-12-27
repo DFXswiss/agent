@@ -8,8 +8,8 @@ and answers the end of the request: `sent` for GitHub's `2xx`; `refused` when no
 the provider's code or `http_<status>`; `unsettled` when the sent request got no usable answer (`writes.SENT`, a `5xx`),
 which is never sent again. A start asks GitHub for the run it made (`return_run_details`, as the device does, ADR-1259
 section 4), so the request is bound to that run (`Outcome.run_id`). The hard deny (`catalog.denied`) is asked here once
-more, and `still` (the job's read of the target, `target.moved`) after the scoped client was made: nothing but GitHub's
-own call follows it.
+more, and `still` (the job's whole judgement of the claimed request, `jobs._gone`) after the scoped client was made:
+nothing but GitHub's own call follows it.
 """
 
 from __future__ import annotations

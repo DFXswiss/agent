@@ -145,12 +145,12 @@ class Estate:
         self.project()
         self.read(number, after=target.GRACE.total_seconds() + 1)
 
-    def review(self, number: int, *, name: str = APP) -> None:
-        """A clean Review 1 record of pull request `number` of `name` at `HEAD`, as the hub keeps it."""
+    def review(self, number: int, *, name: str = APP, head: str = HEAD) -> None:
+        """A clean Review 1 record of pull request `number` of `name` at `head`, as the hub keeps it."""
         repo = repo_id(self.checkpoints, name=name)
-        record = self.desk.rows(RECORD_ROW, HEAD, 0, repo, number)[0][0]
-        self.desk.execute(REVIEW_ROW, None, record, HEAD, "no_defect", 0, repo, number)
-        self.facts(number, HEAD, "no_defect", name=name)
+        record = self.desk.rows(RECORD_ROW, head, 0, repo, number)[0][0]
+        self.desk.execute(REVIEW_ROW, None, record, head, "no_defect", 0, repo, number)
+        self.facts(number, head, "no_defect", name=name)
 
     def facts(self, number: int, head: str, result: str, *, name: str = APP) -> None:
         """The Review 1 the row of the pull request names: of `head`, with `result`."""

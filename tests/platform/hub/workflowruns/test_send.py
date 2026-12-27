@@ -5,6 +5,7 @@ and the agent that asked. GitHub is a double (`support.Provider`)."""
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -139,6 +140,18 @@ MOVED = [
 """What the mirror learns of the pull request after its start was stored."""
 
 
+def late(estate: Estate, change: Callable[[], object]) -> Provider:
+    """A provider whose token takes so long that `change` happens after the claim and before the call."""
+
+    class Late(Provider):
+        def role(self, role: str) -> Any:
+            assert ("claimed", None) in estate.stored()
+            change()
+            return super().role(role)
+
+    return Late()
+
+
 @pytest.mark.parametrize(("change", "reason"), MOVED)
 def test_a_start_whose_pull_request_moved_in_the_mirror_is_not_sent(estate: Estate, change: str, reason: str) -> None:
     provider = Provider()
@@ -156,25 +169,90 @@ def test_a_start_whose_pull_request_moved_in_the_mirror_is_not_sent(estate: Esta
         *MOVED,
         ("UPDATE hub.core_pull SET head_sha = repeat('e', 40)", "not_the_head"),
         ("UPDATE hub.core_pull SET state = 'closed'", "no_open_pull"),
-        ("UPDATE hub.core_pull SET number = 8", "no_open_pull"),
+        ("UPDATE hub.core_pull SET number = 8", "rights_lost"),  # the user writes no task of number 8
         ("UPDATE hub.core_pull SET review1_result = 'defects'", "review1_missing"),
+        ("UPDATE hub.wg_access SET access = 'read' WHERE access = 'write'", "rights_lost"),
+        ("UPDATE hub.core_repo SET github_id = 5000 WHERE full_name = 'dfxswiss/app'", "head_unknown"),
+        ("UPDATE hub.core_repo SET unlisted_at = now()", "rights_lost"),
     ],
 )
 def test_the_target_is_read_once_more_after_the_claim(estate: Estate, change: str, reason: str) -> None:
     """The scoped client is made last before the call: what the hub learns until then still holds the write."""
-
-    class Late(Provider):
-        def role(self, role: str) -> Any:
-            assert estate.stored() == [("claimed", None)]
-            estate.desk.execute(change)
-            return super().role(role)
-
-    provider = Late()
+    provider = late(estate, lambda: estate.desk.execute(change))
     estate.pull(7)
     assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", reason)]
     assert (len(provider.clients), provider.calls) == (1, [])
+
+
+def test_a_new_reviewed_head_after_the_claim_is_not_started_as_the_claimed_one(estate: Estate) -> None:
+    def moved() -> None:
+        estate.desk.execute("UPDATE hub.core_pull SET head_sha = %s", "e" * 40)
+        estate.desk.execute("UPDATE hub.gh_pull SET head_sha = %s", "e" * 40)
+        estate.review(7, head="e" * 40)
+
+    provider = late(estate, moved)
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "not_the_head")]
+    assert provider.calls == []
+
+
+def test_another_pull_request_of_the_branch_after_the_claim_is_not_acted_on(estate: Estate) -> None:
+    def replaced() -> None:
+        estate.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = 7")
+        estate.pull(8)
+
+    provider = late(estate, replaced)
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "no_open_pull")]
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("UPDATE hub.org_member SET role = 'member' WHERE role = 'admin'", "rights_lost"),
+        ("UPDATE hub.core_repo SET coordinated = false", "rights_lost"),
+        ("UPDATE hub.core_repo SET github_id = github_id + 5000", "rights_lost"),
+        ("UPDATE hub.core_branch SET unlisted_at = now()", "branch_unknown"),
+        ("UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'", "runs_unknown"),
+    ],
+)
+def test_a_start_on_develop_is_judged_once_more_after_the_claim(estate: Estate, change: str, reason: str) -> None:
+    """Red before: only the facts of a pull request were read again, so an admin whose right was withdrawn while the
+    token was fetched still started the suite, also in another repository of the same name."""
+    provider = late(estate, lambda: estate.desk.execute(change))
+    estate.start(estate.scene.admin)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", reason)]
+    assert (len(provider.clients), provider.calls) == (1, [])
+    assert estate.results()[-1] == ("denied", "workflow_run_request", "refused", reason)
+
+
+def test_a_heavy_run_seen_after_the_claim_holds_the_start(estate: Estate) -> None:
+    """Red before: a suite a person started on the branch while the token was fetched did not stop the call. The claimed
+    request itself holds nothing against its own call, as every sent start here shows."""
+    provider = late(estate, lambda: estate.run(file="test.yml", status="queued"))
+    estate.start(estate.scene.admin)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "run_active")]
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize(("status", "reason"), [("completed", "run_changed"), ("in_progress", "run_active")])
+def test_a_newer_attempt_seen_after_the_claim_holds_the_rerun(estate: Estate, status: str, reason: str) -> None:
+    """Red before: the run was repeated once more although its newest attempt was not the one asked for."""
+    run = estate.run()
+    provider = late(estate, lambda: estate.run(ident=run, attempt=2, status=status))
+    estate.rerun(estate.scene.admin, run)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", reason)]
+    assert provider.calls == []
 
 
 @pytest.mark.parametrize("claimed", [False, True])

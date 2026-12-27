@@ -152,6 +152,13 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
   This is no guarantee that GitHub runs exactly the reviewed commit: the call names the branch, and GitHub takes its tip.
   Two limits remain: a push the hub cannot know yet at the last check, because its delivery has not arrived, or was lost and no read has shown the reader the new head yet, and a push between that check and GitHub's answer; either runs at its own, unreviewed commit.
   Whoever pushes to the branch may write the repository, and with that right start the workflow without the hub.
+  That last check is one for everything: once the hub holds its token, right before the call, it judges the claimed request again exactly as at its claim.
+  It covers the user's right, the repository and its ID at GitHub, the pull request with its head, review and lead, the slot of the branch without the request itself, and the exact attempt a re-run was asked for.
+  What no longer applies ends the request `refused` with the reason of that judgement, and nothing is sent.
+  It reads the hub's own tables only, so it cannot see a change between the check and GitHub's answer: a right withdrawn, a lead taken, a run started or a run repeated in that moment does not stop the call.
+  Nor can it see what GitHub knows and the hub does not yet: a run a person started or repeated there, whose delivery has not reached the hub or waits for its projection (up to 10 seconds).
+  The heavy workflows' own concurrency group then still lets one job run at a time.
+  A re-run of a run that goes on again GitHub refuses itself; one whose newer attempt has ended by then runs once more.
 - The rules are one reviewed text that the guest and the runner validate alike; a device holds no list of its own, and a guest learns a new entry with the golden that bundles it (until then it refuses the pair locally).
 - A session runs an allowed workflow only as the repository's default branch held its YAML as its own state: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.
   A change of the default branch after the branch left it refuses nothing, while a branch cut from a commit of a merged branch is refused until it merges the default branch (amendment of 2026-12-21).

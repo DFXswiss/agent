@@ -6,6 +6,7 @@ Red on the old state: no route; a suite on develop, staging or main started only
 
 from __future__ import annotations
 
+import json
 import threading
 from datetime import timedelta
 from typing import Any
@@ -369,9 +370,27 @@ def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) ->
 @pytest.mark.parametrize("bound", ["LOOK", "PUSH_BYTES"])
 def test_more_pushes_than_are_read_hold_the_branch(estate: Estate, monkeypatch: pytest.MonkeyPatch, bound: str) -> None:
     estate.pull(7)
-    estate.push(MOVED, ref="refs/heads/other")
+    estate.push(HEAD)
     monkeypatch.setattr(target, bound, 1)
     assert estate.start(estate.scene.writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+
+
+def test_large_pushes_of_other_branches_hold_nothing(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: the bodies of every branch's pushes counted, so a few large merges held each branch. Only a body
+    whose head tells another ref in plain is left out."""
+    writer = estate.scene.writer
+    estate.pull(7)
+    for ref in ("refs/heads/other", "refs/heads/feature-2", "refs/heads/feature/2", "refs/tags/feature"):
+        estate.push(MOVED, ref=ref)
+    with monkeypatch.context() as patch:
+        patch.setattr(target, "PUSH_BYTES", 1)
+        assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
+    estate.desk.execute("DELETE FROM hub.workflow_run_request")
+    escaped = json.dumps({"ref": "refs/heads/feature", "after": MOVED}).replace("/", "\\/")
+    for body in (escaped, json.dumps({"after": MOVED, "ref": "refs/heads/feature"})):
+        estate.delivery("push", body=body.encode())
+        assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+        estate.settle(7)
 
 
 def test_forks_never_hide_a_pull_request_of_the_repository_itself(estate: Estate) -> None:
@@ -727,6 +746,9 @@ def test_a_query_out_of_form_is_refused(estate: Estate, query: dict[str, str], p
         {"action": "start", "workflow": SUITE, "branch": "develop", "all": True},
         {"action": "rerun"},
         {"action": "rerun", "run_id": 5, "branch": "develop"},
+        {"action": "start", "workflow": SUITE, "branch": "develop", "run_id": None},
+        {"action": "rerun", "run_id": 5, "branch": None},
+        {"action": "rerun", "run_id": 5, "workflow": None},
         {"action": "start", "workflow": SUITE, "branch": "develop", "inputs": {}},
     ],
 )

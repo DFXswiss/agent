@@ -15,7 +15,7 @@ The estate is `support.Estate` with
   `LINKS` links of the one a start names;
 - `TAKEN` deliveries the projector took and `WAITING` it has not, just under `target.AHEAD`, which every read of the
   mirror's state looks through; `LATE` of the taken ones and all waiting ones arrived within the time a start looks
-  back, every 30th a push of `AGENT` with a body of 20 kB, all of which a start on its branch reads;
+  back, every 30th a push of `AGENT` to the branch a start names with a body of 20 kB, all of which that start reads;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over.
 
@@ -44,7 +44,7 @@ from agent_hub.workflowruns import jobs, slots, store, target
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
-from tests.platform.hub.merging.support import repo_id
+from tests.platform.hub.merging.support import HEAD, repo_id
 from tests.platform.hub.quiet import quiet
 
 from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate
@@ -96,7 +96,7 @@ SELECT n, 'volume-' || n, gen_random_uuid(), CASE WHEN n %% 3 = 0 THEN 'pull_req
   CASE WHEN n > %(taken)s - %(late)s THEN %(now)s + interval '1 day' ELSE %(now)s - interval '1 hour' END
   FROM generate_series(1, %(taken)s + %(waiting)s) n,
   LATERAL (SELECT CASE WHEN n %% 30 = 1 THEN
-  convert_to(json_build_object('ref', 'refs/heads/other-' || n, 'after', '{LEAD}',
+  convert_to(json_build_object('ref', 'refs/heads/feature', 'after', '{HEAD}',
   'text', repeat(md5(n::text), 625))::text, 'UTF8')
   ELSE '\\x7b7d'::bytea END) b (body);
 UPDATE hub.gh_position SET seq = %(taken)s, checks_since = 0, checks_through = %(taken)s WHERE name = 'projector';
@@ -248,7 +248,8 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     kept = "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = %s"
     read = owner.execute(kept, (repo, PULL)).fetchone()
     assert read is not None
-    pushes = {"since": read[0] - target.GRACE, "look": target.LOOK, "name": AGENT, "bytes": target.PUSH_BYTES}
+    pushes = {"since": read[0] - target.GRACE, "look": target.LOOK, "name": AGENT, "ref": "refs/heads/feature"}
+    pushes["bytes"] = target.PUSH_BYTES
     return {
         "POSITION": (ci.POSITION, None),
         "REPOSITORY": (target.REPOSITORY, (estate.org, AGENT)),
