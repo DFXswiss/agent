@@ -18,7 +18,7 @@ from agent_hub.subscriptions import addresses, sessions, usage
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
-from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _record, _use
+from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _record, _second, _use
 
 TOKENS = sum(COUNTS.values())
 """The tokens of one pushed request (input + output + cache read + cache write)."""
@@ -120,31 +120,38 @@ def test_a_subscription_without_an_address_in_the_organization_is_no_entry_and_i
 
 def test_every_subscription_that_served_a_session_names_its_provider(meter: Meter) -> None:
     """`provider` is the family of the record's kind (SUB-PROVIDER), also for a record of another owner, in the answer
-    of the session and in the task's consumption; `current` names it as well."""
+    of the session and in the task's consumption; `current` names it as well. `primary` says the same for both programs:
+    true for a person's own subscription, false for every one an organization holds, also for the organization's primary
+    record of the second program."""
     writer, reader = meter.scene.writer, meter.scene.reader
     task, session = meter.session("subscription")
     slot = slot_of(meter.hub.clock())
+    first, second, org = "claude_subscription", "openai_subscription", meter.desk.org
     records = {
-        _record(meter, writer, primary=True): ("claude", writer, slot - SLOT),
-        _record(meter, reader, primary=True, kind="openai_subscription"): ("openai", reader, slot),
+        _record(meter, reader, primary=True, kind=second): ("openai", True, reader.id),  # the latest use
+        _record(meter, writer, primary=True, kind=first): ("claude", True, writer.id),
+        _second(meter, org, primary=False, organization=True, kind=first): ("claude", False, org),
+        _second(meter, org, primary=False, organization=True, kind=second): ("openai", False, org),
+        _second(meter, org, primary=True, organization=True, kind=second): ("openai", False, org),
     }
-    for record, (_provider, owner, at) in records.items():
+    for index, (record, (_provider, _primary, owner)) in enumerate(records.items()):
         meter.execute(
             "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
             " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1,"
             " 10, 0, 0, 0)",
             record,
-            owner.id,
+            owner,
             writer.id,
-            meter.desk.org,
+            org,
             session,
-            at,
+            slot - index * SLOT,
         )
     [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
     for found in (_get(writer, f"/v1/sessions/{session}")["subscriptions"], row["subscriptions"]):
-        named = {item["subscription_id"]: item["provider"] for item in found["served"]}
-        assert named == {record: provider for record, (provider, _owner, _at) in records.items()}
-        assert (found["current"]["owner_id"], found["current"]["provider"]) == (reader.id, "openai")
+        served = {item["subscription_id"]: item for item in found["served"]}
+        assert {key: (item["provider"], item["primary"], item["owner_id"]) for key, item in served.items()} == records
+        current = found["current"]
+        assert (current["provider"], current["primary"], current["owner_id"]) == ("openai", True, reader.id)
 
 
 def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -> None:

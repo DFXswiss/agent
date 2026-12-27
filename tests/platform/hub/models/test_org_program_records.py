@@ -655,7 +655,7 @@ def test_a_member_sees_every_record_of_the_organization(keys: Keys) -> None:
     primary, further = _org_record(keys), _further(keys)
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
-    assert [(str(item.id), item.opened) for item in found if item.family == "openai"] == [
+    assert [(str(item.id), item.opened) for item in found if item.kind == "openai_subscription"] == [
         (primary, True),
         (further, False),
     ]

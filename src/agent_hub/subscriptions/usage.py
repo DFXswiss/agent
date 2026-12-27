@@ -40,7 +40,8 @@ used it in the span, with the caller's own row only and `total` null. `token_sha
 everybody on the subscription. Numbers only: no content, no name, no address (the clients name the people by the
 organization's member list; the owner's client opens its own records for names; another person's subscription is named
 by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
-another owner, which the clients tell by its `primary` flag alone, also one that list does not hold).
+another owner, which the clients tell by its `primary` flag alone, also one that list does not hold; the flag
+means the same for both programs, `FOREIGN`).
 
 Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
 further agent programs after the first program's), then the
@@ -197,20 +198,20 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT u.credential_id, u.owner_id, c.is_primary AND c.kind = 'claude_subscription', c.kind"
+    "SELECT u.credential_id, u.owner_id, c.is_primary AND c.owner_kind = 'user', c.kind"
     ", array_agg(DISTINCT u.org_id::text)"
     " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s"
-    " GROUP BY u.credential_id, u.owner_id, c.is_primary, c.kind ORDER BY u.owner_id, u.credential_id"
+    " GROUP BY u.credential_id, u.owner_id, c.is_primary, c.owner_kind, c.kind ORDER BY u.owner_id, u.credential_id"
 )
+"""The subscriptions of other owners the caller used, each with the organizations of the sessions it served. `primary`
+is true for a person's own subscription of either program and false for every other one, also one an organization holds:
+the clients name a subscription of the workspace by its ID (ADR-703 section 6)."""
 MAX_ANSWER = MAX_SUBSCRIPTIONS + SHARED_ANSWER + 1000
 """The most subscriptions one answer holds by its contract: every own record (`MAX_SUBSCRIPTIONS`), the workspace's
 up to the bound of the list (`shared.SHARED_ANSWER`, ADR-896) and 1000 others the caller used. Above it the answer is
 logged (`subscriptions_usage_over_answer`), never cut: what a member may see is shown, as the list does."""
-PROVIDER = "claude"
-"""The provider family of a shared subscription of the first program (`Shared.family` None), as
-`summary.PROVIDER`."""
 MAX_SESSIONS = 100
 """The most sessions of the caller one shared subscription names (the newest use first; `tasks_truncated` when the
 bound left some out)."""
@@ -277,15 +278,16 @@ def narrowed(session: str | None, task: str | None, subscription: str | None = N
 
 @dataclass(frozen=True)
 class Wanted:
-    """One subscription of the answer: its record, its owner and the provider family of its record; `workspace` the
-    caller's workspace organizations of a subscription of another owner in the caller's workspace (ADR-896), None for
-    an own one and for one outside it; `address` the sealed address of a subscription of another owner (ADR-1892
-    section 6e), None for an own one, whose record names it."""
+    """One subscription of the answer: its record, its owner, `primary` as the entry names it and the kind of its
+    record, from which the entry names its provider (`provider_of`); `workspace` the caller's workspace organizations of
+    a subscription of another owner in the caller's workspace (ADR-896), None for an own one and for one outside it;
+    `address` the sealed address of a subscription of another owner (ADR-1892 section 6e), None for an own one, whose
+    record names it."""
 
     record: UUID
     owner: UUID
     primary: bool
-    provider: str
+    kind: str
     workspace: list[str] | None = None
     address: Mapping[str, Any] | None = None
 
@@ -470,7 +472,7 @@ def subscription_usage(
                 "subscription_id": str(item.record),
                 "owner_id": str(item.owner),
                 "primary": item.primary,
-                "provider": item.provider,
+                "provider": provider_of(item.kind),
                 "own": own,
                 "workspace": not own and item.workspace is not None,
                 "since": text(span.since),
@@ -519,7 +521,7 @@ def answer(
     # the caller's records of the further programs come with their reading in the one read that lists them
     further = family_records(connection, caller)
     wanted = [
-        Wanted(identity.id, caller, identity.primary, provider_of(identity.kind))
+        Wanted(identity.id, caller, identity.primary, identity.kind)
         for identity in (*owner_records(connection, caller), *(record.identity for record in further))
     ]
     earliest = fixed.since if fixed is not None else now - WINDOWS[name][1]
@@ -531,15 +533,13 @@ def answer(
         bounds = ([shared.id for shared in usable], slot_of(earliest), latest)
         listed = {row[0] for row in connection.execute(USED, bounds).fetchall()}
         wanted += [
-            Wanted(shared.id, shared.owner, False, shared.family or PROVIDER, shared.workspace())
+            Wanted(shared.id, shared.owner, False, shared.kind, shared.workspace())
             for shared in usable
             if shared.id in listed
         ]
     foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
     wanted += [
-        Wanted(record, owner, primary, provider_of(kind))
-        for record, owner, primary, kind, _orgs in foreign
-        if record not in listed
+        Wanted(record, owner, primary, kind) for record, owner, primary, kind, _orgs in foreign if record not in listed
     ]
     # in no list before its measurement has an outcome (ADR-1892 section 6d); the listed ones were read by that rule
     waiting = outcomes.pending(connection, [item.record for item in wanted if item.record not in listed])
@@ -555,7 +555,7 @@ def answer(
         spans = [fixed] * len(wanted)
     else:
         named = {record.identity.id: record.reading for record in further}
-        read = [(item.record, item.owner, item.primary) for item in wanted if item.record not in named]
+        read = [(item.record, item.owner, item.kind, item.primary) for item in wanted if item.record not in named]
         readings: dict[UUID, dict[str, Any] | None] = {**named, **readings_for(connection, read)}
         spans = [window_span(name, readings.get(item.record), now) for item in wanted]
     pairs: dict[str, set[str]] = {}
@@ -803,7 +803,7 @@ def shared_rows(
         found.append(
             {
                 "id": str(shared.id),
-                "provider": shared.family or PROVIDER,
+                "provider": provider_of(shared.kind),
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),

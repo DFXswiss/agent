@@ -333,13 +333,14 @@ def test_the_lines_are_ordered_by_category_and_provider() -> None:
     ]
 
 
-def test_the_workspace_organizations_of_a_subscription() -> None:
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_workspace_organizations_of_a_subscription(kind: str) -> None:
     """The caller's organizations whose sessions may use a subscription of another owner: named by its use or reached
     through the operator's pool, each once, sorted."""
     record, owner = UUID(new_id()), UUID(new_id())
-    assert Shared(record, owner, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
-    assert Shared(record, owner, False, ("b",)).workspace() == ["b"]
-    assert Shared(record, owner, True, (), ("c",)).workspace() == ["c"]
+    assert Shared(record, owner, kind, True, ("b", "a"), ("c", "a")).workspace() == ["a", "b", "c"]
+    assert Shared(record, owner, kind, False, ("b",)).workspace() == ["b"]
+    assert Shared(record, owner, kind, True, (), ("c",)).workspace() == ["c"]
 
 
 def test_the_span_starts_with_the_hour_that_holds_since_and_ends_before_until(

@@ -170,6 +170,8 @@ def ordered(account: Account, route: str, params: dict[str, str], *, waiting: st
             if ELAPSED() + pause > end:
                 break
             SLEEP(pause)
+            if ELAPSED() > end:  # a pause may end late, as on a suspended machine
+                break
         query = urlencode({**params, **order})
         # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
         answer: dict[str, Any] = account.call("GET", route + (f"?{query}" if query else ""))
