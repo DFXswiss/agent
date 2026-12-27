@@ -157,7 +157,7 @@ GET /o/{org}/settings/issue-types/all,0.5,2026-12-26T09:30:36.518Z,
 
 GET /o/{org}/settings/merge-rules,1.6,2026-12-27T01:16:09.010Z,
 
-GET /o/{org}/settings/merge-rules/all,0,0,
+GET /o/{org}/settings/merge-rules/all,1.2,2026-12-27T05:37:21.769Z,
 
 GET /o/{org}/settings/pull-overview,0.6,2026-12-26T09:30:36.574Z,
 
@@ -931,9 +931,9 @@ POST /v1/orgs/{org}/merge-managers,2.1,2026-12-26T09:30:44.971Z,
 
 POST /v1/orgs/{org}/merge-managers/{manager}/end,2.8,2026-12-26T09:30:39.424Z,
 
-GET /v1/orgs/{org}/merge-rules,6.5,2026-12-27T01:16:28.792Z,
+GET /v1/orgs/{org}/merge-rules,5.0,2026-12-27T05:37:33.114Z,
 
-PUT /v1/orgs/{org}/merge-rules,8.0,2026-12-27T01:16:47.446Z,
+PUT /v1/orgs/{org}/merge-rules,4.5,2026-12-27T05:37:47.738Z,
 
 GET /v1/orgs/{org}/milestones,4.4,2026-12-26T10:17:42.208Z,
 
