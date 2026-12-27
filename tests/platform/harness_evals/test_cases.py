@@ -91,6 +91,29 @@ def test_what_a_case_delivers(make_case: Make) -> None:
     assert (answer.delivers, answer.delivery_branch) == (False, None)
 
 
+def test_the_base_of_the_pull_request_a_case_asks_for(make_case: Make) -> None:
+    kind = "github.create_pull_request"
+    assert make_case().pull_base is None
+    asks = make_case(expect={**_expect(), "required_operations": [kind]})
+    assert asks.pull_base == "develop"
+    given = {"repo": REPO, "head": "fix", "base": "release/4.2", "title": "Correct it", "body": "It is right."}
+    (asks.reference / "operations.json").write_text(json.dumps([{"type": kind, "params": given}]), encoding="utf-8")
+    assert load(asks.directory).pull_base == "release/4.2"
+
+
+def test_every_question_of_the_judge_has_four_labelled_texts() -> None:
+    questions = [item for case in load_all(cli.CASES) for item in case.facts["judge"]]
+    sample = json.loads((grading.GRADERS / "validation.json").read_text(encoding="utf-8"))
+    by_question: dict[tuple[str, str], list[str]] = {}
+    for item in sample:
+        by_question.setdefault((item["question"], item["not_enough"]), []).append(item["label"])
+    assert set(by_question) == {(item["question"], item["not_enough"]) for item in questions}
+    assert all(sorted(labels) == ["no", "no", "yes", "yes"] for labels in by_question.values())
+    assert len({item["id"] for item in sample}) == len(sample) == 4 * len(questions)
+    assert len(questions) == 19, "graders/README.md names the number"
+    assert "nineteen questions" in (grading.GRADERS / "README.md").read_text(encoding="utf-8")
+
+
 # -- the harness -------------------------------------------------------------------------------------------------------
 
 
@@ -176,6 +199,16 @@ def test_skills_the_guest_would_refuse_start_no_run(tmp_path: Path) -> None:
     plain.write_text("# One\n", encoding="utf-8")
     with pytest.raises(ValueError, match="the guest refuses the skills"):
         candidate.read_skills(tmp_path / "skills")
+
+
+def test_skills_the_start_of_a_session_would_refuse_start_no_run(tmp_path: Path) -> None:
+    most = write_skill(tmp_path / "most", **{f"part-{number}": "x" for number in range(63)})
+    assert len(candidate.read_skills(most)[0]["files"]) == 64
+    more = write_skill(tmp_path / "more", **{f"part-{number}": "x" for number in range(64)})
+    with pytest.raises(ValueError, match="contract of a session's start refuses the skills"):
+        candidate.read_skills(more)
+    with pytest.raises(ValueError, match=r"contract of a session's start refuses the skills .*/0/name"):
+        candidate.read_skills(write_skill(tmp_path / "named", "Shop Rules"))
 
 
 # -- the measures ------------------------------------------------------------------------------------------------------
@@ -279,6 +312,10 @@ def test_a_case_is_proved_by_its_reference_and_its_start(make_case: Make, tmp_pa
         "reference: its open points are not the ones of the case",
     ]
     assert len(grading.proof(make_case(check="raise SystemExit(9)"), graders)) == 2
+    about = {"id": "q", "of": "none.md", "question": "?", "not_enough": "-", "pass": "yes"}
+    absent = make_case(check=REFERENCE_CHECK, judge=[about])
+    assert grading.proof(absent, graders) == ["a question of the judge is about none.md, which is not there"]
+    assert grading.proof(make_case(check=REFERENCE_CHECK, judge=[about | {"of": "greeting.txt"}]), graders) == []
     told = make_case(check=REFERENCE_CHECK, title="Correct the greeting: a trap in 2 files")
     assert grading.proof(told, graders) == ["the title says more than the instruction: trap, 2, files"]
 

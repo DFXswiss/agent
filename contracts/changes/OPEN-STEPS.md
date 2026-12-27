@@ -14,6 +14,7 @@ Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-step
 
 ## Hub: `GET /v1/me/open-steps`
 - `api/me-open-steps.request.json` (`before`, `limit` up to 100), `api/me-open-steps.response.json` (`{items: [{task, attention}], next_before, total}`): the tasks that wait for the caller across all their organizations, in the workgroups they read, by urgency and within it the longest waiting first; `total` is their number whatever the page.
+- An agent that works on a step and waits for credit, a computer or a choice about model quota is told by the notices `task.attention`, `operator.request` and `device.needed` as on every other task; the `attention_row` stays `needs_decision/assigned` and gains no field.
 - Audit `read.me.open_steps`; index `task_attention_step` (migration `20261226140000_open_steps`).
 
 ## Guest: change `OPEN-STEPS`

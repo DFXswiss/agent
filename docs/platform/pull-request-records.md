@@ -997,7 +997,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Never into `main`, `staging` or a release base: `enqueue_automatic` refuses those for every automatic origin.
   Outside the core list the job also holds a base `master` as `release_base`, so a base `main`, `master` or `staging` always stays with a person (`outside_merge.released`, #2687).
 - The session rules (#2665, contract change [OUTSIDE-HUB-RULES](../../contracts/changes/OUTSIDE-HUB-RULES.md)) state this by the switch while `pull_records`, `pull_records_all_repositories` and `pull_records_outside_hub` are on.
-  The rules (`images/harness/RULES.md`) and the coordinator's hand-back (`agent_hub.coordinator.texts.HAND_BACK_OUTSIDE_HUB`) say that the hub starts the light checks, decides Ready from the records and asks its merge executor for such a pull request.
+  The rules (the topics `ci` and `merge` of `images/harness/topics/`) and the coordinator's hand-back (`agent_hub.coordinator.texts.HAND_BACK_OUTSIDE_HUB`) say that the hub starts the light checks, decides Ready from the records and asks its merge executor for such a pull request.
   A person still marks Ready and merges after `not_coordinated` or `no_checks`, and only a person's Ready ends a `draft_hold`.
   A person also merges where the hub holds the merge: for a pull request no admin's task created (`held:not_admin`), while the merge executor does not run, for a base outside `auto_merge.bases` (`develop` where the file lists none or the repository has none) or a release base, so a base `main`, `master` or `staging` always stays with a person, and for a head its rules leave to a person.
   Without `hub_self_merge` that is every head in no class: a head is in a class without a person only where a `tests` or `markdown` class of the default branch's `.github/auto-merge.json` takes every changed path (`hubfacts.head_class`), and a declared class (`bugfix`, `feature_off`) is never confirmed outside the core repositories.
@@ -1129,7 +1129,9 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the switch `records_decide`.
   Built: with records deciding the reviewed head is the newest clean Review 1 record on another head (`carry.RECORD_CANDIDATES`, `src/agent_hub/coordinator/carry.py`) and the findings are the review records with merge blockers since it, Review 2 included (`scope.RECORD_FINDINGS`, `src/agent_hub/coordinator/scope.py`); no comment is read or named.
   Built: a scope kept in the driver state from the other source, of comments while the switch is on or of records after the way back, goes into no job, which then reviews the whole diff (`State.scoped`, `src/agent_hub/coordinator/machine.py`).
-  The scope keeps the record and each finding's record with its run, head and count of merge blockers (`machine.Found`), and the prompt names them by record (`texts.RECORD_FINDINGS`); the findings' texts stay sealed, and with the switch off the scope reads and names the comments as before.
+  The scope keeps the record and each finding's record with its run, head and count of merge blockers (`machine.Found`); the findings' texts stay sealed, and with the switch off the scope reads and names the comments as before.
+  Since #3099 no job carries a scope while the switch is on ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+  A review job ordered before the switch is handed to no session and not offered again; the next pass orders anew from the records, Review 1 first (`machine.outdated`).
 - `src/agent_hub/prflow/plan.py:34`: the hub's flow dispatches the light checks of a head after a clean Review 1, read from `hub.core_pull`.
   It is already the replacement of the CI gate workflow; its input becomes the record.
   Precondition: the switch `records_decide`.

@@ -14,7 +14,8 @@ Four calls are measured, `CALLS` times each, at the hub's whole ASGI stack (`Tim
 figures: an admin that holds every key, the new admin itself, a member (it may wrap only what it reads or held), and the
 admin again once nothing is missing, the call every client sends every 10 minutes. The bound holds for every call, the
 first after a start of the hub included: the start verifies the log of the organization (`logs.warm_org_logs`), and the
-process keeps it (`logs.OrgLogs`). The volume is an assumption above the organizations known today, not a count of
+process keeps it (`logs.OrgLogs`). For a log the start left out it holds as well: until the hub verified it, a request
+is refused for now (`logs.LaterLogs`). The volume is an assumption above the organizations known today, not a count of
 production.
 """
 
@@ -148,6 +149,21 @@ def _started(world: World, entries: int) -> None:
     print(f"\nms of the start for {entries} entries: {(time.perf_counter() - begun) * 1000:.1f}")
 
 
+def _left_out(world: World, caller: Actor, org: str) -> int:
+    """The requests of a hub whose start left the log out, sent until one is answered; the number refused for now."""
+    logs.ORG_LOGS.clear()
+    logs.LATER.begin(world.hub.pool, world.hub.config.platform_root_key)
+    try:
+        for refused in range(1000):
+            response = caller.browser.get(f"/v1/orgs/{org}/catch-up")
+            if response.status_code == 200:
+                return refused
+            assert (response.status_code, response.headers["retry-after"]) == (503, "1")
+        raise AssertionError("the log was never verified")
+    finally:
+        logs.LATER.stop()
+
+
 def _within_the_bound(took: dict[str, list[float]], seen: timing.Timings) -> None:
     """Every call and every statement of the route within the bound; prints the figures."""
     for name, durations in took.items():
@@ -203,6 +219,8 @@ def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     inherited = [wg for wg in wgs if (promoted.id, wg) not in log.state.access]
     history = {("wg", wg, epoch, promoted.id) for wg in inherited for epoch in range(1, EPOCHS + 1)}
     shared = {(CRED, draft.id, epoch, promoted.id) for epoch in range(1, CRED_EPOCHS + 1)}
+    assert _left_out(world, founder, draft.id) > 0
+    print("\nms of the calls for a log the start left out:", [round(value * 1000, 1) for value in timer.seen])
     _started(world, len(draft.entries))
     assert set(call(founder)) == history | shared
     print(f"ms of the first call: {timer.seen[-1] * 1000:.1f}")
