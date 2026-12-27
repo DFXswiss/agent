@@ -84,8 +84,9 @@ the ticket. It takes the place of the ticket's pending poll or refusal, and no l
 that came while the worker tried the `close` (`_drained`): nobody wants that start any more. It needs no placement lock
 (`_closed`), so it goes before every judgement, also before one that met the held lock; one that met the held row again
 goes to the end. It has no end by time (`Entry.until`): it is tried until the row is free. The runner reads no answer to
-its `close`, so it needs to ask for nothing; should this process stop before the row is free, or a try fail unexpectedly
-(`_closed`), the lease of the ticket or of its placement ends them, as when no `close` came at all.
+its `close`, so it needs to ask for nothing; should this process stop before the row is free, or a try fail
+unexpectedly, the ticket and what it holds end as when no `close` came at all: by their lease before the start, a
+running attempt of a run with its operation, its session or its task (`_closed`).
 
 Every wait keeps its end (`starts.BACKSTOP`): a ticket past it whose polls meet a held lock all the time is ended by
 `left` itself once the worker had `GRACE` to judge it. While a rollout holds the caller's device closed `left` marks the
@@ -521,7 +522,9 @@ def after(context: HubContext, device: UUID, req: starts.Request, answer: Mappin
 def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
     """The ticket's request pending once on the worker, at the place it has already: a poll never takes the place of a
     refusal that waits there, a refusal takes that of a poll. A `close` takes the place of either, goes first and stays
-    (module docstring). While a refusal is kept each poll and refusal is queued as that one."""
+    (module docstring). While a refusal is kept each poll and refusal is queued as that one. What waits there is judged
+    with the `unready` of the ticket's newest poll, the one word in which two polls of a ticket differ (ML-18): the
+    caller's device may have lost or got back what it needs since."""
     key = _key(device, req)
     with _lock:
         refused = _refused.get(key)
@@ -532,6 +535,8 @@ def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
         stays = kept is not None and (req.action == "poll" or kept.req.action == CLOSE)
         chosen = kept.req if kept is not None and stays else req
         closes = chosen.action == CLOSE
+        if not closes and chosen.unready != req.unready:
+            chosen = chosen.model_copy(update={"unready": req.unready})
         _pending[key] = Entry(context, device, chosen, math.inf if closes else time.monotonic() + GIVE_UP_S)
         if closes:
             _pending.move_to_end(key, last=False)
@@ -566,7 +571,8 @@ def _drained() -> None:
 
 def _drain_pending() -> None:
     """The loop of `_drained`. It takes the entry `drain` back under the same lock under which it found nothing pending,
-    so no request that comes then is left without a drain."""
+    so no request that comes then is left without a drain. Whatever fails after a try, a ticket with nothing pending any
+    more leaves no wait behind: no later try would ever take it out of `_waiting`."""
     while True:
         with _lock:
             if not _pending:
@@ -580,14 +586,16 @@ def _drain_pending() -> None:
             met = None
         if met in {"lock", "row"}:
             _again(key, entry, first=met == "lock")  # before `_tell`, whose failure would lose the entry in hand
-        _tell(key, entry)
-        if met is None:
-            _over(key)
-        elif met == "late":
-            with _lock:
-                if key not in _pending:  # a request that came during the last try goes on with the same wait
-                    _waiting.pop(key, None)
-        else:
+        try:
+            _tell(key, entry)
+            if met is None:
+                _over(key)
+        except Exception:
+            _forget(key)
+            raise
+        if met == "late":
+            _forget(key)
+        elif met is not None:
             time.sleep(PAUSE_S)
 
 
@@ -623,6 +631,14 @@ def _over(key: Key) -> None:
         _waiting.pop(key, None)
         if key in _pending:
             _waiting[key] = Wait(time.monotonic())
+
+
+def _forget(key: Key) -> None:
+    """The ticket's wait ends unless something of it is pending: an entry that was put back, or a request that came
+    during the last try, goes on with the same wait."""
+    with _lock:
+        if key not in _pending:
+            _waiting.pop(key, None)
 
 
 def _judged(  # noqa: PLR0911 - every end of a try answers apart
@@ -666,9 +682,11 @@ def _closed(entry: Entry) -> Literal["row"] | None:
 
     The limit: a try that fails unexpectedly (the database is gone) is logged as `work_start.judgement_failed`, and the
     `close` is not tried again. What the ticket holds then ends as when no `close` came: a grant by its lease
-    (`starts.LEASE`), an attempt or placement that has not started once the ticket's time lapsed (`source_gone`), a
-    running attempt with its operation. A few more tries `PAUSE_S` apart would be over before such a failure is, and
-    tries without an end would keep a `close` that can never succeed."""
+    (`starts.LEASE`), an attempt or placement that has not started once the ticket's time lapsed (`source_gone`). A
+    running attempt ends with its operation, its session or its task (`runplace.store.source_gone`), a running placement
+    with its session or its task (`workplace.store.source_gone`): its target renews its lease until then. A few more
+    tries `PAUSE_S` apart would be over before such a failure is, and tries without an end would keep a `close` that can
+    never succeed."""
     req = entry.req
     key = (req.session_id, req.ticket, entry.device, req.kind)
     try:
@@ -692,6 +710,11 @@ def _keep(key: Key, found: Found | None, now: datetime) -> None:
 
 
 def wait() -> None:
-    """Wait until every queued judgement was made or given up, also what was queued meanwhile (tests)."""
-    while (drain := _drain.get("drain")) is not None:
+    """Wait until every queued judgement was made or given up, also what was queued meanwhile (tests). The drain is read
+    under `_lock`, under which a failed one is replaced by its successor (`_drained`), and waited for outside it."""
+    while True:
+        with _lock:
+            drain = _drain.get("drain")
+        if drain is None:
+            return
         drain.result()

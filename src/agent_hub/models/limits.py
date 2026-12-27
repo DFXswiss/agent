@@ -350,14 +350,23 @@ the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATI
 
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
+    return active_sent(connection, keys, now)()
+
+
+def active_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, list[Limit]]]:
+    """`active` in two steps, as `rate_limited_sent`: its statement is sent now, the call of the result reads it."""
     wanted = sorted(set(keys))
-    found: dict[str, list[Limit]] = {}
     if not wanted:
+        return dict
+    answer = connection.execute(_ACTIVE, {"keys": wanted, "now": now, "record": RECORD_RE.pattern})
+
+    def read() -> dict[str, list[Limit]]:
+        found: dict[str, list[Limit]] = {}
+        for key, kind, at, until, model, device, session in answer.fetchall():
+            found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
         return found
-    values = {"keys": wanted, "now": now, "record": RECORD_RE.pattern}
-    for key, kind, at, until, model, device, session in connection.execute(_ACTIVE, values).fetchall():
-        found.setdefault(key, []).append(Limit(key, kind, at, until, model, device, session))
-    return found
+
+    return read
 
 
 def state(found: Sequence[Limit]) -> Limit | None:
@@ -967,11 +976,17 @@ def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dic
     A later block needs no clause of its own: while it holds the record is `blocked` (which wins over a deferral), and
     once a reading or an answered request ended it, its end is the newer one; a block of an older version is no fact
     about the current one."""
+    return probation_sent(connection, keys, now)()
+
+
+def probation_sent(connection: Connection, keys: Iterable[str], now: datetime) -> Callable[[], dict[str, datetime]]:
+    """`probation` in two steps, as `rate_limited_sent`: its statement is sent now, the call of the result reads it."""
     wanted = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not wanted:
-        return {}
+        return dict
     values = {"keys": wanted, "now": now, "within": CONFIRMED_WITHIN, "record": RECORD_RE.pattern}
-    return {row[0]: row[1] for row in connection.execute(_PROBATION, values).fetchall()}
+    answer = connection.execute(_PROBATION, values)
+    return lambda: {row[0]: row[1] for row in answer.fetchall()}
 
 
 def _proven(

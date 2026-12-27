@@ -17,8 +17,9 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubfacts
-from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from agent_hub.automerge import hubfacts, standing
+from agent_hub.automerge.rules import methods
+from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, RestAnswer
 from tests.platform.hub.automerge.test_hubfacts_build import EXPECTED, NOW, NUMBER, REPO, Rules, pull, rules, world
 
 __all__ = ["rules"]
@@ -68,6 +69,86 @@ def test_the_same_answer_is_read_once_within_the_memo_and_given_as_a_copy() -> N
     clock.now += hubfacts.MEMO_S
     asyncio.run(found.get("/repos/o/r"))  # the memo ran out: asked again
     assert len(app.calls) == 3
+
+
+GRAPHQL_SETTINGS = {"mergeCommitAllowed": False, "squashMergeAllowed": True, "rebaseMergeAllowed": True}
+SQUASH_OR_REBASE = {"allow_merge_commit": False, "allow_squash_merge": True, "allow_rebase_merge": True}
+
+
+@dataclass
+class SettingsApp(FakeApp):
+    """GitHub for a token without write access: REST names no merge setting, GraphQL answers `settings`."""
+
+    settings: Any = None
+    queries: list[tuple[str, Any]] = field(default_factory=list)
+
+    async def graphql(self, query: str, variables: Any = None) -> GraphQLAnswer:
+        self.queries.append((query, variables))
+        if isinstance(self.settings, Exception):
+            raise self.settings
+        return GraphQLAnswer({"repository": self.settings})
+
+
+def settings_app(settings: Any, rules: Any = ()) -> SettingsApp:
+    return SettingsApp(
+        {"/repos/o/r": {"default_branch": "develop"}, "/repos/o/r/rules/branches/develop": list(rules)},
+        settings=settings,
+    )
+
+
+def test_the_merge_settings_rest_hides_come_from_graphql_once_for_all_builds() -> None:
+    """DFXswiss/packages#423 and DFXswiss/backend#7243 on 2026-12-27: the reader's token sees no merge setting and no
+    rule of the base names the methods. Red on the old state: no method, so the hub merged none of them."""
+    app, clock, stands = settings_app(GRAPHQL_SETTINGS), Clock(), standing.Standing()
+    for _ in range(3):  # a build each
+        found = hubfacts.AppRead(app, clock, stands=stands)  # type: ignore[arg-type]
+        assert asyncio.run(hubfacts.merge_methods(found, "o/r", "develop")) == ["squash", "rebase"]
+    assert app.queries == [(methods.SETTINGS_QUERY, {"owner": "o", "name": "r"})]
+    clock.now += standing.STANDS_S + 1
+    again = hubfacts.AppRead(app, clock, stands=stands)  # type: ignore[arg-type]
+    assert asyncio.run(hubfacts.merge_methods(again, "o/r", "develop")) == ["squash", "rebase"]
+    assert len(app.queries) == 2
+
+
+def test_a_rule_of_the_base_still_narrows_the_settings_of_graphql() -> None:
+    rule = {"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge", "squash"]}}
+    assert asyncio.run(hubfacts.merge_methods(read(settings_app(GRAPHQL_SETTINGS, [rule])), "o/r", "develop")) == [
+        "squash"
+    ]
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [None, {}, {**GRAPHQL_SETTINGS, "mergeCommitAllowed": None}, GitHubAppError("unavailable", 502)],
+    ids=["no_repository", "empty", "partial", "failed"],
+)
+def test_without_the_settings_the_rules_of_the_base_decide_alone(settings: Any) -> None:
+    rule = {"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}
+    assert asyncio.run(hubfacts.merge_methods(read(settings_app(settings)), "o/r", "develop")) == []
+    assert asyncio.run(hubfacts.merge_methods(read(settings_app(settings, [rule])), "o/r", "develop")) == ["squash"]
+
+
+def test_a_hold_of_the_budget_ends_the_build_also_at_the_settings() -> None:
+    with pytest.raises(GitHubAppError, match="throttled"):
+        asyncio.run(hubfacts.merge_methods(read(settings_app(GitHubAppError("throttled"))), "o/r", "develop"))
+
+
+def test_settings_rest_names_are_never_asked_again() -> None:
+    app = settings_app(GRAPHQL_SETTINGS)
+    app.answers["/repos/o/r"] = {**SQUASH_OR_REBASE, "allow_rebase_merge": False}
+    assert asyncio.run(hubfacts.merge_methods(read(app), "o/r", "develop")) == ["squash"]
+    assert app.queries == []
+
+
+def test_the_settings_out_of_form() -> None:
+    assert methods.settings(GRAPHQL_SETTINGS) == SQUASH_OR_REBASE
+    odds: list[Any] = [None, [], {"mergeCommitAllowed": True}, {**GRAPHQL_SETTINGS, "squashMergeAllowed": "yes"}]
+    for odd in odds:
+        with pytest.raises(ValueError, match="out of form"):
+            methods.settings(odd)
+    assert methods.hidden({"allow_merge_commit": None})
+    assert not methods.hidden(SQUASH_OR_REBASE)
+    assert not methods.hidden("no repository")
 
 
 def test_fresh_always_asks_github() -> None:
