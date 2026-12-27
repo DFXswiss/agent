@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1039 modules; 526 modules decide nothing (their line in the module table names why).
+603 items in 1043 modules; 530 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -109,6 +109,7 @@ On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agen
 They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
 On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
 On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and counted the module table again, with module lines no count above included: 1041 module lines, of which 528 name no item.
+On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item: 603 items, 1043 module lines, of which 530 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4239,6 +4240,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
   - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
+    `questions.py` holds the sentences; which reasons of an open step count the hub names (ADR-2194, ADR-820 D-820-5).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -4654,8 +4656,10 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, threshold
-  - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601)
+  - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601); `manager.py` `FLUSH_SECONDS`, `LOCK_SECONDS` (#3112)
   - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
+    A VM that ran gets at most 5 s (`FLUSH_SECONDS`) to write its page cache to its disk before its processes end, and the guard waits 1 s at a time (`LOCK_SECONDS`) for the VM's lock.
+    Both stay on the device: a VM without its network boundary must end also while the hub is out of reach.
   - Package: -
 - ID: WV-22
   - Risk: low
@@ -4750,11 +4754,11 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold
-  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `STORED_SECONDS` (its ticket's poll is the work VM queue's own `QUEUE_POLL` of `src/agent_runner/workvm/manager.py`, a transport interval of not-decisions.json); `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `STORED_SECONDS` (its ticket's poll is the work VM queue's own `QUEUE_POLL` of `src/agent_runner/workvm/manager.py`, a transport interval of not-decisions.json); `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`; `modelaccess.py` `POLL_SECONDS`, `WAIT_SECONDS`
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
     Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
-    `modelaccess.py` `POLL_SECONDS` and `WAIT_SECONDS`: how often a target asks for the relay grant of its run and how long at most before the run ends without its command (ADR-2970).
+    `modelaccess.py` `POLL_SECONDS` and `WAIT_SECONDS`: how often a target asks for the relay grant of its run and how long at most before the run ends without its command (ADR-2970); its `SHELL_SECONDS`, the timeout of a short call into the run's VM, is transport (`not-decisions.json`).
     When the hub refuses the key because the attempt is bound to another one, the target gives the attempt back (`KEY_TAKEN`), and the hub decides where the run goes next.
     That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
     Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
@@ -5124,7 +5128,7 @@ covers that.
 - Module: `src/agent_guest/prompts.py`
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
-  - Items: GU-05 - holds the refusal sentences; which reasons of an open step count the hub names (ADR-2911, ADR-2194, ADR-820 D-820-5)
+  - Items: GU-05
 - Module: `src/agent_guest/reference.py`
   - Items: none - reads, filters and answers the installed reference files
 - Module: `src/agent_guest/registry.py`
@@ -6145,6 +6149,8 @@ covers that.
   - Items: none - format: the form of a session's `notice` and the clear facts of its notice record for the hub (check H3h); the hub checks and stores it
 - Module: `src/agent_runner/operations/pipeline.py`
   - Items: EA-02, SE-40, SE-42, SE-43, SE-44, SE-45, SE-46, SE-47, SE-48, SE-49, SE-51
+- Module: `src/agent_runner/operations/pull_note.py`
+  - Items: none - format: the clear facts of a note about a pull request and of a plain comment on one, for the registration; the hub decides whether it keeps the note or refuses the comment (ADR-2925)
 - Module: `src/agent_runner/operations/record_fields.py`
   - Items: none - format: the table of the kinds of record a registration names and of the hub's answers the pipeline keeps and words
 - Module: `src/agent_runner/operations/record_kinds.py`
@@ -6297,6 +6303,8 @@ covers that.
   - Items: CT-39
 - Module: `src/agent_runner/queries/device_api.py`
   - Items: CT-38, CT-41
+- Module: `src/agent_runner/queries/notes.py`
+  - Items: none - fetches, verifies and opens the texts of the notes the hub lists, only within the reach of the session (crypto, transport; ADR-2925)
 - Module: `src/agent_runner/queries/projection.py`
   - Items: CT-39
 - Module: `src/agent_runner/queries/query_tools.py`
@@ -6848,7 +6856,7 @@ covers that.
 - Module: `src/agent_runner/workvm/image.py`
   - Items: WV-28
 - Module: `src/agent_runner/workvm/jobmemory.py`
-  - Items: none - reads the memory timeline of an ended job and checks its format (physics, format)
+  - Items: none - reads the memory timeline and the disk record of an ended job and checks their format (physics, format); `FETCH_TIMEOUT`, `DISK_TIMEOUT` and `DISK_MARGIN` are transport
 - Module: `src/agent_runner/workvm/jobs.py`
   - Items: WV-47
 - Module: `src/agent_runner/workvm/journal.py`

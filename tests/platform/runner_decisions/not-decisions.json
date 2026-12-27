@@ -412,6 +412,9 @@
     "agent_runner.requests.service": {
       "RESPOND_DELAYS": "transport"
     },
+    "agent_runner.runplace.modelaccess": {
+      "SHELL_SECONDS": "transport"
+    },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
@@ -579,6 +582,9 @@
     },
     "agent_runner.workvm.jobmemory": {
       "CLOCK_SLACK": "format",
+      "DISK_MARGIN": "transport",
+      "DISK_SLOW_MS": "format",
+      "DISK_TIMEOUT": "transport",
       "FETCH_TIMEOUT": "transport",
       "MAX_INTERVAL_MS": "format",
       "MAX_STEP_MS": "format",
