@@ -2,8 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-consumption.request.json",
   "title": "GET /v1/tasks/{task}/consumption request",
-  "description": "no query parameters (ADR-477)",
+  "description": "query parameters (ADR-477); `limit` (LISTS-HUB-PARTS): at most that many sessions and work VMs, beside the number of each",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

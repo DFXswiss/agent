@@ -56,6 +56,7 @@ from agent_hub.automerge.models import ReportModel
 from agent_hub.contexts import ci_runs, involvement, same, store, took_part, watch, who
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.db.whole import whole_results
 from agent_hub.device.access import DeviceView, device_view, device_view_read
@@ -578,12 +579,14 @@ def _count(text: str | None, name: str, default: int, maximum: int) -> int:
 def _task_ci_runs(
     context: HubContext, user: UUID, task: UUID, before: UUID | None, limit: int, events: int
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
             raise HubError("not_found")
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
         return ci_runs.task_runs(connection, task, found[0], before=before, limit=limit, events=events)
+
+    return snapshot.read(context.pool, work)
 
 
 @router.get("/v1/tasks/{task}/ci-runs", auth="browser", right="task:read", read_resource="task.ci_runs")
@@ -1050,7 +1053,7 @@ async def get_core_reviews(
 def _involvement(
     context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str, page: paging.Window | None
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         now, online_seconds = context.clock(), context.config.device_online_seconds
         if page is None:
@@ -1058,6 +1061,11 @@ def _involvement(
         place = (wg, epoch, tag)
         part = took_part.read(connection, [place], page, now=now, online_seconds=online_seconds)
         return {**part.answers.get(place, involvement.EMPTY), **part.extra()}
+
+    if page is not None:  # one snapshot for the page and its total
+        return snapshot.read(context.pool, work)
+    with context.pool.connection() as connection:
+        return work(connection)
 
 
 @router.get(
@@ -1132,7 +1140,7 @@ def _places(at: list[str] | None) -> list[who.Place]:
 def _who(
     context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         return who.lookup(
             connection,
             user,
@@ -1141,6 +1149,11 @@ def _who(
             online_seconds=context.config.device_online_seconds,
             page=page,
         )
+
+    if page is not None:  # one snapshot for the page and its total
+        return snapshot.read(context.pool, work)
+    with context.pool.connection() as connection:
+        return work(connection)
 
 
 @router.get("/v1/me/pr-involvement", auth="browser", right="user", read_resource="me.pr_involvement")

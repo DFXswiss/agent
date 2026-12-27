@@ -1071,6 +1071,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/history",
+      "name": "task-history",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-history.request.json",
+      "response": "api/task-history.response.json",
+      "read_resource": "task.history",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/people",
+      "name": "task-people",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-people.request.json",
+      "response": "api/task-people.response.json",
+      "read_resource": "task.people",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tasks/{task}/logs/{object}",
       "name": "task-log",
       "section": "4.6",
@@ -3455,6 +3493,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/charges/people",
+      "name": "task-charges-people",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-charges-people.request.json",
+      "response": "api/task-charges-people.response.json",
+      "read_resource": "task.charges.people",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/tasks/{task}/consumption",
       "name": "task-consumption",
       "section": "4.11",
@@ -3471,6 +3528,44 @@
       "read_resource": "task.consumption",
       "streaming": false,
       "owner": "ADR-477"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption/sessions",
+      "name": "task-consumption-sessions",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-consumption-sessions.request.json",
+      "response": "api/task-consumption-sessions.response.json",
+      "read_resource": "task.consumption.sessions",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/consumption/workvms",
+      "name": "task-consumption-workvms",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-consumption-workvms.request.json",
+      "response": "api/task-consumption-workvms.response.json",
+      "read_resource": "task.consumption.workvms",
+      "streaming": false,
+      "owner": "LISTS-HUB-PARTS"
     },
     {
       "method": "GET",
