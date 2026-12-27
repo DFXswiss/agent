@@ -315,7 +315,8 @@ def same(found: World) -> None:
     # (ADR-702, amendment of 2026-12-26)
     own = {hubfacts.SUMMARY_BOTH}
     own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
-    own |= {hubfacts.LIGHT_UNREAD, checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
+    own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD}
+    own |= {checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}
     assert set(hub) - own <= set(device), sorted(set(hub) - set(device))
     assert hub[hubfacts.READY_HOLD]["state"] in ("none", "held", "unavailable")
 

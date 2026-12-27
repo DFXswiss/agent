@@ -207,7 +207,7 @@ describe('the field "Agent" of a new task', () => {
       'false',
     ]);
     expect(select).toHaveValue('claude-code/claude/subscription');
-    expect(screen.getByTestId('composer.agent.hint')).toHaveTextContent('A task keeps its agent for its whole life');
+    expect(screen.getByTestId('composer.agent.hint')).toHaveTextContent('The agent of a task cannot be changed later');
     // the model of the default, only the models of its family
     const model = screen.getByTestId('composer.model');
     await waitFor(() => expect(model).toHaveValue('claude-fable-5-2'));

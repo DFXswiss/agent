@@ -22,8 +22,10 @@ delivery it could not apply, where the payload's commit can be read (`checks.hea
 first projection of these deliveries (stored while the switch was off), so it opens and closes the `tie` and `future`
 reasons of S4's kinds as a first projection does (`store.CHECK_KINDS`, `store.REPLAY_CLOSE`). A check is joined to
 its pull requests by its commit (`gh_pull.head_sha`), never by the pull requests its payload names (cap 8: none for
-a fork's push). A consumer reads these rows only through `agent_hub.ghmirror.ci.head_checks`, and the workflow runs a
-write of the hub names through `agent_hub.ghmirror.runs.pull_runs`, for one owner.
+a fork's push). A consumer that judges a head reads these rows only through `agent_hub.ghmirror.ci.head_checks`, and the
+workflow runs a write of the hub names through `agent_hub.ghmirror.runs.pull_runs`, for one owner. The one reader beside
+them judges nothing: `agent_hub.prflow.cistatus` shows the state of the light checks on the page of every open pull
+request and reads the workflow runs of a page of heads in one statement, for one owner each.
 """
 
 from __future__ import annotations

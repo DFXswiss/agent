@@ -278,7 +278,10 @@ def test_the_plain_operations_answer_by_contract(bench: Bench, make_case: Make) 
     platform = bench.platform(make_case(prompt="Correct it and use the test mode."))
     person = {"person": TASK, "title": "Help", "text": "Please look.", "reason": "sign_in"}
     assert request(platform, "person.request", **person)["status"] == "succeeded"
-    assert request(platform, "human.approval", question="May I?", reason="reserved_approval")["status"] == "succeeded"
+    assert refusal_of(platform, "person.request", **person | {"reason": "other"}) == "question_needs_reason"
+    # no reason lets a session ask (ADR-2911)
+    for kind in ("human.question", "human.approval"):
+        assert refusal_of(platform, kind, question="May I?", reason="reserved_approval") == "question_needs_reason"
     mode = {"mode": "test", "on": True}
     assert request(platform, "task.mode", **mode, quote="use the test mode")["status"] == "succeeded"
     assert refusal_of(platform, "task.mode", **mode, quote="use another") == "mode_not_instructed"
@@ -345,9 +348,15 @@ def test_the_reference_is_read_as_the_session_of_the_trial_reads_it(
 )
 def test_a_refused_request_gets_the_help_of_the_guest(bench: Bench, make_case: Make, given: dict[str, Any]) -> None:
     platform = bench.platform(make_case())
-    message = call(platform, "request_operation", type="github.create_branch", **given)["error"]["message"]
+    answer = call(platform, "request_operation", type="github.create_branch", **given)
+    message = answer["error"]["message"]
     assert 'Example: {"type": "github.create_branch"' in message
     assert 'get_reference {"operation": "github.create_branch"}' in message
+    # read later it is the platform's own refusal, as in the guest
+    later = call(platform, "get_operation", operation_id=answer["operation_id"])
+    assert later["error"]["code"] == answer["error"]["code"]
+    assert message.startswith(later["error"]["message"])
+    assert "Example" not in later["error"]["message"]
 
 
 def test_arguments_the_tool_does_not_take_get_the_help_of_the_guest(bench: Bench, make_case: Make) -> None:

@@ -11,6 +11,7 @@ Lima is the fake of `guests.py` with real guest control processes, the store a r
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 import pytest
@@ -20,6 +21,7 @@ from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
 
+from ..held import no_frame_kept
 from .guests import GOLDEN, ORG, SETTINGS, WG_A, WG_B, Harness
 
 TIMED_OUT = (124, "", "limactl: timed out\n")
@@ -197,6 +199,23 @@ def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
     assert harness.sql("SELECT vm_id FROM runner.vm_broken") == [{"vm_id": old.id}]
     assert [(r["id"], r["state"]) for r in harness.live()] == [(old.id, "stopped")]
     assert ("vm.broken_replace_failed", {"wg_id": WG_A}) not in harness.logs
+
+
+@pytest.mark.parametrize("code", ["capacity_exhausted", "vm_start_failed"])
+def test_a_failed_restart_raised_again_leaves_no_failure_behind(harness: Harness, code: str) -> None:
+    """The failure raised again is a parameter of the frame it passes: kept there, both wait for a garbage
+    collection."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    old = stopped_vm(harness)  # not set aside: `vm_start_failed` is raised again as well
+
+    async def body(manager: VmManager) -> bool:
+        with no_frame_kept(VmManager._unless_aside), contextlib.suppress(RunnerError):
+            await manager._unless_aside(RunnerError(code, "x"), old)
+            return False
+        return True
+
+    assert harness.run(body)
 
 
 def test_the_replacement_is_a_placement_like_any_other(harness: Harness) -> None:
