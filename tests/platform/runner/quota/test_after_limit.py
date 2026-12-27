@@ -208,6 +208,7 @@ class Fake:
         self.known = set(known)
         self.asked: list[tuple[str, float]] = []
         self.at = settled
+        self.records: dict[str, OwnerState] = {}
 
     def hasten(self, name: str, now: float) -> bool:
         self.asked.append((name, now))
@@ -276,6 +277,20 @@ def test_each_access_is_read_by_the_poller_that_measures_it() -> None:
         await after_limit.measure(idle, KEY_A)
         assert after_limit.watch_for(idle).pending == {}
         after_limit.recheck(idle, 5.0)
+
+    asyncio.run(main())
+
+
+def test_a_429_of_the_second_program_is_read_by_its_own_poller() -> None:
+    async def main() -> None:
+        context = bare()
+        own, shared, program = Fake(ALICE), Fake(), Fake(RECORD)
+        program.records = {RECORD: OwnerState()}
+        made = fake_round(context, own=own, further=shared, program=program)
+        after_limit.observe(SimpleNamespace(context=context), 429, limits.operator_key("sub-" + RECORD))
+        await after_limit.settle(context)
+        assert (own.asked, shared.asked, program.asked) == ([], [], [(RECORD, 1000.0)])
+        assert made.ran == [1000.0]
 
     asyncio.run(main())
 

@@ -25,10 +25,11 @@ import httpx
 import pytest
 
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
-from agent_runner.credentials import cache, program_records
+from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
+from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import program_renewal, renewal
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
@@ -689,6 +690,39 @@ def test_a_further_record_is_renewed_by_its_id_only_towards_a_hub_that_takes_it(
 
 
 @dataclass(frozen=True)
+def test_a_refused_record_is_renewed_by_its_id_before_it_is_due(store_dsn: str) -> None:
+    """`renew_refused` (a `401` of the usage endpoint): the primary and a further record alike, also before the login
+    is due; a pending renewal is written instead of a second one, and a failure waits as every other."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        far = NOW + 10 * 86_400
+        first = hub.add(org_login("a", far), owner=ORG_A, kind=KIND, primary=True)
+        second = hub.add(org_login("b", far), owner=ORG_A, kind=KIND)
+        assert await subscriptions.sync_owner(env.context, ORG_A, KIND)
+        async with store_session(env.context.pool) as conn:
+            held = {item.id: item for item in await subscriptions.cached_of(conn, ORG_A, KIND)}
+        found = renewer(env, endpoint)
+        await found.tick(desired(ORG_A, api=program_records.API), NOW)
+        assert endpoint.seen == []  # neither is due
+        for record_id in (first, second):
+            endpoint.answers.append(tokens(f"new-{record_id}"))
+            assert await found.renew_refused(held[record_id], NOW)
+            assert await org_token(env, record_id) == f"new-{record_id}"
+        assert len(endpoint.seen) == 2
+        # the hub does not take the write: the row stays, and the next try writes it without asking the provider
+        async with store_session(env.context.pool) as conn:
+            held = {item.id: item for item in await subscriptions.cached_of(conn, ORG_A, KIND)}
+        endpoint.answers.append(tokens("newer"))
+        hub.put_refusals.append((503, {"error": "unavailable"}))
+        assert not await found.renew_refused(held[second], NOW)
+        assert not await found.renew_refused(held[second], NOW + 1)  # the failure waits
+        assert await found.renew_refused(held[second], NOW + renewal.RETRY_S)
+        assert len(endpoint.seen) == 3
+        assert await org_token(env, second) == "newer"
+
+    run_org(store_dsn, body)
+
+
 class Due:
     """One record due for renewal, as the tests of its pending row need it."""
 

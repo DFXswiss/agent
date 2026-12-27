@@ -9,6 +9,9 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
+from agent_hub.device.features import PROGRAM_QUOTA
 from agent_hub.usage import polling
 from tests.platform.hub.usage.support import Meter
 
@@ -29,12 +32,16 @@ def _both(meter: Meter, central: list[str]) -> None:
             assert found == _former(connection, device.id, central, now), device
 
 
-def test_the_election_of_the_candidate_owners_is_the_election_of_every_owner(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", polling.SUBSCRIPTION_KINDS)
+def test_the_election_of_the_candidate_owners_is_the_election_of_every_owner(meter: Meter, kind: str) -> None:
     scene = meter.scene
     _both(meter, [])  # no subscription: no candidate, no election
     for owner in (scene.writer, scene.reader, scene.stranger):
-        meter.subscribe(owner)
+        meter.subscribe(owner, kind)
     _both(meter, [])
+    meter.execute("UPDATE hub.device SET features = %s WHERE id = %s", [PROGRAM_QUOTA], meter.high.id)
+    _both(meter, [])  # only the high device's runner reads both programs
+    meter.execute("UPDATE hub.device SET features = '{}'")
     _both(meter, [meter.high.id])  # a central executor takes the measurement
     _both(meter, [meter.low.id, meter.high.id])
     meter.desk.online(meter.low, seen=meter.hub.clock() - timedelta(seconds=30))  # the low device went offline

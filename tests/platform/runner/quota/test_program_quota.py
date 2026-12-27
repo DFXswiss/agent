@@ -20,10 +20,10 @@ import httpx
 import pytest
 
 from agent_runner.central import role
-from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
+from agent_runner.config import PROGRAM_TOKEN_URL, PROGRAM_USAGE_URL, PROGRAM_VERSION
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.program_login import KIND
-from agent_runner.quota import program_quota
+from agent_runner.quota import program_quota, program_renewal
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.sessions.records import time_text
@@ -66,8 +66,14 @@ class Endpoint:
     def __init__(self) -> None:
         self.answers: list[httpx.Response] = []
         self.seen: list[httpx.Request] = []
+        self.renewals: list[httpx.Response] = []
+        """The next answers of the program's token endpoint, asked after a `401`; `503` without one."""
+        self.exchanged = 0
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        if str(request.url) == PROGRAM_TOKEN_URL:
+            self.exchanged += 1
+            return self.renewals.pop(0) if self.renewals else httpx.Response(503)
         self.seen.append(request)
         return self.answers.pop(0)
 
@@ -102,12 +108,12 @@ def add(env: Env, body: dict[str, Any], *, version: int = 1) -> None:
 
 
 def central(_context: Any, _desired: Any) -> bool:
-    """The device acts as a central executor (`central.role.acting`): only there does the poller read."""
+    """The device reads the quota it is elected for (`program_quota.here`)."""
     return True
 
 
 def poller(env: Env, endpoint: Endpoint) -> program_quota.ProgramQuotaPoller:
-    """The poller of a central executor, the only device that reads (decision of 2026-12-22, variant B)."""
+    """The poller of a device that reads what the hub elects it for."""
     return program_quota.ProgramQuotaPoller(
         context=env.context,
         client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler)),
@@ -115,8 +121,10 @@ def poller(env: Env, endpoint: Endpoint) -> program_quota.ProgramQuotaPoller:
     )
 
 
-def desired(*owners: str, api: int = program_quota.FAMILY_API) -> dict[str, Any]:
-    return {"quota_poll_owners": list(owners), "subscriptions": {"api": api}}
+def desired(*owners: str, api: int = program_quota.FAMILY_API, elected: bool = False) -> dict[str, Any]:
+    """The device state of a hub; `elected`: one that takes the reading from whatever device it elects."""
+    section: dict[str, Any] = {"api": api} | ({"family_elected": True} if elected else {})
+    return {"quota_poll_owners": list(owners), "subscriptions": section}
 
 
 async def quota_items(env: Env) -> list[dict[str, Any]]:
@@ -163,12 +171,12 @@ def test_a_reading_is_reported_under_the_family(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
-def test_a_device_that_is_no_central_executor_never_opens_the_login(
+def test_a_device_that_is_no_central_executor_never_opens_the_login_towards_an_older_hub(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule E-62, decision of 2026-12-22 (variant B): on a device that is no central executor - the poller's own role
-    check (`central.role.acting`) finds no certificate naming it - the login is never opened, its record never fetched
-    for a read and the usage endpoint never asked, also while the hub names the owner and takes the family."""
+    """A hub that does not say `family_elected` refuses the reading of a device that is no central executor: such a
+    device - its own role check (`central.role.acting`) finds no certificate naming it - never opens the login, never
+    fetches its record for a read and never asks the usage endpoint, also while that hub names the owner."""
     touched: list[str] = []
 
     def opened(*_args: Any, **_kwargs: Any) -> Any:
@@ -188,7 +196,7 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
         found = program_quota.ProgramQuotaPoller(
             context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
         )
-        assert found.central is role.acting  # the default: the device's own check
+        assert found.central is program_quota.here  # the default
         for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
             await found.tick(desired(ALICE), at)
         assert endpoint.seen == []
@@ -200,12 +208,56 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
     run(store_dsn, body)
 
 
+def test_the_elected_device_reads_wherever_it_is(store_dsn: str) -> None:
+    """One election for both programs: towards a hub that takes the reading from whatever device it elects, the poller
+    of the task `quota` reads the owners the hub names it for on a device that is no central executor, on the schedule
+    of the first program, and nothing for an owner the hub does not name it for."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        state = desired(ALICE, elected=True)
+        assert not role.acting(env.context, state)  # no central certificate names this device
+        endpoint.answers.extend(httpx.Response(200, json=USAGE) for _ in range(2))
+        daemon = program_quota.poller(env.context)
+        daemon.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
+        await daemon.tick(desired(elected=True), NOW)
+        assert (endpoint.seen, daemon.records) == ([], {})
+        for at, asked in ((NOW, 1), (NOW + POLL_S - 1, 1), (NOW + POLL_S, 2)):
+            await daemon.tick(state, at)
+            assert len(endpoint.seen) == asked
+        assert [item["family"] for item in await quota_items(env)] == ["openai", "openai"]
+        await daemon.tick(desired(elected=True), NOW + 2 * POLL_S)  # the duty moved to another device
+        assert (len(endpoint.seen), daemon.records) == (2, {})
+        await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("section", "acts", "reads"),
+    [
+        ({"family_elected": True}, False, True),
+        ({"family_elected": False}, False, False),
+        ({"family_elected": 1}, False, False),
+        ({}, False, False),
+        ({}, True, True),
+        (None, True, True),
+        ([], False, False),
+    ],
+)
+def test_a_device_reads_as_the_hub_says_else_only_as_a_central_executor(
+    monkeypatch: pytest.MonkeyPatch, section: Any, acts: bool, reads: bool
+) -> None:
+    monkeypatch.setattr(role, "acting", lambda _context, _desired: acts)
+    assert program_quota.here(None, None if section is None else {"subscriptions": section}) is reads
+
+
 def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The poller the task `quota` uses (`program_quota.poller`, as `quota.tasks.tick` takes it: the context's one
-    poller with the daemon's client) keeps the device's own role check, and its ticks read nothing on a device that is
-    no central executor: no login opened, no record fetched, the endpoint never asked and no outbox item written."""
+    """Towards an older hub (without `family_elected`) the poller the task `quota` uses (`program_quota.poller`, as
+    `quota.tasks.tick` takes it) reads nothing on a device that is no central executor: no login opened, no record
+    fetched, the endpoint never asked and no outbox item written."""
     touched: list[str] = []
 
     def opened(*_args: Any, **_kwargs: Any) -> Any:
@@ -226,7 +278,7 @@ def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
         endpoint.answers.extend(httpx.Response(200, json=USAGE) for _ in range(3))
         daemon = program_quota.poller(env.context)  # the task's poller, as `quota.tasks.tick` takes it
         assert daemon is program_quota.poller(env.context)
-        assert daemon.central is role.acting
+        assert daemon.central is program_quota.here
         daemon.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
         for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
             await program_quota.poller(env.context).tick(desired(ALICE), at)
@@ -284,6 +336,80 @@ def test_the_schedule_and_the_wait_after_a_429(store_dsn: str) -> None:
         assert f"runner.quota program_rate_limited owner={ALICE}" in env.log()
         assert len(await quota_items(env)) == 2
         await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+def renewal_of(access: str) -> httpx.Response:
+    return httpx.Response(200, json={"access_token": access, "refresh_token": "refresh-SECRETMARK-2"})
+
+
+def test_a_401_renews_the_login_once_and_reads_with_the_new_token(store_dsn: str) -> None:
+    """As for the first program's further subscriptions: the refused login is renewed at once and read again at the
+    next tick; a renewed login that is refused as well is reported and renewed no more until a reading succeeded."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        env.hub.renewers.add(ALICE)
+        add(env, login())
+        found = poller(env, endpoint)
+        endpoint.answers.append(httpx.Response(401))
+        endpoint.renewals.append(renewal_of("access-SECRETMARK-quota-2"))
+        await found.tick(desired(ALICE), NOW)
+        assert (endpoint.exchanged, await quota_items(env)) == (1, [])
+        endpoint.answers.append(httpx.Response(200, json=USAGE))
+        await found.tick(desired(ALICE), NOW + 30)
+        assert endpoint.seen[-1].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
+        assert [len(item["windows"]) for item in await quota_items(env)] == [2]
+        # a reading succeeded: the next `401` renews again, and the renewed login is refused as well
+        endpoint.answers.extend([httpx.Response(401), httpx.Response(401)])
+        endpoint.renewals.append(renewal_of("access-SECRETMARK-quota-3"))
+        await found.tick(desired(ALICE), NOW + 30 + POLL_S)
+        await found.tick(desired(ALICE), NOW + 60 + POLL_S)
+        await found.tick(desired(ALICE), NOW + 90 + POLL_S)
+        assert (endpoint.exchanged, len(endpoint.seen)) == (2, 4)
+        sent = await quota_items(env)
+        assert [item.get("unavailable") for item in sent] == [None, True]
+        assert "access-SECRETMARK-quota-3" not in env.log()
+        await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+def test_a_401_of_a_login_the_provider_no_longer_renews_is_reported(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        env.hub.renewers.add(ALICE)
+        add(env, login())
+        found = poller(env, endpoint)
+        endpoint.answers.append(httpx.Response(401))
+        endpoint.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        await found.tick(desired(ALICE), NOW)
+        [item] = await quota_items(env)
+        assert item["unavailable"] is True
+        await found.tick(desired(ALICE), NOW + 30)  # the record is marked for a new login: nothing to read
+        assert (endpoint.exchanged, len(endpoint.seen)) == (1, 1)
+
+    run(store_dsn, body)
+
+
+def test_a_401_of_a_record_that_is_gone_after_its_renewal_is_reported(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        found = poller(env, endpoint)
+
+        async def renewed(*_args: Any) -> bool:
+            monkeypatch.setattr(found, "_held", gone)
+            return True
+
+        async def gone(*_args: Any) -> list[Any]:
+            return []
+
+        monkeypatch.setattr(program_renewal.ProgramRenewer, "renew_refused", renewed)
+        endpoint.answers.append(httpx.Response(401))
+        await found.tick(desired(ALICE), NOW)
+        [item] = await quota_items(env)
+        assert item["unavailable"] is True
 
     run(store_dsn, body)
 

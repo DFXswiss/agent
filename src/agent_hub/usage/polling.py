@@ -32,11 +32,17 @@ while `central` is empty: without a central executor nothing changes.
 The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outbox`) and which device renews a further
 subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows.
 
-**The second program's quota** (`reads_family`; decision of 2026-12-22, variant B, ADR-1027): the quota of the owner's
-login of the second program is read only by a central executor that takes the measurement, never by a device that
-provides VMs (rule E-62; decision A of KONZEPT E-78 allows no further extension). The device that reads it is the
-polling device above when that device is such an executor; otherwise no device is elected for it - also for every
-owner while `central` is empty. The election of the first program's subscription stays as above.
+**One election for both programs** (ADR-1027 section 2, ADR-1882): the device elected for an owner reads the quota of
+every subscription of the owner, of the first and of the second program (`quota.family`), and renews them. No program
+has an election, a candidate or a refusal of its own; without an eligible central executor both share the election
+among the online devices and leave it together (KONZEPT part D, "E-95").
+
+**A runner that reads only the first program** (a release before `quota.program`,
+`agent_hub.device.features.PROGRAM_QUOTA`): it would leave the owner's second program unread as long as it held the
+duty. So without an eligible central executor the online devices whose runner announced the token go before the others,
+for every owner alike; an older one is elected only while no online device of the owner announced it, and the duty
+leaves it as soon as one does. Among central executors nothing changes: each reads both programs since the reading
+exists.
 """
 
 from __future__ import annotations
@@ -51,6 +57,7 @@ import psycopg
 from agent_hub.credentials.eligibility import ORG_KEY_HOLDER
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
+from agent_hub.device.features import PROGRAM_QUOTA
 from agent_hub.features import MULTI_AGENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -77,7 +84,7 @@ _ONLINE = (
 )
 _USER_ELIGIBLE = (
     "SELECT a.user_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.features @> ARRAY[%(reads)s::text] AS reads,"
     + _ONLINE.format(device="d.device_id")
     + " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
@@ -95,13 +102,13 @@ _ORG_ELIGIBLE = (
     # devices assigned to one of its workgroups with a wrap of its current epoch; no organization's key is sealed for
     # the platform key, so a central executor measures an organization only while it is one of these devices
     "SELECT DISTINCT w.org_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.features @> ARRAY[%(reads)s::text] AS reads,"
     + _ONLINE.format(device="d.device_id")
     + ORG_KEY_HOLDER
     + " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[]))"
 )
 _ELIGIBLE_OWNERS = (
-    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.online FROM ("
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.reads, x.online FROM ("
     + _USER_ELIGIBLE
     + " UNION "
     + _ORG_ELIGIBLE
@@ -133,12 +140,14 @@ every device, and not at all without one (ADR-1191: the election over every owne
 took up to 22 ms of `GET /v1/device/state` on one core); the answer is the same."""
 OWNERS = "x.owner_id = ANY(%(owners)s::uuid[])"
 # Per owner: with an eligible central executor only the online central executors are candidates, without one every
-# online eligible device; the candidate with the smallest ID polls.
+# online eligible device, those whose runner reads both programs before the others; the candidate with the smallest ID
+# polls.
 _POLL = (
     "SELECT e.owner_id FROM ({eligible}) e GROUP BY e.owner_id"
     " HAVING CASE WHEN bool_or(e.central)"
     " THEN min(e.device_id::text) FILTER (WHERE e.online AND e.central)"
-    " ELSE min(e.device_id::text) FILTER (WHERE e.online) END = %(device)s ORDER BY e.owner_id"
+    " ELSE COALESCE(min(e.device_id::text) FILTER (WHERE e.online AND e.reads),"
+    " min(e.device_id::text) FILTER (WHERE e.online)) END = %(device)s ORDER BY e.owner_id"
 )
 _POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=OWNERS))
 _POLL_OWNER = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=ONE_OWNER))
@@ -157,6 +166,7 @@ def _params(
         "since": now - timedelta(seconds=window),
         "owner": None if owner is None else str(owner),
         "central": sorted({str(UUID(str(item))) for item in central}),
+        "reads": PROGRAM_QUOTA,
     }
 
 
@@ -199,25 +209,6 @@ def polls_for(
 ) -> bool:
     """The device is the one that polls the owner's quota now."""
     return bool(poll_owners(connection, device_id, now, window, owner_id, central=central, kinds=kinds))
-
-
-def reads_family(
-    connection: Connection,
-    device_id: UUID | str,
-    owner_id: UUID | str,
-    now: datetime,
-    window: int,
-    *,
-    central: Iterable[UUID | str] = (),
-    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
-) -> bool:
-    """The device reads the quota of the owner's login of the second program now (module docstring, "The second
-    program's quota"): it is one of the central executors that take the measurement and the device that polls the
-    owner. With no such executor no device is elected, and nothing is read from the database for it."""
-    listed = {str(UUID(str(item))) for item in central}
-    if str(UUID(str(device_id))) not in listed:
-        return False
-    return polls_for(connection, device_id, owner_id, now, window, central=listed, kinds=kinds)
 
 
 def central_for(

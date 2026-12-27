@@ -2,7 +2,7 @@
 (`subscription.SubscriptionPoller`) for the owners of the last desired state and of their further subscriptions
 (`further.FurtherPoller`, KOR-69), the renewal of the second agent program's subscription logins of the same owners
 (`program_renewal.ProgramRenewer`, owner decision of 2026-12-14) and the quota windows of those logins
-(`program_quota.ProgramQuotaPoller`, only on a central executor: decision of 2026-12-22, variant B), the spend of the
+(`program_quota.ProgramQuotaPoller`, for the same owners by the same election), the spend of the
 platform key
 (`openrouter.SpendPoller`) and, on a platform device with the operator's pool, the quotas of the operator's
 subscriptions and their snapshot `operator_quota` (`operator.OperatorPoller`, `operator.report`; KOR-50, ADR-081
@@ -85,7 +85,7 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     renewing = program_renewal.renewer(context)  # the second program's logins, same owners (one renewing party)
     renewing.client = subscriptions.client
     await renewing.tick(desired, wall())
-    program = program_quota.poller(context)  # the windows of the same logins, after their renewal: central only
+    program = program_quota.poller(context)  # the windows of the same logins, after their renewal
     program.client = subscriptions.client
     await program.tick(desired, wall())
     spend = spend_poller(context, wall)

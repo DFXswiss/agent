@@ -8,7 +8,8 @@ brought forward - and nothing else happens here: no access is marked, no session
 hub acts on the reading it is sent (`agent_hub.models.outbox.quota_read`).
 
 `observe(env, status, key)` is called by the `usage` journal handler for every record of a session on a subscription
-access (`key` of `model.limits.access_key`: `own:<owner_id>`, `operator:<file>` or `operator:sub-<record ID>`) except
+access (`key` of `model.served.measured_key`: `own:<owner_id>`, `operator:<file>` or `operator:sub-<record ID>`, the
+last for every subscription of the second program as well, a person's own or an organization's) except
 one the gateway answered itself (`gateway_refusal`: its `429` of the daily budget is no limit of the provider):
 
 - a successful record (`2xx`) ends the repeats for the access;

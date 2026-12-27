@@ -237,3 +237,32 @@ def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(s
             assert await served.subscription(conn, relayed) == SECOND
 
     run(store_dsn, body)
+
+
+def test_the_quota_read_after_a_429_is_that_of_the_subscription_that_served(store_dsn: str) -> None:
+    """The access key the `429` of a session is read under (`quota.after_limit`), for both programs: the owner's own
+    first-program subscription by its owner, a subscription of the second program - a person's own or an
+    organization's - by its record, an entry of the pool by its name; no key without a known record."""
+
+    async def body(env: Env) -> None:
+        holder = SimpleNamespace(device_id="d", device_kind="platform")
+        async with env.pool.connection() as conn:
+            for program, kept, expected in (
+                (None, None, f"own:{ALICE}"),
+                ("claude-code", SECOND, f"own:{ALICE}"),
+                (CODEX, SECOND, f"operator:sub-{SECOND}"),
+                (CODEX, None, None),
+            ):
+                session = _session()
+                await _stored(conn, session, "subscription", None)
+                await conn.execute(
+                    "UPDATE runner.session SET agent_program = coalesce(%s, agent_program), served_record = %s"
+                    " WHERE id = %s",
+                    (program, kept, session.id),
+                )
+                assert await served.measured_key(holder, conn, session, None) == expected, program
+            assert await served.measured_key(holder, conn, _session(), None) == f"own:{ALICE}"  # no row
+            assert await served.measured_key(holder, conn, _session(), f"sub-{RECORD}") == f"operator:sub-{RECORD}"
+            assert await served.measured_key(holder, conn, _session("platform"), None) is None
+
+    run(store_dsn, body)

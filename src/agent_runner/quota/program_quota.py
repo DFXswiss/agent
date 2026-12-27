@@ -6,13 +6,10 @@ its credentials are handled exactly like the first program's, so its quota is re
 of the same logins, `program_renewal.ProgramRenewer`) reads the usage endpoint `config.PROGRAM_USAGE_URL` for every
 record that is due - every `openai_subscription` record of an owner is measured alike, each by its ID:
 
-- **where**: only on a central executor (`agent_runner.central.role.acting` by the desired state; ADR-538 section 1:
-  the central executor runs on the hub host). On any other device - every device that provides VMs - the poller reads
-  nothing: it never opens the login, never fetches its record for a read and never asks the endpoint (rule E-62;
-  decision of 2026-12-22, variant B, ADR-1027: decision A of KONZEPT E-78 allows no further extension). The hub
-  refuses such a reading from any other device as well (`agent_hub.usage.binding.family_refused`). Without a central
-  executor nothing reads that quota and the hub keeps no quota limit of it; limits come from the provider's `429`
-  answers;
+- **where**: on the device the hub elected for the owner, as the first program's quota: a central executor wherever one
+  is eligible, else the owner's elected online device (`agent_hub.usage.polling`, one election for both programs). A hub
+  that takes the reading from every device it elects says so (`subscriptions.family_elected`, `here`); an older hub
+  refuses it from any device but a central executor, so towards it only a central executor reads;
 - **who**: the owners named in `quota_poll_owners` of the last desired state (the hub's one election of the device that
   measures and renews an owner's subscriptions, `agent_hub.usage.polling`), and of each every record this device
   caches: the one of `credentials.cache` (fetched from the hub at most once per `POLL_S` when it is not cached here)
@@ -42,7 +39,10 @@ record that is due - every `openai_subscription` record of an owner is measured 
   or a transport error: logged (status or error type only) and read again after the interval (the first reading of a
   version earlier, above).
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
-  under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them.
+  under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them;
+- **`401`**: as for the first program's further subscriptions, the login is renewed at once (`_renewed`, this device is
+  the one renewing party) and read again with its new token at the next tick, instead of being reported unavailable -
+  once: a renewed login that is refused as well is reported, and so is one that could not be renewed.
 """
 
 from __future__ import annotations
@@ -63,6 +63,7 @@ from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota.further import EARLY_RETRY_S, owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
+from agent_runner.quota.program_renewal import renewer as program_renewer
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, OwnerState
 from agent_runner.sessions.records import time_text
@@ -193,6 +194,15 @@ def by_id(desired: Mapping[str, Any] | None) -> bool:
     return _level(desired) >= RECORDS_API
 
 
+def here(context: Any, desired: Mapping[str, Any] | None) -> bool:
+    """This device reads the quota the hub elects it for (module docstring, "where"): towards a hub that takes the
+    reading from every device it elects, else only as a central executor (`agent_runner.central.role.acting`)."""
+    found = None if desired is None else desired.get("subscriptions")
+    if isinstance(found, Mapping) and found.get("family_elected") is True:
+        return True
+    return role.acting(context, desired)
+
+
 @dataclass(frozen=True, repr=False)
 class Login:
     """What one read sends: the access token and the account; memory only, never shown."""
@@ -219,6 +229,8 @@ class RecordState(OwnerState):
     """The passing failures of the first reading of the version so far, None once it settled."""
     unopened: int | None = None
     """The version that last did not open (logged once per version)."""
+    renewed: bool = False
+    """A `401` renewed the login and no reading succeeded since: another `401` is reported, never renewed again."""
 
 
 @dataclass
@@ -232,8 +244,8 @@ class ProgramQuotaPoller:
     """The hub takes the reading of a record by its ID (`by_id` of the last `tick`)."""
     fetched: dict[str, float] = field(default_factory=dict)
     """Owner -> the last fetch of a named owner's record that was not cached (the `now` of `tick`)."""
-    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
-    """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
+    central: Callable[[Any, Mapping[str, Any] | None], bool] = here
+    """Whether this device reads the quota of the owners the desired state names it for (`here`);
     only then does the poller read (module docstring, "where")."""
 
     def line(self, text: str) -> None:
@@ -335,6 +347,19 @@ class ProgramQuotaPoller:
             return None
         return Login(token, account)
 
+    async def _renewed(self, item: Subscription, now: float) -> bool:
+        """Renew the refused login (module docstring, "`401`"); True when its record holds a new token, False when
+        nothing was renewed or the provider refused the renewal (the record is then marked for a new login)."""
+        renewer = program_renewer(self.context)
+        renewer.client = self.client
+        if not await renewer.renew_refused(item, now):
+            return False
+        for current in await self._held(item.owner, now):
+            if current.id == item.id and current.version != item.version:
+                async with subscriptions.opened(self.context, current) as body:
+                    return provision.owner_secret(KIND, body) is not None
+        return False
+
     def _again(self, item: Subscription, state: RecordState, now: float) -> None:
         """After a passing failure: the first reading of a version is tried again after `EARLY_RETRY_S`, bounded; any
         other reading waits for its round (`POLL_S`; `further.FurtherPoller.again`)."""
@@ -370,6 +395,10 @@ class ProgramQuotaPoller:
         reading: dict[str, Any] = {"owner_id": owner, "family": FAMILY}
         if self.named:
             reading["subscription_id"] = item.id
+        if status == 401 and not state.renewed and await self._renewed(item, now):
+            state.renewed = True
+            self.line(f"program_login_renewed owner={owner} id={item.id}")
+            return
         if refused(response):
             state.unavailable_version = item.version
             state.unavailable_until = now + UNAVAILABLE_S
@@ -397,7 +426,7 @@ class ProgramQuotaPoller:
             self.line(f"program_no_windows owner={owner} id={item.id}")
             self._again(item, state, now)
             return
-        state.settled_at, state.failures = now, None
+        state.settled_at, state.failures, state.renewed = now, None, False
         if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
 

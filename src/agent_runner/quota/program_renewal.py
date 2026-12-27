@@ -338,6 +338,20 @@ class ProgramRenewer:
             return await self._flush(waiting, now)
         return await self._renew(slot, now, force=force)
 
+    async def renew_refused(self, item: subscriptions.Subscription, now: float) -> bool:
+        """Renew the login of a record whose token the usage endpoint refused (`program_quota`), also before it is due;
+        True when a new version was written or the record was marked. A pending renewal is written first and stays the
+        only one (module docstring, step 1)."""
+        if item.primary:
+            return await self.renew(item.owner, now, force=True)
+        slot = Slot(item.owner, item.id)
+        if self._waits(slot, now):
+            return False
+        for waiting in await pending_further(self.context):
+            if waiting.slot == slot:
+                return await self._flush(waiting, now)
+        return await self._renew(slot, now, force=True)
+
     def _waits(self, slot: Slot | Step, now: float) -> bool:
         return now < self.retry_at.get(slot.key, float("-inf"))
 

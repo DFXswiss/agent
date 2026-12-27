@@ -110,6 +110,20 @@ async def keep(env: Any, session_id: str, owner: str, order: Order, stamp: Any, 
         )
 
 
+async def measured_key(env: Any, conn: AsyncConnection[Any], session: LocalSession, bound: str | None) -> str | None:
+    """The access key under which the quota of the session's access is read after a `429` (`quota.after_limit`): the one
+    of `limits.access_key`, but for a subscription of a further program the record that serves the session
+    (`operator:sub-<record ID>`, `subscription`), never the owner's first-program subscription; None while no record is
+    known."""
+    if session.model_access == OWN_LABEL and bound is None:
+        cursor = await conn.execute("SELECT agent_program FROM runner.session WHERE id = %s", (session.id,))
+        program = (await cursor.fetchone() or (None,))[0]
+        if program is not None and provision.family_of(program) != provision.CLAUDE:
+            record = await subscription(conn, session)
+            return None if record is None else limits.operator_key(SHARED_PREFIX + record)
+    return limits.access_key(env, session, bound)
+
+
 async def subscription(conn: AsyncConnection[Any], session: LocalSession) -> str | None:
     """The record ID of the subscription that serves `session` (module docstring), else None."""
     if session.model_access != "subscription":

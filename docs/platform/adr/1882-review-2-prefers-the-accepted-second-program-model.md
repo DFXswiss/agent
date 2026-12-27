@@ -429,7 +429,7 @@ It must work in production as it is now, without the relay.
    The runner does not repeat that answer (`credentials.cache._transient` repeats only `hub_unreachable`, after 1, 2 and 4 s), so the login ends as failed and the person logs in again.
    A repeat of the same sealed write, with the same record ID, after a deletion can store that record again under the previous code, as before this change.
    The trigger reads the table by its primary key without a lock, inside an update that holds the request's row already; the hub of this change never sets the column, and no deletion changes.
-   The reading of the family's quota stays as decided on 2026-12-22 (variant B, `usage.polling.reads_family`) for every owner of the family, a person or an organization: this decision does not touch it.
+   The family's quota is read by the device that measures the first program's subscriptions of the same owner, a person or an organization (`usage.polling.polls_for`, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2 as amended on 2026-12-27).
 4. **The move without a new login.**
    `agent-platform subscriptions transfer --org <org_id> --program [--dry-run]` moves the person's one primary record of the kind to the organization's one primary record of it, by the job of ADR-1892 section 4 (`subscriptions.orgowned.PROGRAM_KINDS`).
    It keeps the record ID and seals the record again under the organization's newest epoch with the next version, updated in place - one record, so never two live copies of one login, whose refresh token the provider rotates.
@@ -792,7 +792,7 @@ The session that runs this task took these decisions under the owner's order; th
   A measurement of the statements alone, outside the hub (PostgreSQL 16, 1 core, 2026-12-25, 422 records, eight turns, the slowest): the copy of 4 MiB took 15.1 ms and its commit 18.5, 8 MiB 78.8 and 18.1, 26 MiB 127.5 and 9.6; the removal of the former upload 1.2 ms at 4 MiB.
 - **The quota is read as the first program's is.**
   The elected device that holds the key reads it per record, because the order asks for equal handling and for the quota of each subscription, and the owner decision of 2026-12-23 asks for the same measurement.
-  This replaces variant B of 2026-12-22 for the organization's records (decision 3 of the amendment "held exactly like the first-program subscriptions") once it is built; until then `usage.polling.reads_family` decides.
+  This holds for the records of a person as well, by one election and one acceptance rule for both programs (`usage.polling.polls_for`), and replaces the rule of 2026-12-22 that only a central executor reads them.
   Both programs move to [KONZEPT E-95](../KONZEPT.md#e-95) together at gate 3.
 - **The precedence is the first program's.**
   The order says to follow the first program's rule where the two differ, and they do.

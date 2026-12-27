@@ -23,6 +23,8 @@ from tests.platform.hub.outbox.support import Outbox, item, usage_body
 
 BUDGET = "2.5"
 SUBAGENT = "subagent.request"
+PROGRAMS = (("claude_subscription", None), ("openai_subscription", "openai"))
+"""Each agent program as `(credential kind, family of its `quota` item)`: the first one's item names none."""
 
 
 def window(name: str, used: float, resets: str | None = None) -> Json:
@@ -82,8 +84,19 @@ class Meter:
     def quota_body(self, owner: str, *windows: Json, fetched: str | None = None) -> Json:
         return {"owner_id": owner, "windows": list(windows), "fetched_at": fetched or self.outbox.now(-1)}
 
-    def quota(self, owner: str, *windows: Json, device: Actor | None = None, fetched: str | None = None) -> Any:
-        return self.status("quota", self.quota_body(owner, *windows, fetched=fetched), device or self.low)
+    def quota(
+        self,
+        owner: str,
+        *windows: Json,
+        device: Actor | None = None,
+        fetched: str | None = None,
+        family: str | None = None,
+    ) -> Any:
+        """The reading of the owner's own subscription, of the second program with `family`."""
+        body = self.quota_body(owner, *windows, fetched=fetched)
+        if family is not None:
+            body["family"] = family
+        return self.status("quota", body, device or self.low)
 
     # --- scene ---
 
@@ -93,13 +106,14 @@ class Meter:
         self.execute("UPDATE hub.session SET model_access = %s WHERE id = %s", access, session)
         return task, session
 
-    def subscribe(self, owner: Actor) -> None:
-        """A stored `claude_subscription` credential of the owner (the hub keeps it as opaque ciphertext)."""
+    def subscribe(self, owner: Actor, kind: str = "claude_subscription") -> None:
+        """A stored subscription credential of the owner (the hub keeps it as opaque ciphertext)."""
         self.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, true)",
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
             new_id(),
             owner.id,
+            kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
             self.hub.clock(),
