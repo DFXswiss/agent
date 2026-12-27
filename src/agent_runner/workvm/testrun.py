@@ -2107,16 +2107,21 @@ class TestRuns:
                 if here.begun.get("ended") is None:  # from now on nobody follows its job
                     here = replace(here, begun={**here.begun, "ended": _gone(here.begun.get("saved"))})
                     self.placed_here[placement] = here
-                deletion = self.workvms.delete(here.vm, reason="restart")
-                if not await self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion):
-                    continue
-                self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
-                if self.placed_here.get(placement) is here:
-                    self.placed_here[placement] = replace(here, gone=True)
+                deletion = self._delete_untaken(placement, here)
+                await self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
         for placement, here in list(self.placed_here.items()):
             if here.gone and (self.store.now() - here.found).total_seconds() >= LOST_SECONDS:
                 del self.placed_here[placement]
                 self._forget_aside(here.task_id, placement)
+
+    async def _delete_untaken(self, placement: str, here: PlacedHere) -> None:
+        """The attempt's VM counts as gone only once it is: a deletion that fails in Lima raises nothing, it answers
+        False and leaves the row `deleting`. False is also the answer for a VM somebody else deleted (`gone`)."""
+        if not (await self.workvms.delete(here.vm, reason="restart") or await self.workvms.gone(here.vm.id)):
+            return
+        self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
+        if self.placed_here.get(placement) is here:
+            self.placed_here[placement] = replace(here, gone=True)
 
     def _time_over(self, here: PlacedHere) -> bool:
         """Whether the time of the attempt's command is over, with a lifetime also when its teardown window began

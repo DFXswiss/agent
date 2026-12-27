@@ -1273,6 +1273,37 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
     carried(scene, hub, then, lifetimes={DEVICE_B: lambda: policy} if case == "lifetime" else None)
 
 
+@pytest.mark.parametrize("swept", [False, True])
+def test_a_vm_lima_did_not_delete_is_tried_again_in_the_next_round(scene: dict[str, Device], swept: bool) -> None:
+    """Red before: a deletion that fails in Lima raises nothing, so its VM counted as gone and only the sweep of
+    another pass tried again. A VM that sweep deleted meanwhile counts as gone as well."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(first: Target, _following: Callable[[], Target], _run: Any) -> None:
+        await follows(scene)
+        await stop(first)
+        first.follow = lambda orders: None  # type: ignore[method-assign]
+        world = scene[DEVICE_B].world
+        runs = carrier(scene, hub).runs
+        await runs.reconcile()
+        await runs.workvms.reconcile()
+        ((placement, here),) = runs.placed_here.items()
+        world.now += timedelta(seconds=testrun.DEFAULT_TIMEOUT + testrun.LOST_SECONDS)
+        world.fail.add("delete")
+        await runs.untaken_pass()
+        assert rows(scene[DEVICE_B], VMS) == [("deleting", "restart")]
+        assert not runs.placed_here[placement].gone
+        world.fail.discard("delete")
+        if swept:
+            assert await runs.workvms.delete(here.vm, reason="restart")
+        await runs.untaken_pass()
+        assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]
+        assert runs.placed_here[placement].gone
+
+    carried(scene, hub, then)
+
+
 def test_the_kept_end_of_a_run_waits_for_its_target_also_when_its_vm_goes_before(scene: dict[str, Device]) -> None:
     """Red before: a look at the untaken VMs while the runner still read the record of another run dropped the attempt
     with its VM, and the target that waited for these records found nothing."""
