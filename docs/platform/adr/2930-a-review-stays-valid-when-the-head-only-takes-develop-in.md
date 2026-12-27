@@ -114,7 +114,13 @@ Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only on
 24. The rule is defined in [`docs/a38.md`](../../a38.md#review-records) alone, for every repository; another repository only refers to it.
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
-The order of the rows is not compared.
+The same holds for some correct resolutions the hub cannot prove:
+- a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there;
+- a file both sides changed with only blank or repeated lines between the two changes.
+
+What names a row and which script judges it is read from the two sides and their merge base, never from the new head.
+So a file that holds both rows of a conflict, or whose header no longer comes first, gets a new review.
+The order of the other rows is not compared.
 The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
 
 ## Alternatives not taken

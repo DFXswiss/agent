@@ -370,9 +370,11 @@ def _table(text: str) -> list[Row] | None:
         return None
 
 
-def _name(tables: Sequence[Sequence[Row]]) -> int | None:
-    """How many columns name a row: the fewest first ones that stand only once in each table, None for a row twice."""
-    for width in range(1, max((len(row) for table in tables for row in table), default=0) + 1):
+def _name(tables: Sequence[Sequence[Row]], most: int | None = None) -> int | None:
+    """How many columns name a row: the fewest first ones that stand only once in each table, None for a row twice or
+    for more columns than `most`."""
+    columns = max((len(row) for table in tables for row in table), default=0)
+    for width in range(1, (columns if most is None else most) + 1):
         if all(len({row[:width] for row in table}) == len(table) for table in tables):
             return width
     return None
@@ -401,7 +403,7 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
     mine, theirs, before = own[:-1], new[:-1], None if old is None else old[:-1]
     ahead, ahead_now = _ahead(own, header), _ahead(new, header)
     won: Row | None
-    if ahead != ahead_now:  # a wrong clock gives way to a real run
+    if ahead != ahead_now and NEVER not in _times(own, new, header):  # a wrong clock gives way to a real run
         won = new if ahead else own
     elif theirs in (mine, before):
         won = own
@@ -410,14 +412,21 @@ def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) 
     return () if won is None else ((*won[:-1], _until(old, own, new, won, header)),)
 
 
+def _times(own: Row, new: Row, header: Row) -> tuple[datetime | None, datetime | None]:
+    column = next(header.index(name) for name in TIME_COLUMNS if name in header)
+    return _time(own, column), _time(new, column)
+
+
 def _newer(own: Row, new: Row, header: Row) -> Row | None:
     """The newer of two rows, None for a time or value that does not read; of one time the failed run, the slower
     measurement or the higher count, else the own row."""
-    column = next(header.index(name) for name in TIME_COLUMNS if name in header)
-    mine, theirs = _time(own, column), _time(new, column)
+    mine, theirs = _times(own, new, header)
     if mine is None or theirs is None:
         return None
     if mine != theirs:
+        now = datetime.now(UTC)
+        if "result" not in header and NEVER not in (mine, theirs) and (mine > now) != (theirs > now):
+            return own if theirs > now else new  # a measurement of a wrong clock is older than every other one
         return own if mine > theirs else new
     if "result" in header:
         at = header.index("result")
@@ -457,7 +466,7 @@ def _good(row: Row, header: Row) -> bool:
         return False
 
 
-def _full(rows: Mapping[str, Row], header: Row) -> dict[str, Row] | None:
+def _full(rows: Mapping[Row, Row], header: Row) -> dict[Row, Row] | None:
     """The rows with a last value for `ignored_until`, also where the list or a row leaves it out; None for a row of
     another width."""
     width = len(header) - (header[-1] == UNTIL)
@@ -468,37 +477,55 @@ def _full(rows: Mapping[str, Row], header: Row) -> dict[str, Row] | None:
 
 def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
     """Whether a CSV file at the new head holds both sides (module docstring, "A CSV file"), from its four contents. One
-    that does not read holds them only as the automatic merge of its lines."""
+    that does not read holds them only as the automatic merge of its lines; the lines of one that reads decide nothing,
+    because a row may have several."""
     tables = [_table(text) for text in (old_base, reviewed, new_base, head)]
     found = [table for table in tables if table is not None]
-    kept = len(found) == len(tables) and _holds(found[0], found[1], found[2], found[3])
-    return kept or automatic(old_base, reviewed, new_base, head)
+    if len(found) != len(tables):
+        return automatic(old_base, reviewed, new_base, head)
+    return _holds(found[0], found[1], found[2], found[3])
 
 
 def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bool:
-    width = _name((old, own, new, now))
+    """`rows_kept` over the rows. The three sides alone say what names a row: a name the new head has twice is a row
+    neither side has, never a longer name; and a first row all three share, the header, stays the first."""
+    if old[:1] == own[:1] == new[:1] != now[:1]:
+        return False
+    width = _name((old, own, new))
     if width is None:
         return _counted(old, own, new, now)
+    if _name((now,), width) is None:
+        return False
     old_rows, own_rows, new_rows, found = ({row[:width]: row for row in table} for table in (old, own, new, now))
-    results = _results(old, own, new, now) if width == 1 else None
-    if results is not None:
-        header, (old_rows, own_rows, new_rows, found) = old[0], results
+    header = _results(old, own, new) if width == 1 else None
+    if header is not None:
+        if now[:1] not in (own[:1], new[:1]) or _full(found, now[0]) is None:
+            return False
+        # `ignored_until` in the header is no row to merge: the platform keeps the column while one side has it
+        full = [_full(dict(list(rows.items())[1:]), header) for rows in (old_rows, own_rows, new_rows, found)]
+        old_rows, own_rows, new_rows, found = (rows or {} for rows in full)
     for name in old_rows.keys() | own_rows.keys() | new_rows.keys() | found.keys():
         before, mine, theirs = old_rows.get(name), own_rows.get(name), new_rows.get(name)
-        rows = _merged_row(before, mine, theirs, header) if results is not None else _one_side(before, mine, theirs)
+        rows = _merged_row(before, mine, theirs, header) if header is not None else _one_side(before, mine, theirs)
         if found.get(name) not in (rows or (mine, theirs)):
             return False
     return True
 
 
-def _results(*tables: list[Row]) -> list[dict[Row, Row]] | None:
-    """The rows of a list of results by their name, None for another file: all four have the same header with one of
-    `TIME_COLUMNS` and rows of its width."""
-    header = tables[0][0] if tables[0] else ()
-    if any(table[:1] != [header] for table in tables) or not any(name in header for name in TIME_COLUMNS):
+def _headed(table: list[Row], header: Row) -> bool:
+    """Whether a table starts with a header, which may leave `ignored_until` out."""
+    return bool(table) and table[0] in (header, header[:-1] if header[-1:] == (UNTIL,) else header)
+
+
+def _results(*tables: list[Row]) -> Row | None:
+    """The header of a list of results, None for another file: the three sides start with the same one, which has one of
+    `TIME_COLUMNS` and may leave `ignored_until` out, and their rows have its width."""
+    header = max((table[0] for table in tables if table), key=len, default=())
+    if not any(name in header for name in TIME_COLUMNS) or not all(_headed(table, header) for table in tables):
         return None
-    full = [_full({row[0]: row for row in table}, header) for table in tables]
-    return [{(name,): row for name, row in rows.items()} for rows in full if rows is not None] if all(full) else None
+    if any(_full({row[:1]: row for row in table}, header) is None for table in tables):
+        return None
+    return header
 
 
 def _one_side(old: Row | None, own: Row | None, new: Row | None) -> tuple[Row | None, ...]:
