@@ -1,4 +1,8 @@
-"""A pull request that ignores a row of the list of test runs of DFXswiss/agent longer than `develop` does (ADR-3374).
+"""A pull request that ignores a row of the list of test runs of its repository longer than its base does (ADR-3374).
+
+It is judged only where the organization's setting says so: the field `repair_ignores` of the merge rule of the
+repository and the base (`agent_hub.automerge.mergerules.repair_ignores`). An admin changes it, and the next build of
+the facts follows it.
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
 (`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over 100 ms needs no task: its
@@ -6,7 +10,7 @@ entry names the measured value with its statement or call, and its time lies at 
 check of the repository judges the time and the form of the reason (`unrepaired` of `scripts/due_tests.py`). Only the
 hub knows the task itself, so the build of the facts judges all of it (`with_ignores`):
 
-- It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of `develop`
+- It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
   (`hub.core_list_row`). A row that is then ignored longer than before, and still is, was ignored by this pull request.
   A line of the CSV file itself can name no task, which the light check refuses, so its change is not read here.
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
@@ -16,7 +20,7 @@ hub knows the task itself, so the build of the facts judges all of it (`with_ign
   session. An entry that did not read (`UNREAD`) only holds the head.
 
 A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
-Only a pull request into `develop` is judged; a release carries what `develop` took.
+A release branch takes no merge rule, so a release is never judged: it carries what its source took.
 
 A build that judged a row is never taken as unchanged (`judged`), so a task that closes afterwards is noticed when the
 facts are built again, at the latest after `hubfacts.REBUILD_S`.
@@ -24,7 +28,6 @@ facts are built again, at the latest after `hubfacts.REBUILD_S`.
 
 from __future__ import annotations
 
-import re
 from collections import OrderedDict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
@@ -32,7 +35,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from agent_hub.automerge import check_details
+from agent_hub.automerge import check_details, mergerules
 from agent_hub.automerge.rules.migrations import contents
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.pulls import list_entries, lists
@@ -42,7 +45,6 @@ from agent_hub.pulls.github_app import GitHubAppError
 if TYPE_CHECKING:
     from agent_hub.automerge.hubfacts import Built
 
-REPO, BASE = "dfxswiss/agent", "develop"
 AHEAD = timedelta(days=3)
 """How far ahead a new time with a task may lie; `IGNORE_DAYS` of `scripts/last_test_results.py`."""
 OVERRUN_AHEAD = timedelta(days=30)
@@ -57,8 +59,6 @@ UNNAMED, TOO_FAR, CLOSED, OWN, UNREAD = REASONS = (
 )
 SHOWN = 100
 """The most rows one head keeps."""
-FOLDER = lists.PATHS[REPO][lists.TESTS].removesuffix(".csv")
-ENTRY = re.compile(re.escape(FOLDER) + r"/([^/]+\.csv)")
 READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
 """The lines of each entry that set or decide something, by its blob SHA: the row's name, its values and the task or
 overrun it names; None for a file of another form. A blob SHA names its content, so no later build reads one again."""
@@ -68,7 +68,7 @@ ROWS = (
     "SELECT entry, at, duration, cores, result, ignored_until FROM hub.core_list_row"
     " WHERE repo_id = %s AND branch = %s AND list = %s AND entry = ANY(%s) AND gone_at IS NULL"
 )
-"""The rows as `develop` has them, by the primary key."""
+"""The rows as the base has them, by the primary key."""
 OPEN = "SELECT id FROM hub.task WHERE id = ANY(%s) AND org_id = %s AND state <> 'closed'"
 OWNED = (
     "SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = %(repo)s AND ct.number = %(number)s"
@@ -78,6 +78,11 @@ OWNED = (
 )
 """Those of the tasks that opened the pull request, stand in its title or answer for it."""
 ASSIGNED = "SELECT entry, task_id, number FROM hub.entry_repair WHERE repo_id = %s AND list = %s AND entry = ANY(%s)"
+
+
+def folder(repo: str) -> str:
+    """The folder of the entries of the list of test runs of `repo`."""
+    return lists.PATHS.get(repo.lower(), lists.DEFAULT)[lists.TESTS].removesuffix(".csv")
 
 
 def _text(at: datetime | None) -> str:
@@ -119,22 +124,24 @@ async def entries(
     texts: dict[str, str] = {}
     tasks: dict[tuple[str, str], str] = {}
     unread: list[str] = []
+    place = folder(repo)
     for item in sorted(files, key=lambda one: str(one.get("filename"))):
-        found = ENTRY.fullmatch(str(item.get("filename")))
-        if found is None or item.get("status") == "removed":
+        at, _slash, file = str(item.get("filename")).rpartition("/")
+        if at != place or not file.endswith(".csv") or item.get("status") == "removed":
             continue
-        file = found.group(1)
         try:
             lines = await _entry(read, repo, item.get("sha"), file)
-            text = list_entries.text_of(list_entries.TESTS, "-", {name: values for name, values, _task in lines})
+            rows = {name: values for name, values, _task in lines}
+            named = {name: task for name, _values, task in lines}
+            text = list_entries.text_of(list_entries.TESTS, "-", rows, named)
             list_entries.merged(list_entries.TESTS, {}, {file: text})  # refuses a name without a time
         except GitHubAppError as error:
             if is_holding(error):
                 raise
-            unread.append(f"{FOLDER}/{file}")
+            unread.append(f"{place}/{file}")
             continue
         except ValueError:
-            unread.append(f"{FOLDER}/{file}")
+            unread.append(f"{place}/{file}")
             continue
         texts[file] = text
         for name, values, task in lines:
@@ -142,8 +149,10 @@ async def entries(
     return texts, tasks, unread
 
 
-def _longer(connection: Any, repo_id: UUID, texts: Mapping[str, str], now: datetime) -> dict[str, list_entries.Values]:
-    """The rows the entries `texts` ignore longer than `develop` does, with their values."""
+def _longer(
+    connection: Any, repo_id: UUID, base: str, texts: Mapping[str, str], now: datetime
+) -> dict[str, list_entries.Values]:
+    """The rows the entries `texts` ignore longer than the branch `base` does, with their values."""
     form = list_entries.TESTS
     times = {
         name
@@ -156,7 +165,7 @@ def _longer(connection: Any, repo_id: UUID, texts: Mapping[str, str], now: datet
     before = {
         str(entry): (_text(at) or "0", str(duration or ""), str(cores or ""), result or "", _text(until))
         for entry, at, duration, cores, result, until in connection.execute(
-            ROWS, (repo_id, BASE, lists.TESTS, sorted(times))
+            ROWS, (repo_id, base, lists.TESTS, sorted(times))
         ).fetchall()
     }
     found: dict[str, list_entries.Values] = {}
@@ -174,13 +183,14 @@ def judge(
     repo_id: UUID,
     number: int,
     *,
+    base: str,
     texts: Mapping[str, str],
     tasks: Mapping[tuple[str, str], str],
     now: datetime,
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
-    ignores none longer than `develop` does. At most four statements, each by a key."""
-    longer = _longer(connection, repo_id, texts, now)
+    ignores none longer than its `base` does. At most four statements, each by a key."""
+    longer = _longer(connection, repo_id, base, texts, now)
     if not longer:
         return None
     named = {name: tasks.get((name, values[-1]), "") for name, values in longer.items()}
@@ -238,12 +248,14 @@ async def with_ignores(
     context: Any, read: Any, repo: str, number: int, built: Built, *, org_id: UUID, repo_id: UUID, now: datetime
 ) -> Built:
     """The build with what does not hold of the rows its pull request ignores; unchanged when it changes no entry or
-    ignores no row longer than `develop` does (module docstring)."""
+    ignores no row longer than its base does, or where the setting asks for none of it (module docstring)."""
     from agent_hub.automerge import hubfacts  # noqa: PLC0415 - it imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
-    if repo.lower() != REPO or built.base_ref != BASE:
-        return built
+    base = built.base_ref
+    with transaction(context.pool) as connection:
+        if not mergerules.repair_ignores(connection, org_id, repo, base):
+            return built
     pull = await read.get(f"/repos/{repo}/pulls/{number}")
     changed = pull.get("changed_files") if isinstance(pull, dict) else None
     files = await hubfacts.changed_files(read, repo, number, changed)
@@ -251,7 +263,7 @@ async def with_ignores(
     found: list[list[str]] | None = None
     if texts:
         with transaction(context.pool) as connection:
-            found = judge(connection, org_id, repo_id, number, texts=texts, tasks=tasks, now=now)
+            found = judge(connection, org_id, repo_id, number, base=base, texts=texts, tasks=tasks, now=now)
     if found is None and not unread:
         return built
     return with_reasons(built, [*(found or ()), *([file, UNREAD] for file in unread)])

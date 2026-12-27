@@ -1,4 +1,4 @@
-"""U-HUB-automerge: a pull request that ignores a row of the list of test runs longer than `develop` does
+"""U-HUB-automerge: a pull request that ignores a row of the list of test runs longer than its base does
 (`agent_hub.automerge.ignores`, ADR-3374) - each refusal, what is none, what the facts say then, and the plans of its
 statements (ADR-1191: by key)."""
 
@@ -12,22 +12,23 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
 import psycopg
 import pytest
 
-from agent_hub.automerge import check_details, hubfacts, ignores, unchanged
+from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, unchanged
 from agent_hub.automerge.hubfacts import Built, Checked
 from agent_hub.db import pool
-from agent_hub.pulls import list_entries, lists
+from agent_hub.pulls import list_entries
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.records.test_store import HEAD, NUMBER, Explaining, Scene, make_scene
 
 NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
 REPO = "DFXswiss/agent"
+FOLDER = "docs/platform/test-results"
 ROW = "hub/tasks"
 FAILED = ("2026-12-27T11:00:00Z", "1.000", "4", "fail")
 SOON = "2026-12-29T12:00:00Z"
@@ -38,8 +39,22 @@ MARK = "0" * 8
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any]) -> Iterator[Scene]:
     ignores.READ.clear()
-    yield make_scene(writer)
+    found = make_scene(writer)
+    rule(writer, found)
+    yield found
     ignores.READ.clear()
+
+
+def rule(
+    writer: psycopg.Connection[Any], scene: Scene, *, repo: str = REPO, base: str = "develop", on: bool = True
+) -> None:
+    """The merge rule of the repository and the base, as an admin stored it."""
+    writer.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_at)"
+        " VALUES (%s, %s, %s, 'both', 'all', %s, %s) ON CONFLICT (org_id, repo, base) DO UPDATE"
+        " SET repair_ignores = EXCLUDED.repair_ignores",
+        (scene.org, repo.lower(), base, on, NOW),
+    )
 
 
 def entry(until: str = SOON, task: object = "", *, name: str = ROW, run: tuple[str, ...] = FAILED) -> str:
@@ -93,7 +108,7 @@ def assigned(
 def judge(connection: Any, scene: Scene, *texts: str) -> list[list[str]] | None:
     files = {f"20261227T11050{number}Z-0011aabb.csv": text for number, text in enumerate(texts)}
     tasks = list_entries.repairs(list_entries.TESTS, files)
-    return ignores.judge(connection, scene.org, scene.repo, NUMBER, texts=files, tasks=tasks, now=NOW)
+    return ignores.judge(connection, scene.org, scene.repo, NUMBER, base="develop", texts=files, tasks=tasks, now=NOW)
 
 
 def test_an_open_task_of_another_session_may_be_named(writer: psycopg.Connection[Any], scene: Scene) -> None:
@@ -201,7 +216,7 @@ class Read:
 
 def added(text: str, name: str = FILE, **changes: Any) -> dict[str, Any]:
     sha = hashlib.sha1(text.encode()).hexdigest()
-    return {"filename": f"{ignores.FOLDER}/{name}", "status": "added", "sha": sha, **changes}
+    return {"filename": f"{FOLDER}/{name}", "status": "added", "sha": sha, **changes}
 
 
 def built(base: str = "develop", **facts: Any) -> Built:
@@ -268,6 +283,36 @@ def test_what_changes_no_entry_is_left_as_it_is(
         assert not ignores.judged(after)
 
 
+def test_the_setting_of_the_repository_and_the_base_decides(
+    monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Red on the old state: the repository and the base were constants of the code."""
+    text = entry()
+    before = built()
+    rule(writer, scene, on=False)
+    read = Read(added(text), text=text)
+    assert run(monkeypatch, writer, scene, read, before) is before
+    assert read.asked == 0
+    rule(writer, scene, repo="example-org/other", base="next")
+    other = {**added(text), "filename": f"docs/test-results/{FILE}"}  # where every other repository has its list
+    after = run(monkeypatch, writer, scene, Read(other, text=text), built("next"), repo="Example-Org/other")
+    assert after.facts[check_details.KEY][ignores.KEY] == [[ROW, ignores.UNNAMED]]
+    assert run(monkeypatch, writer, scene, read, before, repo="example-org/other") is before
+    writer.execute("UPDATE hub.core_merge_rule SET org_id = %s", (uuid7(),))  # another organization's
+    assert run(monkeypatch, writer, scene, Read(added(text), text=text), before) is before
+
+
+def test_a_newer_failure_of_the_change_does_not_hide_behind_its_overrun(
+    monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    over = entry(task="106.2 ms: COMMIT")
+    later = entry("", run=("2026-12-27T11:30:00Z", "1.000", "4", "fail"))
+    second = FILE.replace("110500", "113500")
+    for files, judged in (((added(over),), True), ((added(over), added(later, second)), False)):
+        after = run(monkeypatch, writer, scene, Read(*files, over=over, later=later), built())
+        assert (after.facts["checks"], ignores.judged(after)) == ("success", judged)
+
+
 @pytest.mark.parametrize(
     ("name", "text", "failure"),
     [
@@ -289,9 +334,45 @@ def test_an_entry_that_does_not_read_holds_the_head_and_is_no_red_check(
 ) -> None:
     read = Read(added(text, name), failure=failure, text=text)
     after = run(monkeypatch, writer, scene, read, built(triage={"red": False, "checks": "success"}))
-    assert after.facts[check_details.KEY][ignores.KEY] == [[f"{ignores.FOLDER}/{name}", ignores.UNREAD]]
+    assert after.facts[check_details.KEY][ignores.KEY] == [[f"{FOLDER}/{name}", ignores.UNREAD]]
     assert (after.facts["checks"], after.facts["red_checks"]) == ("failure", False)
     assert after.facts["triage"] == {"red": False, "checks": "failure"}
+
+
+def test_an_answer_that_is_not_the_named_blob_is_not_read(
+    monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """A changed file without a blob, and an answer with another SHA or size; the next build asks again."""
+    text = entry()
+
+    class Wrong(Read):
+        changes: ClassVar[dict[str, Any]] = {}
+
+        async def get(self, path: str) -> Any:
+            answer = await super().get(path)
+            return {**answer, **self.changes} if "/git/blobs/" in path else answer
+
+    unread = [[f"{FOLDER}/{FILE}", ignores.UNREAD]]
+    after = run(monkeypatch, writer, scene, Read(added(text, sha=None), text=text), built())
+    assert after.facts[check_details.KEY][ignores.KEY] == unread
+    for changes in ({"sha": "a" * 40}, {"size": 1}):
+        read = Wrong(added(text), text=text)
+        monkeypatch.setattr(Wrong, "changes", changes)
+        assert run(monkeypatch, writer, scene, read, built()).facts[check_details.KEY][ignores.KEY] == unread
+        assert not ignores.READ
+    after = run(monkeypatch, writer, scene, Read(added(text), text=text), built())
+    assert after.facts[check_details.KEY][ignores.KEY] == [[ROW, ignores.UNNAMED]]
+
+
+def test_the_entries_read_longest_ago_are_forgotten_first(
+    monkeypatch: pytest.MonkeyPatch, writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    monkeypatch.setattr(ignores, "READ_MAX", 2)
+    one, two, three = (entry(name=name) for name in ("hub/one", "hub/two", "hub/three"))
+    shas = [added(text)["sha"] for text in (one, two, three)]
+    for text in (one, two, one, three):
+        run(monkeypatch, writer, scene, Read(added(text), text=text), built())
+    assert list(ignores.READ) == [shas[0], shas[2]]
 
 
 def test_a_hold_of_the_budget_ends_the_build(
@@ -316,7 +397,8 @@ def test_the_number_of_days_is_the_one_of_the_script() -> None:
     scripts = Path(__file__).resolve().parents[4] / "scripts"
     for file, ahead in (("last_test_results.py", ignores.AHEAD), ("response_times.py", ignores.OVERRUN_AHEAD)):
         assert f"\nIGNORE_DAYS = {ahead.days}\n" in (scripts / file).read_text(encoding="utf-8")
-    assert lists.PATHS[ignores.REPO][lists.TESTS] == f"{ignores.FOLDER}.csv"
+    assert ignores.folder(REPO) == FOLDER
+    assert ignores.folder("example-org/other") == "docs/test-results"
 
 
 def test_every_statement_reads_by_key(
@@ -338,5 +420,9 @@ def test_every_statement_reads_by_key(
     assert [query for query, _plan in explaining.plans] == [
         ignores.ROWS, ignores.OPEN, ignores.OWNED, ignores.ASSIGNED,
     ]  # fmt: skip
+    with writer.transaction():
+        writer.execute("SET LOCAL enable_seqscan = off")
+        assert mergerules.repair_ignores(explaining, scene.org, REPO, "develop")
+    assert explaining.plans[-1][0] == mergerules.IGNORES
     for query, plan in explaining.plans:
         assert "Seq Scan" not in plan, (query, plan)

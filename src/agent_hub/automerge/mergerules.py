@@ -6,6 +6,9 @@ of 2026-12-26), never a constant of the code.
   both reviews. Without a row both reviews hold; `both` is the stored form of that default, so the hub deletes no row.
   `pulls` says for whose pull requests `review1` holds: `all`, or `admins`, those whose creating task belongs to an
   admin of the organization (`agent_hub.automerge.admins`; in doubt it is no admin's). With `both` it is `all`.
+  `repair_ignores` (ADR-3374) says whether a test run a pull request ignores must name its repair or its overrun; the
+  build of the facts reads it (`repair_ignores`, `agent_hub.automerge.ignores`). Without a row it is false, and a save
+  that does not name it leaves it as it is.
 - **Read at the decision.** Every statement that decides Ready or a merge reads the setting live as the fact `KEY`
   (`FACT`, part of `agent_hub.automerge.holds.FACTS`), so a change counts with the next decision, the merge executor's
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a
@@ -76,8 +79,8 @@ _FOR_ALL: LiteralString = (
     " AND mr.merge_after = 'review1' AND mr.pulls = 'all' ORDER BY mr.repo, mr.base LIMIT %s"
 )
 _RULES: LiteralString = (
-    "SELECT repo, base, merge_after, pulls, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s"
-    " ORDER BY repo, base LIMIT %s"
+    "SELECT repo, base, merge_after, pulls, repair_ignores, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule"
+    " WHERE org_id = %s ORDER BY repo, base LIMIT %s"
 )
 _REPOS: LiteralString = (
     "SELECT lower(full_name) FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND coordinated"
@@ -88,19 +91,22 @@ _LISTED: LiteralString = (
     " AND coordinated)"
 )
 _LOCKED: LiteralString = (
-    "SELECT merge_after, pulls FROM hub.core_merge_rule WHERE org_id = %s AND repo = %s AND base = %s FOR UPDATE"
+    "SELECT merge_after, pulls, repair_ignores FROM hub.core_merge_rule"
+    " WHERE org_id = %s AND repo = %s AND base = %s FOR UPDATE"
 )
 """The rule, locked for this save: a save of the same rule waits for this one's commit."""
 _FIRST: LiteralString = (
-    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, repo, base) DO NOTHING RETURNING org_id"
+    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_by, set_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, repo, base) DO NOTHING RETURNING org_id"
 )
 """The first row of a rule. While no row exists `_LOCKED` locks nothing, so two first saves of one rule meet here, as
 those of the overview setting (`agent_hub.pulls.overview._FIRST`)."""
 _CHANGE: LiteralString = (
-    "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, set_by = %s, set_at = %s"
-    " WHERE org_id = %s AND repo = %s AND base = %s"
+    "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, repair_ignores = %s, set_by = %s,"
+    " set_at = %s WHERE org_id = %s AND repo = %s AND base = %s"
 )
+IGNORES: LiteralString = "SELECT repair_ignores FROM hub.core_merge_rule WHERE org_id = %s AND repo = %s AND base = %s"
+"""Whether the rule of a repository and a base asks for the repair of an ignored test run, by the primary key."""
 
 
 @dataclass(frozen=True)
@@ -111,15 +117,25 @@ class Rule:
     base: str
     merge_after: str
     pulls: str
+    repair_ignores: bool | None = None
+    """None: as it is stored."""
 
 
-DEFAULT = (BOTH, ALL)
-"""`merge_after` and `pulls` without a row."""
+Stored = tuple[str, str, bool]
+"""`merge_after`, `pulls` and `repair_ignores` of a rule."""
+DEFAULT: Stored = (BOTH, ALL, False)
+"""The values without a row."""
 
 
 def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
     """Whether the facts read with `FACT` say that Review 2 follows the merge into `base`; none and unknown say no."""
     return facts is not None and facts.get(KEY) == base
+
+
+def repair_ignores(connection: Connection, org_id: UUID, repo: str, base: str) -> bool:
+    """Whether a test run that a pull request into `base` of `repo` ignores must name its repair (module docstring)."""
+    row = connection.execute(IGNORES, (org_id, repo.lower(), base)).fetchone()
+    return row is not None and row[0] is True
 
 
 def for_all_read(org_id: UUID | str) -> kept.Read:
@@ -145,12 +161,13 @@ def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict
                 "base": base,
                 "merge_after": merge_after,
                 "pulls": pulls,
+                "repair_ignores": repairs,
                 "set_by": None if set_by is None else str(set_by),
                 "set_at": format_time(set_at),
             }
-            for repo, base, merge_after, pulls, set_by, set_at, _total in rules
+            for repo, base, merge_after, pulls, repairs, set_by, set_at, _total in rules
         ],
-        "total": rules[0][6] if rules else 0,
+        "total": rules[0][7] if rules else 0,
         "repos": [str(row[0]) for row in repos],
     }
 
@@ -171,25 +188,27 @@ def _check(connection: Connection, org_id: UUID, rule: Rule) -> None:
         raise _refused("/repo")
 
 
-def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: datetime) -> tuple[str, str] | None:
-    """Write the rule; its values before, None when they are the same."""
-    key, wanted = (org_id, rule.repo, rule.base), (rule.merge_after, rule.pulls)
+def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: datetime) -> tuple[Stored, Stored] | None:
+    """Write the rule; its values before and after, None when they are the same."""
+    key = (org_id, rule.repo, rule.base)
     row = connection.execute(_LOCKED, key).fetchone()
     if row is None:
+        wanted: Stored = (rule.merge_after, rule.pulls, rule.repair_ignores is True)
         if wanted == DEFAULT:
             return None  # the default needs no row
         count = connection.execute("SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s", (org_id,)).fetchone()
         if count is not None and count[0] >= RULES_MAX:
             raise _refused("")
         if connection.execute(_FIRST, (*key, *wanted, user, now)).fetchone() is not None:
-            return DEFAULT
+            return DEFAULT, wanted
         row = connection.execute(_LOCKED, key).fetchone()  # another first save committed meanwhile: its row, locked
         assert row is not None
-    before = (str(row[0]), str(row[1]))
+    before: Stored = (str(row[0]), str(row[1]), row[2] is True)
+    wanted = (rule.merge_after, rule.pulls, before[2] if rule.repair_ignores is None else rule.repair_ignores)
     if before == wanted:
         return None
     connection.execute(_CHANGE, (*wanted, user, now, *key))
-    return before
+    return before, wanted
 
 
 def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: datetime) -> bool:
@@ -197,10 +216,11 @@ def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: da
     no session asks (module docstring); True when the rule changed. It waits only for another save of the same rule,
     whose transaction takes no lock that waits."""
     _check(connection, org_id, rule)
-    before = _write(connection, org_id, user, rule, now)
-    if before is None:
+    written = _write(connection, org_id, user, rule, now)
+    if written is None:
         unchanged()
         return False
+    before, after = written
     waiting = readwait.record(
         connection,
         AuditRow(
@@ -217,8 +237,10 @@ def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: da
                 "base": rule.base,
                 "before_merge_after": before[0],
                 "before_pulls": before[1],
-                "merge_after": rule.merge_after,
-                "pulls": rule.pulls,
+                "before_repair_ignores": before[2],
+                "merge_after": after[0],
+                "pulls": after[1],
+                "repair_ignores": after[2],
             },
         ),
     )

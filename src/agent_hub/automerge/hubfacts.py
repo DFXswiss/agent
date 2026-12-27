@@ -55,8 +55,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   GitHub does not report as clean adds the fact `review_hold` (`agent_hub.automerge.release_hold`) when only the
   missing approving review holds it, which a merge request of origin `release` waits for; auto-merge's decision does
   not read it.
-- **Ignored test rows** (ADR-3374): the build of a pull request into `develop` of DFXswiss/agent that ignores a row of
-  the list of test runs longer than `develop` does judges the time and the task its entry names
+- **Ignored test rows** (ADR-3374): where the merge rule of the repository and the base asks for it
+  (`mergerules.repair_ignores`), the build of a pull request that ignores a row of the list of test runs longer than its
+  base does judges the time and the task its entry names
   (`agent_hub.automerge.ignores`); what does not hold is a failed check of the head.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build

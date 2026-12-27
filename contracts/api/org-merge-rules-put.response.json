@@ -37,6 +37,10 @@
               "admins"
             ]
           },
+          "repair_ignores": {
+            "description": "whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374)",
+            "type": "boolean"
+          },
           "set_by": {
             "description": "the admin of the newest change, null for a rule a release brought",
             "anyOf": [
@@ -57,6 +61,7 @@
           "base",
           "merge_after",
           "pulls",
+          "repair_ignores",
           "set_by",
           "set_at"
         ],

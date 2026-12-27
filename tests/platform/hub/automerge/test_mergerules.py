@@ -119,6 +119,7 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
     for actor in (checkpoints.scene.reader, checkpoints.scene.writer, checkpoints.scene.admin):
         assert error(actor.browser.get(path_of(checkpoints))) == (200, answer)
     values = {"repository": AGENT, "base": "develop"}
+    values |= {"before_repair_ignores": False, "repair_ignores": False}
     first = {**values, "before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
     assert audited(checkpoints) == [(admin, first)]
     assert frames(published) == before + 1
@@ -140,6 +141,35 @@ def test_the_default_for_a_repository_without_a_rule_writes_nothing(checkpoints:
     seed_of(checkpoints).repo(AGENT)
     assert put(checkpoints, merge_after="both") == (200, {"rules": [], "total": 0, "repos": [AGENT]})
     assert (stored(checkpoints), audited(checkpoints)) == ([], [])
+
+
+def test_an_admin_says_where_an_ignored_test_run_names_its_repair(checkpoints: Checkpoints) -> None:
+    """ADR-3374: a field of the rule - false without a row, kept by a save that does not name it (an older page or
+    tool), audited with the value before and after, and enough for a row of its own beside the default."""
+    seed_of(checkpoints).repo(AGENT)
+    desk, org = checkpoints.outbox.desk, UUID(str(checkpoints.scene.org))
+
+    def asked(repo: str = AGENT, base: str = "develop") -> bool:
+        with desk.hub.pool.connection() as connection:
+            return mergerules.repair_ignores(connection, org, repo, base)
+
+    def values() -> tuple[bool, bool]:
+        detail = audited(checkpoints)[-1][1]
+        return detail["before_repair_ignores"], detail["repair_ignores"]
+
+    assert not asked()
+    status, answer = put(checkpoints, merge_after="both", repair_ignores=True)
+    assert (status, [rule["repair_ignores"] for rule in answer["rules"]]) == (200, [True])
+    assert (asked(), asked("DFXswiss/Agent"), asked(base="next"), asked(OTHER)) == (True, True, False, False)
+    assert values() == (False, True)
+    assert put(checkpoints)[1]["rules"][0]["repair_ignores"] is True  # not named: as stored
+    assert values() == (True, True)
+    assert put(checkpoints, repair_ignores=True)[0] == 200
+    assert len(audited(checkpoints)) == 2  # unchanged
+    assert put(checkpoints, repair_ignores=False)[1]["rules"][0]["repair_ignores"] is False
+    assert (asked(), values()) == (False, (True, False))
+    status, body = put(checkpoints, refused=True, repair_ignores=None)
+    assert (status, body["error"]) == (400, "request_invalid")
 
 
 def test_only_an_admin_writes_a_stranger_reads_nothing_and_a_session_only_reads(checkpoints: Checkpoints) -> None:
@@ -393,3 +423,16 @@ def test_the_migration_carries_the_rule_of_the_code_over(checkpoints: Checkpoint
     assert put(checkpoints, merge_after="both")[0] == 200
     desk.execute(statement)
     assert stored(checkpoints)[0][2:] == ("both", "all", str(checkpoints.scene.admin.id))
+
+
+def test_the_migration_asks_for_the_repair_where_the_code_did(checkpoints: Checkpoints) -> None:
+    """ADR-3374: `develop` of the hub's own repository alone; the row before stays in the history."""
+    desk = checkpoints.outbox.desk
+    for repo, base in ((AGENT, "develop"), (AGENT, "next"), ("dfxswiss/app", "develop")):
+        merge_rule(desk, repo, base=base)
+    source = MIGRATION.with_name("20261227201500_merge_rule_ignores.sql").read_text(encoding="utf-8")
+    start = source.index("UPDATE hub.core_merge_rule")
+    desk.execute(source[start : source.index(";", start)])
+    found = desk.rows("SELECT repo, base FROM hub.core_merge_rule WHERE repair_ignores")
+    assert found == [(AGENT, "develop")]
+    assert desk.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_merge_rule'") == [(1,)]

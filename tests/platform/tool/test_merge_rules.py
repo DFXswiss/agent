@@ -47,6 +47,15 @@ def test_a_rule_is_set_and_listed(tool: Tool, hub: HubFake, org: str) -> None:
     )
 
 
+def test_the_repair_of_an_ignored_test_run_is_sent_only_when_it_is_named(tool: Tool, hub: HubFake, org: str) -> None:
+    save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT, "--merge-after", "both")
+    for options, stored in ((("--repair-ignores", "on"), True), ((), True), (("--repair-ignores", "off"), False)):
+        code, shown = tool.run(*save, *options)
+        assert (code, [rule["repair_ignores"] for rule in shown["rules"]]) == (0, [stored])
+    sent = [json.loads(request.raw).get("repair_ignores") for request in hub.requests if request.method == "PUT"]
+    assert sent == [True, None, False]
+
+
 @pytest.mark.parametrize(("option", "value"), [("--base", "main"), ("--base", "staging"), ("--repo", "example-org/no")])
 def test_a_refusal_of_the_hub_is_shown(tool: Tool, hub: HubFake, org: str, option: str, value: str) -> None:
     named = {"--repo": AGENT, "--merge-after": "review1", option: value}

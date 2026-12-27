@@ -1,7 +1,7 @@
 # ADR-3374: A new ignore of a test row names its repair task and lasts at most 3 days
 
 Status: Accepted (2026-12-27), on the owner's decision of that day.
-It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) points 2 and 5, [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md), [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) and [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) points 4 and 5.
+It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) points 2 and 5, [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md), [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) and [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) points 4 and 5, and it adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -34,13 +34,14 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 2. **How the reason is named.**
    The first field of the entry's line holds the mark and, after a space, the task's ID, `<mark> <task ID>`, or the overrun, `<mark> 106.2 ms: <statement or call>`.
    Every reader passed over that field before, so an older branch and the hub that runs before this release read such a line as before.
-   No table, column or migration is needed.
+   So the reason itself needs no table, column or migration.
    A later red run repeats the time of its row and names the same task again.
-   A later red run of a row with an overrun takes the time back, because the reason was given for the run before and another failure would hide behind it; it is ignored again with a reason of its own.
+   A time given for an overrun counts for the run it was given for alone, because another failure would hide behind it.
+   Once a newer red run is there, the row counts again, whether this branch entered that run, another branch did or the measuring run wrote it into the CSV file; it is ignored again with a reason of its own.
 3. **What counts as new.**
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
-   The light check compares with the commit the branch left and with the tip of `develop`, the hub with its rows of `develop`.
-   A time that comes from `develop` is none of the branch.
+   The light check compares with the commit the branch left and with the tip of `develop`, the hub with its rows of the base branch.
+   A time that comes from the base branch is none of the branch.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.
@@ -60,12 +61,18 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    A time from before this decision stays valid until it comes, at most 30 days ahead as before.
    It can be extended only under this rule.
 8. **Only the test runs.**
-   The list of the response times keeps its 30 days and names no task, and so do the lists of the other repositories.
-9. **Only pull requests into `develop`.**
-   A release carries the times `develop` took, and its gate reads them as before.
+   The list of the response times keeps its 30 days and names no task.
+9. **Where the hub asks for it is a setting.**
+   The merge rule of a repository and a target branch (`hub.core_merge_rule`, ADR-1153) has the field `repair_ignores`; the hub judges only pull requests whose rule has it on.
+   - The migration `20261227201500_merge_rule_ignores` turns it on for `develop` of DFXswiss/agent, and it is off everywhere else.
+   - An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set --repair-ignores on|off`, and each change is the audit row `org.merge_rule`.
+   - A change counts with the next build of a pull request's facts, which a push to it or to its base starts.
+   - `staging` and `main` take no rule: a release carries the times `develop` took, and its gate reads them as before.
+   - The script and the light check of points 4 and 5 are this repository's own files and hold in it alone.
 10. **An entry with a long line is tidied later.**
     With its reason a line may exceed the 128 bytes of ADR-3245 point 4, so its entry is removed only once every time in it has come and no row needs it.
-    No new line names a reason for such an old time, so git takes no new entry for the removed one renamed.
+    No new line names a task for such an old time, so git takes no new entry for the removed one renamed.
+    A longer line with an overrun stays: the same statement may be named again, and two branches that removed the old entry and added a similar one each would conflict.
 
 ## Consequences
 
@@ -80,6 +87,8 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 
 ## Alternatives considered
 
+- **The repository and the branch as constants of the hub**: a rule about a repository or a branch is a setting (`CONTRIBUTING.md`).
+- **Every base that has a merge rule**: such a rule exists for another repository as well, whose lists this decision does not change.
 - **A column of its own in the entry**: the hub that runs reads the entries of `develop` and refuses a line with another number of fields, so the lists would stand still until the release.
 - **The task in `ignored_until`**: every older reader calls such a text an unreadable time.
 - **Only `hub.entry_repair`, without a name in the entry**: the light check could not see that a repair is missing, and the change itself would not show who repairs the row.

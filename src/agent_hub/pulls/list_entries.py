@@ -25,12 +25,14 @@ so a removed file whose lines are all under `PIECES` bytes never reaches the hal
 A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
 repairs it, or the statement or call that took over `BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
 Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
-with the same time says it again until that time has come (`write`).
+with the same time says it again until that time has come (`write`). A time set for an overrun counts for the run
+it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again.
 
 `write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
-line, unless each of its lines says why and its times have come: no new line does for such a time, so none is half the
-same. Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and
-newer entries only supersede more, so no order of merges loses the newest one.
+line, unless each of its lines names a task and its times have come: no new line does for such a time, so none is half
+the same. The statement of an overrun may come again with a later time, so such a longer line stays. Both branches may
+remove the same one. What a file is superseded by stands in the tree it is removed from, and newer entries only
+supersede more, so no order of merges loses the newest one.
 
 A reader holds no lock (`held`): it sees each entry whole or not at all, and each row as it was before a call or as
 it is after it.
@@ -189,9 +191,12 @@ def _stays(form: Form, held: Values, file: str, gone: Values) -> bool:
     return at is not None and at > _entered(file) and at != moment(gone[form.time])
 
 
-def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> tuple[Values | None, set[str]]:
+def _one(
+    form: Form, held: Values | None, entries: list[tuple[str, Values]], overruns: Collection[tuple[str, str]] = ()
+) -> tuple[Values | None, set[str]]:
     """The row of one name from the list file (`held`) and its `entries` in the order of their files, None when it is
-    gone, and the files that decide it (module docstring)."""
+    gone, and the files that decide it (module docstring). `overruns` are the runs, by their time, with the
+    `ignored_until` an entry gives them for an overrun."""
     gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
     anew = max((file for file, values in live if values[-1] == NEW), default="")
@@ -221,6 +226,8 @@ def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> 
         # one that takes nothing back decides nothing
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
+        if (values[form.time], until) in overruns and values[form.time] != run[form.time]:
+            until = ""  # given for another run than the newest one
     return (*run[:-1], until), used - {""}
 
 
@@ -228,14 +235,20 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
     """The list of the rows `base` of its CSV file and the texts of its entries by their file name; ValueError for an
     entry of another form or name."""
     entries: dict[str, list[tuple[str, Values]]] = {}
+    overruns: dict[str, set[tuple[str, str]]] = {}
     for file in sorted(files):
         _entered(file)
-        for name, values in read(form, file, files[file]).items():
+        rows_of = read(form, file, files[file])
+        for name, values in rows_of.items():
             entries.setdefault(name, []).append((file, values))
+        if " ms: " in files[file]:
+            for (name, until), why in repairs(form, {file: files[file]}).items():
+                if overrun(why):
+                    overruns.setdefault(name, set()).add((rows_of[name][form.time], until))
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():
-        row, needed = _one(form, rows.pop(name, None), found)
+        row, needed = _one(form, rows.pop(name, None), found, overruns.get(name, ()))
         used |= needed
         if row is not None:
             rows[name] = row
@@ -385,9 +398,11 @@ def _short(text: str) -> bool:
 
 
 def _over(form: Form, file: str, text: str, now: datetime) -> bool:
-    """Whether the entry sets times alone that have come by `now`, each with its task or overrun."""
+    """Whether the entry sets times alone that have come by `now`, each with its task."""
     named = repairs(form, {file: text})
-    return bool(named) and all(why and (moment(until) or now) <= now for (_name, until), why in named.items())
+    return bool(named) and all(
+        TASK.fullmatch(why) and (moment(until) or now) <= now for (_name, until), why in named.items()
+    )
 
 
 def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str], now: datetime = FIRST) -> list[str]:

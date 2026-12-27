@@ -381,6 +381,55 @@ def test_a_failure_that_repeats_the_time_names_the_task_again_until_it_has_come(
     assert made.held()[LONGEST] == ran(70, "fail", until)
 
 
+OVER = "106.2 ms: SELECT 1"
+LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+
+
+@ORDERS
+def test_a_failure_of_another_branch_never_hides_behind_an_overrun(tmp_path: Path, order: tuple[str, str]) -> None:
+    """One branch ignores its run for an overrun, another one saw the row fail later and knows nothing of that."""
+    made = Tests(tmp_path)
+    made.branch(
+        "one", lambda: made.renew("a", 10, bad=True), lambda: results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    )
+    assert made.held()["a"] == ran(10, "fail", UNTIL)
+    made.branch("two", lambda: made.renew("a", 20, bad=True))
+    assert made.merged(*order)["a"] == ran(20, "fail")
+    results.ignore(made.file, "a", UNTIL, at(30), OVER)  # the same time again, for the newer run
+    assert made.held()["a"] == ran(20, "fail", UNTIL)
+
+
+def test_a_failure_the_measuring_run_folds_never_hides_behind_an_overrun(tmp_path: Path) -> None:
+    """Only the CSV file of the measuring run reaches develop, where the entry with the overrun still lies."""
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    texts, base = entries.held(made.file), results.file_rows(made.file)
+    for folded, found in (
+        (ran(20, "fail"), ran(20, "fail")),
+        (ran(5, "fail"), ran(10, "fail", UNTIL)),  # an older run changes nothing
+    ):
+        assert entries.merged(TESTS, base | {"a": folded}, texts).rows["a"] == found
+    task = {name: content.replace(OVER, TASK) for name, content in texts.items()}
+    assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, task).rows["a"] == ran(20, "fail", UNTIL)
+
+
+@ORDERS
+def test_two_branches_that_name_a_long_overrun_again_merge(tmp_path: Path, order: tuple[str, str]) -> None:
+    """The time of the old line has come, and git would take the new line with the same statement for the old one."""
+    made = Tests(tmp_path)
+    git(made.root, "checkout", "-q", "develop")
+    made.renew("a", 1, bad=True)
+    results.ignore(made.file, "a", f"{at(5):%Y-%m-%dT%H:%M:%SZ}", at(2), LONG_OVER)
+    made.commit()
+    (old,) = {name for name, content in entries.held(made.file).items() if LONG_OVER in content}
+    for name, minutes in (("one", 10), ("two", 20)):
+        again = lambda m=minutes: results.ignore(made.file, "a", UNTIL, at(m + 1), LONG_OVER)  # noqa: E731
+        made.branch(name, lambda m=minutes: made.renew("a", m, bad=True), again)
+        assert old in entries.held(made.file)
+    assert made.merged(*order)["a"] == ran(20, "fail", UNTIL)
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [("other.csv", ""), (file(1), "a,b\n"), (file(1), text(TIMES, a=("1", "0", ""))), (file(1), '"')],
