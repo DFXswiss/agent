@@ -1005,8 +1005,8 @@ def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
         async with first.runs.store.db.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
-                " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, 'sig', 'passed', %s, %s)",
-                (old, OP, SESSION, DEVICE_A, b"sealed", START - timedelta(days=2), START - timedelta(days=1)),
+                " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, %s, 'passed', %s, %s)",
+                (old, OP, SESSION, DEVICE_A, bytes(48), "A" * 86, START - timedelta(days=2), START - timedelta(days=1)),
             )
         monkeypatch.setattr(runkeep, "_remove", slow)
         second = following()
