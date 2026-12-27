@@ -2221,7 +2221,7 @@ class _Handler(DoubleHandler):
         """The CI controller's open pulls (`_ci_open_pulls`) and the hub reader's queries (`_hub_reader`)."""
         if query.startswith(f"query {CI_OPEN_PULLS}("):
             return self._ci_open_pulls(call, variables)
-        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(")):
+        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(", "query MergeSettings(")):
             return self._hub_reader(call, query, variables)
         return None
 
@@ -2229,7 +2229,8 @@ class _Handler(DoubleHandler):
         """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
         open pull requests, on the first page the default branch, the open issues, the listed branches' heads and the
         IDs of the lists and their folders, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull
-        request with its comments and its head) and ``query Lists`` (blobs and trees by their IDs, ADR-2784), with
+        request with its comments and its head), ``query Lists`` (blobs and trees by their IDs, ADR-2784) and ``query
+        MergeSettings`` (`Repo.merge_settings`, which GitHub names here also to a token that only reads, #3336), with
         ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The
         repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV
         or STG hub reads its synthetic repositories here with the same code as PRD."""
@@ -2258,8 +2259,16 @@ class _Handler(DoubleHandler):
         if query.startswith("query Lists("):
             blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
             trees = {key: self._hub_tree(repo, sha) for key, sha in variables.items() if key.startswith("entries")}
-            return 200, {"data": {"rateLimit": rate, "repository": blobs | trees}}, []
-        return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+            found: dict[str, Any] = blobs | trees
+        elif query.startswith("query MergeSettings("):
+            found = {
+                "mergeCommitAllowed": repo.merge_settings.get("allow_merge_commit", True),
+                "squashMergeAllowed": repo.merge_settings.get("allow_squash_merge", True),
+                "rebaseMergeAllowed": repo.merge_settings.get("allow_rebase_merge", True),
+            }
+        else:
+            found = self._hub_reconcile(repo, variables)
+        return 200, {"data": {"rateLimit": rate, "repository": found}}, []
 
     def _hub_tree(self, repo: Repo, sha: object) -> dict[str, Any] | None:
         """A folder of ``query Lists`` with its files, empty for an ID of a file; null for one the repository does not
