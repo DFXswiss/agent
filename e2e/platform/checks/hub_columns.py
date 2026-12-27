@@ -438,7 +438,8 @@ market_price: billing | id:number resource:code unit:code price_pico_usd:number 
   region:operator price_page:operator read_on:time valid_from:time created_at:time
 reservation_counter: metrics | session_id:uuid vm_id:code vm_kind:code resource:code price_id:number quantity:number
 fx_rate: billing | n:number day:time chf_per_usd_e8:number source:code set_at:time actor:code reason:operator
-credit_account: billing | org_id:uuid balance_micro_usd:number booked_micro_usd:number updated_at:time refilled_at:time opened_at:time
+credit_account: billing | org_id:uuid balance_micro_usd:number booked_micro_usd:number updated_at:time
+  refilled_at:time opened_at:time
 credit_entry: billing | org_id:uuid n:number at:time kind:code amount_micro_usd:number balance_micro_usd:number
   reason:operator actor:code fx_n:number fx_day:time
   chf_per_usd_e8:number amount_micro_chf:number
