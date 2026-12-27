@@ -520,6 +520,109 @@ def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
     assert (fresh.head, fresh.order.kind, fresh.order.head, fresh.reran) == (OTHER, "rerun", OTHER, ((5, 1),))
 
 
+RED = {"review1": clean(1), "review2": clean(2), "ci": "failure", "rerun": ((5, 1),)}
+"""A red head after both reviews with one red run at its first attempt."""
+
+
+def test_the_hub_s_own_re_run_takes_the_place_of_the_job_and_the_fix_follows() -> None:
+    """While the hub's writer re-runs red checks itself (ADR-1661 step 5) no session gets the job `rerun`: the machine
+    waits as long as after that job and then orders the fix, so a re-run that never came loses nothing."""
+    owned = facts(**RED, hub_reruns=True)
+    waiting = step(owned, State())
+    assert (waiting.order, waiting.reran, waiting.rerun_since, waiting.wait_reason, waiting.rounds) == (
+        None,
+        ((5, 1),),
+        NOW,
+        machine.RERUN_PENDING,
+        0,
+    )
+    assert State.of(waiting.json(NOW)) == waiting
+    assert step(owned, waiting, machine.RERUN_WAIT) == waiting
+    late = step(owned, waiting, machine.RERUN_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.order.kind, late.rounds) == ("fix_checks", 1)
+    # the wait counts from the hub's claim when that came later
+    claimed = replace(owned, hub_reran=NOW + timedelta(minutes=10))
+    assert step(claimed, waiting, machine.RERUN_WAIT + timedelta(minutes=10)).order is None
+    after = step(claimed, waiting, machine.RERUN_WAIT + timedelta(minutes=10, seconds=1))
+    assert after.order is not None
+    assert after.order.kind == "fix_checks"
+    again = step(replace(claimed, rerun=((5, 2),)), waiting, timedelta(minutes=1))  # the re-run failed as well
+    assert again.order is not None
+    assert again.order.kind == "fix_checks"
+    first = step(replace(owned, rerun=((5, 2),)), State())  # a second attempt at first sight: the hub re-runs none
+    assert first.order is not None
+    assert first.order.kind == "fix_checks"
+
+
+def test_a_head_the_hub_re_ran_gets_no_job_once_its_writer_is_off() -> None:
+    """The kept claim counts, whatever the switches say now: the head is never re-run twice."""
+    reran = facts(**{**RED, "rerun": ((5, 2),)}, hub_reran=NOW)
+    fixing = step(reran, State())
+    assert fixing.order is not None
+    assert fixing.order.kind == "fix_checks"
+    waiting = step(replace(reran, rerun=((5, 1),)), State())  # its result has not shown yet
+    assert (waiting.order, waiting.wait_reason) == (None, machine.RERUN_PENDING)
+
+
+def test_the_job_comes_back_when_the_hub_stops_before_it_re_ran_the_head() -> None:
+    """The switch went off, or the writer is gone, before the hub claimed the re-run: the session gets the job."""
+    waiting = step(facts(**RED, hub_reruns=True), State())
+    ordered = step(facts(**RED), waiting, timedelta(minutes=1))
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.runs, ordered.reran, ordered.rerun_since) == (
+        "rerun",
+        ((5, 1),),
+        ((5, 1),),
+        None,
+    )
+
+
+def test_a_job_ordered_before_the_hub_re_runs_itself_stays_the_head_s_one_re_run() -> None:
+    handed = delivered(step(facts(**RED), State()))
+    owned = facts(**RED, hub_reruns=True)
+    waiting = step(owned, handed, timedelta(minutes=1))
+    assert waiting == replace(handed, wait_reason=machine.RERUN_PENDING)
+    assert machine.ordered_rerun(waiting.json(NOW), HEAD)  # so the hub leaves it alone (`prflow.live`)
+    fixing = step(replace(owned, rerun=((5, 2),)), waiting, timedelta(minutes=2))
+    assert fixing.order is not None
+    assert fixing.order.kind == "fix_checks"
+
+
+@pytest.mark.parametrize("review", [None, Review(machine.DEFECTS, 101, NOW)])
+def test_without_a_clean_review_1_the_hub_re_runs_nothing_and_the_machine_decides_as_before(
+    review: Review | None,
+) -> None:
+    red = {**RED, "review1": review, "review2": None}
+    before, owned = (step(facts(**red, hub_reruns=on), State()) for on in (False, True))
+    kinds = [None if found.order is None else found.order.kind for found in (before, owned)]
+    assert kinds[0] == kinds[1]
+    assert (before.reran, before.rerun_since) == (owned.reran, owned.rerun_since)
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/backend"])
+def test_a_repository_whose_runs_nobody_re_runs_gets_the_fix_at_once_with_the_hub_s_writer_too(repo: str) -> None:
+    fixing = step(facts(**RED, repo=repo, hub_reruns=True), State())
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.reran, fixing.rerun_since) == ("fix_checks", (), None)
+
+
+def test_a_new_head_starts_its_own_re_run_of_the_hub() -> None:
+    waiting = step(facts(**RED, hub_reruns=True), State())
+    moved = step(facts(**RED, hub_reruns=True, head=OTHER), waiting, timedelta(minutes=5))
+    assert (moved.head, moved.order, moved.rerun_since) == (OTHER, None, NOW + timedelta(minutes=5))
+
+
+def test_which_kept_state_says_that_a_session_re_runs_the_head() -> None:
+    ordered = step(facts(**RED), State()).json(NOW)
+    left = step(facts(**RED, hub_reruns=True), State()).json(NOW)
+    assert machine.ordered_rerun(ordered, HEAD)
+    assert not machine.ordered_rerun(ordered, OTHER)
+    assert not machine.ordered_rerun(left, HEAD)
+    assert machine.ordered_rerun({**left, store.OTHERS: {f"{REPO}#6": ordered}}, HEAD)
+    assert not machine.ordered_rerun(None, HEAD)
+
+
 def test_the_hub_sets_the_label_ci_itself_while_it_writes_for_the_organization() -> None:
     """The owner's decision of 2026-12-21 (ADR-1417 section 6): with the hub's writer the label `ci` of a draft before
     Review 2 is the hub's own write of the head, recorded once, and the job names no label step for the session."""
@@ -1495,6 +1598,22 @@ def test_a_new_head_waits_for_the_judgement_a_while() -> None:
     assert moved.order.kind == "review_2"  # no longer in `observe`: no wait
 
 
+def test_a_new_head_waits_for_the_hub_s_comparison_a_while() -> None:
+    """ADR-2930: while the hub compares a newly observed head with the head a clean review record names, no review of
+    that run is ordered, at most `CARRY_WAIT`; a carried record is the head's review, a lapsed one gets its job."""
+    found = facts(records=True, carry_on=False, comparing=frozenset({1, 2}))
+    start = observed()
+    assert step(found, start) == step(found, start, machine.CARRY_WAIT) == start
+    late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert late.order.kind == "review_1"
+    lapsed = step(replace(found, comparing=frozenset()), start)
+    assert lapsed.order is not None
+    assert lapsed.order.kind == "review_1"
+    both = step(replace(found, comparing=frozenset(), review1=clean(1), review2=clean(2), ci="pending"), start)
+    assert both.order is None or not both.order.kind.startswith("review_")
+
+
 def test_a_carried_review_1_without_light_checks_gets_the_head_its_own() -> None:
     """ADR-902 starts the light checks on a Review 1 comment of the head: when they have no run `LIGHT_WAIT` after the
     judgement, the head gets its own Review 1, and the carried one no longer counts for it."""
@@ -1634,13 +1753,13 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
     """With `records_decide` step 0 of an unscoped Review 1 without an earlier clean record offers no reduced review by
     agent a38 review-scope; off, the job reads as before. The text of a scope of review comments
-    (`scope._FINDINGS`, `carry` candidates) names their IDs (Review 1 of #2364, F1); a scope of records names records
-    (`test_a_scope_of_records_names_the_records_and_no_comment`). The machine names a scope only in a job of its own
-    source (`test_a_scope_counts_only_from_the_source_the_switch_names`)."""
+    (`scope._FINDINGS`, `carry` candidates) names their IDs (Review 1 of #2364, F1); with `records_decide` a scope in a
+    kept job counts nothing (ADR-3099). The machine names a scope only in a job of its own source
+    (`test_a_scope_counts_only_from_the_source_the_switch_names`)."""
     scope = scoped(findings=(52, 41))
     prompt = texts.review_prompt(_order("review_1", run=1, scope=scope, records=records), REPO, 7)
-    assert f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt
-    assert "Check that the findings of the earlier review comments 52, 41 are fixed." in prompt
+    assert (f"the last reviewed head is {OTHER} (its Review 1 comment 401)." in prompt) is not records
+    assert ("Check that the findings of the earlier review comments 52, 41 are fixed." in prompt) is not records
     unscoped = texts.text(_order("review_1", run=1, records=records), REPO, 7)
     assert (texts.RECORD_FIRST_STEP in unscoped) is records
     assert ("first run agent a38 review-scope" in unscoped) is not records
@@ -1650,6 +1769,8 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
 
 BASE_SHA = "5" * 40
 """The commit of the base GitHub named when the earlier head came (`machine.Reviewed`)."""
+TIP = "7" * 40
+"""The proved tip of the base (`machine.Reviewed`)."""
 
 
 @pytest.mark.parametrize("classes", [False, True])
@@ -1658,17 +1779,20 @@ def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: 
     """ADR-3099: with an earlier clean record of the run the job tells the session to class the head with the one
     classifier and to give the reduced review of a conflict resolution only for the class `merge`; every other class,
     and a command that fails, gets the job's own prompt, which stays in the job unchanged."""
-    named = {1: (OTHER, "record-1", BASE_SHA), 2: ("d" * 40, "record-2", "6" * 40)}
-    found = facts(records=True, reviewed=(named[1], named[2]), review1=clean(1) if run == 2 else None)
+    named = {1: (OTHER, "record-1", BASE_SHA, TIP), 2: ("d" * 40, "record-2", "6" * 40, "8" * 40)}
+    review1 = clean(1) if run == 2 else None
+    found = facts(records=True, base="develop", reviewed=(named[1], named[2]), review1=review1)
     job = step(found, observed()).order
     assert job is not None
     assert (job.kind, job.run, job.reviewed) == (f"review_{run}", run, named[run])
     assert Order.of(job.json()) == job
     text = texts.text(job, REPO, 7, classes=classes)
-    head, record, started = named[run]
+    head, record, started, tip = named[run]
     assert f"The last head with a clean Review {run} record is {head} (record {record})." in text
-    assert f"--reviewed {head} --reviewed-base {started} --head {HEAD}" in text
-    assert f"{started} is the commit of the base GitHub named when that head came" in text
+    assert f"--reviewed {head} --reviewed-base {started} --base-tip {tip} --head {HEAD}" in text
+    assert "its base branch is still develop;" in text
+    assert "the branch develop as base" in text
+    assert f"{started} is the commit of the base GitHub named when that head came, {tip} the newest one" in text
     assert "git merge-base" not in text  # the evidence is of that time, never computed from the present base
     assert f"--pr 7 --records --run {run}{' --classes' if classes else ''} --prompt <file>" in text
     fallback = "for every other class, or when the command fails, the prompt below, which is the full review"
@@ -1681,14 +1805,14 @@ def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: 
 def test_without_an_earlier_clean_record_of_the_run_the_job_offers_no_reduced_review(run: int) -> None:
     """No clean record of the run, or comments that decide: the job names no earlier head, and its stored form is that
     of a job written before ADR-3099."""
-    other = ((OTHER, "record", BASE_SHA), None) if run == 2 else (None, (OTHER, "record", BASE_SHA))
+    other = ((OTHER, "record", BASE_SHA, TIP), None) if run == 2 else (None, (OTHER, "record", BASE_SHA, TIP))
     review1 = clean(1) if run == 2 else None
     job = step(facts(records=True, reviewed=other, review1=review1), observed()).order
     assert job is not None
     assert (job.run, job.reviewed) == (run, None)
     assert "reviewed" not in job.json()
     assert "--records --run" not in texts.text(job, REPO, 7)
-    both = ((OTHER, "record", BASE_SHA), (OTHER, "record", BASE_SHA))
+    both = ((OTHER, "record", BASE_SHA, TIP), (OTHER, "record", BASE_SHA, TIP))
     comments = step(facts(records=False, reviewed=both, review1=review1), observed()).order
     assert comments is not None
     assert comments.reviewed is None
@@ -1700,10 +1824,10 @@ def test_while_the_records_decide_review_1_never_falls_back_to_the_interdiff() -
     ADR-1476 kept before goes into neither job, only into that of a review comment."""
     of_records = replace(scoped(), comment_id=None, record_id=RECORD)
     start = replace(observed(), scope=of_records)
-    named = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record", BASE_SHA), None))
+    named = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record", BASE_SHA, TIP), None))
     job = step(named, start).order
     assert job is not None
-    assert (job.kind, job.scope, job.reviewed) == ("review_1", None, (OTHER, "record", BASE_SHA))
+    assert (job.kind, job.scope, job.reviewed) == ("review_1", None, (OTHER, "record", BASE_SHA, TIP))
     late = machine.CARRY_WAIT + timedelta(seconds=1)
     for unproved, waited in (({}, timedelta(0)), ({"reviewed_unread": True}, late)):
         full = step(replace(named, reviewed=(None, None), **unproved), start, waited).order  # type: ignore[arg-type]
@@ -1715,7 +1839,10 @@ def test_while_the_records_decide_review_1_never_falls_back_to_the_interdiff() -
     assert comments is not None
     assert comments.scope == scoped()
     # a job ordered before keeps its stored scope: its text is the full review all the same
-    for order in (job, _order("review_1", run=1, records=True, scope=scoped(), reviewed=(OTHER, "record", BASE_SHA))):
+    for order in (
+        job,
+        _order("review_1", run=1, records=True, scope=scoped(), reviewed=(OTHER, "record", BASE_SHA, TIP)),
+    ):
         text = texts.text(order, REPO, 7)
         assert "--records --run 1" in text
         assert "Review the interdiff" not in text
@@ -1724,16 +1851,118 @@ def test_while_the_records_decide_review_1_never_falls_back_to_the_interdiff() -
         assert "run no agent a38 review-scope" not in text
 
 
-def test_a_job_stored_without_the_base_commit_offers_no_reduced_review() -> None:
-    """A job of the first form of ADR-3099 names the head and the record alone: read again, it is the full review."""
-    job = _order("review_1", run=1, records=True, reviewed=(OTHER, "record", BASE_SHA))
+def test_a_job_stored_without_the_base_commit_or_the_tip_offers_no_reduced_review() -> None:
+    """A job of an earlier form of ADR-3099 names no base commit or no proved tip: read again, it is the full review."""
+    job = _order("review_1", run=1, records=True, reviewed=(OTHER, "record", BASE_SHA, TIP))
     assert Order.of(job.json()) == job
-    assert Order.of({**job.json(), "reviewed": [OTHER, "record"]}).reviewed is None
+    for earlier in ([OTHER, "record"], [OTHER, "record", BASE_SHA]):
+        assert Order.of({**job.json(), "reviewed": earlier}).reviewed is None
+
+
+@pytest.mark.parametrize("kept_records", [False, True], ids=["ordered for a comment", "ordered for a record"])
+@pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
+def test_a_job_kept_from_before_carries_no_scope_while_the_records_decide(given: bool, kept_records: bool) -> None:
+    """Review 2 of #3099: a job written before the deployment or before the records decided is read from the stored
+    state with its interdiff scope, which no proof of the base stands behind. It is dropped, handed or not, and the
+    head gets the full review as a new job that asks for the record."""
+    scope = replace(scoped(), comment_id=None, record_id=RECORD) if kept_records else scoped()
+    order = _order("review_1", run=1, scope=scope, records=kept_records, labels=None if kept_records else ("ci",))
+    before = replace(observed(), step=machine.REVIEW_1, order=order, tries=1)
+    stored = State.of((delivered(before) if given else before).json(NOW))
+    assert stored.order is not None
+    assert stored.order.scope == scope
+    assert machine.outdated(stored.order)  # so no session gets it before the next pass (`notices.coordinator`)
+    job = step(facts(records=True, scope_on=True, scopable=True, gone=given), stored, timedelta(minutes=2)).order
+    assert job is not None
+    assert job.id != order.id
+    assert (job.kind, job.records, job.scope, job.labels, job.reoffered) == ("review_1", True, None, None, 0)
+    text = texts.text(job, REPO, 7)
+    assert "Review the interdiff" not in text
+    assert "the hub scoped this Review 1" not in text
+    assert texts.RECORD_FIRST_STEP in text
+    assert texts.run_prompt(1, REPO, 7, HEAD, None, records=True) in text
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
+def test_a_review_2_job_of_a_comment_gives_way_to_what_the_records_ask_for(given: bool) -> None:
+    """Review 2 of #3194: a Review 2 job a review comment allowed proves no Review 1 record of the head. It is dropped,
+    and the head gets Review 1, or Review 2 only with its clean Review 1 record; while the turn runs it gets nothing."""
+    order = _order("review_2", run=2, comments=(101,), labels=("ci",))
+    before = replace(observed(), step=machine.REVIEW_2, order=order, tries=1)
+    stored = State.of((delivered(before) if given else before).json(NOW))
+    late = timedelta(minutes=2)
+    found = facts(records=True, gone=given)
+    for review1, kind in ((None, "review_1"), (clean(1), "review_2")):
+        job = step(replace(found, review1=review1), stored, late).order
+        assert job is not None
+        assert job.id != order.id
+        assert (job.kind, job.records, job.labels, job.reoffered) == (kind, True, None, 0)
+    running = step(replace(found, turn_ended=False), stored, late)
+    assert (running.step, running.order) == (machine.OBSERVE, None)
+    # while the comments decide, the same job stays, or comes again
+    kept = step(replace(found, records=False, review1=clean(1)), stored, late).order
+    assert kept is not None
+    assert (kept.kind, kept.records, kept.comments, kept.reoffered) == ("review_2", False, (101,), int(given))
+
+
+def test_only_a_review_job_of_a_comment_or_with_a_scope_is_outdated() -> None:
+    assert not machine.outdated(_order("closing"))
+    assert not machine.outdated(_order("review_2", run=2, records=True))
+    assert machine.outdated(_order("review_2", run=2))
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["not delivered", "offered again"])
+def test_a_kept_job_names_the_earlier_head_the_facts_prove_now(given: bool) -> None:
+    """ADR-3099 point 5: between the order and its delivery, or before it is offered again, the base may have changed or
+    a person may have requested changes: the job then names what the facts prove in that pass, or no head."""
+    named = (OTHER, "record", BASE_SHA, TIP)
+    found = facts(records=True, base="develop", reviewed=(named, None))
+    first = step(found, observed())
+    state = delivered(first) if given else first
+    late = timedelta(minutes=2)
+    for present in (
+        named,
+        (*named[:3], "8" * 40),
+        None,
+        (OTHER, "record", "8" * 40, TIP),
+        ("d" * 40, "another record", BASE_SHA, TIP),
+    ):
+        job = step(replace(found, gone=given, reviewed=(present, None)), state, late).order
+        assert job is not None
+        assert (job.run, job.reviewed) == (1, present)
+        assert ("--base-tip" in texts.text(job, REPO, 7)) is (present is not None)
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_an_undelivered_job_names_the_earlier_head_again_once_it_is_proved_again(run: int) -> None:
+    """Review 1 of #3194: named, unread for a pass, named again. The same job is the full review only while the head is
+    not proved, also when it was ordered without one; once a session has it, nothing changes it any more."""
+    named = (OTHER, "record", BASE_SHA, TIP)
+    proved = facts(records=True, base="develop", reviewed=(named, named), review1=clean(1) if run == 2 else None)
+    unread = replace(proved, reviewed=(None, None), reviewed_unread=True)
+    unproved = replace(unread, reviewed_unread=False)
+    passes = ((unread, None), (proved, named), (unproved, None), (proved, named))
+    for first in (proved, unproved):
+        state = step(first, observed())
+        order = state.order
+        assert order is not None
+        assert (order.run, order.reviewed) == (run, first.reviewed[run - 1])
+        for minute, (found, expected) in enumerate(passes, 1):
+            state = step(found, state, timedelta(minutes=minute))
+            job = state.order
+            assert job is not None
+            assert (job.id, job.reviewed) == (order.id, expected)
+            assert ("its base branch is still develop;" in texts.text(job, REPO, 7)) is (expected is not None)
+        given = delivered(state)
+        for found in (unread, unproved):
+            assert step(found, given, timedelta(minutes=6)).order == given.order
+        full = delivered(step(unread, state, timedelta(minutes=6)))
+        assert step(proved, full, timedelta(minutes=7)).order == full.order
 
 
 def test_while_the_records_decide_a_review_1_waits_for_no_scope() -> None:
     """The scope would go into no job (ADR-3099): the wait of ADR-1476 holds only while the comments decide."""
-    found = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record", BASE_SHA), None))
+    found = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record", BASE_SHA, TIP), None))
     state = replace(observed(), step=machine.OBSERVE)
     assert not machine._awaits_carry(found, state, 1, NOW)
     assert not machine._awaits_carry(replace(found, reviewed=(None, None)), state, 1, NOW)
@@ -1752,9 +1981,9 @@ def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer(
     job = step(unread, start, late).order
     assert job is not None
     assert (job.kind, job.reviewed) == ("review_1", None)
-    named = step(replace(unread, reviewed_unread=False, reviewed=((OTHER, "record", BASE_SHA), None)), start).order
+    named = step(replace(unread, reviewed_unread=False, reviewed=((OTHER, "record", BASE_SHA, TIP), None)), start).order
     assert named is not None
-    assert named.reviewed == (OTHER, "record", BASE_SHA)
+    assert named.reviewed == (OTHER, "record", BASE_SHA, TIP)
     second = replace(unread, review1=replace(clean(1), at=NOW))
     given = replace(start, step=machine.REVIEW_1)
     assert step(second, given).order is None
@@ -1766,22 +1995,30 @@ def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer(
     assert comments is not None
 
 
+def test_no_review_waits_for_facts_a_throttled_reader_cannot_bring() -> None:
+    """ADR-1417, addendum "A review needs no fresh read": while the reader cannot read, neither run waits for the facts
+    that would name an earlier clean head; the job comes at once and is the full review."""
+    throttled = facts(records=True, reviewed_unread=True, unreadable=True)
+    start = replace(observed(), step=machine.OBSERVE, since=NOW)
+    first = step(throttled, start).order
+    assert first is not None
+    assert (first.kind, first.reviewed) == ("review_1", None)
+    reviewed = replace(throttled, review1=replace(clean(1), at=NOW))
+    second = step(reviewed, replace(start, step=machine.REVIEW_1)).order
+    assert second is not None
+    assert (second.kind, second.reviewed) == ("review_2", None)
+
+
 RECORD = "0193002d-0000-7000-8000-0000000000a1"
 """The clean Review 1 record of `OTHER` a scope of records names."""
 BLOCKING = machine.Found("0193002d-0000-7000-8000-0000000000a2", 2, "c" * 40, 2)
 """A Review 2 record with two merge blockers on an earlier head."""
 
 
-def test_a_scope_of_records_names_the_records_and_no_comment() -> None:
-    """While `records_decide` is on the scope names the reviewed head's Review 1 record and the earlier review records
-    with merge blockers, Review 2 included, by record with run, head and count (ADR-1476 with the records,
-    docs/platform/pull-request-records.md "With the record deciding"); no comment ID and no finding's text."""
+def test_a_scope_of_records_keeps_the_records_in_its_form() -> None:
+    """A scope of the records keeps the reviewed head's Review 1 record and the earlier review records with merge
+    blockers, Review 2 included, by record with run, head and count, and no comment (ADR-1476 with the records)."""
     found = machine.Scope(machine.SCOPED, OTHER, None, NOW, files=("src/a.py",), record_id=RECORD, records=(BLOCKING,))
-    prompt = texts.review_prompt(_order("review_1", run=1, scope=found, records=True), REPO, 7)
-    assert f"the last reviewed head is {OTHER} (its Review 1 record {RECORD})." in prompt
-    blockers = f"record {BLOCKING.record_id} (Review 2 of head {'c' * 12}, 2 merge blockers)"
-    assert f"Check that the merge blockers of the earlier review records are fixed: {blockers}." in prompt
-    assert "comment" not in prompt.split("Scope of this Review 1")[1].split("Touched files:")[0]
     assert machine.Scope.of(found.json()) == found
     plain = scoped()
     assert set(plain.json()) == set(machine.Scope.of(plain.json()).json())
@@ -1823,7 +2060,7 @@ def test_every_job_has_the_hub_s_text() -> None:
     review2 = texts.text(_order("review_2", run=2, comments=(101,), labels=("x", "ci"), report=True), REPO, 7)
     assert "(comment 101)" in review2
     assert '["x", "ci"]' in review2
-    assert "agent a38 run" in review2
+    assert f"0b. {texts.NO_SUITE}" in review2
     plain = texts.text(_order("review_2", run=2, comments=(101,)), REPO, 7)
     assert "0a." not in plain
     assert "0b." not in plain
@@ -1883,7 +2120,7 @@ def test_the_texts_name_a_carried_review() -> None:
     assert f"0. Review 1 of head {OTHER[:12]} (comment 201) carries over to this head" in review2
     assert "0a." not in review2
     reported = texts.text(_order("review_2", run=2, comments=(201,), carried=(OTHER, None), report=True), REPO, 7)
-    assert "0b. Run the full suite of this head" in reported  # the report step stays with a carried Review 1
+    assert f"0b. {texts.NO_SUITE}" in reported  # the report step stays with a carried Review 1
     assert "0a." not in reported
     order = _order("closing", comments=(201, 102), carried=(OTHER, None))
     comment = texts.closing_comment(order, REPO, 7)
@@ -2006,17 +2243,56 @@ def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody()
         text = texts.text(_order("ask", reason=reason, run=1), REPO, 7)
         assert words in text
         assert "Ask nothing and decide yourself how it goes on" in text
+        # a base that is already current gives no merge to commit: an empty commit makes the new head
+        assert "when it answers up_to_date, commit with allow_empty: true instead and push" in text
         assert "record an open step with person.request" in text
         assert "human." not in text
     assert set(reasons) == set(machine.REASONS)
 
 
-def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
+def test_a_review_needs_no_fresh_read_of_the_merge_state() -> None:
+    """DFXswiss/app#2458 at 0cc70315 (2026-12-26): a push to the base left the clean answer of a finished head not
+    current, the reader was throttled, and Review 1 waited for its answer. The last answer for the head decides, for
+    both runs and for the second start of a run; without any answer the machine waits only while the reader can read,
+    at most `MERGE_WAIT`."""
+    kept = facts(mergeable="unknown", merge_last="clean")
+    throttled = facts(mergeable="unknown", unreadable=True)
+    for known in (kept, replace(kept, unreadable=True), throttled):
+        first = step(known, State())
+        assert first.order is not None
+        assert (first.order.kind, first.wait_reason) == ("review_1", None)
+        second = step(replace(known, review1=clean(1)), State())
+        assert second.order is not None
+        assert second.order.kind == "review_2"
+        again = step(known, delivered(first), machine.REVIEW_WAIT + timedelta(hours=1))
+        assert again.order is not None
+        assert (again.order.kind, again.tries) == ("review_1", 2)
+        # a conflict the hub learns later takes over
+        conflict = step(facts(mergeable="conflict"), delivered(first), timedelta(minutes=1))
+        assert conflict.order is not None
+        assert conflict.order.kind == "conflict"
+    unread = facts(mergeable="unknown")
+    waiting = step(unread, State())
+    assert (waiting.order, waiting.wait_reason) == (None, machine.MERGE_UNKNOWN)
+    assert step(unread, waiting, machine.MERGE_WAIT).order is None
+    late = step(unread, waiting, machine.MERGE_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert late.order.kind == "review_1"  # no answer at all is no conflict: the review, not a merge of the base
+    # the head waited for that answer once: Review 2 does not wait for it again
+    then = step(replace(unread, review1=clean(1)), delivered(late), timedelta(minutes=20))
+    assert then.order is not None
+    assert then.order.kind == "review_2"
+    # a known conflict is never reviewed because the reader is throttled
+    assert step(replace(throttled, merge_last="conflict"), State()).wait_reason == machine.MERGE_UNKNOWN
+
+
+def test_no_review_is_ordered_while_the_last_known_merge_state_is_a_conflict() -> None:
     """Evidence run of #2149 (2026-12-22, head bc96745): the hub ordered Review 1 on a head that conflicted with the
     moved base, because an `unknown` merge state (no answer yet after the push, or one for an older head or base tip)
-    counted as clean. Now no review job while it is unknown: the machine waits with `merge_unknown`, a conflict once
+    counted as clean. While it is unknown and the last answer for the head was a conflict there is no review job: the
+    machine waits with `merge_unknown`, a conflict once
     known is the job `conflict` (ADR-1469), and a clean one orders the review."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     waiting = step(unknown, State())
     assert (waiting.step, waiting.order, waiting.wait_reason) == (machine.OBSERVE, None, machine.MERGE_UNKNOWN)
     assert step(unknown, waiting, timedelta(minutes=5)) == waiting  # the same reason: nothing new to audit
@@ -2027,7 +2303,7 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
     assert reviewed.order is not None
     assert (reviewed.step, reviewed.order.kind, reviewed.wait_reason) == ("review_1", "review_1", None)
     # Review 2 after a clean Review 1 waits too, and so does the second start of a review
-    second = step(facts(mergeable="unknown", review1=clean(1)), State())
+    second = step(facts(mergeable="unknown", merge_last="conflict", review1=clean(1)), State())
     assert (second.order, second.wait_reason) == (None, machine.MERGE_UNKNOWN)
     again = step(unknown, delivered(reviewed), machine.REVIEW_WAIT + timedelta(hours=1))
     assert again.order == delivered(reviewed).order  # no second start of Review 1 on an unknown merge state
@@ -2048,7 +2324,8 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
         None,
     )
     text = texts.text(merging.order, REPO, 7)
-    assert f"for {int(machine.MERGE_WAIT.total_seconds() // 60)} minutes, so the hub orders no review" in text
+    minutes = int(machine.MERGE_WAIT.total_seconds() // 60)
+    assert f"for {minutes} minutes whether the head merges into its base now" in text
     assert "2. When github.merge_base lists no conflict" in text
     assert "3. Commit with merge: true" in text
     # the base merge is given once: the machine waits for its push, then asks the person (`no_push`)
@@ -2062,7 +2339,7 @@ def test_no_review_is_ordered_while_the_merge_state_is_unknown() -> None:
     assert known.order is not None
     assert (known.order.kind, known.merge_since) == ("review_1", None)
     # the turn that runs meanwhile keeps the wait's start
-    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    busy = step(facts(mergeable="unknown", merge_last="conflict", turn_ended=False), waiting, timedelta(minutes=1))
     assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
     # the audit takes the reason, in the hub's detail schema and in the contract
     [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
@@ -2089,21 +2366,21 @@ def _unknown_again(waiting: State, known: Facts, unknown: Facts) -> None:
 def test_a_merge_state_known_while_the_turn_runs_ends_the_wait() -> None:
     """Review 2 of #2159: the start and the reason of the wait `merge_unknown` are cleared as soon as the merge state is
     known, not only by a new job - here while the session's turn runs, which decides nothing else (`_merge_known`)."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     _unknown_again(step(unknown, State()), facts(turn_ended=False), unknown)
 
 
 def test_a_merge_state_known_while_the_head_awaits_its_scope_ends_the_wait() -> None:
     """Review 2 of #2159: a known merge state while the newly observed head awaits the hub's scope of Review 1
     (`_awaits_carry`, within `CARRY_WAIT`) gives no review job, and ends the wait all the same."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     _unknown_again(step(unknown, State()), facts(scopable=True, scope_on=True), unknown)
 
 
 def test_a_merge_state_known_while_review_2_is_unread_ends_the_wait() -> None:
     """Review 2 of #2159: a known merge state while the head's Review 2 waits for its model to be read
     (`Facts.review2_unread`) gives no review job, and ends the wait all the same."""
-    review2 = facts(mergeable="unknown", review1=clean(1))
+    review2 = facts(mergeable="unknown", merge_last="conflict", review1=clean(1))
     _unknown_again(step(review2, State()), facts(review1=clean(1), review2_unread=True), review2)
 
 
@@ -2111,10 +2388,10 @@ def test_a_merge_state_known_under_the_reason_turn_open_ends_the_wait() -> None:
     """Review 2 of #2159 at 02e81c6: the wait `merge_unknown` whose reason the open turn replaced (`turn_open`) keeps
     its start; a known state seen while the turn still runs clears that start and leaves the reason `turn_open`
     (`_merge_known`, the arm without the reason `merge_unknown`), so a later `unknown` waits anew."""
-    unknown = facts(mergeable="unknown")
+    unknown = facts(mergeable="unknown", merge_last="conflict")
     waiting = step(unknown, State())
     assert (waiting.wait_reason, waiting.merge_since) == (machine.MERGE_UNKNOWN, NOW)
-    busy = step(facts(mergeable="unknown", turn_ended=False), waiting, timedelta(minutes=1))
+    busy = step(facts(mergeable="unknown", merge_last="conflict", turn_ended=False), waiting, timedelta(minutes=1))
     assert (busy.wait_reason, busy.merge_since) == (machine.TURN_OPEN, NOW)
     known = step(facts(turn_ended=False), busy, timedelta(minutes=5))
     assert (known.wait_reason, known.merge_since, known.order) == (machine.TURN_OPEN, None, None)
@@ -2233,7 +2510,7 @@ def test_a_review_run_that_ended_without_a_result_is_started_again() -> None:
     # a subagent of the task runs (the review): the machine waits for it
     running = replace(quiet, helper_busy_since=NOW, helper_quiet_since=NOW + timedelta(minutes=1))
     assert step(running, ordered, machine.REVIEW_IDLE * 3) == ordered
-    # Review 2 of #2414: an operation of the task has not ended (the full suite of step 0b): the run is not ended
+    # Review 2 of #2414: an operation of the task has not ended (a `test.run` of the review): the run is not ended
     operating = replace(quiet, operating=True)
     assert step(operating, ordered, machine.REVIEW_IDLE * 3) == ordered
     # its turn ended without an answer at +20 minutes: started again `REVIEW_IDLE` after that
@@ -2312,9 +2589,10 @@ def test_auto_fix_has_a_bounded_time_then_the_session_gets_the_conflict() -> Non
     asked = step(fixing, delivered(late), machine.FIX_WAIT + timedelta(seconds=1))
     assert asked.order is not None
     assert (asked.order.kind, asked.order.reason) == ("ask", "no_push")  # no new head: the person, as without auto-fix
-    unknown = step(facts(mergeable="unknown"), left, timedelta(minutes=1))
+    gone = facts(mergeable="unknown", merge_last="conflict")
+    unknown = step(gone, left, timedelta(minutes=1))
     assert (unknown.step, unknown.order, unknown.wait_reason) == ("conflict", None, "merge_unknown")
-    merged = step(facts(mergeable="unknown"), unknown, timedelta(minutes=1) + machine.MERGE_WAIT + timedelta(seconds=1))
+    merged = step(gone, unknown, timedelta(minutes=1) + machine.MERGE_WAIT + timedelta(seconds=1))
     assert merged.order is not None
     assert (merged.order.kind, merged.order.reason) == ("conflict", "merge_unknown")
 

@@ -87,7 +87,7 @@
   "starts.all.invalid": "Das ist keine Adresse der Starts eines Pull Requests.",
   "start.reason.not_open": "Der Pull Request ist nicht offen.",
   "start.reason.not_the_head": "Das ist nicht der aktuelle Head des Pull Requests.",
-  "start.reason.review1_missing": "Review 1 dieses Heads fehlt: poste den Review-1-Kommentar für genau diesen Head.",
+  "start.reason.review1_missing": "Dieser Head hat keinen mängelfreien Review 1, weder einen eigenen noch einen von einem früheren Head übernommenen.",
   "start.reason.duplicate": "Ein Start dieses Heads wartet schon auf den CI-Controller.",
   "start.reason.unknown_check": "Ein Name ist keine Prüfung der .agent/ci.json der Basis.",
   "start.reason.expired": "Kein CI-Controller hat den Start rechtzeitig übernommen.",

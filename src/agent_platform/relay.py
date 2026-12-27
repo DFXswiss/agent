@@ -86,7 +86,7 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("host", "confirm"): "confirms a request on the person's own laptop: an approval of the person there",
     ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
     ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
-    ("vnc",): "takes over a screen: only the user's own identity (ADR-106 section 1)",
+    ("vnc",): "opens the VNC viewer on the person's own computer (ADR-106 section 3b)",
     # the organization's KAS login (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): no
     # session reads, stores, moves or removes it, and its password is shown to the person only; the hub refuses its
     # routes to an agent paired to a session as well (`agent_hub.credentials.orgkas.admit`). `credentials set-kas` and
@@ -114,7 +114,7 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer (a key the
     # MCP server staged for the call is admitted, `unstaged`)
     ("github", "connect"): ("--from-gh", "--private-key"),
-    # the person's steps of a subscription login: taking over the screen of a check for humans (ADR-106 section 1),
+    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b),
     # a person's click into that check (E-39) and replacing the mailbox passwords at the provider (`owner_only`)
     ("subscriptions", "add"): ("--vnc",),
     ("subscriptions", "login"): ("--vnc",),
@@ -140,7 +140,8 @@ STAGE_ENV = "AGENT_PLATFORM_STAGE"
 runs, never taken from the model's call."""
 STAGED_INPUTS = ("--file", "--private-key")
 """Options that read a file and take a staged input file of the stage's `in` directory (ADR-1750 gap G2): the file of a
-prompt, of a task import, a workflow or several subscriptions, and the private key of a company GitHub App."""
+prompt, of a task import, a workflow, several subscriptions or a document of the shared mission, and the private key
+of a company GitHub App."""
 STAGED_OUTPUTS = ("--output", "--out")
 """Options that write a file or a directory and take a staged path of the stage's `out` directory, whose files the
 server returns in its result (ADR-1750 gap G2): a saved attachment, a test log, a check's picture, live pictures."""

@@ -550,6 +550,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram_bot",
                         "openai_api_key",
                         "openai_subscription",
+                        "orchestrator_mission",
+                        "orchestrator_repositories",
+                        "orchestrator_instructions",
+                        "orchestrator_state",
                     ],
                 }
             ],
@@ -578,6 +582,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "telegram_bot",
                         "openai_api_key",
                         "openai_subscription",
+                        "orchestrator_mission",
+                        "orchestrator_repositories",
+                        "orchestrator_instructions",
+                        "orchestrator_state",
                     ],
                 }
             ],
@@ -2528,6 +2536,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_recorded",
                         "open_todos_limit",
                         "visual_recorded",
+                        "note_instead",
                     ],
                 }
             ],
@@ -2682,6 +2691,35 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["step", "forced"],
     },
+    "orchestration.pass": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["ordered", "delivered", "cancelled", "paused", "resumed"]}],
+            "pass_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["schedule", "event"]}],
+            "events": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "led": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "paused",
+                        "claim_held",
+                        "claim_expired",
+                        "task_closed",
+                        "stopped_by_person",
+                        "no_watched_task",
+                        "none",
+                    ],
+                }
+            ],
+        },
+        "required": ["step"],
+    },
     "orchestration.watch": {
         "properties": {
             "step": [{"type": "string", "enum": ["add", "remove"]}],
@@ -2725,6 +2763,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["person_id"],
+    },
+    "org.merge_rule": {
+        "properties": {
+            "repository": [{"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"}],
+            "base": [{"type": "string", "minLength": 1, "maxLength": 255}],
+            "before_merge_after": [{"type": "string", "enum": ["review1", "both"]}],
+            "before_pulls": [{"type": "string", "enum": ["all", "admins"]}],
+            "merge_after": [{"type": "string", "enum": ["review1", "both"]}],
+            "pulls": [{"type": "string", "enum": ["all", "admins"]}],
+        },
+        "required": ["repository", "base", "before_merge_after", "before_pulls", "merge_after", "pulls"],
     },
     "org.pull_overview": {
         "properties": {
@@ -3422,9 +3471,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["pull_id", "number", "step"],
     },
+    "pr.note": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["delivered"]}],
+            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
+        },
+        "required": ["step", "notes"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
+    },
+    "pr.workflow_run": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["requested", "sent", "refused", "unsettled"]}],
+            "action": [{"type": "string", "enum": ["start", "rerun"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}, {"type": "null"}],
+        },
+        "required": ["event", "action", "reason"],
     },
     "prompt.withdraw": {
         "properties": {"state": [{"type": "string", "enum": ["withdrawn", "withdrawing"]}]},
@@ -3459,9 +3523,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_mirror_checks": {"properties": {}, "required": []},
     "read.device.github_mirror_comments": {"properties": {}, "required": []},
     "read.device.github_mirror_pull": {"properties": {}, "required": []},
+    "read.device.github_mirror_pulls": {"properties": {}, "required": []},
     "read.device.github_mirror_reviews": {"properties": {}, "required": []},
     "read.device.github_mirror_runs": {"properties": {}, "required": []},
-    "read.device.github_mirror_pulls": {"properties": {}, "required": []},
     "read.device.guest_links": {"properties": {}, "required": []},
     "read.device.images": {"properties": {}, "required": []},
     "read.device.launcher_orders": {"properties": {}, "required": []},
@@ -3515,6 +3579,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.model_credentials": {"properties": {}, "required": []},
     "read.me.open_steps": {"properties": {}, "required": []},
     "read.me.orchestration": {"properties": {}, "required": []},
+    "read.me.orchestration_passes": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},
@@ -3529,6 +3594,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.telegram": {"properties": {}, "required": []},
     "read.me.vault_confirmations": {"properties": {}, "required": []},
     "read.milestone": {"properties": {}, "required": []},
+    "read.milestone.items": {"properties": {}, "required": []},
+    "read.milestone.prs": {"properties": {}, "required": []},
+    "read.milestone.tasks": {"properties": {}, "required": []},
     "read.milestones": {"properties": {}, "required": []},
     "read.modes": {"properties": {}, "required": []},
     "read.monitoring.capacity": {"properties": {}, "required": []},
@@ -3573,6 +3641,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.measuring_runs": {"properties": {}, "required": []},
     "read.org.merge_freeze": {"properties": {}, "required": []},
     "read.org.merge_managers": {"properties": {}, "required": []},
+    "read.org.merge_rules": {"properties": {}, "required": []},
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.pr_intents": {"properties": {}, "required": []},
@@ -3587,6 +3656,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_record_findings": {"properties": {}, "required": []},
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
+    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3610,6 +3680,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.subscriptions": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
+    "read.org.tasks": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
@@ -3623,6 +3694,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.topics.work": {"properties": {}, "required": []},
     "read.org.usage.hours": {"properties": {}, "required": []},
     "read.org.workflow": {"properties": {}, "required": []},
+    "read.org.workflow_run_request": {"properties": {}, "required": []},
+    "read.org.workflow_runs": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
@@ -3674,20 +3747,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["result_count"],
     },
     "read.session.get_notifications": {
-        "properties": {
-            "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
-            "read_wg_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-            "triggered_by": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-        },
-        "required": ["result_count"],
-    },
-    "read.session.read_skill": {
         "properties": {
             "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "read_wg_id": [
@@ -3871,6 +3930,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["result_count"],
     },
     "read.session.orchestrator": {"properties": {}, "required": []},
+    "read.session.read_skill": {
+        "properties": {
+            "result_count": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "read_wg_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "triggered_by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["result_count"],
+    },
     "read.stream.browser": {"properties": {}, "required": []},
     "read.stream": {"properties": {}, "required": []},
     "read.stream.terminal": {"properties": {}, "required": []},
@@ -5059,6 +5132,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "carry_pending",
                         "review2_unread",
                         "silent",
+                        "review_late",
+                        "light_late",
                     ],
                 }
             ],

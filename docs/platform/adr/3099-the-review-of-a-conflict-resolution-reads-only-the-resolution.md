@@ -1,7 +1,8 @@
 # ADR-3099: The review of a conflict resolution reads only the resolution
 
 Status: Accepted (2026-12-26).
-Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md), [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) and [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) for pull requests whose reviews are records.
+Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md),
+[ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md) and [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) for pull requests whose reviews are records.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -23,10 +24,11 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
 
 1. **One definition.**
    The rule stands in `docs/a38.md`, "Review records", for every repository whose reviews are records; every other text links to it.
-   How a session gives such a review stands in the topic `reduced-review` of the session reference (`images/harness/topics/reduced-review.md`, [ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)); the session rules only point to it.
+   How a session gives such a review stands in the topic `reduced-review` of the session reference (`images/harness/topics/reduced-review.md`, [ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)); the index of the topics says when to read it.
    There is no file, setting, list entry or switch for it, neither per repository nor for the platform.
 2. **One classifier.**
    `agent a38 review-scope --records --run <1 or 2>` decides with `classify` of ADR-1193 and is stricter: the class `merge` stays only without any commit of the branch's own on the line, also none of Markdown, and only when the line was read down to the reviewed head and git shows the resolution of every merge on it.
+   Every diff it reads names a moved submodule, also one that `.gitmodules` tells git to ignore.
    It reads the line before the list of changed files, so a merge whose only change is Markdown, or that changed nothing, stays a merge.
 3. **The same base.**
    A pull request reviewed against another feature branch, moved to `develop` and then merged with `develop` holds that branch's code in its diff, and no review of it read that code.
@@ -34,9 +36,15 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    So the class stays `merge` only when the base is proved unchanged and not rewritten.
    A review record keeps no base, so the hub reads it from the stored deliveries of GitHub (`agent_hub.coordinator.basehold`): the delivery that brought the reviewed head names the present base, and no `edited` event since names a previous one.
    Every push to the base since then must have followed the one before it without force (`hub.core_branch.linear_since`, ADR-1661); a base whose pushes the hub does not follow is not proved.
-   The job names the base commit of that delivery, and the command takes it as `--reviewed-base` and proves from the clone that the present base still holds it.
-   Without the parameter, with a commit the base does not hold and with several merge bases of the reviewed head and the base the class is `full`.
-   A session without the hub's job takes the commit from the earlier review or the instruction; one computed from the present base would prove itself.
+   The newest of these pushes must have left the head the hub keeps for the base: `pushed_sha` moves only with a delivered push, `head_sha` also with a read of GitHub, and only when both are known and equal is that commit the proved tip.
+   The job names the base commit of the delivery and the proved tip, and the command takes them as `--reviewed-base` and `--base-tip`.
+   It proves from the clone that the tip holds the base commit and that the present base holds the tip.
+   So a single force-push whose delivery is late or lost shows in the clone, whatever the hub knew when it wrote the job; two that undo each other do not ("Consequences", the open gap).
+   The present base (`--base-sha`) must itself be the tip of a branch of the clone's remote and not hold the head, so neither the proved tip repeated nor the pull request's own branch passes for it.
+   The clone's base need not be the proved tip itself: `develop` moves every few minutes, and a base that only moved on still holds everything the earlier review left out of its diff.
+   Equality would make the reduced review practically unreachable and prove nothing more.
+   A parameter that is missing or no full commit ID, a commit that is not held, a failed read and several merge bases of the reviewed head and the base make the class `full`.
+   A session without the hub's job names for both the base commit the earlier review states: a commit the review itself read its diff against covers all that review left out; one computed from the present base would prove itself.
    The proof starts at the head, not at its record, so a review begun before a change of the base and recorded after it proves nothing.
    Without the mirror's rows of the pull request there is no proof, and the hub names no head.
 4. **The reviewer's text.**
@@ -51,11 +59,15 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    The hub names none for a release pull request, after a change of the base, while a person requests changes, and while the newest earlier record of either run names a merge blocker or no result; then the job asks for the full review.
    A Review 2 record whose model does not count for the base (ADR-1882, the check of the carry-over) is no earlier record of Review 2.
    No job carries a scope of ADR-1476 while the records decide.
+   A review job ordered before they did is handed to no session and not offered again (`machine.outdated`): a review comment may have allowed it, so the next pass orders anew from the records, Review 1 first.
+   A job no session has yet, or one offered again after its session ended, names in each pass the earlier head the hub proves then (`machine._renewed`).
+   A pass that proves none makes it the full review, and a later one that proves a head again names it again; what is not proved at the delivery is the full review, and a delivered job never changes.
    Where the hub names such a head, the job's own prompt, the one for every other class and for a command that fails, is the full review.
    Where it names none although an earlier Review 1 is clean, one of the conditions above failed or was not proved in time, and the full review is mandatory: an interdiff would leave out the code no review read.
    No later head is left between the two, so the scoped Review 1 applies only where the reviews are review comments, and the hub reads no scope of GitHub while the records decide.
    GitHub's review decision is empty also where a repository asks for no review, so the hub reads a change request from the facts it built for the head as well: only their `changes_requested` false counts as none.
    A head whose facts are not there yet waits for them at most as long as for a carry-over judgement (10 minutes), Review 2 from its Review 1 on; after that the review is the full one.
+   The same wait holds while only the tip of the base is not proved, because the hub's two heads of the base differ, as they do for a moment after each push.
    The hub reads all of this from its own database and asks GitHub nothing.
 6. **What does not change.**
    Release reviews, the security review before `main`, the merge of `main` by a person, the light checks at the new head, and the reviews of repositories that keep review comments.
@@ -63,9 +75,12 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
 ## Relation to ADR-2930
 
 The decision of pull request 2930 carries both records over to a head whose own change is proved unchanged, or whose only conflict lies in the two result lists; such a head needs no review.
+Since 2026-12-27 that holds for a conflict in any CSV file, not only in the two lists (ADR-2930, points 18 to 24).
 This decision is for the head where that proof fails because a conflict was resolved.
 Neither needs the other's code: without the carry-over such a head gets the reduced review, and without this decision the full one.
 Both walk the line of the head and accept only merges of the base; that decision compares the own change of both heads with the present base, which is the same at both heads after a change of the base, so the proof of point 3 stands here on its own.
+That pull request also reads GitHub's own history of the pull request's base: changed, force-pushed, deleted (`RETARGETS` and `retargeted` in its `agent_hub.pulls.review_carry`).
+Once it is on `develop`, the reduced review uses that same proof instead of a second one, which closes the open gap below.
 
 ## Consequences
 
@@ -74,14 +89,21 @@ Both walk the line of the head and accept only merges of the base; that decision
 - A pull request that keeps review comments follows ADR-1193 as before.
 - A later round of a pull request whose reviews are records costs a full Review 1 where ADR-1476 gave it an interdiff.
 - A base the hub does not list, such as another feature branch, has no kept history of its pushes, so its pull requests get the full review.
-- A lost delivery mostly ends in the full review: without the one that brought the head there is no proof, a lost push breaks the history at the next push, and a single lost change of the base disagrees with the mirror, the reader or the change back.
-- One limit stays: two lost deliveries that moved the base away and back are not seen.
+- A lost delivery mostly ends in the full review: without the one that brought the head there is no proof, and a single lost change of the base disagrees with the mirror, the reader or the change back.
+- A lost or late push breaks the history at the next push; until then the hub's two heads of the base disagree, or the base of the clone no longer holds the proved tip.
+- **Open gap:** two missing deliveries that undo each other are not seen, and code can then pass without any review.
+  Either the pull request was moved to another base and back, or the base was pushed and forced back, and the hub got neither delivery.
+  For example the base advances for a while to a commit the reviewed head contains, and the earlier review leaves that commit out of its diff.
+  The base is then reset, and a clean merge of it brings the commit back into the pull request's diff: the class is `merge`, and nobody has read it.
+  A review record keeps no base, so nothing shows then which base that review read.
+  The gap is not harmless; it stays until the proof of pull request 2930 is used ("Relation to ADR-2930").
   The open rows of `hub.gh_delivery_gap` name no repository and no pull request, so reading them would hold every pull request of every repository back while any delivery is missing.
 
 ## Alternatives considered
 
 - **A column for the base in the review record**: a record is written after the review, so a change of the base in between would be recorded as the reviewed one, and every earlier record would name none; the stored deliveries already hold the base of each head.
 - **`github.list_reviews` names the run and the stored record of each verdict**: the run stands only in the sealed parameters of the device that gave the verdict, so a verdict of another device would still name none, and the result would need a new contract for every guest; the hub's job and `get_operation` show the same facts today.
-- **The base commit of the delivery alone**: GitHub does not document when it renews `base.sha`, and it is reported to stay at an older commit after a push to the head, which a rewritten base may still hold; so the history of the pushes stands beside it.
+- **The base commit of the delivery alone**: GitHub does not document when it renews `base.sha`, and it is reported to stay at an older commit after a push to the head, which a rewritten base may still hold; so the history of the pushes and the proved tip stand beside it.
+- **The stored history of the pushes without the clone**: it is only as new as the newest delivery, so a force-push on its way would let code of the former base in without a review.
 - **The hub classifies the head itself**: it would need a second classifier or more reads of GitHub for a fact the clone of the review shows anyway; the hub's scope of ADR-1476 is an interdiff and does not hold a resolution.
 - **Allowing Markdown commits on the line**, as ADR-1193 does: they are the branch's own commits, and this review reads merges of the base only.

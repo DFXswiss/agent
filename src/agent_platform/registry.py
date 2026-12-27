@@ -48,6 +48,7 @@ from agent_platform import (
     mergerequests,
     messages,
     milestones,
+    mission,
     missionclaim,
     modelaccess,
     modelcreds,
@@ -97,6 +98,7 @@ from agent_platform import (
     wgsettings,
     whiteboards,
     window,
+    workflowruns,
     workflows,
     worklogs,
     workvm,
@@ -144,6 +146,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     automerge.register,
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    workflowruns.register,
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,
@@ -168,6 +171,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     missionclaim.register,
     monitors.register,
     rules.register,
+    mission.register,
     orgskills.register,
     customfields.register,
     labels.register,

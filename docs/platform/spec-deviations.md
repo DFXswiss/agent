@@ -292,7 +292,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent-core: decisions/HOT-02.md case A
   - Handling: as built
 - §: §4.5 `GET …/device-candidates`
-  - As built: Lists only certified, active platform devices not yet assigned to the workgroup (none without platform access of the org), online devices first, then free slots, free memory and device ID; extra field `capacity_low` (agent-core: `src/agent_hub/workgroups/read.py:83-110`).
+  - As built: Lists only certified, active platform devices not yet assigned to the workgroup (none without platform access of the org), online devices first, then the free figure while no online device lacks one, free memory and device ID; extra field `capacity_low` (agent-core: `src/agent_hub/workgroups/read.py:83-110`).
   - Source: agent-core: decisions/HUB-09.md #7
   - Handling: as built
 - §: §4.6.1 step 1 (also 04 §5.9 step 4, 06 §4.3 step 1)
@@ -766,7 +766,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/GST-05.md #10; agent: decisions/GST-05.md #12
   - Handling: as built
 - §: §8 (generated context block)
-  - As built: The runner supplies org, workgroup, task, owner, rights and limits as `harness.context_markdown`; the guest appends `## Session`, `## Platform tools` and, on restart, `## Restarted session` (agent: `src/agent_guest/harness.py`, `contracts/guest/sessions-create.request.json:29`).
+  - As built: The runner supplies org, workgroup, task, owner, rights and limits as `harness.context_markdown`; the guest appends `## Session` and, on restart, its line `- Restarted session: …` (agent: `src/agent_guest/harness.py`, `contracts/guest/sessions-create.request.json:29`).
   - Source: agent: decisions/GST-02.md #10
   - Handling: as built
 - §: §9 (ping audit)

@@ -90,6 +90,12 @@ CALLS: dict[str, Call] = {
     "GET /v1/orgs/{org}/costs/people/{user}": Call("writer", "costs", answer={"tasks": ..., "models": ...}),
     "GET /v1/orgs/{org}/pulls/changes": Call("writer", "pull", answer={"changes": ...}),
     "GET /v1/orgs/{org}/pulls/ignores": Call("writer", "ignored", answer={"ignores": ...}),
+    "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}": Call(
+        "writer", "pull", answer={"head_sha": ..., "head_records": ...}
+    ),
+    "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes": Call(
+        "writer", "noted", answer={"notes": ..., "total": 1}
+    ),
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": Call("writer", "pull", answer={"records": ...}),
     "GET /v1/platform/images": Call("root", "images_built", answer={"images": ..., "builds": ...}),
     "GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}": Call("writer", "attachment"),
@@ -235,6 +241,9 @@ CALLS: dict[str, Call] = {
     "GET /v1/orgs/{org}/costs/value": Call("admin", "costs", answer={"tasks": ..., "models": ...}),
     "GET /v1/orgs/{org}/kas": Call("admin", "kas_stored", answer={"record": ...}),
     "GET /v1/orgs/{org}/milestones": Call("admin", "milestone", answer={"items": ...}),
+    "GET /v1/orgs/{org}/milestones/{milestone}/items": Call("admin", "milestone", answer={"items": ..., "total": 1}),
+    "GET /v1/orgs/{org}/milestones/{milestone}/prs": Call("admin", "milestone", answer={"prs": ..., "total": 1}),
+    "GET /v1/orgs/{org}/milestones/{milestone}/tasks": Call("admin", "milestone", answer={"tasks": ..., "total": 1}),
     "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running", answer={"sprint": ...}),
     "GET /v1/orgs/{org}/sprints/{sprint}/health": Call("reader", "sprint_running", answer={"health": ...}),
     "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown": Call(

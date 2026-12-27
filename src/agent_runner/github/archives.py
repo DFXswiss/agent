@@ -102,7 +102,8 @@ def _within(plain: Path) -> None:
 
 
 async def _fetched(github: GitHubClient, repo: str, sha: str, into: Path) -> Archive | None:
-    """The plain tar of `sha` over the Git protocol; None when it does not give the commit, whatever the reason."""
+    """The plain tar of `sha` over the Git protocol; None when it does not give the commit, whatever the reason.
+    Also for a content beyond the limits: GitHub's archive leaves out the files with `export-ignore`, so it may fit."""
     from agent_runner.github.client import GitHubError, note_kept  # noqa: PLC0415 - the client imports `objects`
 
     answer = into.with_name(f"{into.name}.answer")
@@ -112,7 +113,7 @@ async def _fetched(github: GitHubClient, repo: str, sha: str, into: Path) -> Arc
             with note_kept():
                 await github.upload_pack(repo, gitwire.fetch_request([sha], depth=1), bounded.write)
         stats, commit, listing = await bulkio.run(_laid, answer, into, sha)
-    except (GitHubError, gitwire.WireInvalid, gitwire.FetchRefused, snapshot.TooLarge):
+    except (GitHubError, gitwire.WireInvalid, gitwire.FetchRefused, snapshot.TooLarge, tarsafe.UnsafeArchive):
         return None
     finally:
         await bulkio.run(answer.unlink, missing_ok=True)

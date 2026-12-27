@@ -92,7 +92,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/modes/ModeChips.tsx': { count: 1, reason: 'the working modes that are on for a task (at most 64, ADR-098)' },
   'src/ui/screens/task/TaskModes.tsx': {
     count: 1,
-    reason: 'the working modes that are on for a task (at most 64, ADR-098); the one to switch on is a PickerSelect',
+    reason: 'the working modes that are on for a task (at most 64, ADR-098)',
   },
   'src/ui/composer/Attachments.tsx': { count: 1, reason: 'files attached to one prompt (at most 10, ADR-109)' },
   'src/ui/composer/OrderTodos.tsx': {
@@ -235,8 +235,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'columns to choose (the twelve built-ins and the fields of one ' +
       'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
       'columns, the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
-      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows; the options of a column ' +
-      'filter or cell editor are a PickerSelect',
+      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
   },
   'src/ui/screens/task/TaskCustomFields.tsx': {
     count: 3,
@@ -492,6 +491,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
+  'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the form of one rule: the two times of the merge and the two choices of whose pull ' +
+      'requests; the rules themselves are a ResponsiveTable of ten and the windowed list `merge-rules`',
+  },
   'src/ui/analysis/AnalysisButton.tsx': {
     count: 1,
     reason: 'native <option>s of the four period presets (ADR-097 section 6)',
@@ -653,6 +658,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/records/PullNotes.tsx': {
+    count: 2,
+    reason:
+      'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
+      'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
   },
   'src/ui/release/ReleaseReviews.tsx': {
     count: 1,
@@ -829,6 +840,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     reason: 'the two roles and the seven expiries at most (EXPIRY_HOURS)',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'the access of a grant: read, write' },
+  'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
+    count: 2,
+    reason: 'the two times of the merge and the two choices of whose pull requests',
+  },
   'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },

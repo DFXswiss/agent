@@ -10,7 +10,8 @@ active member with an unrevoked access; archived workgroups stay readable) - in 
   for the caller by another person - `needs_decision/assigned`, ref: the person, ADR-351) and `since` (records that
   entered their category at or after it). The cursor `next_before` has the form of the task lists
   (`agent_hub.device.tasks.encode_cursor`: the `since` of the page's last row and its task ID) and continues in the
-  list order.
+  list order. The first page (without `before`) names the `total` of the list under all its filters, counted up to
+  `TOTAL_MAX` + 1, which says "more than `TOTAL_MAX`"; a later page names none.
   With `overview` instead of `category` the list holds the open tasks of one overview (`working`, `waiting`,
   `no_agent`; `agent_hub.attention.derive.OVERVIEW`): the records of its categories without `done/closed`, in the
   order of these categories (they share it). With `situation` (HOT-53; `agent_hub.attention.derive.SITUATIONS`) the
@@ -66,6 +67,9 @@ from agent_hub.sessions import rows
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 100
+TOTAL_MAX = 1000
+"""How many records the `total` of a list names: `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`" (ADR-1191: a count without
+a bound grows with the list)."""
 DONE_WINDOW = timedelta(hours=24)
 _ROW_WIDTH = ROW_WIDTH
 """The attention columns come first, so a wider task row (more task columns of other packages) cannot shift them."""
@@ -88,11 +92,14 @@ def readable_workgroups(connection: Connection, org: UUID, user: UUID) -> list[U
 
 def page_sql(where: str, direction: str, categories: int) -> str:
     """The statement of one page of `list_attention`: the page's tasks first, from the attention records alone, then
-    their columns and the figures of their links once for the whole page (`rows.pr_links_join`).
+    their columns and the figures of their links once for the whole page (`rows.pr_links_join`). Its last column is the
+    number of records the walk found.
 
     `where` holds the conditions of one category over `hub.task_attention a`. Each category of an overview is a branch
-    of its own that ends after a page of rows: with one category as a plain comparison the index `task_attention_list`
-    gives the branch its order, which it cannot for a list of categories. The branches are merged and cut to the page.
+    of its own that ends after the rows of the walk: with one category as a plain comparison the index
+    `task_attention_list` gives the branch its order, which it cannot for a list of categories. The branches are merged
+    and cut to the walk (`found`), and the page is the start of it. So one walk gives the first page and its total,
+    also for a filter that leaves few records and therefore reads the whole category, and both come from one snapshot.
 
     Joined with `hub.task` before the cut, as until #2832, the statement read every task of the platform and sorted
     every record of the category with its task for one page, so its time grew with both (ADR-1191, inventory V-PR2832).
@@ -100,9 +107,11 @@ def page_sql(where: str, direction: str, categories: int) -> str:
     order = f"ORDER BY a.since {direction}, a.task_id {direction} LIMIT %s"
     branch = f"(SELECT a.task_id AS id, a.since FROM hub.task_attention a WHERE {where} {order})"
     return (
-        f"WITH page AS MATERIALIZED (SELECT id, since FROM ({' UNION ALL '.join([branch] * categories)}) found"
-        f" ORDER BY since {direction}, id {direction} LIMIT %s)"
-        f" SELECT {ROW_COLUMNS}, {rows.task_columns('pl')} FROM page JOIN hub.task_attention a ON a.task_id = page.id"
+        f"WITH found AS MATERIALIZED (SELECT id, since FROM ({' UNION ALL '.join([branch] * categories)}) branches"
+        f" ORDER BY since {direction}, id {direction} LIMIT %s),"
+        f" page AS MATERIALIZED (SELECT id, since FROM found ORDER BY since {direction}, id {direction} LIMIT %s)"
+        f" SELECT {ROW_COLUMNS}, {rows.task_columns('pl')}, (SELECT count(*) FROM found)"
+        " FROM page JOIN hub.task_attention a ON a.task_id = page.id"
         f" JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
         f" ORDER BY a.since {direction}, a.task_id {direction}"
     )
@@ -150,17 +159,20 @@ def list_attention(
         clauses.append(f"(a.since, a.task_id) {'>' if ascending else '<'} (%s, %s)")
         params.extend([at, task])
     direction = "ASC" if ascending else "DESC"
+    walk = TOTAL_MAX + 1 if before is None else limit + 1  # the first page counts the list too
     found = connection.execute(
         page_sql(" AND ".join(clauses), direction, len(categories)),
-        [*(value for name in categories for value in (org, name, readable, *params, limit + 1)), limit + 1],
+        [*(value for name in categories for value in (org, name, readable, *params, walk)), walk, limit + 1],
     ).fetchall()
     page = found[:limit]
     items = [
-        {"task": rows.task_row_json(row[_ROW_WIDTH:]), "attention": attention_json(row[:_ROW_WIDTH])} for row in page
+        {"task": rows.task_row_json(row[_ROW_WIDTH:-1]), "attention": attention_json(row[:_ROW_WIDTH])} for row in page
     ]
     more = len(found) > limit  # then the page is full (limit >= 1)
     last = page[-1][:_ROW_WIDTH] if more else None
-    return {"items": items, "next_before": None if last is None else encode_cursor(last[5], last[0])}
+    answer = {"items": items, "next_before": None if last is None else encode_cursor(last[5], last[0])}
+    # a list without a record has no row that names its number
+    return {**answer, "total": int(found[0][-1]) if found else 0} if before is None else answer
 
 
 def overview_counts(connection: Connection, org: UUID, wgs: list[UUID]) -> dict[str, int]:

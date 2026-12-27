@@ -178,7 +178,6 @@
       "RETRY_S": "transport"
     },
     "agent_runner.ci.measuring_program": {
-      "BOUND_MS": "format",
       "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
@@ -235,6 +234,8 @@
       "_common": "format"
     },
     "agent_runner.github.gitsend": {
+      "DROP_S": "transport",
+      "HELD_S": "transport",
       "STALE_MAX": "transport",
       "STALE_S": "transport"
     },
@@ -413,6 +414,9 @@
     "agent_runner.requests.service": {
       "RESPOND_DELAYS": "transport"
     },
+    "agent_runner.runplace.modelaccess": {
+      "SHELL_SECONDS": "transport"
+    },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
@@ -580,10 +584,14 @@
     },
     "agent_runner.workvm.jobmemory": {
       "CLOCK_SLACK": "format",
+      "DISK_MARGIN": "transport",
+      "DISK_SLOW_MS": "format",
+      "DISK_TIMEOUT": "transport",
       "FETCH_TIMEOUT": "transport",
       "MAX_INTERVAL_MS": "format",
       "MAX_STEP_MS": "format",
-      "MAX_TIME_MS": "format"
+      "MAX_TIME_MS": "format",
+      "SHELL_SLACK": "transport"
     },
     "agent_runner.workvm.journal": {
       "ANSWER_ATTEMPTS": "transport",
@@ -597,6 +605,7 @@
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
+      "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",
@@ -623,7 +632,8 @@
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
-      "POLL_SECONDS": "transport"
+      "POLL_SECONDS": "transport",
+      "SETTLED_SECONDS": "transport"
     },
     "agent_runner.workvm.unsaved": {
       "FIND_TIMEOUT": "transport",

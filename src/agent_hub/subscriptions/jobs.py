@@ -1,8 +1,9 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
 monitoring's rollup pass; `subscriptions.prune_steps` removes, every 5 minutes as well, the steps of the course that
-their length no longer keeps, for the next bounded batch of records and devices (`agent_hub.subscriptions.steps.prune`;
-a subscription that is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
+their length no longer keeps, for the next records and token files, `SWEEP_STEPS` steps of a bounded batch of
+`agent_hub.subscriptions.steps.prune` per pass, each in its own transaction with a pause after it (a subscription that
+is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
 steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
 per pass, each in its own transaction with a pause after it (the job runs in the hub's process beside its requests),
 then the rows of the newest samples kept before, until its cursor is done - after that a pass reads only the cursor's
@@ -17,17 +18,19 @@ after that a pass reads only its row; `subscriptions.sum_usage_days` sums the to
 day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): each hour that ended and the late rows,
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
 not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
-`subscriptions.fill_usage_hours`: no request reads the five-minute rows of a whole span), for at most
-`DAY_START_SECONDS` - what is left then follows in the passes and at the next start;
+`subscriptions.fill_usage_hours`), for at most `DAY_START_SECONDS` - what is left then follows in the passes, and until
+then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
+(`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
 first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
-`at_start`: it begins right after the start, and the hub serves meanwhile. `subscriptions.check_newest` goes once after
-each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
-that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
+`at_start`: it begins after the start window of the jobs (`OFFSET_MAX_SECONDS`), and the hub serves meanwhile.
+`subscriptions.check_newest` goes once after each start over the rows of the newest samples
+(`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
+rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
 
@@ -38,6 +41,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
+from agent_hub.jobs.runner import OFFSET_MAX_SECONDS
 from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
@@ -58,6 +62,10 @@ GAP_SECONDS = 5.0
 for its row while no pass is behind."""
 GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
+SWEEP_STEPS = 20
+"""The steps of one pass of `subscriptions.prune_steps` (`StepSweep`), each in its own transaction of at most
+`steps.BATCH` records and token files: a pass takes 100 of each, as one transaction did before Review 2 of #3046 at
+959f4cd2, and holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
 summed (ADR-2880). A pass without work reads its two marks and the late rows."""
@@ -65,6 +73,9 @@ DAY_START_SECONDS = 30.0
 """How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
 1.27 million five-minute rows of each source, ADR-2880). The release turns red when a new hub does not answer its health
 check, whose limit is set in the hub stack, outside this repository; raise it only with that check."""
+DAY_HELD_SECONDS = 0.05
+"""The pause of `start_usage_days` before it tries again what somebody holds now: a lock of a push, of a request or of
+another hub process, each short."""
 DAY_STEPS = 100
 """The steps per source of one pass of `sum_usage_days`, so a pass ends before the hub's stop gives up on it
 (`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
@@ -79,20 +90,36 @@ def prune_history(context: Any) -> int:
 
 
 class StepSweep:
-    """The job `subscriptions.prune_steps`: one pass of `steps.prune` from where the last pass ended (the last record
-    and device of its batch; from the first again once a batch reached the end). The place lives in the hub's process:
-    after a start the sweep begins at the first record again, which removes nothing twice."""
+    """The job `subscriptions.prune_steps`: one pass of at most `SWEEP_STEPS` steps of `steps.prune`, each in its own
+    transaction with the pause of the backfill after it, from where the last step ended (the last record and token file
+    of its batch; from the first again once a batch reached the end). A kind whose batch reached the end is not taken
+    again in the same pass, and the pass ends when both did. The place lives in the hub's process: after a start the
+    sweep begins at the first record again, which removes nothing twice."""
 
     def __init__(self) -> None:
         self.credential: UUID | None = None
-        self.device: UUID | None = None
+        self.file: tuple[UUID, str] | None = None
 
-    def __call__(self, context: Any) -> int:
+    def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of steps removed."""
-        with transaction(context.pool) as connection:
-            found = steps.prune(connection, context.clock(), self.credential, self.device)
-        self.credential, self.device = found.credential, found.device
-        return found.removed
+        removed = 0
+        records = files = True
+        for _ in range(SWEEP_STEPS):
+            with transaction(context.pool) as connection:
+                found = steps.prune(
+                    connection, context.clock(), self.credential, self.file, records=records, files=files
+                )
+            if records:
+                self.credential = found.credential
+                records = found.credential is not None
+            if files:
+                self.file = found.file
+                files = found.file is not None
+            removed += found.removed
+            if not (records or files):
+                break
+            sleep(FILL_PAUSE_SECONDS)
+        return removed
 
 
 def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
@@ -175,40 +202,52 @@ def fill_usage_hours(context: Any) -> int:
     return summed
 
 
+def _sum_days(context: Any, source: usagedays.Source, back: int) -> bool | None:
+    """One step of the sums per day in its own transaction (`usagedays.step`), the source's mark first when it is
+    missing; None as well when another hub process enters that mark right now."""
+    with transaction(context.pool) as connection:
+        if not usagedays.enter(connection, source, context.clock()):
+            return None
+        return usagedays.step(connection, source, context.clock(), back)
+
+
 def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
-    """One pass of the sums per day beside the requests (module docstring): for each source its mark when it is missing,
-    then one step after the other until none is left now or `DAY_STEPS`, each followed by `sleep` of the pause; the
-    number of steps."""
+    """One pass of the sums per day beside the requests (module docstring): for each source one step after the other
+    until none is left, what is left is not free now (the next pass, `DAY_SECONDS` later, tries it again) or
+    `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps. A step takes one hour of the past
+    (`usagedays.BESIDE_HOURS`), so no request waits long for the processor."""
     done = 0
     for source in usagedays.SOURCES:
-        with transaction(context.pool) as connection:
-            usagedays.enter(connection, source, context.clock())
         for _ in range(DAY_STEPS):
-            with transaction(context.pool) as connection:
-                left = usagedays.step(connection, source, context.clock())
-            if not left:
+            if not _sum_days(context, source, usagedays.BESIDE_HOURS):
                 break
             done += 1
             sleep(DAY_PAUSE_SECONDS)
     return done
 
 
-def start_usage_days(context: Any) -> int:
+def start_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """The pass of the sums per day before the hub serves (module docstring): all that is not summed, the whole past at
-    the first start of the release, and what a start that was cut off, the former hub code or `DAY_START_SECONDS` left
-    at a later one. Nothing runs beside it, so it makes no pause. The sources take turns, each from its newest hours
-    back, so when the time ends the newest hours of both are summed; the number of steps."""
+    the first start of the release, and what a start that was cut off or `DAY_START_SECONDS` left at a later one. No
+    request runs beside it, so it makes no pause after a step. The sources take turns, each from its newest hours back,
+    so when the time ends the newest hours of both are summed. A source of which something is not free now keeps its
+    turn; when nothing that is left is free, `sleep` of `DAY_HELD_SECONDS` goes before the next try. The number of
+    steps."""
     done, ends = 0, time.monotonic() + DAY_START_SECONDS
-    for source in usagedays.SOURCES:
-        with transaction(context.pool) as connection:
-            usagedays.enter(connection, source, context.clock())
-    left = list(usagedays.SOURCES)
+    left, held = list(usagedays.SOURCES), 0
     while left and time.monotonic() < ends:
         source = left.pop(0)
-        with transaction(context.pool) as connection:
-            if usagedays.step(connection, source, context.clock()):
-                left.append(source)
-                done += 1
+        moved = _sum_days(context, source, usagedays.BACK_HOURS)
+        if moved is False:
+            continue
+        left.append(source)
+        if moved:
+            done, held = done + 1, 0
+            continue
+        held += 1
+        if held >= len(left):
+            sleep(DAY_HELD_SECONDS)
+            held = 0
     return done
 
 
@@ -248,11 +287,24 @@ def prune_rotations(context: Any) -> int:
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
-    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
+    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=OFFSET_MAX_SECONDS),
     Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
-    Job("subscriptions.fill_usage_hours", FILL_SECONDS, fill_usage_hours, at_start=True),
-    Job("subscriptions.sum_usage_days", DAY_SECONDS, DaySums(), at_start=True),
+    # the pass at start of these two has just run, so the first one beside the requests comes after the start window
+    Job(
+        "subscriptions.fill_usage_hours",
+        FILL_SECONDS,
+        fill_usage_hours,
+        initial_delay_seconds=FILL_SECONDS,
+        at_start=True,
+    ),
+    Job(
+        "subscriptions.sum_usage_days",
+        DAY_SECONDS,
+        DaySums(),
+        initial_delay_seconds=OFFSET_MAX_SECONDS,
+        at_start=True,
+    ),
     Job("subscriptions.warm_signatures", WARM_SECONDS, warm_signatures, initial_delay_seconds=0.0, at_start=True),
     Job("subscriptions.prune_rotations", float(SAMPLE_SECONDS), prune_rotations, initial_delay_seconds=150.0),
-    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=0.0),
+    Job("subscriptions.check_newest", FILL_SECONDS, NewestCheck(), initial_delay_seconds=OFFSET_MAX_SECONDS),
 )

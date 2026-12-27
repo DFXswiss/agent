@@ -34,7 +34,6 @@ import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
 import '../../../src/core/i18n/lazy/query';
 import '../../../src/core/i18n/lazy/records';
-import '../../../src/core/i18n/lazy/release';
 import '../../../src/core/i18n/lazy/repos';
 import '../../../src/core/i18n/lazy/sublimits';
 import '../../../src/core/i18n/lazy/subscription-login';
@@ -110,6 +109,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/pulls/PullsObligationsScreen.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
+  ['src/ui/screens/merge-rules/MergeRulesScreen.tsx', 'merge-rules.info', 'repos.rules.intro'],
   ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
   ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.info', 'value.subscriptions.intro'],
   ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.intro'],

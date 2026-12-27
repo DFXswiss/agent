@@ -82,12 +82,13 @@ def answering(found: review_records.Reviews) -> Answering:
     return Answering(found)
 
 
-def published(monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool) -> Hub:
+def published(monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, api: int = 14) -> Hub:
     """The device's hub client (`Hub`: the answer per head, or the error it raises) and the switch as the hub's
     device state names it."""
     hub = Hub(answers)
     monkeypatch.setattr(review_records, "runtime", lambda _context: SimpleNamespace(client=hub))
-    review_records.publish({"limits": {"records_decide": switch}})
+    monkeypatch.setattr(review_records, "ASKS", [False])  # restored after the test, as `publish` sets it
+    review_records.publish({"limits": {"api": api, "records_decide": switch}})
     return hub
 
 
@@ -232,13 +233,22 @@ def test_the_gate_judges_the_records_of_the_head(found: Any, reasons: tuple[str,
         (NONE, (approval_gate.RECORD1_MISSING,)),
         (review_records.Reviews(records=True, head=HEAD, review1=run()), ()),
         (review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(counts=False)), ()),
+        (
+            review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(defects=1)),
+            (approval_gate.RECORD2_NOT_CLEAN,),
+        ),
+        (
+            review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(defects=1, counts=False)),
+            (approval_gate.RECORD2_NOT_CLEAN,),
+        ),
         (UNREAD, (f"{approval_gate.RECORDS_UNREAD}: {review_records.UNREACHABLE}",)),
     ],
-    ids=["none", "review1-only", "review2-not-clean", "unread"],
+    ids=["none", "review1-only", "review2-uncounted", "review2-blocker", "uncounted-blocker", "unread"],
 )
-def test_where_review_2_follows_the_merge_the_gate_judges_review_1_alone(found: Any, reasons: tuple[str, ...]) -> None:
-    """ADR-1153, amendment of 2026-12-24 (switch `hub_self_merge`): a missing or unclean Review 2 holds nothing, an
-    unread answer still holds everything (fail closed)."""
+def test_where_review_2_follows_the_merge_only_its_blocker_holds(found: Any, reasons: tuple[str, ...]) -> None:
+    """ADR-1153, amendments of 2026-12-24 and 2026-12-27 (switch `hub_self_merge`): a missing Review 2 holds nothing,
+    one with a merge blocker holds whoever reviewed (red before), and an unread answer holds everything (fail
+    closed)."""
     assert approval_gate.record_reasons(found, after=True) == reasons
 
 
@@ -295,13 +305,13 @@ def gate_client(threads: Any) -> FakeClient:
 
 
 def gate_round(
-    monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, threads: Any = NO_THREADS
+    monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, threads: Any = NO_THREADS, api: int = 14
 ) -> tuple[approval_gate.Facts, Hub, list[tuple[str, int]], FakeClient]:
     """One round of the gate through its real chain (`judge_repo` -> `judge` -> `read_facts` -> `_review_facts` ->
     `threads_sync`, and `_assessed` -> `assess_sync`): GitHub (`FakeClient`), the hub's client (`Hub`), the comments'
     reader of the guard and the guard's own assessment (`a38_guard.assess_pull`, failing on the review comment only,
     its report gate passed) are the fakes. The facts the gate judged, the hub, the comments read and GitHub."""
-    hub = published(monkeypatch, answers, switch=switch)
+    hub = published(monkeypatch, answers, switch=switch, api=api)
     comments: list[tuple[str, int]] = []
 
     def reviews_sync(_api: Any, _rule: Any, repo: str, number: int, *_args: Any, **_kwargs: Any) -> Any:
@@ -413,6 +423,23 @@ def test_the_gates_round_asks_whether_review_2_follows_the_merge_of_its_base(
     monkeypatch.setattr(review_records, "follows", follows_of)
     facts, _hub, _comments, _client = gate_round(monkeypatch, {HEAD: record(5, review1=CLEAN_RUN)}, switch=True)
     assert (facts.review_reasons, asked) == (reasons, [(GATE_REPO, facts.base_ref)])
+
+
+@pytest.mark.parametrize(
+    ("follows", "reasons"),
+    [(True, ()), (False, (approval_gate.SECOND_REVIEW_MISSING,))],
+    ids=["review2-follows", "review2-holds"],
+)
+def test_the_gates_round_takes_the_hubs_answer_for_the_one_pull_request(
+    monkeypatch: pytest.MonkeyPatch, follows: bool, reasons: tuple[str, ...]
+) -> None:
+    """ADR-1153, amendment of 2026-12-26: a rule for the pull requests of admins is in no pair of the device state, so
+    the gate asks the hub about the pull request it judges, and a clean Review 1 record alone passes where the hub says
+    that Review 2 follows its merge."""
+    answers = {HEAD: {**record(5, review1=CLEAN_RUN), "review2_follows": follows}}
+    facts, hub, _comments, _client = gate_round(monkeypatch, answers, switch=True, api=review_records.FOLLOWS_API)
+    assert not review_records.follows(GATE_REPO, facts.base_ref)
+    assert (facts.review_reasons, hub.calls) == (reasons, [f"{GATE_ASKED[0]}&follows=1"])
 
 
 def test_the_gate_holds_on_review_threads_it_cannot_read_while_the_switch_is_on(
@@ -933,14 +960,13 @@ def test_the_controller_logs_why_the_runner_could_not_read_the_record(tmp_path: 
     assert _statuses(github, "agent/ci")[-1] == ("pending", HELD_RECORD)
 
 
-def test_a_clean_record_starts_the_light_checks_of_a_draft_labelled_ci_after_it_without_a_comment(
-    tmp_path: Path,
-) -> None:
+def test_a_clean_record_starts_the_light_checks_of_a_draft_without_the_label_or_a_comment(tmp_path: Path) -> None:
     """The case replayed: the review records decide for a pull request outside the core list (the hub answers the
     pool device of the controller from the one organization that keeps the pull request, `device_reviews`); the clean
     Review 1 record comes first, the draft gets the label `ci` after it, and no Review 1 comment is ever posted. Until
-    the record a held check names the record, not a comment; the draft without the label queues nothing; with the label
-    its light checks start on the record alone - no comment is read at GitHub and no gate is dispatched."""
+    the record a held check names the record, not a comment, and the draft without the label starts nothing; the light
+    checks start on the record alone - no comment is read at GitHub and no gate is dispatched - and the label after it
+    starts nothing twice."""
     control, link, github, clock, _logs = _controller(tmp_path)
     link.records, link.first[SHA] = True, False
     _round(control)  # a pull request that is no draft yet: its light checks wait for the record
@@ -948,10 +974,11 @@ def test_a_clean_record_starts_the_light_checks_of_a_draft_labelled_ci_after_it_
     github.open = [Pull(7, SHA, "develop", draft=True)]
     clock[0] += control.config.poll_seconds
     _round(control)  # back to draft without the label
+    assert started(link) == []
     link.first[SHA] = True  # the clean Review 1 record of the head
     clock[0] += control.config.poll_seconds
     _round(control)
-    assert started(link) == []  # a draft without the label starts nothing, also on a clean record
+    assert started(link) == ["lint", "unit"]
     github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]  # the label after the record
     clock[0] += control.config.poll_seconds
     _round(control)

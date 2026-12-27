@@ -1,8 +1,7 @@
 <!-- when: to commit workspace files, an empty initial commit or a prepared merge -->
 - `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
   commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
-  change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
-  repository").
+  change instead of the refusal `no_changes`, for the first commit of a new pull request).
   Never write co-author, sign-off or committer lines into a commit message yourself: `co_authors` and `committer`
   name them (entry of `github.list_identities`).
   Every commit must be signed and verified by GitHub: a commit that cannot be signed is refused

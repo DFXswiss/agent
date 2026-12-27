@@ -7,7 +7,7 @@
 //   6) under its labelled disclosure; then the ten tasks with the newest activity and "Show all {n}".
 // - `/o/:org/w/:wg/all`, the sub-page (`TaskListAllScreen`): every task in the sub-page shell – the title search, the
 //   state filter, the order, every other filter behind "More filters" of the shell's filter bar with their number, the
-//   active ones as chips, the one "Reset" – and the windowed list with "Load more". Its filters and order stand in the
+//   active ones as chips, the one "Reset" – and the windowed list. Its filters and order stand in the
 //   query of its address, the search text in the fragment.
 //
 // Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization), its rows the

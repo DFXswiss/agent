@@ -37,9 +37,10 @@ import {
   count,
   isCapacity,
 } from '../org/capacity';
+import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
-import { withNameHint } from '../org/name-hint';
+import { withHostName, withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
 import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
@@ -78,6 +79,8 @@ export interface FleetDevice extends CapacityFigures {
   /** What the hub found short (`capacityReasons`, CAPACITY-STATE; null from an older hub). */
   readonly capacity_reasons: readonly CapacityReason[] | null;
   readonly name_hint?: string;
+  /** The host name of a platform device (ADR-3033), absent while the hub knows none. */
+  readonly host_name?: string;
   readonly latest: MetricSample | null;
   readonly stale: boolean;
   /** CPU in use as a share of the device's CPUs (the hub's), null without both or above 100 %. */
@@ -103,6 +106,9 @@ export interface FleetDevice extends CapacityFigures {
   /** The start failures the hub counted and whether they take the device out of the placement (rule E-78 point 6,
    *  task 01a29cae); null or absent when an older hub sent none or the value is malformed. */
   readonly start_failures?: DeviceStartFailures | null;
+  /** The features by which the device differs from the other runner devices (rule E-78); null or absent when it does
+   *  not differ, is not compared, or an older hub sent none. */
+  readonly feature_difference?: DeviceFeatureDifference | null;
 }
 
 /** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
@@ -483,6 +489,7 @@ function device(item: unknown): FleetDevice | null {
     ...figures,
     capacity_reasons: capacityReasons(item.capacity_reasons),
     ...withNameHint(item.name_hint),
+    ...withHostName(item.host_name),
     latest,
     stale: item.stale === true || latest === null,
     cpu_share: item.cpu_share,
@@ -494,6 +501,7 @@ function device(item: unknown): FleetDevice | null {
     runner_version: isDeviceRunnerVersion(item.runner_version) ? item.runner_version : null,
     vm_queue: fleetQueueOf(item.vm_queue),
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
+    feature_difference: isDeviceFeatureDifference(item.feature_difference) ? item.feature_difference : null,
   };
 }
 

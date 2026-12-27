@@ -22,8 +22,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
 array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
 `int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
-`timestamptz[]` as a JSON array of `timestamptz` strings in the form above, `float8[]` as a JSON array of numbers, null
-where an element is null.
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above, `float8[]` as a JSON array of numbers,
+`bool[]` as a JSON array of booleans, null where an element is null.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -212,6 +212,7 @@ RULES: tuple[TableRule, ...] = (
     # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
     TableRule("orchestrator_claim", USER_ROWS),
     TableRule("orchestrator_lead", USER_ROWS),
+    TableRule("orchestrator_passes", USER_ROWS),
     TableRule("orchestrator_watch", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
@@ -251,6 +252,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("support_person", ALL_ROWS),
     TableRule("support_release", ORG_ROWS),
     TableRule("support_access", WG_ROWS),
+    # the first accesses still to be told (migration 20261227101518_support_access_due): the job tells the restored ones
+    TableRule("support_access_due", ORG_ROWS),
     TableRule("scope_epoch", SCOPE_ROWS),
     TableRule("key_wrap", SCOPE_ROWS),
     TableRule("scope_head", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
@@ -353,6 +356,8 @@ RULES: tuple[TableRule, ...] = (
     # pull request outside the core repositories (its last step) before the records and to-dos that name its row
     TableRule("pull_record_pull", ORG_ROWS),
     TableRule("pull_record", ORG_ROWS, append_only=True),
+    # the comparisons of a new head with the head a review record names (ADR-2930), after the record (foreign key)
+    TableRule("pull_record_comparison", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),
@@ -477,6 +482,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
+    # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
+    TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -503,6 +510,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
     # the starts of heavy checks as a platform action (20261223180000_ci_start)
     TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
+    # the starts and re-runs of workflows a user asked the hub for (20261226100904_workflow_run_request)
+    TableRule("workflow_run_request", "org_id = %(org)s"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
@@ -550,7 +559,9 @@ RULES: tuple[TableRule, ...] = (
     # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
     TableRule("org_unique_name", ORG_ROWS, append_only=True),
     TableRule("org_current_name", ORG_ROWS),
-    # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
+    # when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26)
+    TableRule("core_merge_rule", "org_id = %(org)s"),
+    # the history of the open pull requests of the overview's list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -644,8 +655,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
-    # its steps per owner (migration 20261224091001_subscription_step)
+    # its steps per owner (migration 20261224091001_subscription_step; empty since 20261226203500_subscription_course,
+    # rows only of the previous hub code after a rollback)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # its steps per owner and step length, packed (migration 20261226203500_subscription_course)
+    TableRule("subscription_course", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the samples among them whose steps the job subscriptions.fill_gaps has still to write (migration
     # 20261226092037_subscription_step_gap): a restored hub completes them
     TableRule(
@@ -676,7 +690,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
-    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    # its steps (migration 20261224091001_subscription_step; empty since 20261226203500_subscription_course)
+    TableRule("operator_step", DEVICE_ROWS),
+    TableRule("operator_course", DEVICE_ROWS),  # its steps per length, packed (20261226203500_subscription_course)
     TableRule("operator_step_gap", DEVICE_ROWS),  # the gaps of its steps (20261226092037_subscription_step_gap)
     TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
@@ -843,6 +859,11 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "measuring_source": (
+        "runtime state: the short-lived download links of the VMs of measuring runs that wait for their source"
+        " (migration 20261227073000_measuring_sources); a link opens a private repository for some minutes, and a"
+        " restored hub's devices ask again"
+    ),
     "org_rotation_record": (
         "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
         " 20261225014115_org_rotation_record); the client of an admin uploads them again"
@@ -851,6 +872,10 @@ EXCLUDED: Mapping[str, str] = {
         "the current row of subscription_address per record and organization (migration"
         " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
+    ),
+    "merge_obligation_open": (
+        "the links of the open rows of merge_obligation (migration 20261226171500_merge_obligation_open), derived: the"
+        " insert triggers of merge_obligation and merge_obligation_step fill it again from the restored rows"
     ),
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
@@ -867,7 +892,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "token_usage_person_day": (
         "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
-        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows or,"
+        " when it takes a partial answer, the newest unsummed hours alone (usagedays.RAW_HOURS)"
     ),
     "token_usage_access_day": (
         "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
@@ -1077,14 +1103,18 @@ EXCLUDED: Mapping[str, str] = {
         " hub.task_attention (ADR-108 section 1b part 2, migration 20261223162335_task_counts_by): the job"
         " tasks.counts counts them again"
     ),
+    "milestone_pr_check": (
+        "the marks of the rows of milestone_pr whose kept state can be wrong (migration"
+        " 20261226105659_milestone_pr_state): a restore runs alone, so its triggers give every live row the right"
+        " state and mark none"
+    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
-        " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+        " derived from hub.session: a restore's triggers count the sessions again, and its step counts folds them"
     ),
     "audit_count": (
         "the number of audit rows per workgroup, organization, ten minutes and day, action and result (migration"
-        " 20261226113000_audit_counts), derived from hub.audit: the job audit.counts of a restored hub counts its"
-        " restored audit from the start, and until then the reads take the rows from the audit itself"
+        " 20261226113000_audit_counts), derived from hub.audit: the restore's step counts counts the restored audit"
     ),
     "audit_prefix_count": (
         "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and day (migration"
@@ -1092,29 +1122,47 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "audit_count_cursor": (
         "the hub-wide cursor of the audit's counts (migration 20261226113000_audit_counts): no org's data; the"
-        " migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at 0 and the hub counts again"
+        " migration seeds its row (`EXCLUDED_SEEDED`), and the restore's step counts moves it to the last restored row"
     ),
     "session_figure": (
         "the usage, charges, runtime and operations of each session in one row (migration"
         " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
-        " a restore inserts their rows, and the triggers sum them again"
+        " a restore inserts their rows, the triggers sum them again, and its step counts folds the changes"
     ),
     "session_figure_delta": (
         "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
-        " the same tables: a restore inserts their rows, and the triggers write them again"
+        " the same tables: a restore's triggers write them again, and its step counts folds and empties them"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
-        " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
+        " hub.session: a restore's triggers write them again, and its step counts folds and empties them"
+    ),
+    "cost_day_delta": (
+        "the differences of the computed costs not folded yet (ADR-1010 section 4a, migration"
+        " 20261226115850_cost_day), derived from hub.cost_hour: a restore writes none and marks the organization"
+        " building instead"
+    ),
+    "cost_day": (
+        "the computed costs summed per UTC day and type (ADR-1010 section 4a), derived from hub.cost_hour: the job"
+        " costs.days sums the restored hour rows, and until then a request reads them itself"
+    ),
+    "cost_day_task": "the computed costs summed per UTC day and task, derived as hub.cost_day",
+    "cost_day_task_hours": "the running sums per hour beside hub.cost_day_task, derived as hub.cost_day",
+    "cost_day_session": "the tokens and their value per UTC day and session, derived as hub.cost_day",
+    "cost_day_model": "the tokens and their value per UTC day and model, derived as hub.cost_day",
+    "cost_day_task_model": "the tokens and their value per UTC day, task and model, derived as hub.cost_day",
+    "cost_day_org": (
+        "the state of the kept sums of each organization (ADR-1010 section 4a): a restore of its hour rows enters it as"
+        " building"
     ),
     "operation_count": (
         "the folded number of operations per workgroup, hour and day, type, state and error code (migration"
-        " 20261226160742_operation_counts), derived from hub.operation: a restore inserts the operations, and the"
-        " triggers count them again"
+        " 20261226160742_operation_counts), derived from hub.operation: a restore's triggers count them again,"
+        " and its step counts folds them"
     ),
     "operation_count_delta": (
         "the operations' changes not folded yet (migration 20261226160742_operation_counts), derived from"
-        " hub.operation: a restore inserts the operations, and the triggers count them again as delta rows"
+        " hub.operation: a restore's triggers write them again, and its step counts folds and empties them"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
@@ -1138,8 +1186,9 @@ EXCLUDED_SEEDED: frozenset[str] = frozenset(
 `20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
 of the audit's counts at 0; `20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the
 membership spans): a restore target holds that row from its migration, so the restore's emptiness check passes them
-over, and the row stays as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at
-0 against an empty table, and a restored hub's backfill of the step tables runs again."""
+over, and the row stays as seeded but for the audit's cursor, which the restore's step `counts` moves to the last
+restored row - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
+table, and a restored hub's backfill of the step tables runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
@@ -1258,7 +1307,11 @@ def _is_ints(value: object) -> bool:
 
 
 def _is_moments(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
+    return isinstance(value, list) and all(item is None or isinstance(item, datetime) for item in value)
+
+
+def _is_flags(value: object) -> bool:
+    return isinstance(value, list) and all(item is None or isinstance(item, bool) for item in value)
 
 
 def _is_figures(value: object) -> bool:
@@ -1300,10 +1353,16 @@ _ENCODERS: Mapping[str, Encoder] = {
     # the exits, durations and time limits of the jobs of a local CI record (20261223200500_pull_record_local_ci), the
     # numbers of the pull requests a workflow run of the mirror names (20261223164829_github_mirror_checks)
     "int4[]": (_is_ints, _same),
-    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
-    "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
+    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images); the
+    # sample times of a packed row of steps, null where a step has none (20261226203500_subscription_course)
+    "timestamptz[]": (
+        _is_moments,
+        lambda value: [None if item is None else format_timestamp(item) for item in value],
+    ),
     # the figures of a newest sample per stretch, null where it gives none (20261224221700_subscription_newest)
     "float8[]": (_is_figures, _same),
+    # whether the samples of a token file's packed row of steps read it, null where a step has none (the same)
+    "bool[]": (_is_flags, _same),
 }
 
 
@@ -1405,10 +1464,16 @@ def _int4s(value: object) -> list[int]:
     return found
 
 
-def _timestamps(value: object) -> list[datetime]:
+def _timestamps(value: object) -> list[datetime | None]:
     if not isinstance(value, list):
         raise _Invalid()
-    return [_timestamp(item) for item in value]
+    return [None if item is None else _timestamp(item) for item in value]
+
+
+def _flags(value: object) -> list[bool | None]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [None if item is None else _boolean(item) for item in value]
 
 
 def _figures(value: object) -> list[float | None]:
@@ -1438,6 +1503,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "int4[]": _int4s,
     "timestamptz[]": _timestamps,
     "float8[]": _figures,
+    "bool[]": _flags,
 }
 
 

@@ -32,6 +32,9 @@ READER = {
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
     "records/outside.py": "the review records outside the core list: every listed repository, also an overview-only"
     " one, is never outside it, so a listing by any organization of the device keeps the comments (`_UNLISTED`)",
+    "pulls/review_carry.py": "the reviews carried over outside the core list (`DUE_OUTSIDE`, ADR-2930): the rule of"
+    " `records/outside.py`, a listed repository, also an overview-only one, is never outside it; `DUE`, the core list's"
+    " own statement, reads `coordinated`",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

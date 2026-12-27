@@ -3,8 +3,10 @@
 turn (`idle`) and the child's end are handled at once instead of at the next tick. In the journal page's transaction
 it also moves the child's instructions (`instructions.py`): `prompt_accepted {prompt_id}` -> that instruction's turn
 began (for a child whose parent runs on another device also the mark that names the instruction in the child's own
-event order, `remote.mark_accepted`), `idle` -> the turn of every accepted instruction ended (for such a child also
-the mark that names each instruction whose turn this ended, `remote.mark_ended`). Every `prompt_accepted`
+event order, `remote.mark_accepted`), `prompt_refused {prompt_id, reason: "delivery_failed"}` of a child that
+started -> that instruction ended without a turn (`_refused`; a later acceptance opens it again), `idle` -> the turn
+of every accepted instruction ended (for such a child also the mark that names each instruction whose turn this
+ended, `remote.mark_ended`). Every `prompt_accepted`
 of a child also counts its transcript turn (`runner.session.prompt_turn`: one above the higher of the turn of its
 newest message, `results.newest`, and the turn of the prompt before), an instruction keeps that turn as its
 `turn_floor`, and the accepted instructions before it keep it as their `turn_ceiling`, with the child's newest message
@@ -50,12 +52,13 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         # continuation of a turn a model rate limit ended, which goes on with that instruction's turn (`model.retry`)
         if not await retry.is_continuation(conn, session.id, prompt_id):
             await instructions.ceiling(conn, session.id, str(prompt_id), turn, newest_message)
-        known = isinstance(prompt_id, str) and _UUID_RE.fullmatch(prompt_id) is not None
-        if known and instructions.awaits(await instructions.get(conn, str(prompt_id)), session.id):
+        if await _awaited(conn, session, prompt_id) is not None:
             # its messages are those of this turn (`instructions`, KONZEPT E-56)
             await instructions.accepted(conn, session.id, str(prompt_id), at, turn)
             # a child whose parent runs on another device also marks the turn in its own event order
             await remote.mark_accepted(journal.env, conn, session, str(prompt_id))
+    elif state == "prompt_refused" and body.get("reason") == "delivery_failed":
+        await _refused(journal.env, conn, session, prompt_id, at)
     elif state == "idle" and not retry.retryable(body.get("stop_error")):
         # a turn a retryable model error ended is continued by the platform (`model.retry`), which ends it itself
         # when it gives up; a child whose parent runs on another device also marks the end in its own event order
@@ -64,6 +67,32 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     controller = existing(journal.env.context)
     if controller is not None:
         controller.observed(session)
+
+
+async def _awaited(
+    conn: AsyncConnection[Any], session: LocalSession, prompt_id: object
+) -> instructions.Instruction | None:
+    """The instruction `prompt_id` of the child that awaits its acceptance (`instructions.awaits`), None: none."""
+    if not isinstance(prompt_id, str) or _UUID_RE.fullmatch(prompt_id) is None:
+        return None
+    found = await instructions.get(conn, prompt_id)
+    return found if instructions.awaits(found, session.id) else None
+
+
+async def _refused(
+    env: Any, conn: AsyncConnection[Any], session: LocalSession, prompt_id: object, at: datetime
+) -> None:
+    """The guest took an instruction and could not hand it to the agent: it ends without a turn, so the child rests, its
+    parent is pinged and reads `texts.NOT_TAKEN`, and the next instruction is handed over. The marks of a child whose
+    parent runs on another device begin and end it there with the ceiling of a turn without an answer
+    (`remote.NO_ANSWER`), so a turn typed into the pane later is not its result. A child still in its start is left to
+    the watch over starts, as before."""
+    found = await _awaited(conn, session, prompt_id)
+    if session.state in records.START_CHAIN or found is None or found.not_taken:
+        return
+    await instructions.refused(conn, str(prompt_id), at)
+    await remote.mark_accepted(env, conn, session, str(prompt_id))
+    await remote.mark_ended(env, conn, session, [(str(prompt_id), remote.NO_ANSWER)])
 
 
 OBSERVERS = [StateObserver("subagents.children", observe)]

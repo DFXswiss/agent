@@ -200,6 +200,18 @@ describe('device list', () => {
     expect(screen.queryByText('Device without a name')).toBeNull();
   });
 
+  it('names a device whose label is missing or only its hardware name by its host name (ADR-3033)', async () => {
+    const { w, devices } = await deviceWorld({ as: 'bob' });
+    devices[0] = hubRow(w.others.dev1.id, { name_hint: 'Mac mini M4', host_name: 'runner-07' });
+    devices[1] = hubRow(w.others.dev2.id, { name_hint: 'Mac mini M4', host_name: 'runner-08' });
+    // dev1: the hardware name as its label (an earlier proposal); dev2: no label
+    label(w, w.others.dev1.id, 'Mac mini M4');
+    mount(w, at, `/o/${w.org}/devices`);
+    const name = (device: string) => within(deviceRow(device)!).getByTestId('devices.item.name');
+    await waitFor(() => expect(name(w.others.dev1.id)).toHaveTextContent(/^runner-07$/));
+    expect(name(w.others.dev2.id)).toHaveTextContent(/^runner-08$/);
+  });
+
   it('marks a device whose runner is below the minimum version with both versions (KONZEPT E-89)', async () => {
     const { w, devices } = await deviceWorld({ as: 'bob' });
     devices[0] = hubRow(w.others.dev1.id, {

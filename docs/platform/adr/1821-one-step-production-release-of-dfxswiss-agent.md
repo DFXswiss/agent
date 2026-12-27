@@ -63,7 +63,7 @@ What existed before:
 - The approval page of ADR-849's post-merge deploy requests uses the same step and still asks for two distinct keys, as its gate does.
   Since 2026-12-26 each of the two signatures may come from a sign-in passkey, and nobody has to create a key for it.
 - Once a key is registered, the same place offers a further one, the replacement of a lost key; it is one more line for an operator to allowlist and changes no other key.
-- The hub excludes the person's existing approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
+- The hub excludes the person's existing dedicated approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
 - Each key's public fingerprint and allowed-signers line sit under "Details for an operator"; creating a key never allowlists it, and an operator adds a line to the target's own list by hand after comparing the fingerprint outside the platform.
 
 ### 3. The release request
@@ -531,6 +531,7 @@ There is no feature switch.
   Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
   The proof stays owed on the device until its runner gave it, so no later run passes the device by.
   The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
+  One case stops nothing, but leaves the proof owed: test runs that outlived the restart ([ADR-3021](3021-a-restart-never-throws-away-a-test-run.md)) hold the room for the VM and the boundary holds (`occupied`).
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   It does so also when the hub names no order any more, because the service may have started or refused it just before.
@@ -547,6 +548,7 @@ There is no feature switch.
   All limits count from the first start of the update, with the time it waited for another release run and the time the Mac slept.
   An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six and `workvm install` within five, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
+  Where that start could end a work VM, the command looks for one first, also without a confirmed stop; when one runs, or nobody can tell, it starts none and a person looks (exit 3).
   Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, or a work VM run that a runner would end, and a person looks first.
   It does so only while it holds the device's release lock, so it never starts the runner while a release command copies the store.
   While another run holds that lock, or the look got no answer or the start failed, the service keeps the look open (the file `runner-owed` beside its configuration) and repeats it every minute, also after it ended itself during the update.

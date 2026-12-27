@@ -11,6 +11,7 @@ import {
   community,
   communityOf,
   codeOf,
+  MUTES,
   POLL_MS,
   RETRY_FALLBACK_S,
   SERVE_ROUNDS,
@@ -23,6 +24,7 @@ import { random } from '../../../src/core/crypto/subtle';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson } from '../../../src/core/encoding/json';
+import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { frames, putMessages } from '../../../src/core/store/slices/community';
 import { putEvents } from '../../../src/core/store/slices/events';
@@ -874,6 +876,15 @@ describe('read position, deletion and moderation', () => {
     hub.moderators.delete(c.id);
     expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
     await A.engine.setMuted(c.id, false);
+    expect(await A.engine.mutes()).toEqual([]);
+    // more mutes than one page holds: every page is read, none is left out
+    const many = Array.from({ length: 2 * MUTES + 1 }, () => uuid7());
+    for (const id of many) hub.members.set(id, { last_read: 0, muted: formatTime(T0) });
+    const before = hub.calls.length;
+    expect((await A.engine.mutes()).map((row) => row.user)).toEqual(many);
+    expect(hub.calls.length - before).toBe(3);
+    // a page without a row ends the reading, whatever cursor it names
+    hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [], next_before: 'again' }));
     expect(await A.engine.mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
     expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);

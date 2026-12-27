@@ -36,12 +36,14 @@ records directly; it does not use tmux delivery, Claude hooks/transcripts or pro
 runs every session kind of the first one (the owner's decision of 2026-12-14, ADR-1027): a subagent, a session with a
 rights profile (its platform tools narrowed like the first program's ``--disallowedTools``,
 ``codex_runtime.enabled_tools``), the claimed main orchestrator (the second MCP server in its configuration, rewritten
-before every launch, ``_write_codex_config``; ``reload`` runs it again on its thread) and a resume or restore: the
-thread ID the program answered is the session's ``claude_session_id`` (``_codex_thread``), its rollout is the
-conversation of a checkpoint (``contexts``), and a start with ``resume`` continues that thread (``thread/resume``) and
-hands the pending session notice to the model with the first prompt (``_codex_turn``). Its own subagents, command
-execution and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does
-not run yet (``further_limit``).
+before every launch, ``_write_codex_config``; ``reload`` runs it again on its thread, or on a new one while that thread
+has had no turn; its worker holds a prompt until the program listed an imported orchestrator's tools,
+``_orchestrator_listed``) and a resume or restore: the thread ID the program answered is the session's
+``claude_session_id`` (``_codex_thread``), its rollout is the conversation of a checkpoint (``contexts``),
+and a start with ``resume`` continues that thread (``thread/resume``) and hands the pending session notice to the
+model with the first prompt (``_codex_turn``). Its own subagents, command execution and sandbox stay off
+(``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does not run yet
+(``further_limit``).
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
 tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
@@ -164,6 +166,7 @@ from agent_guest import (
     codex_runtime,
     contexts,
     early_stop,
+    files,
     fscrypt,
     harness,
     journalseal,
@@ -660,6 +663,8 @@ class SessionManager:
     _starts: dict[str, _Start] = field(default_factory=dict, init=False)
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
     _codex: dict[str, _CodexRunning] = field(default_factory=dict, init=False)
+    _reloading: dict[str, _CodexRunning] = field(default_factory=dict, init=False)
+    """The worker a reload is replacing, until the next one is there: it keeps the prompts of that time (``handed``)."""
     _stopping: set[str] = field(default_factory=set, init=False)
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
 
@@ -821,7 +826,7 @@ class SessionManager:
             raise SessionError("request_invalid") from None
         except (unit.UnitError, OSError, ValueError):
             raise SessionError("sandbox_failed") from None
-        return start, text, harness.selected(rules.text, facts.audience, switches)
+        return start, text, harness.rules_text(rules, facts.audience, switches)
 
     def _create(
         self, session_id: str, data: Mapping[str, Any], digest: str, staged: contexts.Staged | None = None
@@ -1350,8 +1355,9 @@ class SessionManager:
             if prompt is None:
                 return False
             try:
-                # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
-                self._codex_turn(session_id, protocol, prompt, running)
+                if self._orchestrator_listed(session_id, running, process):
+                    # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
+                    self._codex_turn(session_id, protocol, prompt, running)
             finally:
                 with self._lock:
                     running.queued.discard(prompt[0])
@@ -1363,6 +1369,20 @@ class SessionManager:
             if process.poll() is not None:
                 return True
         return False
+
+    def _orchestrator_listed(
+        self, session_id: str, running: _CodexRunning, process: codex_runtime.RunningProcess
+    ) -> bool:
+        """Hold a taken prompt while the session's imported orchestrator has not reached the program
+        (``orchestrator.Orchestrator.awaits_tools``, which bounds the wait), as ``delivery`` holds it for the first
+        program; ``False`` when the process ended meanwhile (the loop then ends with it). The wait holds no lock and the
+        session stays ``idle``, so the reload it waits for goes on: it tells this worker to stop, and ``_codex_turn``
+        hands the prompt to the next worker."""
+        tools = orchestrator.orchestrator(self.context)
+        while tools.awaits_tools(session_id) and not running.stop.wait(self.watch_interval):
+            if process.poll() is not None:
+                return running.stop.is_set()
+        return True
 
     def _finish_codex_worker(self, session_id: str, running: _CodexRunning, failed: bool) -> None:
         if running.protocol is not None:
@@ -1438,13 +1458,13 @@ class SessionManager:
         running: _CodexRunning | None = None,
     ) -> None:
         """One registered prompt as a turn. The first accepted prompt of a run that continues a thread (``resume``:
-        a resume or a restore) carries the pending session notice first (``take_notice``: the runner's restore note
-        and the current facts, and all of the current rules, which wait for the next prompt when the program would
-        refuse the text as too long) - the piped program has no hook that would hand it over, as the first program's
-        ``notice`` hook does. The check that the worker still serves the session and the prompt's acceptance (which
-        makes the session ``working``) happen under the lock, so a ``reload`` either sees the session ``working`` and
-        refuses, or has told this worker to stop before: then the prompt goes to the session's next worker
-        (``_hand_over``) instead of a turn on a protocol the reload tears down."""
+        a resume or a restore) or of a reload carries the pending session notice first (``take_notice``: the runner's
+        restore note and the current facts, or the reload's sentence, and all of the current rules, which wait for the
+        next prompt when the program would refuse the text as too long) - the piped program has no hook that would hand
+        it over, as the first program's ``notice`` hook does. The check that the worker still serves the session and
+        the prompt's acceptance (which makes the session ``working``) happen under the lock, so a ``reload`` either sees
+        the session ``working`` and refuses, or has told this worker to stop before: then the prompt goes to the
+        session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down."""
         prompt_id, text = prompt
         with self._lock:
             if running is not None and running.stop.is_set():
@@ -1463,7 +1483,8 @@ class SessionManager:
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
-        if running is not None and running.start.resume is not None:
+        # only a reload names further MCP configurations: its sentence is told on a new thread as well
+        if running is not None and (running.start.resume is not None or running.start.mcp_configs):
             notice = self.take_notice(session_id, room=MAX_PROMPT - len(submitted.encode()) - 2)
             if notice:
                 submitted = f"{notice}\n\n{submitted}"
@@ -1515,18 +1536,26 @@ class SessionManager:
             self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
-        """Queue one already-registered prompt for the selected Codex session."""
+        """Queue one already-registered prompt for the selected Codex session. While a reload replaces the worker, the
+        prompt waits with the old one behind those it left (``handed``) and goes to the next one with them; a session
+        that is being stopped meanwhile gets no next worker and refuses it."""
         with self._lock:
             if self.agent_kind(session_id) == "claude":
                 return False
             running = self._codex.get(session_id)
+            replaced = running is None and session_id not in self._stopping
+            if replaced:
+                running = self._reloading.get(session_id)
             session = self.context.state.session(session_id)
             if running is None or session is None or session.state in ENDED_STATES:
                 raise SessionError("state_conflict")
-            if prompt_id in running.queued:
+            if prompt_id in running.queued or any(prompt_id == waiting for waiting, _text in running.handed):
                 return True
             running.queued.add(prompt_id)
-            running.prompts.put((prompt_id, text))
+            if replaced:
+                running.handed.append((prompt_id, text))
+            else:
+                running.prompts.put((prompt_id, text))
             return True
 
     def interrupt_codex(self, session_id: str) -> None:
@@ -1585,6 +1614,22 @@ class SessionManager:
         except relay.RelayError:
             return False
 
+    def waits_fresh(self, session_id: str) -> bool:
+        """The session's agent started a new conversation and waits in its terminal for a first prompt it does not have:
+        state ``prompt_delivering``, its current run without ``--resume`` and without an initial prompt
+        (``run.deferred_prompt_id``), first program only. A moved hosted orchestrator waits like this while its runner
+        holds the first prompt until the import of its state (``orchestrator.Orchestrator.import_state``)."""
+        session = self.context.state.session(session_id)
+        if session is None or session.state != "prompt_delivering":
+            return False
+        run = self._meta(session_id).get("run")
+        if not isinstance(run, dict) or run.get("resumed") is not False or run.get("deferred_prompt_id") is not None:
+            return False
+        try:
+            return self.agent_kind(session_id) == "claude"
+        except relay.RelayError:
+            return False
+
     def restart(self, session_id: str) -> bool:
         """Run the agent of a session that is still ``agent_starting`` again (module docstring); ``False`` when the
         session is not starting any more (accepted, stopped, failed, being stopped) or its run is unknown (a run
@@ -1597,22 +1642,27 @@ class SessionManager:
         configurations ``mcp_configs`` (the main orchestrator's second server after its claim, 05-runner.md section
         17.5); the session notice of the resumed conversation carries ``sentence`` once. ``False`` when the session is
         in neither state, has no conversation yet, is being stopped or its run is unknown. Like ``restart``: a new
-        token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted."""
-
-        def change(start: _Start, session: Session) -> _Start:
-            return replace(start, resume=session.claude_session_id, mcp_configs=mcp_configs)
-
+        token, the state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. A session whose
+        new conversation still waits for its first prompt (``waits_fresh``) has nothing to resume: its agent runs again
+        as it started, with ``mcp_configs``. Only the imported orchestrator's reload meets one."""
         if self.agent_kind(session_id) == "codex":
             return self._reload_codex(session_id, mcp_configs, sentence)
-        state = "prompt_delivering" if self.waits_resumed(session_id) else "idle"
-        return self._rerun(session_id, state, change, sentence=sentence)
+        fresh = self.waits_fresh(session_id)
+
+        def change(start: _Start, session: Session) -> _Start:
+            return replace(start, resume=None if fresh else session.claude_session_id, mcp_configs=mcp_configs)
+
+        state = "prompt_delivering" if fresh or self.waits_resumed(session_id) else "idle"
+        return self._rerun(session_id, state, change, sentence=sentence, fresh=fresh)
 
     def _reload_codex(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
         """``reload`` of the second program: its worker and unit end, and a new unit runs on the same thread
         (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays ``idle`` (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when
-        the session is not idle, has no thread yet, is being stopped or its worker is unknown."""
+        the session is not idle, has no thread yet, is being stopped or its worker is unknown. A thread that has had no
+        turn has no rollout, and the program refuses to resume it (a moved orchestrator, whose prompt the runner holds
+        until the import): the new unit then starts a new thread, whose ID replaces the old one (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
@@ -1626,6 +1676,7 @@ class SessionManager:
                 return False
             # its worker's end is no exit of the agent and emits nothing: it is no longer the session's worker
             del self._codex[session_id]
+            self._reloading[session_id] = running
             running.stop.set()
             running.begin.set()
             # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
@@ -1634,15 +1685,24 @@ class SessionManager:
             start = replace(
                 running.start,
                 token=new_token(),
-                resume=session.claude_session_id,
+                resume=session.claude_session_id if self._codex_has_rollout(session) else None,
                 mcp_configs=mcp_configs,
                 prompt=None,
             )
-        if protocol is not None:
-            protocol.teardown()
-        self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-        self._emit("agent_ended", session_id)
+        try:
+            if protocol is not None:
+                protocol.teardown()
+            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+            if running.thread is not None:
+                # a prompt it held (`_orchestrator_listed`) is handed back before the next worker takes a later one
+                running.thread.join(5)
+            self._emit("agent_ended", session_id)
+        except BaseException:
+            with self._lock:
+                del self._reloading[session_id]  # no next worker comes: no prompt is taken for one
+            raise
         with self._lock:
+            del self._reloading[session_id]
             session = self.context.state.session(session_id)
             if session is None or session.state != "idle" or session_id in self._stopping:
                 return False
@@ -1652,9 +1712,10 @@ class SessionManager:
                 self.context.state.save_session(renewed, db)
             if not self._launch_codex(renewed, start, first=False):
                 return False
-            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue. No ID can
-            # be there already or twice: the new worker was made under this lock without a prompt (`prompt=None`), and
-            # `submit_codex` queued each ID once while the old worker kept it in `queued` until its turn ended
+            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue, then what
+            # came during the reload (`submit_codex`). No ID can be there already or twice: the new worker was made
+            # under this lock without a prompt (`prompt=None`), and `submit_codex` took each ID once while the old
+            # worker kept it in `queued` or `handed`
             handed, running.handed = list(running.handed), []
             current = self._codex[session_id]
             for waiting in handed:
@@ -1667,6 +1728,19 @@ class SessionManager:
                 started.begin.set()
         return True
 
+    def _codex_has_rollout(self, session: Session) -> bool:
+        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``, ``strict``).
+        Any error of the search - the session's, the state or a dated directory, the file itself - counts as one with
+        it, so a conversation is never dropped for a read error."""
+        try:
+            base = os.open(self.paths.session_dir(session.id), files.DIR_FLAGS)
+            try:
+                return contexts.rollout(base, str(session.claude_session_id), session.uid, strict=True) is not None
+            finally:
+                os.close(base)
+        except (files.FilesError, OSError):
+            return True
+
     def _rerun(
         self,
         session_id: str,
@@ -1674,6 +1748,7 @@ class SessionManager:
         change: Callable[[_Start, Session], _Start],
         *,
         sentence: str | None = None,
+        fresh: bool = False,
     ) -> bool:
         with self._lock:
             session = self.context.state.session(session_id)
@@ -1684,7 +1759,7 @@ class SessionManager:
                 or session_id in self._stopping
                 or running is None
                 or running.start is None
-                or (state != "agent_starting" and session.claude_session_id is None)
+                or (state != "agent_starting" and not fresh and session.claude_session_id is None)
             ):
                 return False
             running.stopped = True  # its watcher must not report the end as an exit of the agent

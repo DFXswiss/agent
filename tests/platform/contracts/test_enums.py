@@ -453,8 +453,10 @@ SPEC_ATTENTION = {
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
-        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
-        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
+        " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
+        " pull_late_light_missing pull_late_review2_unread"
+        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
+        " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -659,6 +661,9 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 ADR2813_AUDIT = "org.unique_name"
 """ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
+MERGE_RULES_AUDIT = "org.merge_rule"
+"""ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
+the pull requests of a repository into a base."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -706,9 +711,10 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
-ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.pass orchestration.watch"
 """An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
-(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
+(contracts/changes/ORCHESTRATOR-CLAIM.md), or a pass of the hosted one was ordered, delivered, cancelled, paused or
+resumed (contracts/changes/ORCHESTRATOR-PASSES.md); the reads come from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""
@@ -732,6 +738,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR2925_AUDIT = "pr.note"
+"""A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
+contracts/changes/ADR-2925.md)."""
 TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
 """A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
 (pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from
@@ -739,6 +748,9 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
+WORKFLOW_RUN_AUDIT = "pr.workflow_run"
+"""A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
+INDEX.json."""
 ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
 """An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""

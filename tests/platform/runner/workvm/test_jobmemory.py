@@ -15,7 +15,7 @@ from typing import Any, BinaryIO
 
 import pytest
 
-from agent_runner.workvm import jobmemory
+from agent_runner.workvm import jobmemory, work_cap
 from agent_runner.workvm.jobmemory import Timeline
 from agent_runner.workvm.jobs import HELPER, ShellResult
 
@@ -44,8 +44,11 @@ def result(value: object, code: int = 0, truncated: bool = False) -> ShellResult
 
 
 class Shell:
-    def __init__(self, answer: ShellResult | BaseException) -> None:
+    """`answer` for every call, or `disk` for the disk record of the job when it is given."""
+
+    def __init__(self, answer: ShellResult | BaseException, disk: ShellResult | BaseException | None = None) -> None:
         self.answer = answer
+        self.disk = disk
         self.calls: list[tuple[list[str], float, int]] = []
 
     async def __call__(
@@ -60,15 +63,19 @@ class Shell:
         assert stdin is None
         assert out is None
         self.calls.append((list(argv), timeout, limit))
-        if isinstance(self.answer, BaseException):
-            raise self.answer
-        return self.answer
+        answer = self.disk if argv[3] == "disk" and self.disk is not None else self.answer
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
 
 
 def test_memory_argv_needs_a_job_id() -> None:
     assert jobmemory.memory_argv(JOB) == ["sudo", "-n", HELPER, "memory", JOB]
     with pytest.raises(ValueError, match="rm -rf"):
         jobmemory.memory_argv("j-1; rm -rf /")
+    assert jobmemory.disk_argv(JOB) == ["sudo", "-n", HELPER, "disk", JOB]
+    with pytest.raises(ValueError, match="rm -rf"):
+        jobmemory.disk_argv("j-1; rm -rf /")
 
 
 def test_a_complete_answer() -> None:
@@ -148,7 +155,15 @@ def test_fetch_asks_the_helper_with_bounds() -> None:
     assert shell.calls == [(["sudo", "-n", HELPER, "memory", JOB], jobmemory.FETCH_TIMEOUT, jobmemory.FETCH_LIMIT)]
 
 
-def remember(shell: Shell, report: Any, lines: list[str], ended: datetime | None = None) -> Timeline | None:
+def remember(
+    shell: Shell,
+    report: Any,
+    lines: list[str],
+    ended: datetime | None = None,
+    *,
+    with_disk: bool = False,
+    left: float | None = None,
+) -> Timeline | None:
     return asyncio.run(
         jobmemory.remember(
             shell,
@@ -160,6 +175,8 @@ def remember(shell: Shell, report: Any, lines: list[str], ended: datetime | None
             session_id=SESSION,
             started_at=T0,
             ended_at=ended or T0 + timedelta(seconds=20),
+            with_disk=with_disk,
+            left=lambda: left,
         )
     )
 
@@ -285,3 +302,172 @@ def test_remember_logs_an_outbox_failure() -> None:
     lines: list[str] = []
     assert remember(Shell(result(ANSWER)), failing, lines) is None
     assert lines == [f"runner.workvm job_memory_failed job_id={JOB} error=RuntimeError"]
+
+
+FLUSHES: dict[str, Any] = {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+WRITES: dict[str, Any] = {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003}
+DISK: dict[str, Any] = {
+    "flushes": FLUSHES,
+    "writes": WRITES,
+    "slow_seconds": 1,
+    "stall_ms": 182,
+    "stall_at_ms": 11805,
+}
+
+
+def reported(shell: Shell, *, with_disk: bool = True) -> tuple[list[dict[str, Any]], list[str]]:
+    """The items `remember` handed on and the lines it logged."""
+    sent: list[dict[str, Any]] = []
+    lines: list[str] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(shell, report, lines, with_disk=with_disk) is not None
+    return sent, lines
+
+
+def test_the_disk_record_is_asked_for_on_its_own_and_goes_into_the_item() -> None:
+    shell = Shell(result(ANSWER), result(DISK))
+    sent, lines = reported(shell)
+    assert sent[0]["disk"] == DISK
+    assert lines == []
+    assert shell.calls[1:] == [(jobmemory.disk_argv(JOB), jobmemory.DISK_TIMEOUT, jobmemory.DISK_LIMIT)]
+
+
+def test_a_hub_that_does_not_take_the_record_gets_none() -> None:
+    shell = Shell(result(ANSWER), result(DISK))
+    sent, lines = reported(shell, with_disk=False)
+    assert "disk" not in sent[0]
+    assert (len(shell.calls), lines) == (1, [])
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (result(b"usage", code=2), "exit_2"),  # a helper before version 11
+        (result({"error": "not_found"}), "not_found"),
+        (result(b"\xff"), "invalid"),
+        (result(DISK, truncated=True), "invalid"),
+        (TimeoutError(), "error_TimeoutError"),
+    ],
+)
+def test_a_job_without_a_disk_record_keeps_its_timeline(answer: ShellResult | BaseException, reason: str) -> None:
+    sent, lines = reported(Shell(result(ANSWER), answer))
+    assert sent[0]["samples"][0][0] == 0
+    assert "disk" not in sent[0]
+    assert lines == [f"runner.workvm job_disk_missing job_id={JOB} reason={reason}"]
+
+
+@pytest.mark.parametrize(("left", "wait"), [(None, 5.0), (60.0, 5.0), (6.0, 5.0), (3.5, 2.5)])
+def test_the_record_is_waited_for_only_while_the_vm_has_time(left: float | None, wait: float) -> None:
+    shell = Shell(result(ANSWER), result(DISK))
+    sent: list[dict[str, Any]] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(shell, report, [], with_disk=True, left=left) is not None
+    assert sent[0]["disk"] == DISK
+    assert [call[1] for call in shell.calls[1:]] == [wait]
+
+
+def test_a_shell_that_outlives_its_time_limit_costs_only_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3140: the timeline was handed over only after the call for the record returned."""
+    monkeypatch.setattr(jobmemory, "SHELL_SLACK", 0.0)
+
+    class Hanging(Shell):
+        async def __call__(self, argv: Sequence[str], **named: Any) -> ShellResult:
+            if argv[3] == "disk":
+                await asyncio.Event().wait()
+            return await super().__call__(argv, **named)
+
+    sent: list[dict[str, Any]] = []
+    lines: list[str] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(Hanging(result(ANSWER)), report, lines, with_disk=True, left=1.05) is not None
+    assert "disk" not in sent[0]
+    assert lines == [f"runner.workvm job_disk_missing job_id={JOB} reason=error_TimeoutError"]
+
+
+@pytest.mark.parametrize("left", [1.0, 0.0, -4.0])
+def test_without_time_the_timeline_goes_alone_at_once(left: float) -> None:
+    """The finalization of a run is nearly over: the VM is not asked again, and the timeline is not lost with it."""
+    shell = Shell(result(ANSWER), result(DISK))
+    sent: list[dict[str, Any]] = []
+    lines: list[str] = []
+
+    async def report(body: dict[str, Any]) -> None:
+        sent.append(body)
+
+    assert remember(shell, report, lines, with_disk=True, left=left) is not None
+    assert "disk" not in sent[0]
+    assert len(shell.calls) == 1
+    assert lines == [f"runner.workvm job_disk_missing job_id={JOB} reason=no_time"]
+
+
+BROKEN: list[object] = [
+    None,
+    [],
+    {**DISK, "extra": 1},
+    {**DISK, "slow_seconds": None},
+    {**DISK, "slow_seconds": -1},
+    {**DISK, "writes": 1},
+    {**DISK, "writes": {"count": 1, "total_ms": 1}},
+    {**DISK, "writes": {**WRITES, "count": None}},
+    {**DISK, "writes": {**WRITES, "total_ms": None}},
+    {**DISK, "writes": {**WRITES, "slowest_ms": "187"}},
+    {**DISK, "writes": {**WRITES, "slowest_at_ms": None}},  # a slowest reading without its moment
+    {**DISK, "writes": {**WRITES, "count": 0}},  # a slowest reading of nothing
+    {**DISK, "flushes": {**FLUSHES, "count": 1}},  # something ended without a slowest reading
+    {**DISK, "flushes": {**FLUSHES, "total_ms": 1}},  # time without anything that ended
+    {**DISK, "writes": {**WRITES, "total_ms": 186}},  # a mean above the sum
+    {**DISK, "writes": {**WRITES, "slowest_at_ms": 20_005}},  # after the job (15,004 ms and one step)
+    {**DISK, "slow_seconds": 22},  # more seconds than the job had
+    {**DISK, "slow_seconds": 0},  # a slow reading without a slow second
+    {**DISK, "writes": {**WRITES, "slowest_ms": 99}},  # a slow second without a slow reading
+    {**DISK, "stall_ms": None},
+    {**DISK, "stall_at_ms": None},
+    {**DISK, "stall_ms": 8_200},  # a stall that outlasts the job
+]
+
+
+@pytest.mark.parametrize("disk", BROKEN)
+def test_a_record_that_contradicts_itself_is_left_out(disk: object) -> None:
+    timeline = jobmemory.parse(result(ANSWER))
+    assert isinstance(timeline, Timeline)
+    assert jobmemory.parse_disk(result(disk), timeline) == "invalid"
+
+
+@pytest.mark.parametrize(
+    "disk",
+    [
+        DISK,
+        {**DISK, "writes": {**WRITES, "slowest_ms": 99}, "slow_seconds": 0, "stall_ms": None, "stall_at_ms": None},
+        {**DISK, "writes": {**WRITES, "slowest_at_ms": 20_004}, "slow_seconds": 21, "stall_ms": 8_199},
+        {"flushes": FLUSHES, "writes": FLUSHES, "slow_seconds": 0, "stall_ms": 0, "stall_at_ms": 0},
+    ],
+)
+def test_a_record_within_the_job_counts_and_the_hub_takes_it(disk: dict[str, Any]) -> None:
+    """The bounds of the runner are the hub's (`JobMemoryBody`), so no record costs a job its timeline."""
+    timeline = jobmemory.parse(result(ANSWER))
+    assert isinstance(timeline, Timeline)
+    assert jobmemory.parse_disk(result(disk), timeline) == disk
+
+
+def test_a_job_shorter_than_one_sample_has_a_record() -> None:
+    timeline = jobmemory.parse(result({**ANSWER, "samples": []}))
+    assert isinstance(timeline, Timeline)
+    early = {**DISK, "writes": {**WRITES, "slowest_at_ms": 5000}, "stall_ms": None, "stall_at_ms": None}
+    assert jobmemory.parse_disk(result(early), timeline) == early
+    assert jobmemory.parse_disk(result(DISK), timeline) == "invalid"
+
+
+def test_the_hub_says_that_it_takes_the_record() -> None:
+    assert work_cap.reports_job_disk({"report_job_disk": True})
+    assert not work_cap.reports_job_disk({"report_job_disk": "true"})
+    assert not work_cap.reports_job_disk({})
+    assert not work_cap.reports_job_disk(None)

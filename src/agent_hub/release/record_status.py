@@ -10,7 +10,7 @@ reads it:
   from. The status says only passed or failed: neither the count of the findings nor a word of the review reaches
   GitHub.
 - **Which** (`_DUE`): of every open release pull request `staging` -> `main` of a listed, coordinated repository the
-  newest finished review of each type at exactly its present head, unless its status is written already
+  finished review of each type that decides for exactly its present head, unless its status is written already
   (`posted_at`). A review of an older head is written when the pull request returns to that head. A failed review
   followed by a passed one at the same head is two statuses of one name, and the newest counts. GitHub keeps a status
   per commit, not per pull request, so the reviews of every release pull request with the same head count together.
@@ -38,7 +38,7 @@ from agent_hub.coordinator import machine, writes
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.operations.pullpage import prefix
-from agent_hub.release.review_runs import PASSED
+from agent_hub.release.review_runs import DECIDES, PASSED
 
 LOG = logging.getLogger("agent_hub.release")
 OPERATION = "status.release"
@@ -59,20 +59,15 @@ _DUE = (
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.release AND p.state = 'open'"
     " AND p.head = 'staging' AND p.base = 'main' CROSS JOIN unnest(%(types)s::text[]) AS k(type)"
     " CROSS JOIN LATERAL (SELECT f.task_id, f.number, f.state, f.posted_at FROM hub.release_review_run f"
-    " WHERE f.repo_id = p.repo_id AND f.head_sha = p.head_sha AND f.type = k.type"
-    " AND f.state IN ('passed', 'failed')"
-    " ORDER BY (CASE WHEN f.state = 'failed' THEN f.updated_at ELSE f.created_at END) DESC, f.state, f.task_id DESC"
-    " LIMIT 1) v"
+    f" WHERE f.repo_id = p.repo_id AND f.head_sha = p.head_sha AND f.type = k.type AND {DECIDES}) v"
     " WHERE r.org_id = ANY(%(orgs)s::uuid[]) AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND v.posted_at IS NULL AND (%(task)s::uuid IS NULL OR v.task_id = %(task)s)"
     " ORDER BY r.full_name, p.number, k.type LIMIT %(limit)s"
 )
 """The results to write (module docstring), all or the one of `task`: the few open release pull requests
 (`core_pull_open_release`), and of the head of each the finished review of a type that decides
-(`release_review_run_head`), whichever pull request it was started from: a status belongs to the commit. A failed
-review counts from its result (`updated_at`, which nothing changes after `review_runs.finish`), a passed one from its
-start, and of two at one time the failed one. So a pass decides only when no review of the commit failed after it was
-started. The number is that of the review's own pull request."""
+(`review_runs.DECIDES`), whichever pull request it was started from: a status belongs to the commit. The number is that
+of the review's own pull request."""
 SUPERSEDED = "superseded"
 """The outcome of a result that was due when the pass began and is not when its turn comes: nothing is sent."""
 _POSTED = "UPDATE hub.release_review_run SET posted_at = %s WHERE task_id = %s AND posted_at IS NULL"
@@ -131,7 +126,8 @@ def _due(pool: Any, writer: Any, task: UUID | None = None) -> list[Result]:
 
 def _sent(pool: Any, result: Result, writer: Any, origin: str, now: datetime) -> str:
     """Write one status and keep that it is written; the outcome. The calls before it in the pass took their time, so
-    it is read again whether the result is still the newest of the present head."""
+    it is read again whether the result still decides for the present head: one line per open pull request of that
+    head, so the result can stand there more than once."""
     if not writer.permits(result.org, result.repo):
         return writes.OUT_OF_SCOPE
     if result not in _due(pool, writer, result.task):

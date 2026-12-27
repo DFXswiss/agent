@@ -239,7 +239,7 @@ describe('the dashboard of ADR-455', () => {
     const option = screen.getAllByTestId('views.option').find((node) => node.textContent === 'Board view')!;
     fireEvent.click(option);
     await waitFor(() => expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'board'));
-    expect(screen.getByTestId('tasks.board.window')).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.board')).toBeInTheDocument();
     expect(screen.queryByTestId('tasks.group.by')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     expect(screen.getByTestId('tasks.group.by')).toHaveValue('status');

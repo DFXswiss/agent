@@ -127,6 +127,11 @@ test('a person reads a deploy request on a phone and signs it with their sign-in
   // the person chooses to give it too, with a separate key they create on a security key
   await page.getByTestId('deploy.keys.details.toggle').click();
   await page.getByTestId('release.keys.further').click();
+  // the (i) stands beside the button that creates the key, never over it, also where both are too wide for one line
+  const create = (await page.getByTestId('release.keys.create').boundingBox())!;
+  const about = (await page.getByTestId('release.keys.create.info').boundingBox())!;
+  expect(about.x).toBeGreaterThanOrEqual(create.x + create.width);
+  expect(about.y).toBeLessThan(create.y + create.height / 2);
   const roaming: { authenticator?: VirtualAuthenticator } = {};
   await page.route('**/v1/me/approval-passkeys/register/begin', async (route) => {
     roaming.authenticator ??= await addAuthenticator(page, { transport: 'usb', hasPrf: false });

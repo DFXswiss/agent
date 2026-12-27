@@ -5,7 +5,8 @@
 forbidden orgs are `404 not_found`. The read log (`read.org.audit`, `read.org.audit.verify`) is written by the
 pipeline, after the response - a verification does not see its own read row. `GET /v1/me/audit` (`user`, KOR-24):
 the caller's account audit (`read.me.audit`). Both lists take the time window `from`/`to`
-(`agent_hub.audit.query.parse_window`, rule E-58). The org list's filter `target` exists only while the switch
+(`agent_hub.audit.query.parse_window`, rule E-58); the account list also takes `credential`, the ID of one own
+credential record whose versions it answers alone. The org list's filter `target` exists only while the switch
 `merge_requests` is on (ADR-1660, owner decision of 2026-12-18).
 """
 
@@ -19,6 +20,7 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.audit import query, verification
+from agent_hub.events import tally
 from agent_hub.events.routes import parse_count
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -38,9 +40,12 @@ def _list(
     window: query.Window,
     before: str | None,
     limit: int,
+    paged: bool,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_audit(connection, org, user, filters=filters, before=before, limit=limit, window=window)
+        return query.list_audit(
+            connection, org, user, filters=filters, before=before, limit=limit, window=window, paged=paged
+        )
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
@@ -75,7 +80,7 @@ async def get_audit(
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     org_id = path_id(org)
-    count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
+    count = parse_count(tally.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
     filters = query.parse_filters(
         {
             "action": action,
@@ -88,9 +93,12 @@ async def get_audit(
         }
     )
     window = query.parse_window(start, end)
+    paged = before is not None or limit is not None  # only a request for a page names the total of a history
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
-        functools.partial(_list, context, user, org_id, filters=filters, window=window, before=before, limit=count)
+        functools.partial(
+            _list, context, user, org_id, filters=filters, window=window, before=before, limit=count, paged=paged
+        )
     )
 
 
@@ -100,9 +108,20 @@ async def get_audit_verify(context: Context, principal: CurrentPrincipal, org: s
     return await asyncio.to_thread(_verify, context, user, path_id(org))
 
 
-def _account(context: HubContext, user: UUID, before: str | None, limit: int, window: query.Window) -> dict[str, Any]:
+def _account(
+    context: HubContext,
+    user: UUID,
+    *,
+    window: query.Window,
+    credential: UUID | None,
+    before: str | None,
+    limit: int,
+    counted: bool,
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return query.list_account_audit(connection, user, before=before, limit=limit, window=window)
+        return query.list_account_audit(
+            connection, user, before=before, limit=limit, window=window, credential=credential, counted=counted
+        )
 
 
 @router.get("/v1/me/audit", auth="browser", right="user", read_resource="me.audit")
@@ -114,8 +133,23 @@ async def get_account_audit(
     limit: str | None = None,
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
+    credential: str | None = None,
 ) -> dict[str, Any]:
     """The caller's account audit (`agent_hub.audit.query.list_account_audit`, KOR-24)."""
-    count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
+    count = parse_count(tally.bounded_limit(limit), query.LIST_DEFAULT, 1, query.LIST_MAX)
     window = query.parse_window(start, end)
-    return await asyncio.to_thread(_account, context, cast(UUID, principal.principal_id), before, count, window)
+    counted = before is not None or limit is not None  # a request for a page names the total, one without none
+    record = query.parse_credential(credential)
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(
+        functools.partial(
+            _account,
+            context,
+            user,
+            window=window,
+            credential=record,
+            before=before,
+            limit=count,
+            counted=counted,
+        )
+    )

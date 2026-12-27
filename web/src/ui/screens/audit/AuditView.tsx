@@ -925,6 +925,7 @@ export function AuditView({
   const paging: ListPaging = {
     hasMore: view.next !== null,
     loading,
+    failed: view.status === 'error',
     loadMore: () => void loadAudit(app.tasks, org, filters, true),
   };
   return (

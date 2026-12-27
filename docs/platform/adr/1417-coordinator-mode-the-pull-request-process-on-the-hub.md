@@ -10,6 +10,7 @@ Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and ever
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
 Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
+Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -51,6 +52,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - Catalogue entry `coordinator`, version 1, `test: false`, no driver (`drivers: []`, the hub decides, as for `auto_merge` and `monitor`), settings the empty closed object, needs none, accesses none, `passes_on: false`.
 - `operations` lists the types the jobs of section 5 ask of the session.
 - Brief: the section "Working mode: coordinator" of `images/harness/RULES.md`.
+  Since #3125 its rules are the section "Working modes" of `RULES.md` and the topic `mode-coordinator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - A person switches it on in the web (task page, "Arbeitsweisen"), with the agent tool (`agent-platform task mode on --task <task> --mode coordinator`) or with a sentence of the instruction (`task.mode` with the quote, ADR-098 §3).
 - Without the mode a task works exactly as today; nothing of this ADR runs for it.
 - `off` stops the machine at once and keeps its state; a later `on` clears the state (`agent_hub.modes.store.switch_on`), so the machine starts over.
@@ -90,6 +92,7 @@ The steps, in the order of today's process:
   - The hub: no valid Review 1 (then Review 2) comment names the head.
     It gives the job `review_1` / `review_2`.
     Amended by the addendum of 2026-12-23: no review job while GitHub's merge state of the head is not current (`merge_unknown`, bounded by `MERGE_WAIT`).
+    Amended by the addendum "A review needs no fresh read": only a last answer that was a conflict still holds the review.
     As today, a review run posts its A38 comment only without a defect: its findings go to the session in the job, which fixes them and pushes a new head, whose review the hub orders again.
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
@@ -114,6 +117,7 @@ A round that would exceed `ROUNDS` asks the person (`rounds`) instead of waking 
 Every new head goes through both review runs again, as today; the reduced review of a merge-only or Markdown-only head (ADR-1193) is part of the job `review_1`, as it is part of the session's work today.
 With the switch `coordinator_review_carry` on, a run the hub carried over to the head - its own diff proved unchanged against the head of a clean review - needs no review job ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
 With the switch `coordinator_review1_scope` on, Review 1 of a later head reviews the interdiff the hub names; Review 2 stays a full review ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
+While the review records decide, [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md) stands in place of ADR-1193 and ADR-1476 here: a head that only merged its base gets both runs as a reduced review of the resolution, every other later head without a carried-over run gets the full review of both, and no job names an interdiff.
 
 ### 4. The constants of version 1
 
@@ -202,6 +206,7 @@ The session does not decide the next step; it ends its turn after each job.
 
 - Behind the switch `coordinator_check_triage` (`src/agent_hub/features.json`), the step `checks` of section 3 reads `red_checks` and `checks` without the failures of an older head on the head (the CI gate's "the branch moved after the gate's check"), from the fact `triage` of auto-merge's build ([ADR-1467](1467-coordinator-triage-of-red-checks.md) §1).
 - A red head whose red runs the hub may re-run gets the job `rerun` once before `fix_checks` (ADR-1467 §2 and §3); the job counts no round.
+  While the hub's own writer re-runs red checks (ADR-1661, addendum of #3056), no job is ordered and the step waits for that re-run in its place.
 - The owner's decision of 2026-12-17 and the measurement are in ADR-1467.
 
 ## Addendum 2026-12-17: light checks on push (ADR-1478)
@@ -313,7 +318,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head.
   Else `checks_held` when no check of the head is red yet the checks are not green (a failed A38 verdict status, a skipped or neutral run, the gate's hold), else `checks_pending`.
 - `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
-- After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).
+- After the job `rerun`, or while the hub re-runs the head itself (ADR-1661): `rerun_pending` while the re-run has not shown (ADR-1467).
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
@@ -402,6 +407,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
+  Since #3125 that is the topic `mode-coordinator`.
 - **A normal task from then on.**
   ADR-1517's guard (its rule 2, also the listing of its notices) and the supervision (ADR-1490, `facts.coordinator`) count the task as a normal one for a core pull request it handed back (`store.handed_back`); its other pull requests stay the hub's.
   A hand-back names its pull request by the repository and number its state keeps, or by its place, which an involvement row of the pull request names in the clear.
@@ -470,6 +476,7 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
   The wait is bounded by `MERGE_WAIT`, the delivery bound of 15 minutes (ADR-1490): after it the session gets the job `conflict` with the reason `merge_unknown`, merges the base with `github.merge_base`, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`).
   A known merge state ends the wait at once, also while the session's turn runs, the head awaits a judgement or a Review 2 is unread (`_merge_known`); a later `unknown` waits anew for its own `MERGE_WAIT`.
   The audit's `reason` takes `merge_unknown` (`contracts/changes/ADR-1417.md`).
+  Amended by the addendum "A review needs no fresh read" below: only a head whose last answer was a conflict waits.
 - **The session posted the review comments the job asked the subagent to post** (both reviews of #2149).
   The job `review_1` told its subagent to post the A38 comment, and the profile `review` the session gave it is refused `github.comment`.
   The hub's own posting of a review comment (section 6) waits for the hub-started review runs (task T2): the reviewer's text and verdict are sealed for the hub, so only such a run can tell the hub that a pass was clean.
@@ -576,6 +583,36 @@ On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 w
 - While the record decides, every review job names the profile `review`, also a Review 2 outside the central policy, so the hub knows each review.
   Without the record such a Review 2 posts its own comment and has no profile: a subagent created right after its job, which wrote no head, counts as the review.
 - One case stays: a session that pushed one pull request and then tests uncommitted work of another one holds the first until it pushes the other, gets a job of it or `FIX_WAIT` passed.
+
+## Addendum 2026-12-26: A review needs no fresh read
+
+DFXswiss/app#2458 stood finished at head `0cc70315` and got no Review 1 from the hub.
+Its job `quick_checks` was ordered at 20:09:50 UTC, which needs a stored clean merge state of that head.
+From 20:19:38 the machine waited with `merge_unknown`: a push to the base had cleared `mergeable_current`, and the reader that brings the next answer was throttled until 21:00:39.
+At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change_unread`.
+
+- **A review is ordered from what the hub holds.**
+  `store.facts` keeps the last answer for the head beside the state (`Facts.merge_last`), and an unknown merge state holds a review only when that last answer was a conflict, or while the hub resolves a conflict of the head.
+  Then the wait and the base merge after `MERGE_WAIT` stay as they were.
+  A conflict job given for the head holds its review no longer once a later answer for the same head was clean (`machine._conflict_stands`).
+  A review of a head that turns out to conflict costs one review run; a review that waits for a throttled read stands still for up to an hour.
+- **A throttled reader is no reason to wait for a first answer.**
+  A head without any answer waits while the reader works, for at most `MERGE_WAIT`, and is then reviewed.
+  While the reader cannot read (`Facts.unreadable`) it does not wait at all.
+  A count of changed files of an earlier head then answers whether the pull request holds a change (`change_unread`).
+  Nor does a review then wait for the facts that would name an earlier clean head for the reduced review (ADR-3099): it is the full review at once (`machine._awaits_reviewed`).
+- **A late start is an error the hub shows.**
+  A finished head that has no review job, or no run of its light checks after its clean Review 1, for `LATE_AFTER` is late (`machine._lateness`, `State.late`).
+  The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).
+  `LATE_AFTER` is the delivery bound of 15 minutes (`DELIVERY_BOUND`): every wait the machine takes on purpose before a start (`MERGE_WAIT`, `LIGHT_WAIT`, `CARRY_WAIT`) ends by then, so a longer one is a defect and never a plan.
+  The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention with the same cause (`pull_late_<cause>`).
+  Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
+  The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
+- **Review 2 and the light checks.**
+  Review 2 took the same wait on the merge state and is repaired with it.
+  The hub plans the light checks of DFXswiss/agent and DFXswiss/app from its stored rows, without a read of GitHub.
+  Where the platform's CI controller runs them, a draft without the label `ci` was skipped before its Review 1 record was read; [ADR-889](889-one-ci-start-rule.md) section 2 point 2 names the repair.
+- Rejected: a second identity or token for the read, because it hides the quota instead of ending the dependency.
 
 ## Addendum 2026-12-24: An early stop no job continues
 
