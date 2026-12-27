@@ -3,7 +3,8 @@ and leaves the earlier one with its end, while `org_member` keeps only the newes
 append and equal after `agent-hub rebuild-projections`; and the one-time fill `orgs.fill_member_spans`, which writes
 the earlier memberships the migration could not copy, per org under its row lock, restartable and only once, writes
 nothing where there is nothing to fill, and waits for the disk in no statement (02-data-model.md section 2.2,
-08-monitoring.md section 6.3); and that the tests' own preparation waits for the disk in none either (F-PR2306)."""
+08-monitoring.md section 6.3); and that the helpers with which these tests store their data wait for it in none either
+(F-PR2306)."""
 
 from __future__ import annotations
 
@@ -31,7 +32,9 @@ from agent_hub.http import timing
 from agent_hub.jobs.runner import JobRunner
 from agent_hub.orgs import jobs
 from agent_hub.orgs.projections import fill_spans, rebuild_orgs
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubDatabase, KeyRing
+from tests.platform.hub.events.support import Scene
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, World, insert_platform_entries, new_id
 from tests.platform.hub.seeding import storing
@@ -273,7 +276,9 @@ MEMBERS = 24
 """The memberships of the larger org of the filled hub."""
 FLUSH = {"commit_delay": 100_000, "commit_siblings": 0}
 """PostgreSQL's own settings that make a flush of the write-ahead log slow without a slow disk: a commit that waits for
-it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open."""
+it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open. It sleeps
+with the server's lock of the log's write in hand, so every waiting commit of any other session stands behind it: a
+test that uses them stalls the tests beside it, so those of this file are marked `timing` and run alone (F-PR2306)."""
 
 
 @contextmanager
@@ -327,6 +332,7 @@ def no_statement_over_the_budget(figures: list[timing.StatementFigures]) -> None
     assert largest.largest <= timing.BUDGET_SECONDS, largest
 
 
+@pytest.mark.timing
 def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(
     migrated_db: HubDatabase, hub_config: HubConfig
 ) -> None:
@@ -337,6 +343,7 @@ def test_the_first_start_of_a_hub_without_an_org_waits_for_no_disk(
         assert admin.execute(CURSOR).fetchall() == [(None, True)]
 
 
+@pytest.mark.timing
 def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: HubDatabase) -> None:
     """The state of production: its orgs are filled, so the pass at the start and each hourly one write nothing."""
     first, _second = orgs_with_a_rejoin(world, 2)
@@ -350,6 +357,7 @@ def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: Hub
     assert world.rows(SPANS) == filled == rebuilt(world)
 
 
+@pytest.mark.timing
 def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
     """The sweep of a hub migrated with orgs, then the retry of an org whose log verifies again: both write, and no
     `COMMIT` of them holds the wait for the disk."""
@@ -449,9 +457,11 @@ def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World
     assert world.rows(SPANS) == expected
 
 
+@pytest.mark.timing
 def test_the_preparation_of_a_test_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
-    """F-PR2306: the shared helpers store users, devices, invitations and log entries on the hub's pool, where the guard
-    counts each `COMMIT` as the hub's. While one that waits for the disk takes over 100 ms, none of theirs does."""
+    """F-PR2306: the shared helpers store users, devices, agents, invitations, tasks and log entries on the hub's pool,
+    where the guard counts each `COMMIT` as the hub's. While one that waits for the disk takes over 100 ms, none of
+    theirs does."""
     draft = world.public_org()
     owner = "preparation of a test"
     assert waiting_commit(migrated_db) > timing.BUDGET_SECONDS
@@ -465,9 +475,15 @@ def test_the_preparation_of_a_test_waits_for_the_disk_in_no_statement(world: Wor
         insert_platform_entries(pool, platform.entries, world.hub.clock())
         draft.world = slow
         slow.join(draft, user)
+        stored_agent(slow.hub, UUID(user.id))
+        admin = draft.founder
+        scene = Scene(slow, draft, admin, user, user, device, device, admin, draft.default_wg)
+        scene.new_task()
+        scene.start_session()
     figures = [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
-    # session, identity, device, device key, invitation, platform entries, and the two appends of the join
-    assert sum(item.count for item in figures if item.shape.text == "COMMIT") == 8
+    # session, identity, device, device key, invitation, platform entries, the two appends of the join, the agent's user
+    # and the agent, the task, and the task with its session
+    assert sum(item.count for item in figures if item.shape.text == "COMMIT") == 12
     no_statement_over_the_budget(figures)
     assert len(spans_of(world, draft.id)) == 2
 

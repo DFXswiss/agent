@@ -65,7 +65,7 @@ workgroup for a session, in the deterministic order of ADR-075 section 4 (05-run
    past, ADR-075 addendum 2): warm pool (`Pool.take`, only when its `decisions.vm_size.cpus` are the placement's), else
    clone + start on the hot path (`Provisioner.create`); while the device has no ready golden yet (a device just added
    builds it, KOR-67) this is `capacity_exhausted` (`golden`): the hub places the next attempt and the task waits
-   instead of failing. Such a device reports no free slot in its heartbeat (`report`), so the hub places nothing on
+   instead of failing. Such a device reports no free RAM in its heartbeat (`report`), so the hub places nothing on
    it until the golden is ready; the refusal only covers the time before that heartbeat;
 5. else `capacity_exhausted` (the hub places the next attempt).
 
@@ -76,7 +76,7 @@ analysis and is never chosen again - neither as a preference nor as a stopped VM
 above, so the session starts on another VM of the workgroup or on a new one (pool, else clone; there is no fixed
 number of VMs per workgroup); the sessions of the VM set aside move there with their next prompt and continue from
 their checkpoints (`prompts.resume`, `contexts.restore`). A failed replacement ends the request with `vm_set_aside`
-(a clear reason instead of `vm_start_failed`); no slot (`capacity_exhausted`) and no ready golden wait as before.
+(a clear reason instead of `vm_start_failed`); no room (`capacity_exhausted`) and no ready golden wait as before.
 Setting aside is logged (`runner.alert vm_broken`, once per VM) and shown in the metric
 `agent_runner_device_vms_broken`, which the alert `agent-runner-vm-broken` watches. The VM goes only when the
 operator deleted its instance after the analysis (`limactl delete`; the reconciliation then marks it `deleted`) or
@@ -555,13 +555,13 @@ class VmManager:
         return await self.env.capacity(self.pool.filling + self.reserved)
 
     async def report(self, *, measure: bool = True) -> dict[str, object]:
-        """The heartbeat's `capacity`: the five base counters plus the counters and settings of ADR-075
+        """The heartbeat's `capacity`: the three base counters plus the counters and settings of ADR-075
         section 2 (`cpus` and `disk_free_mib` only when known), every input of the capacity warning - the memory free
         for a new VM, the really free memory, the promise and its bound, and the queue
         (contracts/changes/CAPACITY-STATE.md) - and the load measurement of the device (`cpu_use_pct` and
-        `memory_use_pct`, both or neither; `vm.hostload`, ADR-819, contracts/changes/E-71.md); no free slot without a
-        ready golden and a VM. The runner only measures and reports: it compares neither figure with a bound, and the
-        free slots say what the RAM holds, whatever the CPU.
+        `memory_use_pct`, both or neither; `vm.hostload`, ADR-819, contracts/changes/E-71.md); no free RAM without a
+        ready golden and a VM. The runner only measures and reports: it compares neither figure with a bound, and it
+        names no number of VM places (contracts/changes/VM-SLOTS.md).
 
         `measure` False (an early heartbeat, `vm.heartbeat.capacity`): no load measurement, and the CPU counters are
         not read - the device measures with its regular heartbeat every 15 s, so the next measurement still covers
@@ -572,9 +572,9 @@ class VmManager:
         vms, sessions = await records.load(env.db)
         free = capacity.heartbeat()
         if vms == 0 and await records.ready_golden(env.db) is None and self._golden_awaited():
-            # a device without a ready golden (a new one builds it, KOR-67) can start no VM yet: it reports no room, so
-            # the hub places nothing here - no free RAM either, since the hub judges by that and not by slots (ADR-2928)
-            free |= {"vm_slots_free": 0, "pool_ready": 0}
+            # a device without a ready golden (a new one builds it, KOR-67) can start no VM yet: it reports no free RAM,
+            # so the hub places nothing here (ADR-2928)
+            free |= {"pool_ready": 0}
             capacity = replace(capacity, memory_free_mib=0, measured_free_mib=0)
         report: dict[str, object] = {
             **free,
@@ -583,15 +583,15 @@ class VmManager:
             "sessions_active": sessions,
             "work_vms_running": capacity.other_vms,
             # every input of the warning on its own, so the hub names what is short (contracts/changes/
-            # CAPACITY-STATE.md): the room `vm_slots_free` comes from, the really free RAM, the promise and its bound,
-            # and the queue - the work VMs waiting here will take their RAM
+            # CAPACITY-STATE.md): the room, the really free RAM, the promise and its bound, and the queue - the work VMs
+            # waiting here will take their RAM
             "memory_free_mib": capacity.memory_free_mib,
             "memory_measured_free_mib": capacity.measured_free_mib,
             "memory_promised_mib": capacity.promised_mib,
             "memory_promise_max_mib": capacity.promise_max_mib,
             "memory_queued_mib": admission.queued_mib(),
             "vms_queued": admission.queued(),
-        }  # no `sessions_per_vm` / `vms_max`: there are no fixed numbers any more (a hub reads absent as none)
+        }
         if measure:
             # the real CPU use since the previous regular heartbeat and the RAM use of the whole device: the two
             # figures the hub computes the device's load score from (the capacity above just probed the memory, so

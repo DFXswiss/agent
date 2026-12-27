@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from perf import samples
 from test_routes import StubNode, call, ctx  # noqa: F401 - the fixture is used by name
 
 SESSION_A = "01a200ce-0451-7080-a832-e27880063cf8"
+RUNNER_CAPACITY = Path(__file__).resolve().parents[3] / "src" / "agent_runner" / "vm" / "capacity.py"
 
 HUB_LOG = """INFO:     Started server process [24026]
 INFO:     127.0.0.1:50431 - "GET /v1/health HTTP/1.1" 200 OK
@@ -169,6 +171,8 @@ def test_route_load(ctx: Context) -> None:  # noqa: F811
         },
     )
     ctx.hub_node = ctx.runner_node = node
+    host_share = re.search(r"^VM_HOST_MIB = (\d+)$", RUNNER_CAPACITY.read_text(), re.MULTILINE)
+    assert host_share is not None
     status, answer = call(ctx, "GET", "/perf/load")
     assert status == 200
     assert answer["hub"] == answer["runner"] == "20:00  up 3 days, load averages: 2.10 3.00 4.00"
@@ -179,6 +183,7 @@ def test_route_load(ctx: Context) -> None:  # noqa: F811
         "running_memory_mib": 16384,
         "budget_mib": 512 * 1024 - 32768,
         "vm_memory_mib": 8192,
+        "vm_footprint_mib": 8192 + int(host_share[1]),
     }
     ctx.runner_node = LogNode({}, {("limactl", "list", "--json"): {"rc": 0, "stdout": listed, "stderr": ""}})
     status, answer = call(ctx, "GET", "/perf/load")

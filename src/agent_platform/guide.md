@@ -1481,7 +1481,7 @@ First an org admin names the task its VMs belong to and are billed to, and the s
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
-agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
@@ -1838,12 +1838,11 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+`capacity_reasons` (`memory`, `promised`, `queued`, or `unreported` for a device that reports no free memory),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory is short -, and `low_below_mib`, the free RAM under which it is short) and `load`
 (the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
 whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
-that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
-`session_limit` (sessions per VM of an older runner, null without a limit).
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device).
 Read them; do not work them out from
 `capacity`.
 A new session goes to the eligible device with the fewest active and reserved work units, counted across every

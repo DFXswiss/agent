@@ -4,6 +4,8 @@ repository joins by its entry there and by nothing else.
 - `repo` (`owner/name`) or `alias`, as `agent_hub.pulls.core_repos` names it;
 - `endpoints_per_vm`: how many endpoints one VM measures, at most `rules.MAX_ROWS`;
 - `seconds_per_endpoint`: how long one measurement takes with its set-up, for the order of the VMs;
+- `least_cores` (optional): the fewest cores of the VM of a test run, for a repository whose test runs need the memory
+  that comes with them;
 - `beside` (optional): the repositories a VM needs next to the measured one, by their name or `alias:<alias>`. Each VM
   gets them at the head of develop the run was started with, in `/<alias>`, or in `/<name>` without the owner
   (`agent_hub.measuring.sources`).
@@ -17,11 +19,13 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
+from agent_hub import vm_size
 from agent_hub.measuring.rules import MAX_ROWS
 from agent_hub.pulls import core_repos
 
 PATH = Path(__file__).with_name("repositories.json")
 _NUMBERS = ("endpoints_per_vm", "seconds_per_endpoint")
+_OPTIONAL = {"beside", "least_cores"}
 
 
 class RepositoriesInvalid(ValueError):
@@ -36,6 +40,7 @@ class Repository:
     endpoints_per_vm: int
     seconds_per_endpoint: int
     beside: tuple[str, ...] = ()
+    least_cores: int = 1
 
 
 def _beside(value: object, where: str, own: str, known: frozenset[str]) -> tuple[str, ...]:
@@ -52,9 +57,10 @@ def _beside(value: object, where: str, own: str, known: frozenset[str]) -> tuple
 def _entry(value: object, index: int, known: frozenset[str]) -> Repository:
     where = f"entry {index + 1}"
     names = {"repo", "alias"} & set(value) if isinstance(value, dict) else set()
-    if not isinstance(value, dict) or len(names) != 1 or set(value) - {"beside"} != names | set(_NUMBERS):
+    if not isinstance(value, dict) or len(names) != 1 or set(value) - _OPTIONAL != names | set(_NUMBERS):
         raise RepositoriesInvalid(
-            f"{where} has exactly one of repo and alias, and {', '.join(_NUMBERS)}; beside is optional"
+            f"{where} has exactly one of repo and alias, and {', '.join(_NUMBERS)}; "
+            f"{' and '.join(sorted(_OPTIONAL))} are optional"
         )
     key = f"alias:{value['alias']}" if "alias" in value else str(value["repo"]).lower()
     if key not in known:
@@ -64,8 +70,11 @@ def _entry(value: object, index: int, known: frozenset[str]) -> Repository:
             raise RepositoriesInvalid(f"{where}: {name} is a whole number from 1")
     if value["endpoints_per_vm"] > MAX_ROWS:
         raise RepositoriesInvalid(f"{where}: endpoints_per_vm is at most {MAX_ROWS}")
+    cores = value.get("least_cores", 1)
+    if type(cores) is not int or cores not in vm_size.ALL_SIZES:
+        raise RepositoriesInvalid(f"{where}: least_cores is one of {', '.join(map(str, vm_size.ALL_SIZES))}")
     beside = _beside(value.get("beside", []), where, key, known)
-    return Repository(key, value["endpoints_per_vm"], value["seconds_per_endpoint"], beside)
+    return Repository(key, value["endpoints_per_vm"], value["seconds_per_endpoint"], beside, cores)
 
 
 def parse(document: object) -> tuple[Repository, ...]:
