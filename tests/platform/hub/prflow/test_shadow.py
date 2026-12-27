@@ -1144,6 +1144,52 @@ def test_an_outage_loses_no_write_and_records_a_bounded_number_of_attempts(
     assert sorted(write.kind for write in writer.writes if write.kind != "ci_recover") == ["ci_dispatch", "status"]
 
 
+class Unclear(Kept):
+    """A writer that does not know the result of the `lost` writes after the first."""
+
+    def __init__(self, lost: int) -> None:
+        super().__init__()
+        self.lost = lost
+
+    def write(self, write: live.Write) -> None:
+        if self.writes and self.lost:
+            self.lost -= 1
+            raise live.WriteRefused("timeout")
+        super().write(write)
+
+
+@pytest.mark.parametrize(
+    ("lost", "written", "recorded"),
+    [(1, 2, 3), (1000, 1, 2 + plan.AGAIN_TRIES)],  # B alone was unclear; every write after the first is
+)
+def test_a_status_is_written_again_after_a_newer_one_that_may_have_arrived(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    *,
+    lost: int,
+    written: int,
+    recorded: int,
+) -> None:
+    """A, then B whose result is unknown, then A again: GitHub may show B, so A is written once more, and the attempts
+    end after `plan.AGAIN_TRIES` repeats also when none is ever confirmed."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    writer = Unclear(lost)
+    orgs = live.OrgWriters({ORG: writer})
+    for minute in range(120):
+        now, found = FIXED + timedelta(minutes=minute), Fixed(review1="defects" if minute == 1 else "missing")
+        _live(hub_pool, repo, now, found)
+        live.run_pass(hub_pool, now, orgs, found)
+    texts = [detail["description"] for detail in _kinds(owner, "status")]
+    assert texts == ["review1_missing", "review1_defects", *["review1_missing"] * (recorded - 2)]
+    assert [write.detail["description"] for write in writer.writes] == ["review1_missing"] * written
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    done = store.read_done(owner, pull, FIXED + timedelta(minutes=120), live=True)
+    assert (done.status, done.status_unknown) == ("review1_missing", False)
+
+
 def test_a_write_that_left_the_hub_ends_the_wait_of_the_ones_before(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
