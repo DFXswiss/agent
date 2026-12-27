@@ -601,18 +601,18 @@ def test_a_run_one_side_renamed_and_the_other_renewed_is_never_there_twice() -> 
 
 
 def test_measurements_of_a_wrong_clock_or_without_a_number() -> None:
-    """Cases the platform leaves to a person: a time ahead gives way to a real one, and a duration that does not read
-    clears no time until which the row is ignored."""
+    """Cases the platform leaves to a person: a time ahead gives way to a real one, and beside a duration that is no
+    number neither row stands."""
     old, own, ahead = measured("1", "2026-12-01"), measured("5", "2026-12-04"), measured("9", "2099-12-05")
     for sides_ in ((own, ahead), (ahead, own)):
         assert own_change.rows_kept(old, *sides_, own)
         assert not own_change.rows_kept(old, *sides_, ahead)
     ignored, unread = measured("5", "2026-12-04", "2027-01-02T00:00:00Z"), measured("x", "2026-12-05")
-    assert own_change.rows_kept(old, ignored, unread, measured("x", "2026-12-05", "2027-01-02T00:00:00Z"))
-    assert not own_change.rows_kept(old, ignored, unread, unread)
+    for head in (ignored, unread, measured("x", "2026-12-05", "2027-01-02T00:00:00Z")):
+        assert not own_change.rows_kept(old, ignored, unread, head)
     for unread in ("x", "nan"):  # of one time nobody can tell the slower one
         same = measured("7", "2026-12-04"), measured(unread, "2026-12-04")
-        assert all(own_change.rows_kept(old, *same, head) for head in same)
+        assert not any(own_change.rows_kept(old, *same, head) for head in same)
 
 
 def test_a_run_named_like_the_header_is_a_row_like_every_other() -> None:
