@@ -431,26 +431,30 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
           {t('records.reviews.none')}
         </p>
       )}
-      {first !== null && <Review org={org} row={first} />}
-      {second !== null && <Review org={org} row={second} />}
-      {view.carry
-        .filter((item) => item.reason !== null && !reviews.some((row) => row.record.review?.run === item.run))
-        .map((item) => (
-          <p
-            key={item.run}
-            className="m-0 text-sm text-gray-700"
-            data-testid="records.review.lapsed"
-            data-run={item.run}
-            data-reason={item.reason}
-          >
-            {t('records.review.lapsed', {
-              run: String(item.run),
-              head: item.reviewed_head.slice(0, SHORT),
-              reason: t(`records.review.lapsed.${item.reason!}`),
-            })}
-          </p>
-        ))}
+      {first !== null ? <Review org={org} row={first} /> : <Lapsed run={1} view={view} />}
+      {second !== null ? <Review org={org} row={second} /> : <Lapsed run={2} view={view} />}
     </div>
+  );
+}
+
+/** Why the review of an earlier head lapsed, for a run without a review of the current one (module comment, point 2). */
+function Lapsed({ run, view }: { readonly run: 1 | 2; readonly view: PullView }) {
+  const { t } = useI18n();
+  const found = view.carry.find((item) => item.run === run);
+  if (!found?.reason) return null;
+  return (
+    <p
+      className="m-0 text-sm text-gray-700"
+      data-testid="records.review.lapsed"
+      data-run={run}
+      data-reason={found.reason}
+    >
+      {t('records.review.lapsed', {
+        run: String(run),
+        head: found.reviewed_head.slice(0, SHORT),
+        reason: t(`records.review.lapsed.${found.reason}`),
+      })}
+    </p>
   );
 }
 
