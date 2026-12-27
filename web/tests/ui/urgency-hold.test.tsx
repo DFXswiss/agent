@@ -81,6 +81,12 @@ describe('the line of the task page', () => {
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
       /^Paused by its urgency “High”: the organization's free Fable quota is 4\.5%/,
     );
+    // a session of the second agent program is held by the quota of that program, with the same line
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'openai', urgency: 'high', threshold: 3 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Paused by its urgency “High”: the organization's free subscription quota of the second agent program is 4\.5%/,
+    );
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-variant', 'openai');
     // a malformed hold is none; and none at all
     act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'urgent' })));
     expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
@@ -102,6 +108,10 @@ describe('the line of the task page', () => {
       'Die Aufgabe geht weiter, sobald der Wert bei 6\u00a0% oder darüber liegt und die Pause mindestens 15 Minuten ' +
         'gedauert hat. Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; ' +
         '„Dringend“ immer.',
+    );
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, variant: 'openai' })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent des zweiten Agent-Programms der Organisation ist gerade nicht gemessen;/,
     );
   });
 

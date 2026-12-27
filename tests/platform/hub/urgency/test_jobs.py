@@ -19,11 +19,10 @@ from agent_hub.jobs.runner import check_jobs
 from agent_hub.models import access
 from agent_hub.registry import JOBS, concat_sequences, discover
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import jobs, rule, store
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.urgency.support import audits, figure_at, holds, recorded, started, subject
+from tests.platform.hub.urgency.support import audits, figures_of, holds, recorded, started, subject
 
 
 @pytest.fixture
@@ -60,7 +59,7 @@ def test_a_pass_ends_the_holds_of_ended_sessions(keys: Keys, caplog: pytest.LogC
 
 
 def test_a_pass_stores_the_figures_of_the_organizations_with_an_open_hold(keys: Keys) -> None:
-    """ADR-1148 section 7: the pass computes the figures of both variants of every organization with an open hold of
+    """ADR-1148 section 7: the pass computes the figures of every variant of every organization with an open hold of
     a live session and stores them, the reads of the task page and "My subscriptions" only read them."""
     task, session = started(keys)
     recorded(keys, subject(keys, session, task), 1.0)
@@ -69,6 +68,7 @@ def test_a_pass_stores_the_figures_of_the_organizations_with_an_open_hold(keys: 
     assert keys.rows("SELECT variant, computed_at FROM hub.urgency_figure ORDER BY variant") == [
         ("fable", keys.hub.clock()),
         ("general", keys.hub.clock()),
+        ("openai", keys.hub.clock()),
     ]
     assert jobs.figures(keys.hub) == 1
 
@@ -91,13 +91,13 @@ def test_a_pass_computes_first_and_holds_no_lock_while_it_computes(keys: Keys, m
 
     def org_figures(
         _connection: object, org: UUID, now: datetime, _platform: object, *, admin: bool = False
-    ) -> tuple[OrgFigure, None]:
+    ) -> rule.OrgFigures:
         del admin  # ADR-1907: the switch of an admin's private organization plays no part in this pass
         if org == last:
             # the pass computed the first organization already: nothing of it is written yet
             [(count,)] = keys.rows(held)
             locks.append(int(count))
-        return figure_at(5.0, now), None
+        return figures_of(now, general=5.0, openai=4.0)
 
     monkeypatch.setattr(rule, "org_figures", org_figures)
     keys.hub.clock.advance(60)
@@ -106,8 +106,10 @@ def test_a_pass_computes_first_and_holds_no_lock_while_it_computes(keys: Keys, m
     assert keys.rows("SELECT org_id, variant, free_percent FROM hub.urgency_figure ORDER BY org_id, variant") == [
         (earlier, "fable", None),
         (earlier, "general", 5.0),
+        (earlier, "openai", 4.0),
         (last, "fable", None),
         (last, "general", 5.0),
+        (last, "openai", 4.0),
     ]
 
 

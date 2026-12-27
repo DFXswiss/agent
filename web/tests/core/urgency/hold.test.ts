@@ -25,6 +25,10 @@ describe('the hold of a task', () => {
     expect(urgencyHold(servedHold({ urgency: 'high', threshold: 0 }))?.threshold).toBe(0);
   });
 
+  it.each(['general', 'fable', 'openai'])('takes a hold of the variant %s of either agent program', (variant) => {
+    expect(urgencyHold(servedHold({ variant }))?.variant).toBe(variant);
+  });
+
   it('counts none and every malformed one as none', () => {
     for (const value of [null, undefined, 'hold', []]) expect(urgencyHold(value)).toBeNull();
     const malformed: Record<string, unknown>[] = [

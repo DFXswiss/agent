@@ -18,8 +18,9 @@ import { isRecord } from '../registry';
 export const HELD_URGENCIES = ['low', 'normal', 'high'] as const;
 export type HeldUrgency = (typeof HELD_URGENCIES)[number];
 
-/** The variants of the figure: `fable` for a session whose model draws on the week of Fable (ADR-1148 section 1.3). */
-export const HOLD_VARIANTS = ['general', 'fable'] as const;
+/** The variants of the figure (ADR-1148 section 1.3): `fable` for a session whose model draws on the week of Fable,
+ *  `openai` for a session of the second agent program. */
+export const HOLD_VARIANTS = ['general', 'fable', 'openai'] as const;
 export type HoldVariant = (typeof HOLD_VARIANTS)[number];
 
 export interface HoldFigure {

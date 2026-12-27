@@ -19,6 +19,8 @@ from agent_hub.urgency import rule, store
 from tests.platform.hub.models.support import Keys
 
 Connection = psycopg.Connection[Any]
+PROGRAMS: dict[str, dict[str, Any]] = {"general": {}, "fable": {"fable": True}, "openai": {"family": "openai"}}
+"""The subject's fields of a session that draws on each variant: two of the first agent program, one of the second."""
 
 
 def figure_at(free: float, at: datetime) -> OrgFigure:
@@ -26,17 +28,24 @@ def figure_at(free: float, at: datetime) -> OrgFigure:
     return OrgFigure(free, at, 1)
 
 
+def figures_of(at: datetime, **free: float | None) -> rule.OrgFigures:
+    """The figures of an organization by variant, each measured at `at`; a variant not named has no figure."""
+    return {
+        variant: None if (found := free.get(variant)) is None else figure_at(found, at) for variant in rule.VARIANTS
+    }
+
+
 @dataclass
 class Figures:
     """The figure the rule reads (`judge`'s `figure`): `free` percent measured at `at`, None for no figure; every
-    read is kept in `asked` as `(org, fable)`."""
+    read is kept in `asked` as `(org, variant)`."""
 
     free: float | None
     at: datetime
-    asked: list[tuple[UUID, bool]] = field(default_factory=list)
+    asked: list[tuple[UUID, str]] = field(default_factory=list)
 
-    def __call__(self, _connection: Connection, org: UUID, _now: datetime, fable: bool) -> OrgFigure | None:
-        self.asked.append((org, fable))
+    def __call__(self, _connection: Connection, org: UUID, _now: datetime, variant: str) -> OrgFigure | None:
+        self.asked.append((org, variant))
         return None if self.free is None else figure_at(self.free, self.at)
 
 
@@ -46,10 +55,9 @@ def kept_as_computed(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     suites of the decision follow the hold over the walk through real readings; reading the kept row itself is tested
     in `test_rule` and the job's pass in `test_jobs`."""
 
-    def computed(_self: rule.Kept, connection: Connection, org: UUID, now: datetime, fable: bool) -> OrgFigure | None:
+    def computed(_self: rule.Kept, connection: Connection, org: UUID, now: datetime, variant: str) -> OrgFigure | None:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
-        general, fabled = rule.org_figures(connection, org, now, platform)
-        return fabled if fable else general
+        return rule.org_figures(connection, org, now, platform)[variant]
 
     monkeypatch.setattr(rule.Kept, "__call__", computed)
 

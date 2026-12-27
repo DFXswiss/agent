@@ -790,7 +790,7 @@ def _released(keys: Keys, orgs: list[str], used: float) -> str:
 def _figure(keys: Keys, org: str) -> float | None:
     """The general figure of `org` as the job `urgency.sweep` computes it now (`kept_as_computed`)."""
     with keys.hub.pool.connection() as connection:
-        found, _fable = rule.org_figures(connection, UUID(org), _now(keys), None)
+        found = rule.org_figures(connection, UUID(org), _now(keys), None)["general"]
     return None if found is None else found.free_percent
 
 

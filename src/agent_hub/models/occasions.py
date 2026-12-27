@@ -367,8 +367,8 @@ def waiting_orgs(connection: Connection) -> list[UUID]:
 
 
 def outage(connection: Connection, org: UUID, now: datetime, verified: access.Verified) -> list[Notification]:
-    """The notice of an outage of one organization with a waiting session whose subscriptions as a whole are out
-    (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked for each such
+    """The notice of an outage of one organization with a waiting session whose subscriptions of every agent program as
+    a whole are out (`access.org_outage`, `agent_hub.notifications.rules.no_access_rule`, once per outage): asked for each such
     organization in each pass of the periodic job, whatever the decisions of its sessions - a waiting order that stays
     as it is decides nothing again, and the subscriptions of the organization may run out only after it was made (a
     device that reports its reading later), so the admins are told within `REVIEW_SECONDS`. The rule takes its locks

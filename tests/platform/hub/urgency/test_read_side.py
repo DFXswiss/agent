@@ -224,8 +224,8 @@ def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     task, session = _held(keys)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["held"] == 2
-    # no figure until the job's next pass stores both variants
-    assert org["general"] is org["fable"] is None
+    # no figure until the job's next pass stores every variant
+    assert org["general"] is org["fable"] is org["openai"] is None
     jobs.sweep(keys.hub)
     [org] = _summary(keys)["urgency_holds"]["orgs"]
     assert org["general"] == pytest.approx(5.0)

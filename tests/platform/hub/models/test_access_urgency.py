@@ -934,8 +934,8 @@ def test_a_batch_reads_each_organizations_kept_figure_once_and_computes_none(
     monkeypatch.undo()  # the real `Kept`, reading the row the job keeps
     settings.bind(keys.hub.config)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        general, fable = rule.org_figures(connection, UUID(keys.org), _now(keys), None)
-        store.keep_figures(connection, [(UUID(keys.org), general, fable)], _now(keys))
+        figures = rule.org_figures(connection, UUID(keys.org), _now(keys), None)
+        store.keep_figures(connection, [(UUID(keys.org), figures)], _now(keys))
 
     def computed(*_args: Any) -> None:
         raise AssertionError("a decision computes the figure")
@@ -943,9 +943,9 @@ def test_a_batch_reads_each_organizations_kept_figure_once_and_computes_none(
     read: list[Any] = []
     call = rule.Kept.__call__
 
-    def counted(self: rule.Kept, connection: Any, org: Any, now: datetime, fable: bool) -> Any:
+    def counted(self: rule.Kept, connection: Any, org: Any, now: datetime, variant: str) -> Any:
         read.append((id(self), org))
-        return call(self, connection, org, now, fable)
+        return call(self, connection, org, now, variant)
 
     monkeypatch.setattr(rule, "org_figures", computed)
     monkeypatch.setattr(rule.Kept, "__call__", counted)
