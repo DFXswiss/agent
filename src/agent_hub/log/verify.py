@@ -718,6 +718,16 @@ class VerifiedLog:
         author = self.state.epoch_authors.get((scope, scope_id, epoch))
         return frozenset(holders | ({author} if author is not None else set()))
 
+    def held_epochs(self, principal: str, scope: str, scope_id: str) -> frozenset[int]:
+        """The epochs of `(scope, scope_id)` whose `epoch_holders` name `principal`, in one pass over the log."""
+        authors = self.state.epoch_authors.items()
+        held = {epoch for (*found, epoch), author in authors if found == [scope, scope_id] and author == principal}
+        for state in self.states:
+            epoch = state.epoch(scope, scope_id)
+            if epoch not in held and state.can_read(principal, scope, scope_id):
+                held.add(epoch)
+        return frozenset(held)
+
 
 def append_entries(
     log: VerifiedLog | None,

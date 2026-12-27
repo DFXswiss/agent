@@ -223,7 +223,7 @@
   "program.name": "Dein {program}-Abo",
   "shared.title": "Von deinen Tasks genutzt, im Besitz anderer",
   "mine.link": "Deine Nutzung davon und deine Tasks darauf: Wer hat wie viel genutzt",
-  "shared.hint": "Abos einer Organisation, mit deinen Organisationen geteilte und solche aus dem Pool des Betreibers: deine Sessions dürfen sie nutzen, sie zählen in „netto frei“ und „jetzt nutzbar“. Jedes steht mit der E-Mail-Adresse des Abos da, wo sie verschlüsselt für die Mitglieder hinterlegt ist. Fehlt sie noch, steht dort, warum, mit der ID des Abos. Ändern kannst du diese Abos nicht.",
+  "shared.hint": "Deine Sessions dürfen diese Abos nutzen; sie zählen in „netto frei“ und „jetzt nutzbar“. Fehlt die E-Mail-Adresse eines Abos, steht dort, warum, mit seiner ID. Ändern kannst du diese Abos nicht.",
   "shared.group.org": "Geteilt mit der Organisation",
   "shared.group.pool": "Pool des Betreibers",
   "start.heading": "Abos: netto frei",
