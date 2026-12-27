@@ -3,19 +3,29 @@ service's extension step."""
 
 from __future__ import annotations
 
+import contextlib
+import gc
+import json
+import tracemalloc
 import uuid
+from itertools import chain, repeat
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.log import vectors
+from agent_hub.log.verify import verify_log
 from agent_hub.orgs import logs
 from agent_hub.orgs.append import AppendResult, append_batch, hub_error
 from agent_hub.orgs.projections import REBUILDERS, rebuild_org
 from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
-from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries, new_id
+from tests.platform.hub.conftest import HubDatabase, start_hub
+from tests.platform.hub.orgs.support import OrgDraft, PlatformLog, World, insert_platform_entries, new_id
 
 
 def test_log_cache_evicts_the_least_recently_used() -> None:
@@ -98,6 +108,175 @@ def test_stored_logs_that_do_not_verify_are_never_used(world: World) -> None:
         connection.rollback()
     response = founder.browser.get(f"/v1/orgs/{draft.id}/catch-up")
     assert response.status_code == 200
+
+
+def kept(world: World, org: str) -> bool:
+    """Whether this process keeps the verified log of the org at its stored head."""
+    with world.hub.pool.connection() as connection:
+        row = logs.org_row(connection, uuid.UUID(org))
+    assert row is not None
+    return logs.ORG_LOGS.get(row.id, row.head_seq, row.head_hash) is not None
+
+
+def three_orgs(world: World) -> tuple[OrgDraft, OrgDraft, OrgDraft]:
+    """An organization with four entries and, created before it, two with one each; no log of them is kept."""
+    first, second, long = (world.public_org() for _ in range(3))
+    for _ in range(3):
+        wg = new_id()
+        long.add("wg_create", long.founder, wg=wg, epoch=1)
+        assert long.post(long.founder, long.wraps(long.founder, "wg", wg, 1, [long.founder])).status_code == 200
+    logs.ORG_LOGS.clear()
+    return long, first, second
+
+
+@pytest.mark.parametrize(("ticks", "verified"), [(6, [True, False, False]), (4, [False, False, False])])
+def test_the_start_verifies_the_longest_log_first_and_ends_in_time(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, ticks: int, verified: list[bool]
+) -> None:
+    """The clock is read at the start, before each log and after each entry: the limit passes after the first log (6
+    readings) or within it (4)."""
+    drafts = three_orgs(world)
+    clock = chain(repeat(0.0, ticks), repeat(9.0))
+    with monkeypatch.context() as patched:
+        patched.setattr(logs, "monotonic", lambda: next(clock))
+        logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key, limit=5.0)
+    assert [kept(world, draft.id) for draft in drafts] == verified
+    assert f"{sum(verified)} of 3 verified before the hub serves" in caplog.text
+
+
+def test_the_start_gives_a_log_over_the_bound_of_the_memory_up(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    drafts = three_orgs(world)
+    with world.hub.pool.connection() as connection:
+        row = logs.org_row(connection, uuid.UUID(drafts[0].id))
+        assert row is not None
+        size = logs._verified_within(connection, row, None, 2**30, float("inf"))
+        assert logs._verified_within(connection, row, None, 0, 0.0) == 0  # kept already
+        logs.ORG_LOGS.clear()
+        texts = connection.execute(logs._TEXTS_TO, (row.id, row.head_seq)).fetchone()
+        assert texts is not None
+        room = int(texts[0]) * logs.WARM_PER_TEXT - 1
+        with monkeypatch.context() as patched:
+            patched.setattr(logs, "_ENTRIES_TO", "no statement")  # refused by its texts, none of them read
+            with pytest.raises(logs._LeftOut):
+                logs._verified_within(connection, row, None, room, float("inf"))
+    logs.ORG_LOGS.clear()
+    monkeypatch.setattr(logs, "WARM_BYTES", size - 1)
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
+    assert [kept(world, draft.id) for draft in drafts] == [False, True, True]
+    logs.ORG_LOGS.clear()
+    monkeypatch.setattr(logs, "WARM_BYTES", size)  # the longest takes all of it
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
+    assert [kept(world, draft.id) for draft in drafts] == [True, False, False]
+
+
+def rotations(count: int) -> vectors.LogBuilder:
+    """A log of key rotations: every state names every epoch before it."""
+    log = vectors.LogBuilder()
+    log.genesis()
+    for epoch in range(2, count + 2):
+        log.add("rotate", "alice", scope="org", scope_id=vectors.ORG, epoch=epoch)
+    return log
+
+
+def members(count: int, workgroups: int) -> vectors.LogBuilder:
+    """A log of members who each get access to every workgroup by one entry: few entries, large states."""
+    log = vectors.LogBuilder()
+    log.genesis()
+    wgs = [vectors.pid(f"workgroup{number}") for number in range(workgroups)]
+    for wg in wgs:
+        log.add("wg_create", "alice", wg=wg, epoch=1)
+    for number in range(count):
+        log.invite_user("alice", f"member{number}", wgs=dict.fromkeys(wgs, "read"))
+        log.accept(f"member{number}")
+    return log
+
+
+@pytest.mark.parametrize("log", [rotations(300), members(60, 30)], ids=["rotations", "members"])
+def test_the_counted_memory_of_a_log_covers_what_it_takes(log: vectors.LogBuilder) -> None:
+    """`_grown` and the texts count at least what a decoded and verified log holds, and at most three times as much."""
+    texts = [json.dumps(entry, separators=(",", ":")) for entry in log.entries]
+    gc.collect()
+    tracemalloc.start()
+    try:
+        verified = verify_log([json.loads(text) for text in texts], vectors.sig_pk("alice"))
+        gc.collect()
+        held = tracemalloc.get_traced_memory()[0]
+    finally:
+        tracemalloc.stop()
+    before = (None, *verified.states[:-1])
+    counted = sum(len(text) * logs.WARM_PER_TEXT for text in texts)
+    counted += sum(logs._grown(old, new) for old, new in zip(before, verified.states, strict=True))
+    print(f"memory of {len(texts)} entries: held {held}, counted {counted}")
+    assert held <= counted <= 3 * held
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE hub.user_identity SET sig_pub = decode(repeat('01', 32), 'hex') WHERE user_id = %(founder)s",
+        "DELETE FROM hub.user_identity WHERE user_id = %(founder)s",
+        "DELETE FROM hub.membership_entry WHERE org_id = %(org)s",
+        "UPDATE hub.org SET log_head_hash = repeat('x', 43) WHERE id = %(org)s",
+        "UPDATE hub.membership_entry SET entry_text = 'no JSON' WHERE org_id = %(org)s",
+    ],
+    ids=["other founder", "no founder", "no entries", "other head", "no JSON"],
+)
+def test_a_log_that_does_not_verify_holds_no_other_back(
+    world: World, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, change: str
+) -> None:
+    long, broken, short = three_orgs(world)
+    with migrated_db.admin() as admin:
+        # tables changed by hand: no foreign key and not the trigger of the append-only table refuse it
+        admin.execute("SET session_replication_role = replica")
+        admin.execute("ALTER TABLE hub.membership_entry DISABLE TRIGGER USER")
+        admin.execute(change, {"founder": broken.founder.id, "org": broken.id})
+    ids = [row[0] for row in world.rows("SELECT id::text FROM hub.org ORDER BY log_head_seq DESC, id")]
+    assert ids == [long.id, broken.id, short.id]
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
+    assert [kept(world, draft.id) for draft in (long, broken, short)] == [True, False, True]
+    assert "2 of 3 verified before the hub serves" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("table", "logged"), [("membership_entry", "0 of 1 verified"), ("org", "not verified before the hub serves")]
+)
+def test_a_held_lock_never_holds_the_start_up(
+    world: World, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture, table: str, logged: str
+) -> None:
+    """The database ends the holder after 5 s, so that a start without its limit fails here instead of waiting."""
+    draft = world.public_org()
+    logs.ORG_LOGS.clear()
+    owner.execute("SET idle_in_transaction_session_timeout = '5s'")
+    with owner.transaction():
+        owner.execute(f"LOCK TABLE hub.{table} IN ACCESS EXCLUSIVE MODE")
+        logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
+    assert logged in caplog.text
+    assert not kept(world, draft.id)
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)  # the connection has its own limits again
+    assert kept(world, draft.id)
+
+
+def test_a_start_that_cannot_verify_the_membership_logs_still_starts(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    draft = world.public_org()
+    logs.ORG_LOGS.clear()
+    closed: Any = ConnectionPool("", open=False)  # every connection is refused
+    logs.warm_org_logs(closed, world.hub.config.platform_root_key)
+    assert "membership logs: not verified before the hub serves" in caplog.text
+    foreign = PlatformLog()
+    foreign.add("root", pub="A" * 43)
+    insert_platform_entries(world.hub.pool, foreign.entries, world.hub.clock())
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)  # the platform log is not verified
+    assert "as the platform log is not" in caplog.text
+    assert not kept(world, draft.id)
+
+
+def test_the_hub_verifies_the_membership_logs_before_it_serves(world: World) -> None:
+    draft = world.public_org()
+    logs.ORG_LOGS.clear()
+    with contextlib.contextmanager(start_hub)(world.hub.config, world.hub.pool, world.hub.clock):
+        assert kept(world, draft.id)
 
 
 def test_a_stored_platform_log_that_does_not_verify_is_refused(world: World) -> None:
