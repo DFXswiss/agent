@@ -144,17 +144,23 @@ describe('the need of a subscription', () => {
     // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
     expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
-    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe('/subscriptions/all?login=a%20b');
+    expect(loginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe(
+      '/subscriptions/all?login=a%20b',
+    );
     expect(loginPath({ key: 'own', source: 'record', provider: 'claude', primary: true })).toBe(
       '/subscriptions/access#settings-credentials',
     );
-    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude', primary: false })).toBe('/subscriptions/all');
+    expect(loginPath({ key: 'operator:x', source: 'operator', provider: 'claude', primary: false })).toBe(
+      '/subscriptions/all',
+    );
     // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
     // `loginPath`
     expect(startLoginPath({ key: 'own', source: 'record', provider: 'claude', primary: true })).toBe(
       `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`,
     );
-    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe('/subscriptions/all?login=a%20b');
+    expect(startLoginPath({ key: 'a b', source: 'record', provider: 'claude', primary: false })).toBe(
+      '/subscriptions/all?login=a%20b',
+    );
     // every login of the second provider stands on that page, without the parameter of the first one's
     for (const primary of [false, true])
       expect(startLoginPath({ key: 'p', source: 'record', provider: 'openai', primary })).toBe(

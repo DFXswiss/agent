@@ -95,6 +95,9 @@ def refused(code: str, **detail: object) -> PlatformError:
 class Hub:
     """The routes the commands call, with the records as the hub keeps them (module docstring)."""
 
+    older = False
+    """A hub before the one list of both providers (PR-3381): it refuses `list=one`."""
+
     def __init__(self, builder: v.LogBuilder) -> None:
         self.builder = builder
         self.log = verify_log(builder.entries, v.sig_pk("alice"), platform=PLATFORM)
@@ -147,8 +150,6 @@ class Hub:
         that lands between the caller's read and its write."""
         self.company: dict[str, Json] = {}
         """The organization's company GitHub records (`PUT /v1/github-identities/{id}` with `key`)."""
-        self.older = False
-        """A hub before the one list of both providers (PR-3381): it refuses `list=one`."""
         self.unchecked: list[str] | None = None
         """The subscriptions the list names in `unchecked`; None: the answer of an older hub."""
 

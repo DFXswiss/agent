@@ -36,7 +36,6 @@ import {
 import {
   account,
   answer,
-  asked,
   assertHubAnswer,
   entry,
   factor,
@@ -160,7 +159,9 @@ describe('the query', () => {
     const context = { client, store: store(true) } as never;
     const found = await loadSummary(context, [row(id(1), { name: 'Team' })], null, NOW);
     expect(found.at).toBe(NOW);
-    expect(client.calls[0]!.target).toBe(`${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}&list=one`);
+    expect(client.calls[0]!.target).toBe(
+      `${SUMMARY}?names=${encodeURIComponent(`${id(1)}:ca8b22d0db83a22d`)}&list=one`,
+    );
     // anybody else: no names
     await loadSummary({ client, store: store(false) } as never, [row(id(1), { name: 'Team' })], null, NOW);
     expect(client.calls[1]!.target).toBe(`${SUMMARY}?list=one`);

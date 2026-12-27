@@ -170,7 +170,10 @@ describe("an organization's subscriptions in an admin's browser", () => {
     expect(await listed({ ...silent, ...both })).toEqual([[C], [C], 1]);
     // the second provider's records alike
     const { plain, named, shut } = await orgPrograms(world);
-    const current = (await t.client.request('GET', `/v1/orgs/${t.org}/subscriptions?records=sealed&list=one`)) as object;
+    const current = (await t.client.request(
+      'GET',
+      `/v1/orgs/${t.org}/subscriptions?records=sealed&list=one`,
+    )) as object;
     const asking = { count: 3, subscriptions: [plain, named, shut] };
     const open = { count: 2, subscriptions: [plain, shut] };
     expect(await listed({ ...current, owner_requests: asking, unchecked: open })).toEqual([[named], [named], 2]);

@@ -17,9 +17,9 @@ from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.consumption import consumption, empty
+from .fakes.onelist import FORMS
 from .fakes.sessions import add_session
 from .fakes.sessions import state_of as sessions_of
-from .fakes.onelist import FORMS
 from .fakes.subscriptions import add, second, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task

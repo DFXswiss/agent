@@ -126,7 +126,9 @@ describe('the one name of every subscription', () => {
     expect(screen.getAllByTestId('title').find((node) => node.dataset.key === OWN)).toHaveTextContent('own sessions');
     // one of the second provider alike
     expect(titleOf(PROGRAM)).toBe('my-gpt@example.com');
-    expect(screen.getAllByTestId('title').find((node) => node.dataset.key === PROGRAM)).toHaveTextContent('own sessions');
+    expect(screen.getAllByTestId('title').find((node) => node.dataset.key === PROGRAM)).toHaveTextContent(
+      'own sessions',
+    );
     expect(titleOf('operator:seat-file')).toContain(
       'Token file seat-file (subscription operator:seat-file) – it has no address',
     );

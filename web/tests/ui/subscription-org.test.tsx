@@ -426,7 +426,8 @@ describe('adding a subscription to the organization', () => {
         list,
         () =>
           new Promise((resolve, reject) => {
-            end = () => (fails ? reject(new HubError('unavailable', 503)) : resolve({ subscriptions: [], records: [] }));
+            end = () =>
+              fails ? reject(new HubError('unavailable', 503)) : resolve({ subscriptions: [], records: [] });
           }),
       );
       await w.d.respond(index, { step: 'done' }, true);

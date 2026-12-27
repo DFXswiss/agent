@@ -365,9 +365,7 @@ export function SubscriptionCard({
             type="button"
             className={PRIMARY}
             onClick={() =>
-              void run(() =>
-                removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'),
-              )
+              void run(() => removeSubscription(app.tasks, item.id, owned === undefined && item.provider === 'openai'))
             }
             data-testid="subcard.remove.yes"
           >

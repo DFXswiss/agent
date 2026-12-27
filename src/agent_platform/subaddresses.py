@@ -48,6 +48,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from agent_platform.errors import PlatformError
+from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG
@@ -397,9 +398,9 @@ def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
     keys = account.org_cred_keys(org)
     records = sublist.records_by_id(answer)
     emails: Opened = {}
-    for row in subscriptions.rows_of(answer, "subscriptions"):
+    for row in rows_of(answer, "subscriptions"):
         record_id, second = str(row.get("id")), row.get("kind") == PROGRAM_KIND
-        record = records.get(record_id)
+        record = records.get(record_id) or {}  # none for this row: refused as a record without a header
         found = {"owner_id": org, "record": record}
         kind = PROGRAM_KIND if second else CLAUDE_KIND
         try:

@@ -12,6 +12,7 @@ import pytest
 
 from agent_platform import sublist
 from agent_platform.errors import PlatformError
+from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
 
 Json = dict[str, Any]
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api"
@@ -67,7 +68,7 @@ def fixture(name: str, case: str) -> Json:
 
 
 def login(**header: Any) -> Json:
-    named = {"id": RECORD, "owner": USER, "kind": sublist.PROGRAM_KIND, "version": 4, "epoch": 2}
+    named = {"id": RECORD, "owner": USER, "kind": PROGRAM_KIND, "version": 4, "epoch": 2}
     return {"header": {**named, "ts": "2026-12-21T12:00:00.000Z", **header}, "ct": "c", "sig": "s"}
 
 
@@ -93,8 +94,8 @@ def test_the_one_list_is_one_request_and_its_answer_is_taken_as_it_is() -> None:
     for row in (*own["subscriptions"], *org["subscriptions"]):
         assert sublist.checked(row) is row
         assert set(row) >= SHAPE
-    assert {row["kind"] for row in own["subscriptions"]} == {sublist.CLAUDE_KIND, sublist.PROGRAM_KIND}
-    assert {row["kind"] for row in org["subscriptions"]} == {sublist.CLAUDE_KIND, sublist.PROGRAM_KIND}
+    assert {row["kind"] for row in own["subscriptions"]} == {CLAUDE_KIND, PROGRAM_KIND}
+    assert {row["kind"] for row in org["subscriptions"]} == {CLAUDE_KIND, PROGRAM_KIND}
 
 
 @pytest.mark.parametrize(
@@ -137,13 +138,13 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
     assert len(first) == len(before["subscriptions"])
     for row, given in zip(first, before["subscriptions"], strict=True):
         assert set(row) >= SHAPE
-        assert (row["kind"], row["provider"]) == (sublist.CLAUDE_KIND, "claude")
+        assert (row["kind"], row["provider"]) == (CLAUDE_KIND, "claude")
         assert {name: row[name] for name in given} == given
         assert sublist.checked(row) is row
     assert second == {
         **sublist.NOTHING,
         "id": RECORD,
-        "kind": sublist.PROGRAM_KIND,
+        "kind": PROGRAM_KIND,
         "provider": "openai",
         "owner_id": USER,
         "primary": True,
@@ -162,7 +163,7 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
 def test_a_user_without_a_login_of_the_second_provider_and_a_refused_read_of_it() -> None:
     answers = older("subscriptions-list.response", "basic", MINE)
     account = at({**answers, ("GET", sublist.SECOND_PATH): GONE})
-    assert {row["kind"] for row in sublist.mine(account)["subscriptions"]} == {sublist.CLAUDE_KIND}
+    assert {row["kind"] for row in sublist.mine(account)["subscriptions"]} == {CLAUDE_KIND}
     # a hub that cannot answer now is no user without the login
     account = at({**answers, ("GET", sublist.SECOND_PATH): refused("unavailable")})
     with pytest.raises(PlatformError) as passed:
@@ -182,8 +183,8 @@ def test_an_organizations_list_of_an_older_hub_in_the_one_shape(case: str, secon
     listed = sublist.of_org(at(answers), ORG, sealed=True)
     assert "program_records" not in listed
     rows = listed["subscriptions"]
-    ours = [row for row in rows if row["kind"] == sublist.PROGRAM_KIND]
-    given = [item for item in before.get("program_records", []) if item["kind"] == sublist.PROGRAM_KIND]
+    ours = [row for row in rows if row["kind"] == PROGRAM_KIND]
+    given = [item for item in before.get("program_records", []) if item["kind"] == PROGRAM_KIND]
     assert (len(ours), len(rows)) == (seconds, seconds + len(before["subscriptions"]))
     assert all(set(row) >= SHAPE and sublist.checked(row) is row for row in rows)
     for row, item in zip(ours, given, strict=True):
@@ -202,7 +203,7 @@ def test_an_organizations_list_of_an_older_hub_in_the_one_shape(case: str, secon
 def test_the_kas_login_of_an_older_hub_is_no_subscription() -> None:
     """It stands among the records of the second provider there, and in a field of its own in the one form."""
     kas = {"kind": "kas", "record": login(kind="kas")}
-    second = {"kind": sublist.PROGRAM_KIND, "record": login()}
+    second = {"kind": PROGRAM_KIND, "record": login()}
     answer = {"subscriptions": [], "program_records": [kas, second], "rotation_due": True}
     answers = {("GET", f"{OF_ORG}?list=one"): OLDER, ("GET", OF_ORG): answer}
     listed = sublist.of_org(at(answers), ORG)
@@ -213,7 +214,7 @@ def test_the_kas_login_of_an_older_hub_is_no_subscription() -> None:
 @pytest.mark.parametrize("record", ["sealed", None, {"header": "sealed"}, {"header": {"id": 7}}])
 def test_a_record_without_a_header_is_still_a_row(record: Any) -> None:
     """An older hub names a record by its header alone: one that has none is a row without a name, never one less."""
-    answer = {"subscriptions": [], "program_records": [{"kind": sublist.PROGRAM_KIND, "record": record}]}
+    answer = {"subscriptions": [], "program_records": [{"kind": PROGRAM_KIND, "record": record}]}
     path = f"{OF_ORG}?records=sealed"
     account = at({("GET", f"{path}&list=one"): OLDER, ("GET", path): answer})
     [row] = sublist.of_org(account, ORG, sealed=True)["subscriptions"]
@@ -291,7 +292,7 @@ def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind() ->
 
 
 def test_a_removal_names_the_kind_the_hub_names() -> None:
-    kind = sublist.PROGRAM_KIND
+    kind = PROGRAM_KIND
     assert sublist.discard(at({("DELETE", BY_ID): {"kind": kind}}), RECORD) == kind
     assert sublist.discard(at({("DELETE", BY_ID): {}}), RECORD) is None  # an older hub
     assert sublist.discard(at({("DELETE", BY_ID): GONE}), RECORD) is None
@@ -302,12 +303,12 @@ def test_a_removal_names_the_kind_the_hub_names() -> None:
 
 
 def test_the_kind_of_a_record_is_its_headers() -> None:
-    assert sublist.kind_of({"record": login()}) == sublist.PROGRAM_KIND
-    for record in (login(kind=sublist.CLAUDE_KIND), login(kind="github"), {"header": None}, None):
-        assert sublist.kind_of({"record": record}) == sublist.CLAUDE_KIND
+    assert sublist.kind_of({"record": login()}) == PROGRAM_KIND
+    for record in (login(kind=CLAUDE_KIND), login(kind="github"), {"header": None}, None):
+        assert sublist.kind_of({"record": record}) == CLAUDE_KIND
 
 
-@pytest.mark.parametrize("kind", [sublist.CLAUDE_KIND, sublist.PROGRAM_KIND])
+@pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
 @pytest.mark.parametrize(
     "broken",
     [

@@ -191,10 +191,7 @@ def test_a_persons_subscription_shows_its_reading_need_and_limits(desk: Any, kin
     the limit that says why; only the week of the first provider's one model is its own."""
     studio = _studio(desk)
     writer = studio.scene.writer
-    if kind == KIND:
-        record_id = _own(studio, writer)
-    else:
-        record_id = str(own_records._created(studio.desk, writer)["header"]["id"])
+    record_id = _own(studio, writer) if kind == KIND else str(own_records._created(studio.desk, writer)["header"]["id"])
     now = studio.hub.clock()
     windows = [window("five_hour", 25, format_time(now + timedelta(hours=2)))]
     studio.execute(
@@ -238,17 +235,20 @@ def test_without_the_second_program_the_list_names_the_first_ones_alone(desk: An
 
 @pytest.mark.parametrize("kind", [FIRST, KIND])
 @pytest.mark.parametrize("primary", [True, False])
-def test_the_routes_by_id_serve_a_persons_record_of_either_provider(desk: Any, kind: str, primary: bool) -> None:
-    """Read, history of its limits and removal by ID, for the primary record of both providers and for a further one (a
-    person's further one of the second provider is stored directly: its creation is not part of this list); unknown to
-    everybody else."""
+def test_the_routes_by_id_serve_a_persons_record_of_either_provider(
+    desk: Any, owner: Any, kind: str, primary: bool
+) -> None:
+    """Read, history of its limits and removal by ID, for the primary record of both providers and for a further one;
+    unknown to everybody else. A person cannot store a further one of the second provider yet (the check
+    `credential_primary_check` of the table), so the test's own database drops that check for it."""
     studio = _studio(desk)
     writer, reader = studio.scene.writer, studio.scene.reader
-    record = studio.desk.record(writer, kind, **({"body": PROGRAM_LOGIN} if kind == KIND else {}))
+    record = studio.desk.record(writer, kind, body=PROGRAM_LOGIN if kind == KIND else None)
     record_id = str(record["header"]["id"])
     stored = writer.browser.put(f"/v1/me/credentials/{kind}", json={"record": record, "expected_version": 0})
     assert stored.status_code == 200, stored.text
     if not primary:
+        owner.execute("ALTER TABLE hub.credential DROP CONSTRAINT credential_primary_check")
         studio.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record_id)
     path = f"/v1/subscriptions/{record_id}"
     assert reader.browser.get(path).status_code == 404

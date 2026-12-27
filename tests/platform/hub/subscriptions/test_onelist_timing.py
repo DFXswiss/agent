@@ -35,6 +35,7 @@ from tests.platform.hub.subscriptions.test_org_program_manage_timing import (
     _HISTORY,
     _NEEDS,
     _READINGS,
+    _V7,
     ENDED,
     Routes,
     _restart,
@@ -53,10 +54,10 @@ pytestmark = [pytest.mark.timing, pytest.mark.timeout(900)]
 FIRST = first_program.KIND
 HELD = 3
 """The limits that hold for every subscription."""
-_LIMITS = """
+_LIMITS = f"""
 INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)
-SELECT gen_random_uuid(), c.id::text, 'exhausted', %(now)s - i * interval '1 minute', %(now)s + i * interval '1 hour',
-  %(org)s, gen_random_uuid(), %(device)s, %(now)s
+SELECT {_V7}, c.id::text, 'exhausted', %(now)s - i * interval '1 minute', %(now)s + i * interval '1 hour',
+  %(org)s, {_V7}, %(device)s, %(now)s
 FROM hub.credential c, generate_series(1, %(held)s) i WHERE c.owner_id = %(org)s
 """
 _USES = """
