@@ -493,7 +493,7 @@
         },
         "org_program_subscriptions": {
           "type": "boolean",
-          "description": "ADR-1882, amendment of 2026-12-24: an organization stores further subscriptions of the second agent program beside its primary one; it guards the creation alone (PUT /v1/subscriptions/{id}, PUT /v1/device/subscriptions/{id} and a program.login for a new record), stored ones are listed, renamed, renewed, logged out and removed whatever it says; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1882, amendment of 2026-12-24: an organization stores several subscriptions of the second agent program; it guards the creation alone (PUT /v1/subscriptions/{id}, PUT /v1/device/subscriptions/{id} and a program.login for a new record), stored ones are listed, renamed, renewed, logged out and removed whatever it says; absent from a hub older than the feature, which a client reads as off"
         },
         "central_images": {
           "type": "boolean",

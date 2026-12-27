@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-subscriptions-list.response.json",
   "title": "GET /v1/device/subscriptions response",
-  "description": "The metadata of every subscription record of the owner of the asked kind, newest change first (03-api.md section 6.1); 201: the further subscriptions an organization holds and its primary one of the second program.",
+  "description": "The metadata of every subscription record of the owner of the asked kind, newest change first (03-api.md section 6.1); 201: the 200 subscriptions of one program an organization may hold and one more it held before that bound.",
   "type": "object",
   "properties": {
     "subscriptions": {

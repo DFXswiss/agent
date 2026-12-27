@@ -197,8 +197,9 @@ messages, written when the user has joined (`joined`), since they are sealed to 
 full list holds (`agent_hub.costs.read.TASKS_MAX`), each with `value_hours` token hours in the last 30 days, more
 responsible people than its overview shows, and `value_subscriptions` of the shared subscriptions with a tier.
 `value_served`, `value_usage_*`: the usage rows of `hub.subscription_usage` the overview and its settings write find the
-subscriptions that served the organization in (about 1.27 million rows, as in production): a member's primary record and
-`value_served` further records without a use mirror (counted only because they served) carry `value_usage_sessions`
+subscriptions that served the organization in (about 1.27 million rows, as in production): a member's own
+subscription and `value_served` other records without a use mirror (counted only because they served) carry
+`value_usage_sessions`
 sessions of the volume org in every five-minute slot of the last `value_usage_days` days and `value_usage_foreign`
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
@@ -1339,12 +1340,12 @@ class Seeder:
 
     def value_usage(self, org: Org, people: Sequence[str], counts: Mapping[str, int]) -> list[str]:
         """The usage rows of the AI value overview (ADR-1164; rows without content, as the outbox stores them): a
-        primary record of the first of `people` and `value_served` further records of the next ones without a use
+        subscription that serves the first of `people` and `value_served` other records of the next ones without a use
         mirror, created 100 days ago, are counted only because they served the organization. They carry
         `value_usage_sessions` sessions of the volume org in every five-minute slot of the last `value_usage_days` days
-        (`VALUE_USAGE`), and the primary record and the first further one `value_usage_foreign` sessions of another
+        (`VALUE_USAGE`), and the own subscription and the first other one `value_usage_foreign` sessions of another
         organization. The shared subscriptions get no row, so the pages of "Who used how much" keep their data. The
-        records, the primary one first."""
+        records, the own subscription first."""
         at = now()
         created = at - timedelta(days=100)
         owners = [people[index % len(people)] for index in range(counts["value_served"] + 1)]
