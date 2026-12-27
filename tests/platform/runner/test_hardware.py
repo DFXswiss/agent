@@ -92,7 +92,7 @@ def test_other_systems_and_the_host_name_fallback() -> None:
     [
         ("runner-07.example.org", "runner-07"),
         ("runner-07", "runner-07"),
-        (" Runner-07.local\n", "Runner-07"),
+        (" Runner-07.example.net\n", "Runner-07"),
         ("localhost", None),
         ("LOCALHOST.localdomain", None),
         ("localhost.lan", None),

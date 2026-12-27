@@ -189,7 +189,7 @@ describe('labelling devices without a label', () => {
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([a.dev1!.id]);
     const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
-    // both pages before the decision, and both again directly before the write (`stillProposed`)
+    // both pages before the decision, and both again directly before the write (`stillUnnamed`)
     expect(pulls).toHaveLength(4);
     expect(pulls.every((target) => target.includes('kinds=device.profile') && target.includes('limit=1000'))).toBe(
       true,
@@ -312,9 +312,9 @@ describe('labelling devices without a label', () => {
   it('names nothing for an org whose log is not known', async () => {
     const { w, a } = await setup();
     const rows = [hubRow(a.dev1!.id, { name_hint: 'Mac' }) as unknown as HubDevice];
-    expect(unnamed(w.store.getState(), 'unknown-org', rows, new Map())).toEqual([]);
-    expect(unnamed(w.store.getState(), w.org, rows, new Map())).toEqual([{ device: a.dev1!.id, name: 'Mac' }]);
-    expect(unnamed(w.store.getState(), w.org, rows, new Map([[a.dev1!.id, 1]]))).toEqual([]);
+    expect(unnamed(w.store.getState(), 'unknown-org', rows, new Set())).toEqual([]);
+    expect(unnamed(w.store.getState(), w.org, rows, new Set())).toEqual([{ device: a.dev1!.id, name: 'Mac' }]);
+    expect(unnamed(w.store.getState(), w.org, rows, new Set([a.dev1!.id]))).toEqual([]);
     // the store's entries count by their unchecked header, whatever their status; other kinds do not
     putEvents(w.store, w.org, [
       {
@@ -329,7 +329,7 @@ describe('labelling devices without a label', () => {
         body: null,
       },
     ]);
-    expect(unnamed(w.store.getState(), w.org, rows, new Map())).toHaveLength(1);
+    expect(unnamed(w.store.getState(), w.org, rows, new Set())).toHaveLength(1);
     putEvents(w.store, w.org, [
       {
         org: w.org,
@@ -343,8 +343,8 @@ describe('labelling devices without a label', () => {
         body: null,
       },
     ]);
-    expect(unnamed(w.store.getState(), w.org, rows, new Map())).toEqual([]);
-    expect(profiled(w.store.getState(), 'no-events')).toEqual(new Map());
+    expect(unnamed(w.store.getState(), w.org, rows, new Set())).toEqual([]);
+    expect(profiled(w.store.getState(), 'no-events')).toEqual(new Set());
     // an entry without an event object names nothing
     putEvents(w.store, 'bare', [
       {
@@ -359,7 +359,7 @@ describe('labelling devices without a label', () => {
         body: null,
       },
     ]);
-    expect(profiled(w.store.getState(), 'bare')).toEqual(new Map());
+    expect(profiled(w.store.getState(), 'bare')).toEqual(new Set());
   });
 
   it('runs once per org and sign-in, and again after a failure', async () => {
@@ -393,14 +393,12 @@ describe('the host name (ADR-3033)', () => {
     expect(proposedLabel(undefined, undefined)).toBeNull();
     const long = 'x'.repeat(NAME_MAX - 3);
     expect(proposedLabel('runner-07', long)).toBe(long);
-    expect(proposedLabel('runner-07', long, false)).toBeNull();
   });
 
   it('is proposed alone when the hardware name is the host name (a computer without a model)', () => {
     for (const hint of ['runner-07', ' Runner-07 ', 'runner-07.example.org', 'RUNNER-07.Example.Org']) {
       expect(isHostHint('runner-07', hint)).toBe(true);
       expect(proposedLabel('runner-07', hint)).toBe('runner-07');
-      expect(proposedLabel('runner-07', hint, false)).toBe('runner-07');
     }
     for (const hint of ['Mac mini M4', 'runner-070', 'runner-07 box', 'example.runner-07']) {
       expect(isHostHint('runner-07', hint)).toBe(false);
@@ -445,27 +443,41 @@ describe('labelling devices by their host names (ADR-3033)', () => {
     expect(await labelsWritten(w, a.ada!)).toEqual([[a.dev1!.id, 'Mac mini M4']]);
   });
 
-  it('relabels a device whose verified label is its hardware name once, and no other label', async () => {
+  it('never writes over a label that is only the hardware name, and over no other label', async () => {
     const { w, a } = await setup();
     label(w, a.dev1!.id, 'Mac mini M4', 50);
     label(w, a.dev2!.id, 'Build machine', 51);
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
       devices: [platform(a.dev1!.id), platform(a.dev2!.id)],
     }));
-    expect(await labelUnnamedDevicesOnce(w.context, w.org)).toEqual([a.dev1!.id]);
-    expect(await labelsWritten(w, a.ada!)).toEqual([[a.dev1!.id, 'runner-07 · Mac mini M4']]);
-    expect(await labelUnnamedDevicesOnce(w.context, w.org)).toBeNull();
-    expect(w.hub.events).toHaveLength(1);
+    expect(await labelUnnamedDevicesOnce(w.context, w.org)).toEqual([]);
+    expect(w.hub.events).toEqual([]);
   });
 
-  it('never replaces a label a person sets between the read and the write', async () => {
+  it('never writes over a hardware-only label, also when a person renames the device in between', async () => {
     const { w, a } = await setup();
-    label(w, a.dev2!.id, 'Mac mini M4', 50);
+    realReader(w);
+    const pages = [await sealedLabel(w, a.ada!, a.dev1!.id, 'Mac mini M4')];
+    const rename = await sealedLabel(w, a.ada!, a.dev1!.id, 'Build machine');
+    servePages(w, pages);
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      // a person renames the device while the list is read
+      pages.push(rename);
+      return { devices: [platform(a.dev1!.id)] };
+    });
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(w.hub.events).toEqual([]);
+    // the profiles are read once: no device without a label, so no read before a write
+    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(1);
+  });
+
+  it('never writes the first label of a device a person labels between the read and the write', async () => {
+    const { w, a } = await setup();
     let reads = 0;
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
       reads += 1;
       if (reads === 1) return { events: [], next_before: null, head: 50 };
-      // a person labels both devices after the first read: dev1 had none, dev2 only its hardware name
+      // a person labels both devices after the first read
       const ids = [a.dev1!.id, a.dev2!.id];
       return {
         events: ids.map((ref, i) => ({
@@ -529,7 +541,7 @@ describe('labelling devices by their host names (ADR-3033)', () => {
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
   });
 
-  it('relabels by the newest label only, read from the pages (real reader)', async () => {
+  it('never writes over a hardware-only label, whatever its order among the labels (real reader)', async () => {
     const { w, a } = await setup();
     realReader(w);
     servePages(w, [
@@ -542,8 +554,8 @@ describe('labelling devices by their host names (ADR-3033)', () => {
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
       devices: [platform(a.dev1!.id), platform(a.dev2!.id)],
     }));
-    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([a.dev2!.id]);
-    expect(await labelsWritten(w, a.ada!)).toEqual([[a.dev2!.id, 'runner-07 · Mac mini M4']]);
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(w.hub.events).toEqual([]);
   });
 
   it('never replaces a hardware-only label it cannot verify (real reader)', async () => {
@@ -559,47 +571,8 @@ describe('labelling devices by their host names (ADR-3033)', () => {
     }));
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
     expect(w.hub.events).toEqual([]);
-    expect([...w.store.getState().events[w.org]!.entries.values()].map((e) => e.status)).toEqual([
-      'unverifiable',
-      'pending',
-    ]);
-  });
-
-  it('relabels only by a verified device profile of the device the store holds at the newest seq', async () => {
-    const { w, a } = await setup();
-    const rows = [platform(a.dev1!.id) as unknown as HubDevice];
-    const at = (scopeSeq: number, header: Record<string, unknown> | null, body: unknown) =>
-      putEvents(w.store, w.org, [
-        {
-          org: w.org,
-          scopeId: w.org,
-          scopeSeq,
-          receivedAt: null,
-          event: { header: { kind: 'device.profile', ref: a.dev1!.id } },
-          status: 'verified',
-          code: null,
-          header,
-          body,
-        },
-      ]);
-    const own = { kind: 'device.profile', ref: a.dev1!.id };
-    const relabel = (seq: number) => unnamed(w.store.getState(), w.org, rows, new Map([[a.dev1!.id, seq]]));
-    // the store does not hold the newest event
-    expect(relabel(3)).toEqual([]);
-    at(3, null, { label: 'Mac mini M4' });
-    expect(relabel(3)).toEqual([]);
-    at(3, { kind: 'task.meta', ref: a.dev1!.id }, { label: 'Mac mini M4' });
-    expect(relabel(3)).toEqual([]);
-    at(3, { ...own, ref: a.dev2!.id }, { label: 'Mac mini M4' });
-    expect(relabel(3)).toEqual([]);
-    at(3, own, null);
-    expect(relabel(3)).toEqual([]);
-    at(3, own, { label: 7 });
-    expect(relabel(3)).toEqual([]);
-    at(3, own, { label: 'Mac mini M4' });
-    expect(relabel(3)).toEqual([{ device: a.dev1!.id, name: 'runner-07 · Mac mini M4' }]);
-    // a newer event in the store wins over the older one of the pages
-    at(4, own, { label: 'Build machine' });
-    expect(relabel(3)).toEqual([]);
+    // the reader settles the two in either order; each keeps its status
+    const statuses = [...w.store.getState().events[w.org]!.entries.values()].map((e) => e.status);
+    expect(statuses.sort()).toEqual(['pending', 'unverifiable']);
   });
 });

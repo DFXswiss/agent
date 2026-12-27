@@ -6673,8 +6673,8 @@ once as the label (`device.profile`); a label a person set is never replaced.
 It may also carry `Agent-Host-Name: <percent-encoded UTF-8>`, the first label of the device's host name (1–100 code points, no white space, dot or control character, never `localhost`; ADR-3033).
 The hub keeps the newest well-formed value in `device.host_name` only for a platform device; for an organization's own device it drops the header, and a missing or malformed header keeps the stored value.
 It returns it as the optional `host_name` of the device rows of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` (absent while none is known), and decides nothing by it.
-The web names a platform device by it while its label is missing or only hardware, and an admin's client writes "<host name> · <hardware>" as the label of a device without one and once over a verified label that is exactly the hardware name (06-web.md §7.3).
-For a computer without a model, whose hardware name is its host name, the label is the host name alone and is never relabelled.
+The web names a platform device by it while its label is missing or only hardware, and an admin's client writes "<host name> · <hardware>" as the label of a device without one; a label that exists, also one that is only the hardware name, is never replaced (06-web.md §7.3).
+For a computer without a model, whose hardware name is its host name, the first label is the host name alone.
 
 Hints from hub to device (JSON frames `{"type":…}`): `hello {hub_time}`, `reconcile {}` (pull
 `/v1/device/state`), `session.start {session_id}`, `session.control {session_id,action}`, `session.orchestrator

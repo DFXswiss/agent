@@ -315,6 +315,16 @@ CASES: list[tuple[str, object, bool]] = [
     ("device_name_hint", "B\u00fcro " + "x" * 95, True),
     ("device_name_hint", "", False),
     ("device_name_hint", "x" * 101, False),
+    # the host name of a platform device (ADR-3033): one label of 1-100 code points, no white space, dot or control
+    ("device_host_name", "runner-07", True),
+    ("device_host_name", "b\u00fcro-07", True),
+    ("device_host_name", "x" * 100, True),
+    ("device_host_name", "", False),
+    ("device_host_name", "x" * 101, False),
+    ("device_host_name", "runner-07.example.org", False),
+    ("device_host_name", "runner 07", False),
+    ("device_host_name", "runner\u00a007", False),
+    ("device_host_name", "runner\u000707", False),
     # the reason of a device closed for new sessions (ADR-075 addendum 11): one line, not only spaces, 1-200
     ("placement_pause_reason", "Hardware maintenance", True),
     ("placement_pause_reason", "ä" * 200, True),

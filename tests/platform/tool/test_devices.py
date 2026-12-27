@@ -14,7 +14,6 @@ import pytest
 
 from agent_platform import devices
 from agent_platform.account import Account
-from agent_platform.reader import VERIFIED, Settled
 from agent_platform.state import Home
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.credential import open_credential
@@ -197,30 +196,23 @@ def test_list_names_devices_by_their_host_names(tool: Tool, hub: HubFake, accoun
     assert (rows[both]["hub"]["host_name"], "host_name" in rows[malformed]["hub"]) == ("runner-07", False)
 
 
-def test_list_relabels_a_hardware_only_label_once(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-3033: a device whose newest verified label is exactly its hardware name gets "<host name> · <hardware>"
-    once; a label a person wrote, a device without a host name and a label too long to add the host to stay."""
+def test_list_never_writes_over_a_hardware_only_label(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-3033: a label that exists is never replaced, also one that is exactly the hardware name (an earlier
+    proposal) of a device whose host name the hub knows; the list writes nothing and shows the labels as they are."""
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
     hardware, person, no_host, long = (assign(tool, hub, wg)[0] for _ in range(4))
     hint = {hardware: "Mac mini M4", person: "Mac mini M4", no_host: "Mac mini M4", long: "x" * 95}
     extra(hub).name_hints.update(hint)
     extra(hub).host_names.update({hardware: "runner-07", person: "runner-08", long: "runner-10"})
-    for device, label in {**hint, person: "Build machine"}.items():
+    labels = {**hint, person: "Build machine"}
+    for device, label in labels.items():
         assert tool.run("device", "rename", "--device", device, "--name", label)[1]["label"] == label
+    stored = len(hub.events[org])
     listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
-    assert listed["named"] == [hardware]
-    labels = {row["device_id"]: row["label"] for row in listed["devices"]}
-    assert labels == {
-        hardware: "runner-07 · Mac mini M4",
-        person: "Build machine",
-        no_host: "Mac mini M4",
-        long: "x" * 95,
-    }
-    # written into the log: the next list reads the new label and writes nothing
-    again = tool.run("device", "list", "--org", org)[1]["orgs"][0]
-    assert "named" not in again
-    assert {row["device_id"]: row["label"] for row in again["devices"]} == labels
+    assert "named" not in listed
+    assert {row["device_id"]: row["label"] for row in listed["devices"]} == labels
+    assert len(hub.events[org]) == stored
 
 
 def test_list_names_a_device_without_a_model_by_its_host_name_alone(tool: Tool, hub: HubFake, account: User) -> None:
@@ -244,40 +236,39 @@ def test_list_never_replaces_a_label_set_between_its_read_and_its_write(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-3033: a label a person sets after the labels were read and before the write stays: the labels are read
-    again directly before each write, for a device without a label and for a hardware-only one."""
+    again directly before each first label. A device with a hardware-only label gets no write at all, also when a
+    person renames it in between."""
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
     unlabelled, hardware = (assign(tool, hub, wg)[0] for _ in range(2))
     extra(hub).name_hints.update({unlabelled: "Mac mini M4", hardware: "Mac mini M4"})
     extra(hub).host_names.update({unlabelled: "runner-07", hardware: "runner-08"})
     assert tool.run("device", "rename", "--device", hardware, "--name", "Mac mini M4")[1]["label"] == "Mac mini M4"
-    first_labelled, first_newest = devices.labelled, devices.newest_labels
-    reads = {"labelled": 0, "newest": 0}
-
-    def person(account_now: Account, org_id: str, device: str, label: str) -> None:
-        devices.device_rename(account_now, device, label, org_id)
+    first_labelled, first_rename = devices.labelled, devices.device_rename
+    reads = {"labelled": 0}
+    writes: list[str] = []
 
     def labelled(account_now: Account, org_id: str) -> frozenset[str] | None:
         found = first_labelled(account_now, org_id)
         reads["labelled"] += 1
         if reads["labelled"] == 1:
-            person(account_now, org_id, unlabelled, "Build machine")
+            # a person names both devices after the first read
+            first_rename(account_now, unlabelled, "Build machine", org_id)
+            first_rename(account_now, hardware, "Studio by the window", org_id)
         return found
 
-    def newest_labels(account_now: Account, org_id: str) -> dict[str, str | None]:
-        found = first_newest(account_now, org_id)
-        reads["newest"] += 1
-        if reads["newest"] == 1:
-            person(account_now, org_id, hardware, "Studio by the window")
-        return found
+    def device_rename(account_now: Account, device: str, label: str, org_id: str | None = None) -> dict[str, Any]:
+        writes.append(device)
+        return first_rename(account_now, device, label, org_id)
 
     monkeypatch.setattr(devices, "labelled", labelled)
-    monkeypatch.setattr(devices, "newest_labels", newest_labels)
+    monkeypatch.setattr(devices, "device_rename", device_rename)
     listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
     assert "named" not in listed
-    # both decisions were taken on the stale read, and both writes were held back by the fresh one
-    assert reads["labelled"] >= 2
-    assert reads["newest"] >= 2
+    # the decision for the unlabelled device was taken on the stale read and held back by the fresh one; the
+    # hardware-only label was never a candidate
+    assert reads["labelled"] == 2
+    assert writes == []
     monkeypatch.undo()
     again = tool.run("device", "list", "--org", org)[1]["orgs"][0]
     assert "named" not in again
@@ -305,22 +296,6 @@ def test_is_host_hint(hint: str | None, expected: bool) -> None:
     assert devices.proposed_label("runner-07", hint) == proposed
 
 
-def test_list_never_relabels_by_a_label_it_cannot_verify(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-3033: the newest `device.profile` decides; an unverifiable one is never replaced, also when an older
-    verified label is the hardware name."""
-    org = private_org(hub, account)
-    device, _ = assign(tool, hub, hub.orgs[org].log.state.default_wg)
-    extra(hub).name_hints[device] = "Mac mini M4"
-    extra(hub).host_names[device] = "runner-07"
-    for _ in range(2):
-        assert tool.run("device", "rename", "--device", device, "--name", "Mac mini M4")[1]["label"] == "Mac mini M4"
-    forge_last_event(hub, org)
-    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
-    assert ("named" in listed, listed["devices"][0]["label"]) == (False, "Mac mini M4")
-    with account_of(tool) as account_now:
-        assert devices.newest_labels(account_now, org) == {device: None}
-
-
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -344,27 +319,6 @@ def test_proposed_label() -> None:
     assert devices.proposed_label(None, None) is None
     long = "x" * (devices.LABEL_MAX - 3)
     assert devices.proposed_label("runner-07", long) == long
-    assert devices.proposed_label("runner-07", long, fallback=False) is None
-
-
-def test_newest_labels_takes_the_newest_verified_profile_of_each_device(
-    tool: Tool, account: User, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    profile = {"kind": "device.profile", "ref": "d1"}
-    settled = {
-        1: Settled(1, profile, VERIFIED, header=profile, body={"label": "old"}),
-        2: Settled(2, profile, VERIFIED, header=profile, body={"label": "new"}),
-        3: Settled(3, {**profile, "ref": "d2"}, VERIFIED, header=profile, body={"label": "other's"}),
-        4: Settled(4, {**profile, "ref": "d3"}, VERIFIED, header={**profile, "ref": "d3"}, body=None),
-        5: Settled(5, {**profile, "ref": "d4"}, VERIFIED, header={**profile, "ref": "d4"}, body={"label": 7}),
-        6: Settled(6, {"kind": "device.profile"}, VERIFIED),
-    }
-    # the pages in another order than their positions: the newest by position wins
-    monkeypatch.setattr(devices, "scope_events", lambda *args: [2, 1, 3, 4, 5, 6])
-    monkeypatch.setattr(devices, "settle", lambda account, org, item, ring: settled[item])
-    monkeypatch.setattr(Account, "keys", lambda self, org: {})
-    with account_of(tool) as account_now:
-        assert devices.newest_labels(account_now, "org") == {"d1": "new", "d2": None, "d3": None, "d4": None}
 
 
 def forge_last_event(hub: HubFake, org: str) -> None:

@@ -4187,10 +4187,11 @@ The measured values open by themselves only for the warnings of the host beside 
   which evicts old entries; an event of these pages whose header names no device writes nothing at all.
   `agent-platform device list` does the same for an admin (all pages of the profile events, the same rule), and
   `device add --this-computer` names the new device after its Mac right away under the same rule.
-  Since ADR-3033 the label written is "<host name> · <hardware>" when the hub names the host name of a platform device (`host_name`), the host name alone without a hardware name, and the hardware name alone while no host name is known.
-  One exception to "never replaced": a device whose newest `device.profile` event (by position, from the same pages and the store) is verified and names exactly its hardware name gets "<host name> · <hardware>" once when the hub knows its host name; an unverifiable or pending newest event, and every other label, stays.
-  A computer without a model proposes its host name as its hardware name: when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the label is the host name alone, such a label is never relabelled, and the fleet page (§7.6) shows the name once and not again as hardware.
-  The new label no longer equals the hardware name, so this cannot repeat; the client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
+  Since ADR-3033 the label written is "<host name> · <hardware>" when the hub names the host name of a platform device (`host_name`), the host name alone without a hardware name, and the hardware name alone while no host name is known or the two together exceed the label limit.
+  It is written only while the device has no label: directly before each write the client reads every page of the profile events again and writes only while no event names the device, so a label a person sets in between stays.
+  A label that exists is never replaced, also one that is only the hardware name (an earlier proposal): this list and the fleet page (§7.6) name a platform device whose label is missing or exactly its hardware name by its host name instead, without any write.
+  A computer without a model proposes its host name as its hardware name: when the hardware name is the host name (equal but for case and surrounding space, or the full host name whose first label it is) the first label is the host name alone, and the fleet page shows the name once and not again as hardware.
+  The client also runs it when an admin opens `/platform/fleet` (once per org and sign-in, a failure at the next open), and `agent-platform device list` does the same.
 
 ### 7.4 Platform invitations (`/platform/invites`, `platform:inviter`)
 

@@ -16,8 +16,8 @@
   (rule E-78 point 6: the starts that failed there in the hub's window, `failing` when they take it out of the
   placement), and a device the log
   does not know is not shown. For an admin a
-  device without a label gets "<host name> · <hardware>" (or the one known) as its label once, and one whose verified
-  label is only its hardware name gets that once, without a question (`label_unnamed`, `named`). A device
+  device without a label gets "<host name> · <hardware>" (or the one known) as its label once, without a question
+  (`label_unnamed`, `named`); a label that exists is never replaced. A device
   whose hub row carries a retirement mark (`retired`, ADR-1006) is in no row; an admin gets each retired org device
   still in the log under `retired` with the `member remove` that takes it out (`next`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
@@ -32,7 +32,6 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -44,7 +43,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import post_event, seal
 from agent_platform.hub import segment
 from agent_platform.orgs import EXPIRY_HOURS_MAX, crypto_refusal, device_unassign_org, find_org, now_text, with_retry
-from agent_platform.reader import VERIFIED, Settled, scope_events, settle
+from agent_platform.reader import VERIFIED, scope_events, settle
 from agent_runner.crypto import invite as invite_format
 from agent_runner.crypto.encoding import b64u_encode, format_time
 from agent_runner.crypto.errors import CryptoError
@@ -138,39 +137,17 @@ def is_host_hint(host: str | None, hint: str | None) -> bool:
     return not any(char.isspace() for char in name) and name.split(".")[0] == host.strip().lower()
 
 
-def proposed_label(host: str | None, hint: str | None, fallback: bool = True) -> str | None:
-    """The label an admin writes for a device (ADR-3033): "<host name> · <hardware>", or the one of them that is known,
-    the host name alone when the hardware name is the host name (`is_host_hint`); None when neither is known, or when
-    the two together exceed `LABEL_MAX` (then the hardware name alone when `fallback`); twin of the web client's
+def proposed_label(host: str | None, hint: str | None) -> str | None:
+    """The label an admin writes for a device without one (ADR-3033): "<host name> · <hardware>", or the one of them
+    that is known, the host name alone when the hardware name is the host name (`is_host_hint`); the hardware name
+    alone when the two together exceed `LABEL_MAX`; None when neither is known; twin of the web client's
     `proposedLabel`."""
     if host is None:
         return hint
     if hint is None or is_host_hint(host, hint):
         return host
     both = f"{host} · {hint}"
-    return both if len(both) <= LABEL_MAX else hint if fallback else None
-
-
-def _label_of(event: Settled, ref: str) -> str | None:
-    """The label of a verified `device.profile` of `ref`, else None."""
-    body = event.body
-    if event.status != VERIFIED or event.header.get("ref") != ref or not isinstance(body, dict):
-        return None
-    label = body.get("label")
-    return label if isinstance(label, str) else None
-
-
-def newest_labels(account: Account, org: str) -> dict[str, str | None]:
-    """Device ID -> the label of its newest `device.profile` event by position (the unchecked header's `ref`), None
-    when that event is not verified (unverifiable, not yet readable) or holds no label."""
-    ring = account.keys(org)
-    newest: dict[str, Settled] = {}
-    for item in scope_events(account, org, {"kinds": DEVICE_PROFILE}):
-        event = settle(account, org, item, ring)
-        ref = event.raw.get("ref")
-        if isinstance(ref, str) and (ref not in newest or newest[ref].seq < event.seq):
-            newest[ref] = event
-    return {ref: _label_of(event, ref) for ref, event in newest.items()}
+    return both if len(both) <= LABEL_MAX else hint
 
 
 def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -242,50 +219,36 @@ def device_rows(account: Account, org: str) -> tuple[list[dict[str, Any]], list[
     ], retired
 
 
-def _proposal(row: dict[str, Any], known: frozenset[str], newest: Callable[[], dict[str, str | None]]) -> str | None:
-    """The label `label_unnamed` writes for `row`, judged by `known` (`labelled`) and, for a labelled device, the
-    newest labels (`newest_labels`, read only then); None when it writes none."""
-    hub = row["hub"] or {}
-    hint, host = hub.get("name_hint"), hub.get("host_name")
-    if row["device_id"] not in known:
-        return None if row["label"] is not None else proposed_label(host, hint)
-    # a hardware name that is the host name itself (a computer without a model) is no hardware to add to
-    if host is None or hint is None or row["label"] != hint or is_host_hint(host, hint):
+def _proposal(row: dict[str, Any], known: frozenset[str]) -> str | None:
+    """The label `label_unnamed` writes for `row`: its proposal (`proposed_label`) while the device has no label and no
+    `device.profile` event of any status (`known`, from `labelled`), else None."""
+    if row["device_id"] in known or row["label"] is not None:
         return None
-    return proposed_label(host, hint, fallback=False) if newest().get(row["device_id"]) == hint else None
+    hub = row["hub"] or {}
+    return proposed_label(hub.get("host_name"), hub.get("name_hint"))
 
 
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
     """An admin names every device without a label once by what its runner names (ADR-3033): "<host name> ·
     <hardware>" (`proposed_label`), the hardware name alone while the hub knows no host name: a `device.profile` sealed
-    and signed like `device rename`, without a question. A label is never replaced: a device with any
-    `device.profile` event counts as labelled, also one that cannot be verified (`labelled`). The one exception: a
-    device whose newest `device.profile` is verified and names exactly its hardware name (an earlier proposal) is
-    relabelled once to "<host name> · <hardware>" when the hub knows its host name (`newest_labels`, read only when
-    such a device is listed), never when that hardware name is the host name itself (`is_host_hint`); the new label no
-    longer equals the hardware name. A label a person sets between that read and the write is never replaced either:
-    directly before each write the labels are read again and the label is written only when the fresh read gives the
-    same one (`_proposal`). A write that fails (no current org key,
-    a refusal) is left for the next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
+    and signed like `device rename`, without a question. A label that exists is never replaced, also one that is only
+    the hardware name (an earlier proposal; screens name such a platform device by its host name): a device with any
+    `device.profile` event counts as labelled, also one that cannot be verified (`labelled`). A device that gets a
+    label between that read and the write keeps it: directly before each write the labels are read again and the
+    device is named only while it still has none. A write that fails (no current org key, a refusal) is left for the
+    next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
     if not account.org_log(org).state.is_admin(account.user_id):
         return []
     known = labelled(account, org)
     if known is None:
         return []
-    newest: dict[str, str | None] | None = None
-
-    def read_newest() -> dict[str, str | None]:
-        nonlocal newest
-        newest = newest_labels(account, org) if newest is None else newest
-        return newest
-
     named = []
     for row in rows:
-        name = _proposal(row, known, read_newest)
+        name = _proposal(row, known)
         if name is None:
             continue
         fresh = labelled(account, org)
-        if fresh is None or _proposal(row, fresh, lambda: newest_labels(account, org)) != name:
+        if fresh is None or _proposal(row, fresh) != name:
             continue
         try:
             device_rename(account, row["device_id"], name, org)

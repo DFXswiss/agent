@@ -176,7 +176,7 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices once by their host names
+/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices without a label once
  *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
  *  `import()`; a failure is tried at the next open) (renders nothing). */
 function NameSource({ org }: { readonly org: string }) {

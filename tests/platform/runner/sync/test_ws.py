@@ -635,7 +635,7 @@ def test_name_headers() -> None:
     [
         ("runner-07.example.org", "runner-07"),
         ("runner-07", "runner-07"),
-        ("r\u00e9seau-07.local", "r%C3%A9seau-07"),
+        ("r\u00e9seau-07.example.net", "r%C3%A9seau-07"),
         ("localhost", None),
         ("localhost.lan", None),
         ("", None),
