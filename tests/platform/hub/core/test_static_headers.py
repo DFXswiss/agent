@@ -314,11 +314,12 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too; and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
-    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below a
-    # workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its full
-    # list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
-    assert len(SPA_ROUTES) == 146
+    # too; and the list of the organizations' subscriptions that wait for an admin (ADR-796 section 13, ADR-1892);
+    # and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
+    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below
+    # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
+    # full list (ADR-1153, amendment of 2026-12-26); and the measuring runs of develop with their full list (ADR-2852)
+    assert len(SPA_ROUTES) == 147
     assert {
         "/o/{org}/repos/measuring",
         "/o/{org}/repos/measuring/runs/all",
@@ -410,7 +411,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/subscriptions/usage/all",
         "/subscriptions/usage/{subscription}",
     } <= set(SPA_ROUTES)
-    assert {"/subscriptions/manage/all", "/subscriptions/all"} <= set(SPA_ROUTES)
+    assert {"/subscriptions/manage/all", "/subscriptions/all", "/subscriptions/orgs"} <= set(SPA_ROUTES)
     assert {"/platform/fleet/all", "/platform/fleet/{device}"} <= set(SPA_ROUTES)
     assert {"/settings/preferences", "/settings/connections", "/subscriptions/manage", "/subscriptions/access"} <= set(
         SPA_ROUTES

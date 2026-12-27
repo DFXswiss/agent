@@ -105,7 +105,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
       {/* a link at the end of the sentence, inside running text: an inline target (WCAG 2.5.8 exception, WEB-13) */}
       <Link
         className="text-blue-800 underline"
-        to="/subscriptions"
+        to="/subscriptions/all"
         data-testid="session.access.link"
         data-inline-link=""
       >

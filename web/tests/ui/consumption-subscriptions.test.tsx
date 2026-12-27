@@ -200,7 +200,7 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
     // one whose owner stored no address yet: that fact, its ID and who stores it
     expect(line(MAIN)).toHaveTextContent(
-      `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “My ` +
+      `Address not stored yet (subscription ${UNSTORED}) – the person who owns the subscription opens “All ` +
         `subscriptions”`,
     );
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
