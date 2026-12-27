@@ -22,6 +22,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.automerge import hubfacts
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.operations import readying
@@ -330,6 +331,108 @@ def test_the_job_reads_the_hold_for_the_account_the_session_acts_as(
     assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
     assert _runs(owner) == {key: outcome}
     assert len(lifecycle.written) == (1 if outcome == "done" else 0)
+
+
+def _created(owner: psycopg.Connection[Any], repo: UUID, role: str) -> tuple[UUID, UUID]:
+    """A linked task whose person has `role` in the organization created the seeded pull request: its person and its
+    workgroup."""
+    person, wg, task, tie = uuid7(), uuid7(), uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)",
+        (ORG, person, role),
+    )
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', now(), now(), now())",
+        (task, ORG, wg, person),
+    )
+    tag = "T" * 42 + "A"
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        (wg, tag, task, uuid7()),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'created', %s, now(), now())",
+        (tie, wg, tag, task, uuid7(), "A" * 379),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', now())",
+        (tie, ORG, repo, task, tie),
+    )
+    return UUID(str(person)), UUID(str(wg))
+
+
+def _ordered(owner: psycopg.Connection[Any], wg: UUID, person: UUID, *, ended: bool = False) -> None:
+    """A merge order for the pull requests of `person` into `develop` of `REPO`, open or `ended`."""
+    owner.execute(
+        "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, set_by, set_at, ended_by,"
+        " ended_at) VALUES (%s, %s, %s, %s, %s, 'develop', %s, now(), %s, CASE WHEN %s THEN now() END)",
+        (uuid7(), ORG, wg, person, REPO, person, person if ended else None, ended),
+    )
+
+
+def _origin(owner: psycopg.Connection[Any], key: str, origin: str) -> None:
+    owner.execute("UPDATE hub.core_pull_intent SET detail = %s WHERE key = %s", (json.dumps({"origin": origin}), key))
+
+
+@pytest.mark.parametrize(
+    ("asked", "outcome"),
+    [
+        (("auto_merge", "admin", None), "done"),
+        (("auto_merge", "member", None), "stale"),
+        (("auto_merge", None, None), "stale"),
+        (("auto_merge", "member", "open"), "done"),
+        (("auto_merge", "member", "ended"), "stale"),
+        (("auto_merge", "member", "other"), "stale"),
+        (("session", "member", None), "done"),
+    ],
+)
+def test_the_hubs_own_ready_needs_an_admin_or_an_order_when_it_is_written(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    asked: tuple[str, str | None, str | None],
+    outcome: str,
+) -> None:
+    """Review 2 of #2786: a Ready auto-merge recorded was written also after its person had lost the admin role or the
+    merge order had ended. A Ready a session asked for depends on neither. `asked`: the intent's origin, the role of
+    the person whose task created the pull request (None: no such task) and the merge order."""
+    origin, role, order = asked
+    repo = _seed(owner)
+    if role is not None:
+        person, wg = _created(owner, repo, role)
+        if order is not None:
+            _ordered(owner, wg, uuid4() if order == "other" else person, ended=order == "ended")
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    _origin(owner, key, origin)
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
+    assert _runs(owner) == {key: outcome}
+    assert len(lifecycle.written) == (1 if outcome == "done" else 0)
+
+
+def test_a_role_taken_between_the_first_look_and_the_claim_ends_the_ready(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim asks again under its lock: a role that was taken after the first look (step 0) counts."""
+    repo = _seed(owner)
+    person, _wg = _created(owner, repo, "admin")
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    _origin(owner, key, "auto_merge")
+    prepared = ready._prepared
+
+    def demoted(*args: Any) -> str | None:
+        found = prepared(*args)
+        owner.execute("UPDATE hub.org_member SET role = 'member' WHERE principal_id = %s", (person,))
+        return found
+
+    monkeypatch.setattr(ready, "_prepared", demoted)
+    orgs, lifecycle = writers()
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"stale": 1}
+    assert (_runs(owner), _claims(owner), lifecycle.written) == ({key: "stale"}, set(), [])
 
 
 # --- the compensation back to draft (`readying.revert`, Review 1 of #1939) -----------------------------------------
