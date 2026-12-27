@@ -447,7 +447,7 @@ web e2e devices/chat and sessions,2026-12-27T05:55:33Z,207.103,4,pass,
 
 web e2e devices/dashboard and home,2026-12-27T05:55:11Z,193.962,4,pass,
 
-web e2e devices/github and pulls,2026-12-27T08:54:14Z,35.243,8,pass,
+web e2e devices/github and pulls,2026-12-27T12:16:59Z,159.996,4,fail,2027-01-10T00:00:00Z
 
 web e2e devices/models and subscriptions,2026-12-27T03:27:48Z,476.947,8,pass,2026-12-30T00:00:00Z
 
@@ -465,7 +465,7 @@ web e2e volume/costs and subscriptions,2026-12-27T03:36:46Z,738.241,8,pass,
 
 web e2e volume/devices and monitoring,2026-12-27T07:22:11Z,354.457,4,pass,
 
-web e2e volume/github and pulls,2026-12-27T11:54:18Z,703.672,4,fail,
+web e2e volume/github and pulls,2026-12-27T12:19:37Z,672.545,4,fail,2027-01-24T00:00:00Z
 
 web e2e volume/home and overview,2026-12-27T05:57:27Z,381.646,4,pass,
 
