@@ -213,6 +213,8 @@ def test_no_other_comment_is_named(rig: Rig, api: int, text: str) -> None:
         ({"body": "<!-- A38-RELEASE-RECORD:v1 {} -->"}, False),
         ({"body": "Summary.\n<!--a38-release-record:v1 {} -->"}, False),
         ({"body": f"Please.\n/agent-ci run {HEAD}"}, False),
+        ({"body": f"Finished.\n{pull_note.CLOSING}\n</details>"}, False),
+        ({"body": f"The line `{pull_note.CLOSING}` is missing."}, True),
         ({}, False),
     ],
 )

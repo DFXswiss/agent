@@ -155,6 +155,30 @@ def test_without_facts_or_a_writer_for_the_organization_it_waits(
     assert _runs(owner) == {key: "done"}
 
 
+def test_a_ready_for_an_account_github_did_not_answer_for_waits(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-2842: the writer cannot say yet whether it reaches the repository, so the intent waits unclaimed; before,
+    it ended as refused for good."""
+
+    class Undecided(Lifecycle):
+        decided = False
+
+        def decides(self, repo: str) -> bool:
+            assert repo == REPO
+            return self.decided
+
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    lifecycle = Undecided()
+    orgs, _ = writers(lifecycle)
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"deferred": 1}
+    assert (lifecycle.written, _runs(owner), _claims(owner)) == ([], {}, set())
+    lifecycle.decided = True
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    assert _runs(owner) == {key: "done"}
+
+
 def test_without_any_writer_nothing_is_read(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
     """No organization has a writer of the coordinator role (production until the hub's start registers one): the pass
     reads nothing, and Ready fails closed visibly before (`readying.writes_for`: `hub_writer_unavailable`) - never
@@ -168,7 +192,12 @@ def test_without_any_writer_nothing_is_read(hub_pool: Pool, owner: psycopg.Conne
 
 @pytest.mark.parametrize(
     ("error", "outcome"),
-    [(live.WriteRefused("graphql_error"), "refused:graphql_error"), (RuntimeError("lost"), "failed")],
+    [
+        (live.WriteRefused("graphql_error"), "refused:graphql_error"),
+        (RuntimeError("lost"), "failed"),
+        # nothing was sent: named so, and the planner does not take it for a Ready GitHub was asked for (ADR-2842)
+        (live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True), "refused:unsent_scope_unknown"),
+    ],
 )
 def test_a_write_that_raises_is_recorded_once(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException, outcome: str
@@ -252,7 +281,8 @@ def test_the_ready_only_writer_claims_during_a_rate_limit_and_a_timeout_gets_no_
     repo = _seed(owner)
     key = _intent(owner, repo, "ready", clock(), mode="hub")
     provider: Any = Provider(Client(error=error), tenant=str(ORG))
-    scope: Any = SimpleNamespace(reaches=lambda _repo: True)
+    seen = SimpleNamespace(decides=lambda _repo: True, reaches=lambda _repo: True)
+    scope: Any = SimpleNamespace(decides=seen.decides, seen=lambda: seen)
     orgs = live.OrgWriters({ORG: ready_writer.ReadyWriter(str(ORG), lambda: scope, lambda: provider)})
     assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
     assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
