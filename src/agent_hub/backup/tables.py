@@ -252,7 +252,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("support_person", ALL_ROWS),
     TableRule("support_release", ORG_ROWS),
     TableRule("support_access", WG_ROWS),
-    # the first accesses still to be told (migration 20261226171500_support_access_due): the job tells the restored ones
+    # the first accesses still to be told (migration 20261227101518_support_access_due): the job tells the restored ones
     TableRule("support_access_due", ORG_ROWS),
     TableRule("scope_epoch", SCOPE_ROWS),
     TableRule("key_wrap", SCOPE_ROWS),
@@ -1112,13 +1112,18 @@ EXCLUDED: Mapping[str, str] = {
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore's triggers count the sessions again, and its step counts folds them"
     ),
-    "audit_count": (
-        "the number of audit rows per workgroup, organization, ten minutes and day, action and result (migration"
-        " 20261226113000_audit_counts), derived from hub.audit: the restore's step counts counts the restored audit"
+    "audit_count_open": (
+        "the number of audit rows per workgroup, organization, ten minutes, day and seven days, action and result"
+        " (migration 20261226113000_audit_counts), derived from hub.audit: the restore's step counts counts the"
+        " restored audit"
+    ),
+    "audit_count_closed": (
+        "the same numbers of the days and seven days that are over (migration 20261227073011_audit_count_closed),"
+        " derived from hub.audit: the restore's step counts moves them there again"
     ),
     "audit_prefix_count": (
         "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and day (migration"
-        " 20261226113000_audit_counts), derived from hub.audit and counted again with audit_count"
+        " 20261226113000_audit_counts), derived from hub.audit and counted again with audit_count_open"
     ),
     "audit_count_cursor": (
         "the hub-wide cursor of the audit's counts (migration 20261226113000_audit_counts): no org's data; the"
@@ -1250,12 +1255,14 @@ def array_type(data_type: str, udt_name: str) -> str:
 
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
     """Every table of the schema `hub` with its columns and primary key, from the catalog: the key's own columns, not
-    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224091001_subscription_step)."""
+    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224091001_subscription_step). A view
+    holds no rows of its own and is left out (`hub.audit_count`, migration 20261227073011_audit_count_closed)."""
     columns: dict[str, list[Column]] = {}
     for table, name, data_type, udt in connection.execute(
         "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"
-        " WHERE table_schema = %s ORDER BY table_name, ordinal_position",
-        (SCHEMA,),
+        " WHERE table_schema = %s AND table_name NOT IN (SELECT v.viewname FROM pg_catalog.pg_views v"
+        " WHERE v.schemaname = %s) ORDER BY table_name, ordinal_position",
+        (SCHEMA, SCHEMA),
     ):
         columns.setdefault(str(table), []).append(Column(str(name), array_type(str(data_type), str(udt))))
     keys: dict[str, tuple[str, ...]] = {}

@@ -13,14 +13,23 @@ whose light checks the platform runs itself (`light.platform_runs`).
 
 **What it says** (`of_runs`, `waiting`), always of exactly the head commit, since a status hangs on its commit:
 
-- no run of the light workflows on the head: `pending` with the true reason - "waits for Review 1" above all -, linked
-  to the page of the pull request on agent.dfx.swiss. A new head starts here again. Only a review is ever carried to a
-  later head (the visual baseline carry of ADR-1525), never a result of the light checks: the entry then says that
-  Review 1 is carried over, and the head still needs a run of its own;
+- no run of the light workflows on the head: no entry while the pull request's own task has the next step (below), else
+  `pending` with the true reason, linked to the page of the pull request on agent.dfx.swiss. A new head starts here
+  again. Only a review is ever carried to a later head (the visual baseline carry of ADR-1525), never a result of the
+  light checks: the entry then says that Review 1 is carried over, and the head still needs a run of its own;
 - a run that has not ended: `pending`, "runs", linked to exactly that run;
 - ended: `success` only when the newest run of every light workflow succeeded; `failure` for a failed one; `error` for a
   run cancelled, skipped or ended without a result. Nothing but `success` is ever green. A run that skipped every job
   ran nothing, so it decides only where no other run of its workflow is there (`_newest`).
+
+**Before a clean Review 1, and with a conflict** (`_awaited`; the owner's decision of 2026-12-27) a head gets an entry
+only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`), a
+person (`PERSON`), no task that leads it (`NO_TASK`) or a task whose coordinator is off (`COORDINATOR_OFF`). It reads
+the state the coordinator keeps of exactly this head (`_LEADS`) and decides nothing. While the task works on it
+(`WORKING`, `WORK_STEPS`), and while the hub itself has to read or judge something, there is no entry at all. GitHub
+deletes no commit status, so a head that has one already gets the true words instead of the outdated ones (`_silent`);
+the next push starts without any. The words name no moving value, so a wait costs no request while it stays the same.
+A head without the entry is neither merged early nor held: nothing reads the entry ("No check of the head").
 
 The runs are those of the hub's mirror of GitHub's `workflow_run` deliveries (`hub.gh_workflow_run`, ADR-2032 S4), so a
 run a person or a session starts by hand on the head shows in the same entry, and nothing polls GitHub. A run of an
@@ -60,15 +69,17 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import holds, review_columns
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import light
+from agent_hub.coordinator import light, machine
+from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import HUB_PR_ORCHESTRATION, RECORDS_DECIDE
@@ -107,7 +118,33 @@ BEFORE_SENDING = frozenset({"manual_retry", "not_found", "unknown_kind"})
 """The refusals of a start before its first request (`dispatch.Dispatcher.write`, `live.GitHubWriter.write`)."""
 LISTED = frozenset({"pull_request", "pull_request_target", "push"})
 """The events whose runs GitHub lists on the page of the pull request by itself."""
-WAITS = "waits for Review 1"
+ORDERED = "Review 1 ordered at"
+"""With the time of the order, until its job reached the session."""
+RUNNING = "Review 1 runs"
+"""With "since HH:MM UTC" where the hub knows when its job reached the session."""
+NO_TASK = "no task leads this pull request"
+COORDINATOR_OFF = "the coordinator is off for the task of this pull request"
+PERSON = "waits for a person"
+SETTLE = timedelta(minutes=5)
+"""How long after its opening a pull request without a task gets no entry: the link of its task is stored after GitHub
+told the hub of the pull request, and an entry once written stays on the head."""
+WORKING = frozenset(
+    {
+        machine.TURN_OPEN,
+        machine.WORK_RUNNING,
+        machine.QUICK_RUNNING,
+        machine.FIX_RUNNING,
+        machine.AUTO_FIX,
+        machine.OTHER_JOB,
+        machine.CHANGE_UNREAD,
+        machine.CARRY_PENDING,
+        machine.NO_CHANGE_YET,
+    }
+)
+"""The coordinator's reasons of a wait (`machine.WAITS`) that count as the author's own work: no entry."""
+WORK_STEPS = frozenset({machine.QUICK, machine.FIXING, machine.CONFLICT})
+"""The coordinator's steps whose job the author's session works on: no entry."""
+ASKS = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED})
 RUNS = "runs"
 PENDING, SUCCESS, FAILURE, ERROR = "pending", "success", "failure", "error"
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
@@ -159,6 +196,25 @@ facts, its last entry, the newest start of its head, the newest sent start of an
 with the workflows that ran there since and its outcomes, and the review columns. The page is picked first
 (`MATERIALIZED`): joined to every open pull request, the review columns made the planner scan the whole tables of the
 reviews (ADR-1191)."""
+_LEADS = (
+    "SELECT h.repo_id, h.number, p.created_at, l.id IS NOT NULL, l.state, l.kept ->> 'head', l.kept ->> 'step',"
+    " l.kept ->> 'wait_reason', l.kept -> 'order' ->> 'kind', l.kept -> 'order' ->> 'at',"
+    " l.kept -> 'order' ->> 'delivered_at'"
+    " FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[]) AS h(repo_id, number)"
+    " JOIN hub.core_pull p ON p.repo_id = h.repo_id AND p.number = h.number"
+    " LEFT JOIN LATERAL (SELECT t.id, m.state, CASE WHEN m.driver_state ->> 'repo' = r.full_name"
+    " AND m.driver_state ->> 'number' = ct.number::text THEN m.driver_state"
+    f" ELSE m.driver_state -> '{coordinator.OTHERS}' -> (r.full_name || '#' || ct.number) END AS kept"
+    " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id JOIN hub.task t ON t.id = ct.task_id"
+    f" LEFT JOIN hub.task_mode m ON m.task_id = t.id AND m.mode = '{coordinator.MODE}'"
+    " WHERE ct.repo_id = h.repo_id AND ct.number = h.number AND t.state <> 'closed' AND "
+    + coordinator._TASK_LINK
+    + " ORDER BY coalesce(m.state = 'on', false) DESC, coalesce(t.id = p.responsible_task, false) DESC, t.id DESC"
+    " LIMIT 1) l ON true"
+)
+"""When each of the pull requests was opened and whether an open task leads it, by the links and in the order the
+coordinator picks it (`coordinator.store._TASK_LINK`, `SOLE`), with that task's mode and the state it keeps of the pull
+request (`coordinator.store.key_of`)."""
 _LEFT = (
     "SELECT l.org_id, l.repo_id, l.number, r.full_name, l.head_sha, l.workflows, m.id, m.owner,"
     " l.state, l.description, l.target_url, l.run_id, l.tries, l.next_at"
@@ -191,7 +247,7 @@ _FAILED = (
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha) DO UPDATE SET tries = EXCLUDED.tries,"
     " next_at = EXCLUDED.next_at, failure = EXCLUDED.failure"
 )
-STATEMENTS = (_HEADS, _LEFT, _RUNS, _POSTED, _FAILED)
+STATEMENTS = (_HEADS, _LEADS, _LEFT, _RUNS, _POSTED, _FAILED)
 """`tests/platform/hub/prflow/test_cistatus_timing.py` times each."""
 
 
@@ -273,6 +329,24 @@ class Start:
 
 
 @dataclass(frozen=True)
+class Lead:
+    """Who leads a pull request (`_LEADS`), and what the coordinator keeps of its head."""
+
+    opened_at: datetime
+    """When the pull request was opened."""
+    task: bool = True
+    """An open task leads it; the other fields are those of that task."""
+    mode: str | None = None
+    """The state of the task's mode `coordinator`, None while it never had the mode."""
+    head: str | None = None
+    step: str | None = None
+    wait: str | None = None
+    job: str | None = None
+    ordered_at: datetime | None = None
+    delivered_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class Head:
     """A head with what decides its entry; `kept` is the last entry posted (`_keep`)."""
 
@@ -296,6 +370,15 @@ class Head:
     other_ran: frozenset[str] = frozenset()
     """The workflows that ran on the head of `other_start` since: that start did not land here."""
     left: bool = False
+    person: bool = False
+    """A label `waits-for:<login>` names a person the pull request waits for."""
+    lead: Lead | None = None
+    """Read only for a head without a clean Review 1 or with a conflict (`_led`)."""
+
+    @property
+    def due(self) -> bool:
+        """Nothing before the start of its light checks is open: a clean Review 1 and no conflict."""
+        return self.review1 == "clean" and not self.conflict
 
 
 def _names(workflows: Iterable[str]) -> str:
@@ -364,19 +447,61 @@ def of_runs(head: Head, runs: Iterable[Run]) -> Entry | None:
     return Entry(SUCCESS, "passed", _run_url(head.repo, last), last.id)
 
 
-def waiting(head: Head, now: datetime, page: str) -> Entry:
-    """The entry of a head without a run: the true reason it has none, in the order in which the reasons hold a start
-    back."""
-    return Entry(PENDING, _reason(head, now)[:140], page)
+def waiting(head: Head, now: datetime, page: str) -> Entry | None:
+    """The entry of a head without a run: the true reason it has none; None for no entry at all, only while the head has
+    none yet (`_silent`)."""
+    said = _start(head, now) if head.due else _awaited(head, now)
+    if said is None:
+        if head.kept is None:
+            return None
+        said = _silent(head)
+    return Entry(PENDING, said[:140], page)
 
 
-def _reason(head: Head, now: datetime) -> str:
-    if head.review1 != "clean":
-        return "not started: Review 1 found a merge blocker" if head.review1 == "defects" else WAITS
+def _silent(head: Head) -> str:
+    """The true words of a head that should have no entry but has one, which GitHub cannot delete."""
+    if head.review1 == "defects":
+        return "not started: Review 1 found a merge blocker"
+    return "not started: " + ("conflict with the base branch" if head.conflict else "Review 1 is not ordered yet")
+
+
+def _reviewing(head: Head, lead: Lead) -> str | None:
+    """Review 1 of the head is ordered or runs, None for neither."""
+    if lead.head != head.sha or head.review1 in ("clean", "defects"):
+        return None
+    if lead.step == machine.REVIEW_1 == lead.job:
+        if lead.delivered_at is not None:
+            return f"{RUNNING} since {lead.delivered_at:%H:%M} UTC"
+        if lead.ordered_at is not None:
+            return f"{ORDERED} {lead.ordered_at:%H:%M} UTC"
+    return RUNNING if lead.wait == machine.REVIEW_RUNNING else None  # one the task started: the hub knows no time
+
+
+def _works(head: Head, lead: Lead) -> bool:
+    """The task works on the head, or the hub judges a new head only with its next pass."""
+    return lead.head not in (None, head.sha) or lead.wait in WORKING or lead.step in WORK_STEPS
+
+
+def _awaited(head: Head, now: datetime) -> str | None:
+    """What a head without a clean Review 1 or with a conflict waits for (module docstring); None while it waits for
+    nothing but its own task's work or the hub's own reading."""
+    lead = head.lead
+    if lead is None:
+        return None
+    led = lead.task and lead.mode == "on"
+    if led and ((reviewing := _reviewing(head, lead)) is not None or _works(head, lead)):
+        return reviewing
+    if head.person or (led and (lead.wait in ASKS or lead.step == machine.ASKED)):
+        return PERSON
+    if not lead.task:
+        return NO_TASK if now - lead.opened_at >= SETTLE else None
+    return COORDINATOR_OFF if lead.mode == "off" else None
+
+
+def _start(head: Head, now: datetime) -> str:
+    """Why a head whose light checks are due (`Head.due`) has no run."""
     start = head.start
-    if head.conflict:
-        said = "not started: conflict with the base branch"
-    elif start is not None and start.refused is not None:
+    if start is not None and start.refused is not None:
         said = f"not started: the start was refused ({start.refused})"
         if start.unclear:
             said = f"the start is not confirmed, GitHub shows no run ({start.refused})"
@@ -478,7 +603,13 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         start=None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ())),
         other_start=None if other is None or other.ran_nothing(len(workflows)) else other.ran_at,
         other_ran=frozenset(str(path).rsplit("/", 1)[-1] for path in row[27] or ()),
+        person=any(_names_person(str(label)) for label in row[8] or ()),
     )
+
+
+def _names_person(label: str) -> bool:
+    """The label is `waits-for:<login>`, as `automerge.holds.FACTS` reads it."""
+    return label.lower().startswith(holds.LABEL) and label[len(holds.LABEL) :].strip() != ""
 
 
 def _left(row: Sequence[Any]) -> Head | None:
@@ -522,6 +653,28 @@ def _runs(connection: Any, heads: Sequence[Head]) -> dict[tuple[int, str], list[
     return found
 
 
+def _led(connection: Any, heads: Sequence[Head]) -> list[Head]:
+    """The heads, each one that is not `due` with who leads it (`_LEADS`)."""
+    asked = [head for head in heads if not head.due]
+    if not asked:
+        return list(heads)
+    params = {"repos": [head.repo_id for head in asked], "numbers": [head.number for head in asked]}
+    found: dict[tuple[UUID, int], Lead] = {}
+    for row in connection.execute(_LEADS, params):
+        found[(row[0], int(row[1]))] = Lead(
+            opened_at=row[2],
+            task=row[3],
+            mode=row[4],
+            head=row[5],
+            step=row[6],
+            wait=row[7],
+            job=row[8],
+            ordered_at=None if row[9] is None else parse_time(row[9]),
+            delivered_at=None if row[10] is None else parse_time(row[10]),
+        )
+    return [replace(head, lead=found.get((head.repo_id, head.number))) for head in heads]
+
+
 def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[tuple[Head, list[Run]]]:
     """Every head that gets an entry with its runs, each commit of a repository once: two pull requests with one head
     share its entry, and the lower number names it. Each page is a transaction of its own."""
@@ -532,6 +685,7 @@ def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[t
         with transaction(pool) as connection:
             rows = connection.execute(_HEADS, params).fetchall()
             heads = [head for row in rows if (head := _eligible(row, _chain(known, row[3], row[4]))) is not None]
+            heads = _led(connection, heads)
             runs = _runs(connection, heads)
         for head in heads:
             found.setdefault((head.repo_id, head.sha), (head, runs.get((head.mirror[0], head.sha), [])))

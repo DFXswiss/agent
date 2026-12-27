@@ -346,7 +346,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
-        "audit_count": (
+        "audit_count_closed": (
+            "latest",
+            "one row per workgroup, organization, action and result in a UTC day and seven days that are over, moved"
+            " there from audit_count_open by the job audit.counts and the restore, and back by hub.prune_audit_reads"
+            " (V54, 20261227073011_audit_count_closed)",
+        ),
+        "audit_count_open": (
             "latest",
             "one row per workgroup, organization, action and result in ten minutes, a UTC day and seven days"
             " with audit rows: their number and seq range, written by the job audit.counts and the restore, and lowered"
@@ -646,7 +652,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "support_access_due": (
             "retention",
             "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
-            " within seconds (ADR-096 section 5, 20261226171500_support_access_due)",
+            " within seconds (ADR-096 section 5, 20261227101518_support_access_due)",
         ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),

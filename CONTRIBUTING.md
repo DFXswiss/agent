@@ -177,7 +177,8 @@ The review does not change files.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
   The release automation starts that check itself right after it opened a release pull request, so its result stands on the head before a person marks the draft ready for review, which starts no further run.
-  Release pull requests are merged with a merge commit, and only a person merges them.
+  Release pull requests are merged with a merge commit.
+  An agent merges the finished one into `staging` and only a person the one into `main`; the way to do it is in [docs/a38.md](docs/a38.md#ready-and-who-merges).
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
   An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
@@ -222,11 +223,13 @@ The review does not change files.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
-  One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
-  The scripts keep these lines.
-  `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+  The scripts write a renewed row as a new file into the folder of the list, `docs/platform/test-results/` or `docs/platform/measurements/response-times/`, and never into the CSV file, so two branches do not conflict there, but for a rare chance its point 4 names ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Commit that file, and the removal of older ones the script made, with your change; `--show` of either script prints the whole list.
+  The list is the CSV file with these entries, and the newest run of a row counts.
+  A branch from before that rule may still conflict in a CSV file.
+  `github.merge_base` merges such a file by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
   A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  There the script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
   Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   A row the branch renewed before it took the base in stays renewed when the newer row of the base replaced it (ADR-2930), so taking `develop` in needs no new run and no new measurement.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
@@ -255,7 +258,7 @@ The review does not change files.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   A record the hub carried over to a new head names that head, so nothing asks for a new Review 1 there.
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
-  The commit status `agent/light-checks` shows their state on the page of every such pull request: why they wait, the run while it goes and how it ended; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The commit status `agent/light-checks` shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
@@ -311,8 +314,8 @@ The review does not change files.
   A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped):
   in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
   Such markers must not be used on a branch of this repository.
-  The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
-  The pull request of a measuring run is no ordinary one: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) points 16 and 17).
+  The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
+  The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) points 16 and 17).
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
@@ -480,7 +483,8 @@ The review does not change files.
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
   The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
-  A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
   The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
@@ -581,7 +585,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
   - The exception to the rule's sentence that in a conflict of the list of test runs the side that changed a row stays, and the newer run when both did: the list documents production, so a value measured there goes before one of a test VM.
     A test value is entered only where the row holds no production value or, with `--keep-production` below, where it is slower than a production value over 100 ms.
-    In a conflict the production value stays although the test value is newer.
+    Nothing asks again after that: of two entries the newer one counts, and only in a conflict of an older branch does the production value stay.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
@@ -874,6 +878,18 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 
 ## Changes of the session harness
 
+Where a new text of the session rules goes ([ADR-3248](docs/platform/adr/3248-session-rule-entries-say-what-no-mechanism-says.md)):
+
+- New text goes into a topic (`images/harness/topics/<topic>.md`) or into the entry of an operation type (`images/harness/operations/<type>.md`), which a session reads when it needs it.
+- The core (`images/harness/RULES.md`) has a fixed budget for every role: at most 200 lines, 24 000 bytes and 120 characters a line, held by `tests/platform/images/test_harness_reference.py`.
+  A change of the core stays inside it; once a role has used it up, a sentence that comes in takes another one's place.
+- An entry says when to use its type, shows one valid example and holds the rules no mechanism states.
+  It repeats neither the schema, which `get_reference` lists beside it, nor a refusal that explains itself, and what several types share is one topic.
+- A rule stands once.
+  A statement that leaves its place gets a row in [session-rules-mapping.md](docs/platform/session-rules-mapping.md) with its new place, or the reason and what enforces it.
+- Rules on secrets, production, destructive or outward-facing actions and a person's confirmation stay in words, also where a mechanism enforces them.
+- Core and topics are examined again with each new model generation: what does the model do right without the sentence ([runbook](docs/platform/runbooks/claude-code-upgrade-gate.md), section 2a).
+
 A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
 It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
 The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
@@ -888,8 +904,8 @@ The set, what it measures and how to run it: [evals/harness/README.md](evals/har
 
 Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
-[docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
-report for the current head and a review record as separate comments.
+[docs/a38-guard.md](docs/a38-guard.md).
+In this repository, a coordinated core repository, the reviews are records of the platform and no comments ([docs/a38.md](docs/a38.md#review-records)).
 The
 approval gate of agent.dfx.swiss judges these rules itself: this repository
 runs no A38 guard workflow any more, and its check run `agent/approval` turns
@@ -898,7 +914,7 @@ green only when every A38 rule holds on the current head
 section 7, phase 3).
 Until the gate has posted `agent/approval` on this
 repository's pull requests into `develop` (not yet on 2026-12-12), nothing
-judges these rules there: the person who merges checks the review comments
+judges these rules there: the person who merges checks the review records
 valid for the head and its light checks by hand (ADR-871, phase-3 addendum).
 Draft and Ready are the author's: no guard leaves draft here.
 The

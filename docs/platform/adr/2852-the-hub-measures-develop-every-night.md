@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the measuring run is the one start of heavy tests without a person's order for each time; no push, pull request, label or workflow starts one.
-Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run and its pull request and the nightly start are there; the entries of the repositories and the page follow in pull requests of their own.
+Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run, its pull request, the nightly start and the first entries of repositories are there; the page follows in #3213, and front-api and backend are entered once their scripts are on develop.
+Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): the VM that enters the results writes the rows it entered into the file, and a row only an entry has gets its line then.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -23,7 +24,8 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
-   It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute.
+   It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 it starts without them, so that a night without values ends with its reason on the page.
+   A run by hand that is under way holds the night back; when it is still going at 05:00, that night has no run of its own.
    A hub that restarts at that hour, as during a release, starts the run when it is back, and a change of the clocks gives neither two runs nor none.
    Only the hub of production has a night: one fixed line of the code names the environment, no switch.
 3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
@@ -48,7 +50,7 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.
 10. A repository joins by its entry in `src/agent_hub/measuring/repositories.json` and by nothing else.
-    The file is empty until the VMs of a run are built, so that no run starts that cannot end.
+    A repository is entered once its develop says how it is measured (`.agent/measuring.json`), so that no run starts that cannot end.
 11. An administrator of the organization starts a run for one repository or for all, and stops one; every member reads the runs.
     A start writes only the run and answers at once, and a job of the hub plans the VMs.
 12. The VMs belong to a fixed task the administrator names, as the scheduled runs have one (D-12 of [16-ci-runners.md](../spec/16-ci-runners.md)), and run on the platform's runner devices that serve its workgroup.

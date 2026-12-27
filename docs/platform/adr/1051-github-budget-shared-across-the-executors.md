@@ -467,6 +467,7 @@ Tests: `tests/platform/hub/test_github_budgets_one_window.py` uses the recorded 
 It covers the view and the daemon's scheduler, the most used of a window, ended and old words, a word heard after the answer in both directions and switching back and forth, and one table of cases that pins `view.goes_by_own` against `quota.Budget.current`.
 It also covers a later word of a higher limit than the view's on both sides of the answered reset, reads counted in the other window, and a session's reads of another window; `tests/platform/runner/github/test_adr1051_budget.py` covers a word of the view's own window whose limit is higher than the view's.
 `tests/platform/hub/monitoring/test_github_budgets_one_window.py` takes two devices through the route and the store with the platform's view unchanged, and one device with two reporters whose row holds the later window; `tests/platform/runner/github/test_budget_floor_log.py` takes the daemon's line; each is red on the state before.
+Corrected again on 2026-12-27 (#3241): they are two separate `core` budgets split by endpoint family, not two windows of one; [ADR-1914](1914-every-github-quota-wait-is-a-defect.md) names the measurement, and the rule of this section stays.
 
 ## Rejected alternatives
 

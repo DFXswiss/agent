@@ -16,7 +16,7 @@ and runs also when they failed.
   (`agent_hub.scheduler.reschedule.end_leftovers`): a pass of its own that logs and passes over a leftover that fails.
 
 `scheduler.delivery` measures every 15 s how long prompts wait for their delivery on each device
-(`agent_hub.scheduler.delivery`): the placement leaves out a device whose runner is delayed, and the hub's textfile
+(`agent_hub.scheduler.delivery`): the placement takes a device whose runner is delayed last, and the hub's textfile
 names the wait for the alarm. A failed pass keeps the measurement before it, which counts for 45 s. Its first pass
 comes one interval after the hub's start (plus its start offset, `agent_hub.jobs.runner`); until then no device counts
 as delayed.
@@ -55,7 +55,8 @@ def measure_delivery(context: Any) -> int:
     after = load.online_after(now, context.config.device_online_seconds)
     with transaction(context.pool) as connection:
         waits = delivery.measure(connection, now, after)
-    delivery.STATE.keep(delivery.Measured(now, waits))
+        late = delivery.delivered(connection, after, delivery.STATE.since(now))
+    delivery.STATE.keep(delivery.Measured(now, waits, late))
     return len(waits)
 
 

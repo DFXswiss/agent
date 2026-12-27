@@ -213,4 +213,5 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     over[FIRST] = first_accesses(ops, timer, FIRST, lambda: call({"limit": "10"}, person))
     over[TOLD] = job_steps(ops)
     slow = timer.over()  # every request since the timer is in place, also the single ones and the warm ones
-    assert not (slow or any(over.values())), (slow, over)
+    assert not slow, (slow, over)
+    assert not any(over.values()), (slow, over)
