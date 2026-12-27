@@ -35,7 +35,43 @@ export const CAPACITY = {
   ],
   devices_truncated: false,
   device_points: true,
+  total_missing: null,
 };
+
+/** The hub's `total_missing` of a window without any total: `devices` devices give no figure, the first `DEV_A`
+ *  ("Mac Studio M5 Ultra") for `reason`. */
+export function totalMissing(reason: 'no_cores' | 'no_measurement' = 'no_cores', devices = 1, named = true) {
+  return {
+    steps: 2,
+    all: true,
+    devices: [
+      { device_id: DEV_A, ...(named && { name_hint: 'Mac Studio M5 Ultra' }), reason, steps: 2 },
+      ...Array.from({ length: Math.min(devices, 10) - 1 }, (_, index) => ({
+        device_id: `d${index}`,
+        reason: 'no_measurement',
+        steps: 1,
+      })),
+    ],
+    devices_total: devices,
+  };
+}
+
+/** The answer of a window in which devices were measured in every step and the total has no value at all. */
+export function capacityWithoutTotal(missing: unknown = totalMissing(), devicePoints = true) {
+  return {
+    ...CAPACITY,
+    points: [
+      [T1, null],
+      [T2, null],
+    ],
+    available: [
+      [T1, 1],
+      [T2, 1],
+    ],
+    devices: devicePoints ? CAPACITY.devices : [],
+    total_missing: missing,
+  };
+}
 
 /** The answer for more devices than the chart draws lines for: the hub leaves every device's points out
  *  (`device_points` false, each `points` empty). */
