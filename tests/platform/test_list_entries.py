@@ -311,6 +311,15 @@ def test_a_time_taken_back_comes_back_with_a_newer_failure_entered_while_it_was_
     assert entries.merged(TESTS, {}, ignored | back | later).rows["a"] == ran(40, "fail")
 
 
+def test_an_older_ignored_time_that_comes_late_holds_a_newer_failure_once_the_pass_between_is_tidied() -> None:
+    """ADR-3245 point 5: the list saw no ignored time, so nothing kept the pass."""
+    passed, failed = {file(11): text(TESTS, a=ran(10))}, {file(21): text(TESTS, a=ran(20, "fail"))}
+    late = {file(2): text(TESTS, a=ran(0, "fail", UNTIL))}
+    assert entries.merged(TESTS, {}, passed | failed | late).rows["a"] == ran(20, "fail")
+    assert entries.superseded(TESTS, {}, passed | failed) == [file(11)]
+    assert entries.merged(TESTS, {}, failed | late).rows["a"] == ran(20, "fail", UNTIL)
+
+
 @pytest.mark.parametrize("value", ["slow", "nan"])
 def test_a_duration_that_is_no_number_is_the_worst_and_refused(tmp_path: Path, value: str) -> None:
     moment = "2026-12-24T08:01:00.000Z"

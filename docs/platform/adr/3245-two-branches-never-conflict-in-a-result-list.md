@@ -44,6 +44,9 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 5. **Every call tidies a little.**
    It removes at most ten of the oldest entries no row needs any more, and none beside a line of that length.
    Two branches may remove the same file, and no order of merges loses the newest run.
+   A good run that a newer bad one replaced is removed too, when the list holds no ignored time it takes back.
+   If a branch that ignored the row before that good run is merged only then, its time holds the newer bad run, until it ends or is taken back by hand.
+   To keep every such run for that case would keep an entry for each row for good, and the merge of the CSV files had the same gap.
 6. **Every reader reads both**: the scripts of the lists, the check of the touched runs and endpoints, the release gate and the hub.
    A run counts as one of the branch when the branch added its entry.
    The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
@@ -70,7 +73,8 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 - A pull request shows its renewed rows as one new file of a few lines.
 - `python3 scripts/last_test_results.py --show` and `python3 scripts/response_times.py --show` print the whole list; the CSV file alone is no longer the newest state.
 - The folder holds about as many files as there are rows renewed since the last measuring run, and the hub refuses more than 3,000.
-- A script that writes a CSV file without a row writes it as a whole, so the workflow `heavy-results` works as before.
+- A script that writes a CSV file without a row writes it as a whole, so the workflow `heavy-results` writes its CSV file as before.
+  The entries stay beside it, so a run that workflow could not finish keeps an older pass that stands in an entry, until that pass is older than 72 hours.
 
 ## Alternatives considered
 
