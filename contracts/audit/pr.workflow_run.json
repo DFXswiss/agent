@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.workflow_run.json",
+  "title": "audit detail pr.workflow_run",
+  "description": "detail of audit rows with action pr.workflow_run: one step of a user's start or re-run of a workflow (contracts/changes/WORKFLOW-RUNS.md): requested (stored), refused (result denied: at the request, target_kind org, or by the job that sends it), sent (GitHub took it) or unsettled (result failed: GitHub may have taken it). No repository, workflow or branch name in the audit: the request (target_kind workflow_run_request) names them. The row's agent_id is the user's agent that asked. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "requested",
+        "sent",
+        "refused",
+        "unsettled"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "start",
+        "rerun"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,40}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "event",
+    "action",
+    "reason"
+  ],
+  "additionalProperties": false
+}
