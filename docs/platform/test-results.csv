@@ -525,4 +525,4 @@ web/build lint and types,2026-12-24T15:56:44Z,148.000,4,pass,
 
 web/static checks of the end-to-end tests,2026-12-24T15:56:46Z,130.000,4,pass,
 
-web/unit test coverage,2026-12-27T13:31:24Z,234.186,4,pass,
+web/unit test coverage,2026-12-27T01:14:47Z,288.866,4,fail,2027-01-24T00:00:00Z
