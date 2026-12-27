@@ -434,6 +434,10 @@ test('@E2E-65 @needs-vm "Fix conflicts" lets the same session merge the base int
   // 7a. The foreign pull request is linked to the task by pasting its address in the workgroup's view.
   await navTo(page, 'pulls');
   await expect(page.getByTestId('pulls.screen')).toBeVisible({ timeout: 30_000 });
+  // the page starts with the person's own pull requests older than 24 hours (ADR-1516 section 9); both are younger
+  await page.getByTestId('open-pulls.filter.select').selectOption('');
+  await page.getByTestId('open-pulls.age.choice.').click();
+  await expect(page).toHaveURL(/\?person=all&age=all$/);
   // "Link a pull request" is one control that opens the form in a dialog
   await page.getByTestId('pulls.link.open').click();
   const form = page.getByTestId('pulls.link');
