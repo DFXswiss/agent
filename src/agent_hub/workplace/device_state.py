@@ -11,9 +11,10 @@ workspace or a credential: those come sealed from the source. Absent for any oth
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), never this section: a
 placement made while it was on lives on after it went off until its VM ends, its source gives it up or the job
 `workplace.switched_off` ends it (`agent_hub.workplace.jobs`), and its target must keep seeing it, so the switch never
-strands a running VM. One statement (`store.orders`): the device's feature by
-its primary key and its live placements over the partial index of the live placements of a target - the device state,
-violation V1 of the hub call inventory, must not grow slower by the section (ADR-1191).
+strands a running VM. The feature comes from the kept row of the device, and a device without a live placement
+takes no statement (`Section.lists`): its placements are counted with the other lists, over the partial index of the
+live placements of a target - the device state, violation V1 of the hub call inventory, must not grow slower by the
+section (ADR-1191).
 """
 
 from __future__ import annotations

@@ -127,7 +127,7 @@ export function mayLimit(spread: string): boolean {
   if (/\blimit\b/.test(spread) || spread.includes('...')) return true;
   let plain = spread;
   // the innermost braces first, so that an object that holds others becomes one mark
-  for (let before = ''; before !== plain; ) [before, plain] = [plain, plain.replace(/\{[^{}]*\}/g, '@')];
+  for (let before = ''; before !== plain;) [before, plain] = [plain, plain.replace(/\{[^{}]*\}/g, '@')];
   return !/^\(?(?:.*(?:&&|\?) ?)?@(?: ?: ?@)?\)?$/.test(plain);
 }
 
