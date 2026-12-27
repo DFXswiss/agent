@@ -107,7 +107,7 @@ QUERY = (
     " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
     " pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable"
-    " body labels(first: 100) { nodes { name } }"
+    " body"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
     f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
     " nodes { __typename"
@@ -319,14 +319,11 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
 
 
 def _holds(pull: Mapping[str, Any], repo: str, number: int) -> dict[str, Any]:
-    """What holds the pull request (`agent_hub.automerge.holds`): `waits_for` true with a label `waits-for:<login>`, and
-    `after_pulls`, the numbers of the earlier pull requests its text names; each only while there is one, so the facts
-    of every other pull request stay as they were."""
-    nodes = _get(pull.get("labels"), "nodes")
-    names = [_get(node, "name") for node in nodes] if isinstance(nodes, list) else []
+    """What GitHub says of the holds of the pull request (`agent_hub.automerge.holds`): `after_pulls`, the numbers of
+    the earlier pull requests its text names, only while there is one, so the facts of every other pull request stay as
+    they were. Whether it waits for a person the hub keeps itself (`agent_hub.personwaits`)."""
     after = holds.after_pulls(pull.get("body"), repo, number)
-    waits = {holds.WAITS_FOR: True} if holds.waits_for(names) else {}
-    return {**waits, holds.AFTER_PULLS: after} if after else waits
+    return {holds.AFTER_PULLS: after} if after else {}
 
 
 def _branch(name: object) -> str | None:

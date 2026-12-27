@@ -15,12 +15,14 @@ An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only t
 - It asks for the repositories the reader reads (`Reader.permitted`), and does nothing before the reader has its client.
 - A build the budget refuses ends the pass; the pull requests stay due.
 - While less than `RESERVE` is left in any live window of the installation - of either REST budget (`core`, two by
-  endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests whose merge or
-  Ready waits for nothing but these facts (`hubfacts._AWAITED`), and nothing once the guard pauses: these budgets are
-  the ones the sessions' operations spend as well. On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681
-  counted requests of the 7,850 of the hour, and the quota had been spent before the end of every hour since the job's
-  release at 19:28 UTC. Until 2026-12-27 it built nothing at all below the reserve and left these to the reader, which
-  did not renew them in time: finished pull requests waited without fresh facts (DFXswiss/packages#423).
+  endpoint family, ADR-1914) or of GraphQL (`RateGuard.left_below`) - it builds only the pull requests with a live merge
+  request, or with the clean reviews their base needs, no failed check and no conflict (`hubfacts._AWAITED`), and
+  nothing once the guard pauses: these budgets are the ones the sessions' operations spend as well. One whose checks
+  still run is among them: the hub's row does not say whether a check that runs is one the merge needs.
+  On 2026-12-26 from 23:00 to 23:17 UTC the job alone sent 4,681 counted requests of the 7,850 of the
+  hour, and the quota had been spent before the end of every hour since the job's release at 19:28 UTC. Until
+  2026-12-27 it built nothing at all below the reserve and left these to the reader, which did not renew them in time:
+  finished pull requests waited without fresh facts (DFXswiss/packages#423).
 """
 
 from __future__ import annotations
@@ -44,7 +46,7 @@ GATHER_SECONDS = 0.2
 
 
 RESERVE = 0.5
-"""The share of each quota below which the job builds only what a merge or a Ready waits for (module docstring)."""
+"""The share of each quota below which the job builds only what is reviewed or asked to merge (module docstring)."""
 
 
 class _Lane:

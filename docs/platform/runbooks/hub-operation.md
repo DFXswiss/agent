@@ -216,7 +216,8 @@ So, until package S5 of ADR-2032 replaces the binding by GitHub's own installati
 With S2 alone, the deliveries of owners without a hook of their own are stored for the mirror's later projection and replay (S3) and feed no reader.
 An `app` hook's delivery is refused `403` and counted
 - with the reason `installation` when its installation is bound by no public organization, or when it names none - `github_app_authorization`, `security_advisory` and a `ping` that names another App (an App's own `ping` names no installation and is accepted when its `hook.app_id` is the hook's App; its stored row is the App's account's);
-- with the reason `owner` when it names no owner (a repository whose owner login differs from its full name, an installation event without its account).
+- never with the reason `owner`.
+A delivery through either kind of hook whose owner cannot be read (a repository without a valid full name or whose owner login differs from it, an installation event without its account) is malformed: it is refused `400` and counted with the reason `owner_unread` (since 2026-12-27; before `403`, `owner`).
 Switching it on for an environment is a one-line change of `src/agent_hub/features.json` in a pull request.
 Only the owner of the GitHub organizations and of the App can take the steps below; no pull request does them.
 

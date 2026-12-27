@@ -17,12 +17,12 @@ Who writes which record, each in the transaction that writes what it records, on
   head; once per pull request and head (`pull_record_closing_once`, `ON CONFLICT DO NOTHING`).
 - `notice`, the hub (`notice`): every order of the guard of open pull requests (`agent_hub.openpulls.store`) - `told`,
   `started` and `gave_up`, with `review2_model` when the order names a model - and its count `waits_for_person` with the
-  login of the label; one record per order, so the guard's own once-rules are the records' (`core_pull_order_once`). A
+  login of the wait; one record per order, so the guard's own once-rules are the records' (`core_pull_order_once`). A
   pull request without a responsible task gets no record: a record belongs to a workgroup, and only the audit row counts
   it.
 - `notice`, a session (`agent_hub.operations.notice_records`): its `github.update_issue` that closes the pull request
-  or `github.update_pull_request` that sets `waits-for:<login>`, with the sealed parameter `notice`; codes `closed`,
-  `waits_for` and the login.
+  with the sealed parameter `notice`; code `closed`. The code `waits_for` is only on records from before #3317: no
+  session records a wait for a person any more.
 
 Clear facts only: the codes of `lists`, a head, a login; the sealed half of a session's notice is the operation's sealed
 parameters, which the hub never opens. A hub record has none. ADR-1191: each write is one `INSERT ... SELECT` by the key
