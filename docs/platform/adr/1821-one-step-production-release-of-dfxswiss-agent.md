@@ -483,7 +483,10 @@ There is no feature switch.
   When that other run started to install another release, also an older one, the update ends as `busy`, so it never undoes a person's way back.
   The runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote `started`: the hub never calls an order failed that the device still starts.
 - **What it runs.**
-  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact --began <seconds>`: the runner ends on this commit, also when the release changes nothing it loads, and `--began` is the service's own clock when the update began.
+  Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact --began <seconds> --floor <sha>`: the runner ends on this commit, also when the release changes nothing it loads.
+  `--began` is the service's own clock when the update began, and `--floor` is the release a release command had noted when the order was checked; both come from root's own files and clock, never from the order.
+  The script compares `--floor` under the device's lock and ends as `busy` when a person started another release meanwhile.
+  The approval's time is asked once more when only the start of the process is left.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
   That script is the existing update: it waits for the operations, keeps the running VMs and their sessions, and goes back to the previous release by itself when the new one does not come up.
 - **What runs as root.**
@@ -510,7 +513,7 @@ There is no feature switch.
   A report after one of these limits ends the update by the limit, also when the command did not ask since.
   A run that was cut off ends as `interrupted` and is never resumed; while its update still goes on without the service, which the lock shows, it is not called ended.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
-  All limits count from the first start of the update, with the time it waited for another release run.
+  All limits count from the first start of the update, with the time it waited for another release run and the time the Mac slept.
   An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
   Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.

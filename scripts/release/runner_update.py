@@ -544,13 +544,19 @@ def foreign_path(value: str, home: Path, admin: str | None) -> bool:
     return guarded(value.split(":"), home, admin, missing=True)
 
 
+def uptime() -> float:
+    """Seconds since the device started, also those it slept, which macOS leaves out of `time.monotonic`: the hub's
+    limits go on meanwhile. The same for every process and untouched by a corrected time."""
+    return time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
 @dataclass
 class System:
     """What the script does to the device; tests replace every member."""
 
     run: Callable[[Sequence[str]], Done] = _run
     probe: Callable[[Sequence[str], float], Done] = _probe
-    clock: Callable[[], float] = time.monotonic
+    clock: Callable[[], float] = uptime
     sleep: Callable[[float], None] = time.sleep
     free_gib: Callable[[Path], float] = lambda path: shutil.disk_usage(path).free / 1024**3
     out: Callable[[str], None] = _out
@@ -677,6 +683,8 @@ class Device:
     device's own update service asks for it, so the hub proves an update by the commit alone."""
     began: float = 0.0
     """The clock time this run started at, or the update service's update it is a try of (`SWITCH_BY_S`)."""
+    floor: str | None = None
+    """`--floor`: the release the update service found noted when it checked its order (`update_floor`)."""
     systemd: bool = False
     """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
     LaunchDaemon."""
@@ -2161,7 +2169,9 @@ def update_floor(device: Device, sha: str) -> None:
     """Note the release this command starts to install where the runner account cannot change it: the update service
     takes no release that does not hold it, whatever becomes of this one (ADR-1821 section 14). A device without the
     service gets it with the service. A device that updates itself first compares the note once more: a release command
-    may have started a newer release after the service's checks and before this run took the lock."""
+    may have started another release after the service's checks (`Device.floor`) and before this run took the lock. A
+    newer one is refused as such; after an older one, a person's way back, the update ends as `busy`: it met another
+    release run."""
     base = device.system.update_base
     if device.systemd or not present(base / "config.json", "update_floor"):
         return
@@ -2178,6 +2188,8 @@ def update_floor(device: Device, sha: str) -> None:
             found = own_git(device, *ask).returncode
         if found != 0:
             raise Red("older_than_installed" if found == 1 else "update_floor")
+        if device.floor not in (None, noted):
+            raise Red("busy")
     try:
         replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
     except OSError:
@@ -2552,8 +2564,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
         "--exact", action="store_true", help="switch the runner also when the release changes nothing it loads"
     )
     parser.add_argument(
-        "--began", type=float, help="when the update service began this update, in seconds of the monotonic clock"
+        "--began", type=float, help="when the update service began this update, in seconds since the device started"
     )
+    parser.add_argument("--floor", help="the release the update service found noted when it checked its order")
     parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
     parser.add_argument(
         "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
@@ -2561,7 +2574,7 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--plist", default=PLIST)
     parser.add_argument("--unit", default=UNIT, help="the systemd unit of the central executor on the hub host (Linux)")
     args = parser.parse_args(argv)
-    for value in (args.commit, args.previous):
+    for value in (args.commit, args.previous, args.floor):
         if value is not None and not SHA.fullmatch(value):
             parser.error("a commit is 40 lower-case hex digits")
     return args
@@ -2594,7 +2607,8 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
         definition = Path(args.unit if systemd else args.plist)
         device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
-        device.exact, device.began = args.exact, started if args.began is None else min(started, args.began)
+        device.exact, device.floor = args.exact, args.floor
+        device.began = started if args.began is None else min(started, args.began)
         loaded_device.append(device)
         sha = args.commit
         if adopting:

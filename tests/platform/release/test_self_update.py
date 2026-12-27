@@ -664,6 +664,101 @@ def test_a_configuration_that_changed_while_the_start_was_written_down_starts_no
     assert (bench.calls(), bench.place.owed.exists(), bench.place.result.exists()) == ([], False, False)
 
 
+def test_an_approval_that_runs_out_after_the_last_check_of_a_later_try_starts_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last file read before the second try takes longer than the approval lasts."""
+    order, load, waited = _busy(bench), su.load_floor, []
+
+    def pause(_seconds: float) -> None:
+        waited.append(0)
+
+    def slow(place: Any) -> Any:
+        found = load(place)
+        if waited:
+            waited[0] += 1
+            if waited[0] == 3:  # `ready` reads it twice, `again` once more after that
+                bench.now = ISSUED + timedelta(hours=24)
+        return found
+
+    bench.place.sleep = pause
+    monkeypatch.setattr(su, "load_floor", slow)
+    found = bench.run(order)
+    assert (found["state"], found["reason"], found["request"]) == ("failed", "approval_expired", order["request"])
+    assert (len(bench.calls()), waited, bench.place.owed.exists()) == (1, [3], False)
+
+
+@pytest.mark.parametrize("change", ["approval", "time"])
+def test_the_last_look_before_the_first_start_takes_the_start_back(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    still, order = su.still, bench.ask()
+
+    def slow(*args: Any) -> bool:
+        counts = still(*args)
+        if change == "approval":
+            bench.now = ISSUED + timedelta(hours=24)
+        else:
+            bench.place.began -= su.INSTALL_S
+        return counts
+
+    monkeypatch.setattr(su, "still", slow)
+    found = bench.run(order)
+    reason = "approval_expired" if change == "approval" else "update_timeout"
+    assert (found["state"], found["reason"], found["request"]) == ("failed", reason, None)
+    assert (found["floor"], bench.calls(), bench.place.owed.exists()) == (None, [], False)
+
+
+def test_a_try_without_time_left_starts_no_process(bench: Bench) -> None:
+    order = _busy(bench)
+
+    def pause(_seconds: float) -> None:
+        bench.now += timedelta(seconds=su.INSTALL_S)
+        bench.confirm()
+
+    bench.place.sleep = pause
+    found = bench.run(order)
+    assert (found["state"], found["reason"], len(bench.calls())) == ("failed", "update_timeout", 1)
+
+
+def test_the_release_a_command_noted_goes_to_every_try(bench: Bench) -> None:
+    """`runner_update.py` compares it under the lock (`update_floor`)."""
+    su.write_file(bench.place.floor, bench.installed.encode(), 0o644)
+    assert bench.run(bench.ask())["state"] == "done"
+    [(arguments, _, _)] = bench.calls()
+    assert arguments[-2:] == ["--floor", bench.installed]
+
+
+def test_a_first_start_that_never_happened_is_taken_back_after_a_fault(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first order of a device: no older result to write back, and the new one cannot be removed at once."""
+    unlink, order, fails = Path.unlink, bench.ask(), [1] * 5
+
+    def unlinks(path: Path, missing_ok: bool = False) -> None:
+        if path == bench.place.result and path.exists() and fails:
+            fails.pop()
+            raise PermissionError
+        unlink(path, missing_ok=missing_ok)
+
+    def none(*args: Any) -> Any:
+        if args[3] != su.INSTALL_S:
+            return BOUNDED(*args)
+        raise su.NotStarted
+
+    with monkeypatch.context() as patched:
+        patched.setattr(su, "bounded", none)
+        patched.setattr(Path, "unlink", unlinks)
+        assert bench.run(order) is None
+    assert (fails, bench.place.result.exists()) == ([], False)
+    assert bench.run(order)["state"] == "done"
+
+
+def test_the_clock_of_the_service_counts_the_time_a_device_sleeps() -> None:
+    first = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+    assert first <= su.Place().clock() <= time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
 def test_every_try_of_an_update_shares_the_time_from_its_first_start(bench: Bench) -> None:
     """The hub counts 70 minutes from the first start; a try after a wait must not count its hour anew."""
     order, began = _busy(bench), bench.place.clock()

@@ -1458,6 +1458,26 @@ def test_a_vm_started_during_the_drain_stops_the_switch(mac: FakeDevice) -> None
     assert not (mac.base / ru.SWITCH_PENDING).exists()
 
 
+def test_a_way_back_before_the_lock_is_not_undone(mac: FakeDevice) -> None:
+    """A person went back to an older release after the update service's last check and before this run took the lock.
+    The older release is an ancestor of the approved one, so only the note the service saw tells them apart."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.bootouts.clear()
+    assert main(mac, "all", "--commit", OTHER, "--exact", "--floor", "e" * 40) == 1
+    assert mac.lines[-1] == "release.red phase=all reason=busy exit=1"
+    assert (current(mac), mac.bootouts, (mac.service / "floor").read_text(encoding="ascii")) == (NEW, [], NEW)
+    assert main(mac, "all", "--commit", OTHER, "--exact", "--floor", "none") == 64
+    assert main(mac, "all", "--commit", OTHER, "--exact", "--floor", NEW) == 0
+    assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
+    assert main(mac, "all", "--commit", OTHER, "--exact", "--floor", NEW) == 0  # its own note is no other run
+
+
+def test_the_clock_counts_the_time_a_device_sleeps_and_is_the_one_of_the_service() -> None:
+    """macOS leaves the sleep out of `time.monotonic`, and the hub's limits do not wait for a device that sleeps."""
+    first = time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+    assert first <= ru.System().clock() <= time.clock_gettime(time.CLOCK_MONOTONIC_RAW)
+
+
 def test_a_release_the_runner_already_runs_installs_no_other_slots(mac: FakeDevice) -> None:
     """An operator installed the release before the rollout ordered it: the runner is not restarted, so it would not
     know the boundary of another number of slots. A release command does as before."""
