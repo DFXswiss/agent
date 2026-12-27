@@ -67,6 +67,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
@@ -176,7 +177,8 @@ const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-80
 const FLEET = '/platform/fleet';
 
 /** Verifies the log of one of the admin's orgs, reads its names once and labels its devices once by their host names
- *  (`device-names.ts`, ADR-3033; a lazy chunk as in the shell, a failure is tried at the next open) (renders nothing). */
+ *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
+ *  `import()`; a failure is tried at the next open) (renders nothing). */
 function NameSource({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
@@ -186,9 +188,7 @@ function NameSource({ org }: { readonly org: string }) {
       return;
     }
     pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
-    void import('../../../core/org/device-names')
-      .then((names) => names.labelUnnamedDevicesOnce(app.tasks, org))
-      .catch(() => null);
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, verified]);
   return null;
 }

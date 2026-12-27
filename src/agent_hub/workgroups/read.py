@@ -25,10 +25,11 @@
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
   workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID), `name_hint` (as above) and
   `host_name` (the host name of a platform device, `agent_hub.device.host_name`, ADR-3033; absent while none is known
-  and always for an org device); newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
-  it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
-  access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
-  its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
+  and always for an org device); newest enrolment first. A platform device also carries `serves` (ADR-471, rule
+  E-50): the number of organizations it serves (it joins every organization with platform access by itself; one
+  that excludes it for lack of platform access does not count), whether it joined this one by itself
+  (`agent_hub.platformjoin.sql.self_joined`), and its occupying sessions and live VMs over every organization - counts
+  only, nothing about other organizations.
   Every row carries `retired` (ADR-1006, `retirement_json`): a device a platform operator retired stays in this list
   while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
   org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.

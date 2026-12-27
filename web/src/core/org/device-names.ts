@@ -8,7 +8,9 @@
 // `device.profile` events as the hub answered them – not from the store, which evicts old entries – plus the
 // `device.profile` events the store holds (live inflow), whatever their reader status: a label that is unverifiable or
 // still pending counts as much as a verified one and is never replaced, and so is a newest event the store does not
-// hold verified. More than `PROFILE_PAGES` pages, or an event whose header names no device, writes nothing.
+// hold verified. More than `PROFILE_PAGES` pages, or an event whose header names no device, writes nothing. A label
+// a person sets between that read and the write is never replaced either: directly before each write the events are
+// read again and the label is written only when the fresh read gives the same one (`stillProposed`).
 // Only an admin of the org writes, at most once per org and sign-in; a failure (no current org key, a refusal) is
 // tried again at the next open.
 import { DEVICE } from '../log/state';
@@ -145,11 +147,28 @@ export async function labelUnnamedDevices(context: TasksContext, org: string): P
   // the devices to label come from the store: never from the next person's
   if (context.store.generation !== generation) refuse('unauthorized');
   const labelled: string[] = [];
+  const byDevice = new Map(rows.map((row) => [row.device_id, row]));
   for (const { device, name } of unnamed(context.store.getState(), org, rows, read)) {
+    if (!(await stillProposed(context, org, generation, byDevice.get(device)!, name))) continue;
     await renameDevice(context, org, device, name);
     labelled.push(device);
   }
   return labelled;
+}
+
+/** Whether `row` still gets `name` on a fresh read of the org's `device.profile` events, made directly before its
+ *  write: a label a person set since the first read (newer than it, verified or not) is never replaced. */
+async function stillProposed(
+  context: TasksContext,
+  org: string,
+  generation: number,
+  row: HubDevice,
+  name: string,
+): Promise<boolean> {
+  const fresh = await pullProfiles(context, org, generation);
+  if (fresh === null) return false;
+  if (context.store.generation !== generation) refuse('unauthorized');
+  return unnamed(context.store.getState(), org, [row], fresh)[0]?.name === name;
 }
 
 const attempted = new WeakMap<object, Set<string>>();

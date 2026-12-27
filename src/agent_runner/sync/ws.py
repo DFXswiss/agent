@@ -52,10 +52,11 @@ while it is open (attached for the session, detached at its end).
 - The same request names the device's hardware (`agent_runner.hardware`, determined once per daemon) in the header
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known): the proposal for the device's label,
   which an admin's client writes once while the device has none and the web shows while no label is known.
-- The same request names the device's own name, the first label of its host name (`agent_runner.hardware.this_host_name`,
-  read again for every connection), in the header `Agent-Host-Name` (percent-encoded UTF-8; left out for none, an empty
-  one or `localhost`; ADR-3033), whatever the hardware name is. It is a display name only, never a choice of the
-  runner: the hub keeps it for a platform device and drops it for an organization's own device (E-76, E-78).
+- The same request names the device's own name, the first label of its host name
+  (`agent_runner.hardware.this_host_name`, read again for every connection), in the header `Agent-Host-Name`
+  (percent-encoded UTF-8; left out for none, an empty one or `localhost`; ADR-3033), whatever the hardware name is.
+  It is a display name only, never a choice of the runner: the hub keeps it for a platform device and drops it for an
+  organization's own device (E-76, E-78).
 - Reconnect backoff 1 s doubling to 30 s with ±20 % jitter, reset after a connection that stayed up 30 s
   (legacy `cmd_sync` rule). Redirects are never followed; no proxy is used.
 """

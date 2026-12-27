@@ -189,7 +189,8 @@ describe('labelling devices without a label', () => {
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] }));
     expect(await labelUnnamedDevices(w.context, w.org)).toEqual([a.dev1!.id]);
     const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
-    expect(pulls).toHaveLength(2);
+    // both pages before the decision, and both again directly before the write (`stillProposed`)
+    expect(pulls).toHaveLength(4);
     expect(pulls.every((target) => target.includes('kinds=device.profile') && target.includes('limit=1000'))).toBe(
       true,
     );
@@ -455,6 +456,34 @@ describe('labelling devices by their host names (ADR-3033)', () => {
     expect(await labelsWritten(w, a.ada!)).toEqual([[a.dev1!.id, 'runner-07 · Mac mini M4']]);
     expect(await labelUnnamedDevicesOnce(w.context, w.org)).toBeNull();
     expect(w.hub.events).toHaveLength(1);
+  });
+
+  it('never replaces a label a person sets between the read and the write', async () => {
+    const { w, a } = await setup();
+    label(w, a.dev2!.id, 'Mac mini M4', 50);
+    let reads = 0;
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+      reads += 1;
+      if (reads === 1) return { events: [], next_before: null, head: 50 };
+      // a person labels both devices after the first read: dev1 had none, dev2 only its hardware name
+      const ids = [a.dev1!.id, a.dev2!.id];
+      return {
+        events: ids.map((ref, i) => ({
+          scope_seq: 61 + i,
+          received_at: null,
+          event: { header: { kind: 'device.profile', ref } },
+        })),
+        next_before: null,
+        head: 62,
+      };
+    });
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [platform(a.dev1!.id), platform(a.dev2!.id, { host_name: 'runner-08' })],
+    }));
+    expect(await labelUnnamedDevices(w.context, w.org)).toEqual([]);
+    expect(w.hub.events).toEqual([]);
+    // the first read, then one fresh read directly before each of the two writes it had decided
+    expect(reads).toBe(3);
   });
 
   it('keeps a hardware-only label while no host name is known', async () => {

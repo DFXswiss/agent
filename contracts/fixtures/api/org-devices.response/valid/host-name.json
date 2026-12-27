@@ -2,7 +2,7 @@
   "devices": [
     {
       "device_id": "01930014-0000-7000-8000-000000000014",
-      "kind": "org",
+      "kind": "platform",
       "state": "active",
       "online": true,
       "last_seen_at": "2026-11-21T12:00:00.000Z",
@@ -29,7 +29,13 @@
         "01930002-0000-7000-8000-000000000002"
       ],
       "name_hint": "Mac Studio M5 Ultra",
-      "host_name": "runner-07"
+      "host_name": "runner-07",
+      "serves": {
+        "orgs": 1,
+        "joined_by_itself": true,
+        "sessions": 0,
+        "vms": 0
+      }
     }
   ]
 }

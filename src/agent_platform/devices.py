@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -241,6 +242,19 @@ def device_rows(account: Account, org: str) -> tuple[list[dict[str, Any]], list[
     ], retired
 
 
+def _proposal(row: dict[str, Any], known: frozenset[str], newest: Callable[[], dict[str, str | None]]) -> str | None:
+    """The label `label_unnamed` writes for `row`, judged by `known` (`labelled`) and, for a labelled device, the
+    newest labels (`newest_labels`, read only then); None when it writes none."""
+    hub = row["hub"] or {}
+    hint, host = hub.get("name_hint"), hub.get("host_name")
+    if row["device_id"] not in known:
+        return None if row["label"] is not None else proposed_label(host, hint)
+    # a hardware name that is the host name itself (a computer without a model) is no hardware to add to
+    if host is None or hint is None or row["label"] != hint or is_host_hint(host, hint):
+        return None
+    return proposed_label(host, hint, fallback=False) if newest().get(row["device_id"]) == hint else None
+
+
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
     """An admin names every device without a label once by what its runner names (ADR-3033): "<host name> ·
     <hardware>" (`proposed_label`), the hardware name alone while the hub knows no host name: a `device.profile` sealed
@@ -249,7 +263,9 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
     device whose newest `device.profile` is verified and names exactly its hardware name (an earlier proposal) is
     relabelled once to "<host name> · <hardware>" when the hub knows its host name (`newest_labels`, read only when
     such a device is listed), never when that hardware name is the host name itself (`is_host_hint`); the new label no
-    longer equals the hardware name. A write that fails (no current org key,
+    longer equals the hardware name. A label a person sets between that read and the write is never replaced either:
+    directly before each write the labels are read again and the label is written only when the fresh read gives the
+    same one (`_proposal`). A write that fails (no current org key,
     a refusal) is left for the next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
     if not account.org_log(org).state.is_admin(account.user_id):
         return []
@@ -257,19 +273,19 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
     if known is None:
         return []
     newest: dict[str, str | None] | None = None
+
+    def read_newest() -> dict[str, str | None]:
+        nonlocal newest
+        newest = newest_labels(account, org) if newest is None else newest
+        return newest
+
     named = []
     for row in rows:
-        hub = row["hub"] or {}
-        hint, host = hub.get("name_hint"), hub.get("host_name")
-        if row["device_id"] not in known:
-            name = None if row["label"] is not None else proposed_label(host, hint)
-        elif host is None or hint is None or row["label"] != hint or is_host_hint(host, hint):
-            # a hardware name that is the host name itself (a computer without a model) is no hardware to add to
-            continue
-        else:
-            newest = newest_labels(account, org) if newest is None else newest
-            name = proposed_label(host, hint, fallback=False) if newest.get(row["device_id"]) == hint else None
+        name = _proposal(row, known, read_newest)
         if name is None:
+            continue
+        fresh = labelled(account, org)
+        if fresh is None or _proposal(row, fresh, lambda: newest_labels(account, org)) != name:
             continue
         try:
             device_rename(account, row["device_id"], name, org)

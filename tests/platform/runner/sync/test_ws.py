@@ -656,9 +656,7 @@ def test_every_upgrade_names_the_host_name_read_again(harness: Harness) -> None:
     async def body() -> None:
         hosts = iter(["runner-07.example.org", "runner-08"])
 
-        async with harness.env(
-            options={"device_name": lambda: "Mac mini M4", "host_name": lambda: next(hosts)}
-        ) as env:
+        async with harness.env(options={"device_name": lambda: "Mac mini M4", "host_name": lambda: next(hosts)}) as env:
             env.hub.refuse_ws = 1
             env.clock.on_sleep = lambda seconds: env.context.stopping.set() if seconds == HEARTBEAT_S else None
             await asyncio.wait_for(env.sync.ws.run(env.context.stopping), 20)

@@ -386,6 +386,23 @@ function withoutHardware(label: string, own: string): string | null {
   return rest === '' ? null : rest;
 }
 
+/** Whether a label is nothing but the device's hardware, so the host name the hub knows names the device instead
+ *  (ADR-3033): the hardware name its runner proposed, whole and of any number of words (the label an admin's client
+ *  wrote); else a label of several words of which `shortLabel` (`short`) leaves nothing. A label of one word that is
+ *  not that hardware name is the device's own name, also where it reads like hardware ("imac"), and so is every
+ *  label of a device whose hardware the hub does not know: nothing tells it is hardware. */
+function onlyHardware(
+  label: string,
+  short: string | null,
+  device: Pick<FleetDevice, 'host_name' | 'name_hint'>,
+): boolean {
+  const hint = device.name_hint?.trim().toLocaleLowerCase() ?? '';
+  if (hint === '') return false;
+  const name = label.trim().toLocaleLowerCase();
+  if (name === hint) return true;
+  return /\s/u.test(name) && short === null;
+}
+
 /** The key that groups devices of the same shown name (no name is a group of its own). */
 const same = (base: string | null): string => (base === null ? '' : `=${base.trim().toLocaleLowerCase()}`);
 
@@ -400,7 +417,7 @@ export function deviceNames(
     const host = device.host_name;
     if (label !== '') {
       const short = shortLabel(label, hardwareHint(device));
-      if (short === null && host !== undefined) return { base: host, source: 'host', full: label };
+      if (host !== undefined && onlyHardware(label, short, device)) return { base: host, source: 'host', full: label };
       return short === null || short === label
         ? { base: label, source: 'label' }
         : { base: short, source: 'label', full: label };

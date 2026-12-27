@@ -240,6 +240,51 @@ def test_list_names_a_device_without_a_model_by_its_host_name_alone(tool: Tool, 
     assert "named" not in tool.run("device", "list", "--org", org)[1]["orgs"][0]
 
 
+def test_list_never_replaces_a_label_set_between_its_read_and_its_write(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-3033: a label a person sets after the labels were read and before the write stays: the labels are read
+    again directly before each write, for a device without a label and for a hardware-only one."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    unlabelled, hardware = (assign(tool, hub, wg)[0] for _ in range(2))
+    extra(hub).name_hints.update({unlabelled: "Mac mini M4", hardware: "Mac mini M4"})
+    extra(hub).host_names.update({unlabelled: "runner-07", hardware: "runner-08"})
+    assert tool.run("device", "rename", "--device", hardware, "--name", "Mac mini M4")[1]["label"] == "Mac mini M4"
+    first_labelled, first_newest = devices.labelled, devices.newest_labels
+    reads = {"labelled": 0, "newest": 0}
+
+    def person(account_now: Account, org_id: str, device: str, label: str) -> None:
+        devices.device_rename(account_now, device, label, org_id)
+
+    def labelled(account_now: Account, org_id: str) -> frozenset[str] | None:
+        found = first_labelled(account_now, org_id)
+        reads["labelled"] += 1
+        if reads["labelled"] == 1:
+            person(account_now, org_id, unlabelled, "Build machine")
+        return found
+
+    def newest_labels(account_now: Account, org_id: str) -> dict[str, str | None]:
+        found = first_newest(account_now, org_id)
+        reads["newest"] += 1
+        if reads["newest"] == 1:
+            person(account_now, org_id, hardware, "Studio by the window")
+        return found
+
+    monkeypatch.setattr(devices, "labelled", labelled)
+    monkeypatch.setattr(devices, "newest_labels", newest_labels)
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in listed
+    # both decisions were taken on the stale read, and both writes were held back by the fresh one
+    assert reads["labelled"] >= 2
+    assert reads["newest"] >= 2
+    monkeypatch.undo()
+    again = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in again
+    labels = {row["device_id"]: row["label"] for row in again["devices"]}
+    assert labels == {unlabelled: "Build machine", hardware: "Studio by the window"}
+
+
 @pytest.mark.parametrize(
     ("hint", "expected"),
     [
