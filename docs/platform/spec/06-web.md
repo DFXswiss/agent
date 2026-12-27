@@ -1282,6 +1282,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      exactly them (`/subscriptions/all?waiting=1`) with the hub's `count` of `owner_requests`, `home.situation.subscriptions`, beside it for an
      admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
+     Each names its provider below its name (`attention.subscription.provider`, ADR-1882 as amended on 2026-12-27).
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
@@ -5047,6 +5048,7 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   for the rate waits its `Retry-After`, 1 s without one, and is tried again, three attempts in all), shows each row
   as soon as its login started with the progress of that subscription (stages, the check for humans, link and code,
   done or failed; "again" restarts that row's login) and starts no further login once the dialog is closed.
+  Each row of the progress names its provider (`subbatch.provider`), always the first program's: the dialog adds no other.
   The rows'
   fallback reads together stay within 150 a minute (`watchRequest`, `tickEvery`; a read refused for the rate shows
   "read failed" and is read again on the row's next tick); after finished rows the list is read again at most every
