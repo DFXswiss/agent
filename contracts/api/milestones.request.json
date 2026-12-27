@@ -12,6 +12,15 @@
         "ended"
       ]
     },
+    "status": {
+      "type": "string",
+      "enum": [
+        "open",
+        "at_risk",
+        "overdue"
+      ],
+      "description": "only the milestones neither reached nor cancelled whose state now is this one; not with state=ended"
+    },
     "wg": {
       "$ref": "../common.json#/$defs/uuid"
     },
