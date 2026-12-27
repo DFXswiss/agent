@@ -35,9 +35,9 @@
   deadlock over one (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
   removed.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
-  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
-  as a whole (HOT-36). After `restored <rows>` it vacuums the tables of the kept counts; `failed vacuum` means that
-  everything is restored and only this vacuum is missing.
+  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`; `failed database` means that nothing is
+  restored. The files are read line by line, never as a whole (HOT-36). After `restored <rows>` it vacuums the tables
+  of the kept counts; `failed vacuum` means that everything is restored and only this vacuum is missing.
 - `agent-hub rebuild-projections [--check]` (`agent_hub.backup.rebuild`) prints one JSON line
   `{"ok","check","rebuilt","differences"}`.
 

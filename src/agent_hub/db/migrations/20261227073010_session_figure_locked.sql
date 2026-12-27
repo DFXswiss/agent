@@ -11,6 +11,10 @@
 -- waits for no row. It looks for its changes again without the sessions it left out until it holds the row of every
 -- session among them, so the changes of a held session, however many, keep no other session waiting.
 --
+-- The lists of sessions are read as rows (`unnest`), so PostgreSQL looks each change up in a hash of them. Compared with
+-- the array itself, a plan it reuses on a connection goes through the whole array for every waiting change: 330 ms per
+-- step with 100,000 changes of 300 held sessions, now 41 ms at most (found by the review of #3204).
+--
 -- The function alone changes, no stored row does. The previous hub code runs on this schema unchanged.
 
 CREATE OR REPLACE FUNCTION hub.session_figure_fold(p_rows integer) RETURNS integer
@@ -26,19 +30,19 @@ BEGIN
   END IF;
   LOOP
     SELECT array_agg(DISTINCT n.session_id) INTO wanted FROM (SELECT d.session_id FROM hub.session_figure_delta d
-      WHERE d.session_id <> ALL (skipped)
+      WHERE d.session_id NOT IN (SELECT unnest(skipped))
         AND EXISTS (SELECT FROM hub.session_figure f WHERE f.session_id = d.session_id)
       ORDER BY d.id LIMIT p_rows) n;
     IF wanted IS NULL THEN
       RETURN 0;
     END IF;
     SELECT array_agg(h.session_id) INTO held FROM (SELECT f.session_id FROM hub.session_figure f
-      WHERE f.session_id = ANY (wanted) ORDER BY f.session_id FOR NO KEY UPDATE SKIP LOCKED) h;
+      WHERE f.session_id IN (SELECT unnest(wanted)) ORDER BY f.session_id FOR NO KEY UPDATE SKIP LOCKED) h;
     EXIT WHEN cardinality(held) = cardinality(wanted);
-    skipped := skipped || ARRAY(SELECT w.id FROM unnest(wanted) AS w (id) WHERE w.id <> ALL (COALESCE(held, '{}')));
+    skipped := skipped || ARRAY(SELECT unnest(wanted) EXCEPT SELECT unnest(held));
   END LOOP;
   WITH moved AS (DELETE FROM hub.session_figure_delta d
-      WHERE d.id IN (SELECT n.id FROM hub.session_figure_delta n WHERE n.session_id = ANY (held)
+      WHERE d.id IN (SELECT n.id FROM hub.session_figure_delta n WHERE n.session_id IN (SELECT unnest(held))
         ORDER BY n.id LIMIT p_rows)
       RETURNING d.session_id, d.requests, d.input_tokens, d.output_tokens, d.cache_read_tokens, d.cache_write_tokens,
         d.cost_micro_usd, d.charged_micro_usd, d.ended_ms, d.operations, d.failed_operations),

@@ -212,6 +212,7 @@ Only into an **empty, migrated** database:
    The same limit as for the export is enough.
    Before it commits, the restore fills the kept counts no file carries (audit rows, operations, figures of the sessions, open sessions), so the restored hub answers its first requests from them.
    After the commit and the line `restored <rows>` it vacuums and analyses their tables.
+   `failed database` means that the database refused the start of the restore: nothing is restored, so repair the cause and run it again.
    `failed vacuum` after that line means that everything is restored; run `VACUUM (ANALYZE)` in the database as the owner before step 6.
 4. `agent-hub rebuild-projections --check` – one JSON line; `differences` must be empty.
    Its table comparison reads one
