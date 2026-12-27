@@ -43,6 +43,7 @@ def test_its_light_checks_start_without_a_review(
     owner: psycopg.Connection[Any],
     hub_pool: Pool,
     monkeypatch: pytest.MonkeyPatch,
+    *,
     repo: str,
     state: str,
 ) -> None:
