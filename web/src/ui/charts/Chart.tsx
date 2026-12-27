@@ -1,7 +1,7 @@
 // One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, a sparkline
-// on phones (section 12.1), "No data" (or the page's own sentence, `empty`) for a series without values, and the "Data table" toggle with the accessible
-// table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it. A page may keep the
-// toggle out of sight until it has the keyboard focus (`quietTable`).
+// on phones (section 12.1), "No data" (or the page's own sentence, `empty`) for a series without values, and the "Data
+// table" toggle with the accessible table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three
+// show it. A page may keep the toggle out of sight until it has the keyboard focus (`quietTable`).
 import '../../core/i18n/lazy/monitoring';
 import { lazy, type ReactNode, Suspense, useEffect, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
