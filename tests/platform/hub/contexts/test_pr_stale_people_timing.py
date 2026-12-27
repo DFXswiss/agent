@@ -43,11 +43,12 @@ SEEDED = ("hub.task", "hub.pr_link", "hub.pr_link_watch", "hub.agent")
 """The tables `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
-def seed(checkpoints: Checkpoints) -> str:
+def seed(checkpoints: Checkpoints, tag: str = TAG) -> str:
     """`TASKS` tasks - copies of one real task row - opened by the scene's writer and reader, their agents and
     `PERSONS` other users, every fifth with a person of its own; `OPEN` open links over them, the first `OLD` of them
     older than 24 hours, every tenth with a person set by hand; `ENDED` links that ended, half with an outcome, half
-    only with the kept state `merged` (the second part of the open filter)."""
+    only with the kept state `merged` (the second part of the open filter). `tag` is the SQL of the tag of
+    the `i`-th link."""
     scene, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     model = checkpoints.outbox.session()[0]
     for member in (scene.writer.id, scene.reader.id):
@@ -70,7 +71,7 @@ def seed(checkpoints: Checkpoints) -> str:
     now, half = hub.clock(), OPEN + ENDED // 2
     desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at, outcome, outcome_at,"
-        f" outcome_seen_at, assignee_id) SELECT %s, 1, {TAG}, (%s::uuid[])[1 + i %% %s], %s,"
+        f" outcome_seen_at, assignee_id) SELECT %s, 1, {tag}, (%s::uuid[])[1 + i %% %s], %s,"
         " CASE WHEN i <= %s THEN %s - interval '25 hours' ELSE %s END - make_interval(secs => i),"
         " CASE WHEN i > %s AND i %% 2 = 0 THEN 'merged' WHEN i > %s THEN 'closed' END,"
         " CASE WHEN i > %s THEN %s END, CASE WHEN i > %s THEN %s END,"
@@ -94,7 +95,7 @@ def seed(checkpoints: Checkpoints) -> str:
         OPEN + ENDED,
     )
     desk.execute(
-        f"INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) SELECT %s, 1, {TAG},"
+        f"INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at) SELECT %s, 1, {tag},"
         " 'merged', now(), now() FROM generate_series(%s::integer, %s::integer) i",
         scene.wg,
         OPEN + 1,

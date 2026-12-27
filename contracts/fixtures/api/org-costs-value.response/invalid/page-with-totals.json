@@ -1,0 +1,31 @@
+{
+  "org_id": "01930000-0000-7000-8000-000000000001",
+  "currency": "USD",
+  "at": "2026-12-14T12:00:00.000Z",
+  "period": "7d",
+  "from": "2026-12-07T12:00:00.000Z",
+  "to": "2026-12-14T12:00:00.000Z",
+  "bucket": "day",
+  "time_zone": "Europe/Zurich",
+  "recorded_since": "2026-12-12T10:00:00.000Z",
+  "part": "people",
+  "people": [
+    {
+      "user_id": "01930000-0000-7000-8000-000000000005",
+      "tasks": 1,
+      "tokens": 20000000,
+      "api_micro_usd": 70000000,
+      "subscription_micro_usd": 40000000,
+      "api_share": 0.7777777777777778,
+      "tokens_share": 0.6666666666666666
+    }
+  ],
+  "next_before": "300_300_20_0193000b-0000-7000-8000-00000000000b",
+  "total": 2,
+  "totals": {
+    "tokens": 30000000,
+    "spread_tokens": 10000000,
+    "tasks": 2,
+    "people": 2
+  }
+}
