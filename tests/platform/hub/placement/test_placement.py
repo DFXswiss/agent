@@ -22,6 +22,9 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows
 
+NO_FREE_RAM = {**CAPACITY, "memory_measured_free_mib": 0, "memory_free_mib": 0}
+"""A device that is full by the rule of ADR-2928 (point 2): its measured free RAM holds no new session VM (8192 MiB on
+the M6 of the scene, `full(memory …)`). No count of free slots or pool VMs makes a device full (point 5)."""
 DERIVED = Path(__file__).parents[4] / "contracts/fixtures/api/workgroup-get.response/valid/derived.json"
 
 
@@ -355,7 +358,7 @@ def test_a_chosen_device_that_cannot_take_the_task_is_left(operator: Desk) -> No
     assert body["task"]["placement"] == {"device_id": other.id, "vm_id": None}
     assert "waiting_action" not in body["task"]
     assert body["session"]["device_id"] == desk.scene.device.id
-    desk.online(other, {**CAPACITY, "pool_ready": 0})
+    desk.online(other, NO_FREE_RAM)
     full = desk.placed(create(desk, {"device_id": other.id}))
     assert full["session"]["device_id"] == desk.scene.device.id
     response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": other.id, "vm_id": None})
@@ -436,7 +439,7 @@ def org_assigned(desk: Desk, world: World) -> Actor:
 def test_a_device_of_the_organization_needs_the_workgroup_key(desk: Desk, world: World) -> None:
     device = org_assigned(desk, world)
     desk.offline(desk.scene.device)
-    desk.online(desk.scene.other_device, {**CAPACITY, "pool_ready": 0})
+    desk.online(desk.scene.other_device, NO_FREE_RAM)
     desk.online(device)
     body = desk.placed(create(desk, None))
     assert body["task"]["state_reason"] == "keys_pending"
