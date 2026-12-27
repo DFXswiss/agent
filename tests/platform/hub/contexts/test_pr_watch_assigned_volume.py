@@ -143,7 +143,8 @@ FROM generate_series(0, 19999) p;
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at)
 SELECT repo_id, number, org_id, head_sha, base, jsonb_build_object('wording', number % 3 <> 0, 'summary_both', true,
-  'open', true, 'migration_files', (SELECT jsonb_agg(md5(number || '-' || i)) FROM generate_series(1, 120) i)), true, now(), now()
+  'open', true, 'migration_files', (SELECT jsonb_agg(md5(number || '-' || i)) FROM generate_series(1, 120) i)),
+  true, now(), now()
 FROM hub.core_pull;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
 SELECT md5('cpt-' || w.number)::uuid, md5('org')::uuid, w.repo_id, w.number, l.task_id, 'title', now()

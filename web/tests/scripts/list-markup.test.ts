@@ -785,7 +785,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason:
       'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
-      'OVERVIEW_LIMIT = 10, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
+      'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
+  },
+  'src/ui/release/ReleaseReviews.tsx': {
+    count: 1,
+    reason: 'the reviews of the release per organisation that names it (a handful); each has the shared OverviewList',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,

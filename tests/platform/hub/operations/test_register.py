@@ -489,6 +489,9 @@ CORE_REPO_REFERRERS = (
     # ADR-2925 (migration `20261226153000_pull_note`): the notes of tasks about a pull request - its number, a head, the
     # class and who wrote it - with the text sealed in the operation's event, no pull request state
     "pull_note",
+    # docs/platform/pull-request-records.md, "Releases" (migration `20261226105959_release_review_run`): a review of a
+    # release a person started, by its task - the release pull request of a listed core repository by its number
+    "release_review_run",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""
