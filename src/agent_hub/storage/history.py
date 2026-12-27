@@ -1714,6 +1714,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261221151506_github_capacity)",
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "core_pull_build_hour": (
+            "additive",
+            "an update only adds builds and requests (20261227154315_core_pull_build_hour)",
+        ),
         "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "github_budget_report": (
             "owner-exception",
