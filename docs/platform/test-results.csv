@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-27T05:56:11Z,248.723,2,fail,2027-01-10T00:0
 
 hub/attention,2026-12-27T07:48:11Z,179.541,4,pass,
 
-hub/audit,2026-12-27T08:58:47Z,172.783,4,pass,
+hub/audit,2026-12-27T10:23:14Z,206.980,4,fail,2027-01-10T00:00:00Z
 
 hub/auth,2026-12-27T08:45:11Z,146.198,8,pass,
 
@@ -89,7 +89,7 @@ hub/coordinator,2026-12-27T09:04:30Z,586.729,4,pass,
 
 hub/core,2026-12-27T08:23:32Z,408.161,8,fail,2027-01-10T00:00:00Z
 
-hub/credentials,2026-12-27T05:53:45Z,74.381,4,pass,
+hub/credentials,2026-12-27T10:25:43Z,178.560,4,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -103,7 +103,7 @@ hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
 hub/deploy and release,2026-12-27T05:58:31Z,1266.051,4,fail,2027-01-10T00:00:00Z
 
-hub/devices,2026-12-27T08:27:18Z,264.353,8,fail,2027-01-10T00:00:00Z
+hub/devices,2026-12-27T10:36:25Z,365.356,8,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-27T08:17:55Z,259.836,4,pass,
 
@@ -171,11 +171,11 @@ hub/operations: records,2026-12-27T03:32:07Z,185.593,4,pass,
 
 hub/operations: register and dispatch,2026-12-27T05:02:49Z,232.536,4,fail,2027-01-10T00:00:00Z
 
-hub/orchestration,2026-12-27T07:26:35Z,84.393,4,fail,2027-01-10T00:00:00Z
+hub/orchestration,2026-12-27T10:06:58Z,152.193,4,fail,2027-01-10T00:00:00Z
 
 hub/organizations,2026-12-27T07:12:43Z,205.717,4,pass,
 
-hub/outbox,2026-12-27T07:00:31Z,297.021,2,pass,
+hub/outbox,2026-12-27T10:29:15Z,379.322,4,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
@@ -203,7 +203,7 @@ hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
 hub/sessions,2026-12-27T08:57:50Z,81.107,4,pass,
 
-hub/sessions: device state and recovery,2026-12-27T05:21:10Z,154.665,2,pass,
+hub/sessions: device state and recovery,2026-12-27T10:11:52Z,206.574,4,pass,
 
 hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
@@ -345,7 +345,7 @@ runner/operations,2026-12-27T09:17:56Z,198.142,4,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-27T08:35:52Z,133.406,4,pass,
+runner/prompts,2026-12-27T10:27:40Z,155.468,4,pass,
 
 runner/queries,2026-12-27T02:40:50Z,141.442,4,pass,
 
@@ -353,7 +353,7 @@ runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
 runner/requests and reviews,2026-12-27T05:23:38Z,73.122,4,pass,
 
-runner/sessions,2026-12-27T08:37:13Z,89.223,4,pass,
+runner/sessions,2026-12-27T10:10:31Z,132.192,4,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 

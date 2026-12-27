@@ -278,9 +278,7 @@ def turn(hosted: Hosted, state: str, reason: str | None = None) -> None:
     """The orchestrator's session goes to `state`, as its device reports it."""
     hosted.hub.clock.advance(1)
     outbox = hosted.crew.checkpoints.outbox
-    [(_seq, _status, error)] = outbox.statuses(
-        outbox.transition(outbox.position() + 1, hosted.session, state, reason)
-    )
+    [(_seq, _status, error)] = outbox.statuses(outbox.transition(outbox.position() + 1, hosted.session, state, reason))
     assert error is None
 
 

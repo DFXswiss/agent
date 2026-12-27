@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 
@@ -14,7 +15,13 @@ def test_a_call_over_the_bound_prints_its_statements_and_commits(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(login_timing, "TRIES", 2)
-    before = timing.statement_done
+    passed: list[float] = []
+
+    def before(query: Any, seconds: float, *, command: bool = False, fixed: timing.Shape | None = None) -> None:
+        passed.append(seconds)
+
+    # the statements of this test are made up: the hub's own measure, whose guard fails a slow one, never sees them
+    monkeypatch.setattr(timing, "statement_done", before)
 
     def call(wait: float) -> None:
         timing.statement_done("SELECT 1", 0.002)
@@ -29,3 +36,4 @@ def test_a_call_over_the_bound_prints_its_statements_and_commits(
     assert printed.index("  110.0 ms COMMIT") < printed.index("  2.0 ms SELECT")
     assert "machine: " in printed
     assert timing.statement_done is before
+    assert passed == [0.002, 0.0, 0.002, 0.11]  # each went on to the measure that was there

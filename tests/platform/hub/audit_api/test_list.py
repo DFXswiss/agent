@@ -38,6 +38,7 @@ from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.sessions.test_routing_indexes import _vacuum
 
 EVERY_TIME = Window()
 
@@ -413,7 +414,9 @@ def test_the_account_audit_reads_its_indexes_and_the_rows_of_its_page(
     for hour in range(24 * 60, 0, -1):  # sixty days of the user's account audit and of the agent, one row an hour each
         add(watch, "auth.login", watch.admin, account=True, at=now - timedelta(hours=hour))
         add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour), agent=agent)
-    owner.execute("VACUUM ANALYZE hub.audit")
+    # one page a running transaction keeps from being all-visible adds a page read to the cost of each index-only scan,
+    # and the plan of the one-minute window then takes `audit_actor_at`
+    _vacuum(owner, "hub.audit")
     start = now - timedelta(days=30)
     past = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
     ended = parse_window(None, format_time(start))
