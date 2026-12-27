@@ -13,7 +13,8 @@ answers of `get_subagent_result`.
   suspended child is resumed first (`prompts.resume.Resumer`, with the child's limits and harness line,
   `controller.Subagents.resume_request`). The prompt is registered at the child's guest with the child's sender line
   (`speaker.for_child`: written by the parent, which works on an instruction of the operation's acting user) and
-  prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before). The
+  prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before), also
+  after a restart of the daemon, which takes the operation up again (PR 3021). The
   result is `{session_id, instruction_id}` once registered. A child that ended (or is stopping) while the instruction
   waited fails it `not_found`; a guest that cannot be reached, or a resume to try again, fails it retryable
   (`upstream_error`: the pipeline retries); a resume that ended the child fails it `not_found`. An instruction to a
@@ -203,6 +204,9 @@ class Turns:
             # the hub's newest attempt of a child a device refused for capacity (`retries`)
             placed = await remote.get(conn, await retries.current(conn, child_id))
             if placed is None:
+                mine = await instructions.get(conn, op.id) if ctx.resumed else None
+                if mine is not None and mine.accepted_at is not None:  # handed over before the restart
+                    return {"session_id": child_id, "instruction_id": op.id}
                 own_child(await records.get(conn, child_id), parent)
                 await instructions.add(
                     conn,
@@ -216,16 +220,19 @@ class Turns:
             # ADR-631 section 7: a child on another device gets the instruction through the hub
             routed: dict[str, Any] = await self.c.remote.instruct(ctx, placed, prompt)
             return routed
-        return await self.hand_over_waiting(op, parent.id, child_id, prompt)
+        return await self.hand_over_waiting(op, parent.id, child_id, prompt, resumed=ctx.resumed)
 
-    async def hand_over_waiting(self, op: Any, parent_id: str, child_id: str, prompt: str) -> dict[str, Any]:
+    async def hand_over_waiting(
+        self, op: Any, parent_id: str, child_id: str, prompt: str, *, resumed: bool = False
+    ) -> dict[str, Any]:
         """Hand the recorded instruction `op` (its `id` and `actor_id`) over when it is its turn, waiting for it
         (module docstring): of a local parent's `subagent.instruct`, and of a parent on another device whose
-        instruction the hub routed here (`remote.Remote`)."""
+        instruction the hub routed here (`remote.Remote`). `resumed`: the operation was found `executing` after a
+        restart of the daemon."""
         while True:
             changed = self.changed
             async with self.lock(child_id):
-                handed = await self._hand_over(op, parent_id, child_id, prompt)
+                handed = await self._hand_over(op, parent_id, child_id, prompt, resumed=resumed)
             if handed is not None:
                 return handed
             await self._wait(changed)
@@ -239,18 +246,24 @@ class Turns:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
 
-    async def _hand_over(self, op: Any, parent_id: str, child_id: str, prompt: str) -> dict[str, Any] | None:
-        """Hand the instruction over when it is its turn (module docstring); None: not yet."""
+    async def _hand_over(
+        self, op: Any, parent_id: str, child_id: str, prompt: str, *, resumed: bool = False
+    ) -> dict[str, Any] | None:
+        """Hand the instruction over when it is its turn (module docstring); None: not yet. After a restart
+        (`resumed`) one that is `delivered` but that the child has not accepted may never have reached the guest - it
+        is written ahead of the registration -, so it is registered again: its prompt ID is the operation's, and a guest
+        that has it answers `state_conflict`."""
         result = {"session_id": child_id, "instruction_id": op.id}
         async with store_session(self.env.db) as conn:
             child = await records.get(conn, child_id)
             mine = await instructions.get(conn, op.id)
             blocked = await instructions.ahead(conn, child_id, op.id)
-        if mine is not None and mine.delivered_at is not None:
+        delivered = mine is not None and mine.delivered_at is not None
+        if delivered and (not resumed or (mine is not None and mine.accepted_at is not None)):
             return result
         if child is None or child.state in FINAL or child.state == "stopping":
             raise OperationFailed("not_found", message=ENDED)
-        if blocked or (child.state not in HANDABLE and child.state not in SUSPENDED):
+        if not delivered and (blocked or (child.state not in HANDABLE and child.state not in SUSPENDED)):
             return None
         if child.state in SUSPENDED:
             async with self.lock(TASK_LOCK + child.task_id):
@@ -291,7 +304,8 @@ class Turns:
                 await self._undeliver(op.id)
                 raise OperationFailed("upstream_error", message=REFUSED) from None
         except (GuestError, RunnerError):
-            await self._undeliver(op.id)
+            if not delivered:  # one from before a restart may be registered already: its state stays until known
+                await self._undeliver(op.id)
             raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE) from None
         self.c.line(f"instructed child_session_id={child_id} operation_id={op.id}")
         return result

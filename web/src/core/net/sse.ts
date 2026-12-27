@@ -212,10 +212,12 @@ export const STREAM_LIMITED = 'stream_limited';
 /**
  * Delay before reconnect attempt `attempt` after `error`: the seconds the error names – a `Retry-After` of the hub, or
  * the leader's next attempt relayed to a follower tab (`core/net/shared.ts`) – within 1 s … `STREAM_RETRY_MAX_S`;
- * without them `STREAM_RETRY_FALLBACK_S` for a refused stream (`streamLimited`), else the backoff.
+ * without them `STREAM_RETRY_FALLBACK_S` for a refused stream (`streamLimited`), else the backoff. The `Retry-After` of
+ * a `503` (`HubError` names it for the routes whose answer the hub is still building) is not the stream's: a `503`
+ * reconnects with the backoff, as before.
  */
 export function retryDelay(error: unknown, attempt: number, random: number, streamLimited = false): number {
-  const seconds = error instanceof HubError ? error.retryAfter : null;
+  const seconds = error instanceof HubError && error.status !== 503 ? error.retryAfter : null;
   if (seconds !== null) return Math.min(STREAM_RETRY_MAX_S, Math.max(1, seconds)) * 1000;
   return streamLimited ? STREAM_RETRY_FALLBACK_S * 1000 : backoff(attempt, random);
 }
