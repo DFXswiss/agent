@@ -11,8 +11,8 @@ middleware stack is `SecurityHeaders` → `HubPipeline` → routes. Only `/v1/�
 exist; none of the legacy routes (`/api/…`, `/sync/…`, `/auth/…`, `/pair…`, `/health`).
 
 The lifespan opens the writer pool (unless one is given), verifies the stored platform log once
-(`agent_hub.orgs.logs.warm_platform_state`), does ahead what the first requests of a process would do
-(`_first_requests_prepared`), starts the read-log writer, the live service of the process
+(`agent_hub.orgs.logs.warm_platform_state`) and the membership logs (`warm_org_logs`), does ahead what the first
+requests of a process would do (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
 shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
@@ -267,6 +267,13 @@ async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[P
     return own_pool, own_pool
 
 
+async def _logs_verified(pool: Pool, config: HubConfig) -> None:
+    """The stored logs are verified here, before the hub serves, not in the first request that needs one (ADR-1300): the
+    whole platform log, then the membership logs, the longest first and within limits of time and memory."""
+    await asyncio.to_thread(org_logs.warm_platform_state, pool, config.platform_root_key)
+    await asyncio.to_thread(org_logs.warm_org_logs, pool, config.platform_root_key)
+
+
 async def _first_requests_prepared(own_pool: HubPool | None, config: HubConfig, clock: Clock) -> None:
     """What every process does once and the first requests after its start did before (V1 of
     docs/platform/hub-call-inventory/V1.md, ADR-1191), before the hub listens: the asynchronous library loads its
@@ -319,8 +326,7 @@ def create_app(
         _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
-            # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
-            await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
+            await _logs_verified(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool
