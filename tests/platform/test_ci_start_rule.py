@@ -6163,6 +6163,11 @@ CANCEL_EXCEPTIONS_RULE = (
 """A review of another repository of the rule: the cancellers' exceptions, all five, where the cancel rule is stated
 (the fifth is the path filter of ADR-957, addendum "No canceller run on a release commit": no loss of coverage stays
 unstated)."""
+MEASURING_EXCEPTION_RULE = (
+    "The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the "
+    "head it wrote itself, without any review"
+)
+"""ADR-2852 points 16 and 17, in the same words in CONTRIBUTING and ADR-902."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -6172,9 +6177,10 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per "
         "push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its "
         "runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end;",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
+        "The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
         "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
         "keep their light checks without a Review 1 comment.",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
         # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
         "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
@@ -6208,17 +6214,20 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
-        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
+        "measuring run wrote gets them from the hub without a review "
+        "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
         "a newer commit cancels everything of the older one at once (apart from the five cases of section 1 point 3; a "
         "heavy suite a person started by hand on develop, staging or main runs to its end);",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests",
+        "The first exception to the Review 1 hold: the bot-opened release pull requests",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
-Review 1 hold."""
+one apart from the four cases of the cancellers' limits, and the release pull requests and the pull request of a
+measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
     "The only exception are the bot-opened",
