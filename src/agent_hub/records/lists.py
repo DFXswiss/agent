@@ -86,7 +86,10 @@ MAX_FINDINGS: Final = 50
 MAX_OPEN_TODOS: Final = 200
 """Open to-dos of one task at most (the count `hub.task` keeps, changed only by `agent_hub.records.store`)."""
 PAGE: Final = 50
-"""Rows of one page of records or to-dos."""
+"""Rows of one page of records or to-dos; of records also the largest page a caller asks for (`limit`)."""
+RECORDS_TOTAL_MAX: Final = 10_000
+"""The records of a pull request a page's `total` counts at most, so the count reads at most this many entries of one
+index and one more, whatever the pull request holds; that one more says "more than `RECORDS_TOTAL_MAX`"."""
 MAX_ORDER_TODOS: Final = 20
 """To-dos of origin `order` one `POST /v1/tasks` carries at most (`agent_hub.records.store.add_order_todos`): each is a
 sealed event the request stores beside the task's own, so the bound keeps the creation within 100 ms by construction

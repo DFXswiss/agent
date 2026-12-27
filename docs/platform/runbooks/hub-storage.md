@@ -26,6 +26,7 @@ The database therefore grows; section 6 says how to size the disk.
     By hand: `checkpoint-oversized`, `checkpoint-oversized-idle` and `checkpoint-oversized-archive` (section 3) delete the checkpoints above 32 MiB sealed before 2026-12-11, also those of an idle task, which no newer checkpoint replaces.
   - What is kept: `context_object_removed`, `context_chunk_removed`
     Since decision B `context_object_removed` keeps every removed object and `context_chunk_removed` only the chunks of the last checkpoint of each session, not those of a checkpoint a newer complete checkpoint of its session supersedes.
+    Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) `context_chunk_removed` keeps them 72 hours: job `storage.context_archive`, every 10 minutes, at most 200 chunks a pass.
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: no new log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12: the hub takes no object of kind `log`), so `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing;
     the logs stored before go a closed task's `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days after it closed
@@ -36,6 +37,14 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
   - Where: `storage-cleanup --apply --class terminal` (section 3), `hub.prune_terminal`
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
+- Data: Hook and read records of a session (`session.hook`, `platform.read`)
+  - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
+  - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`
+  - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
+- Data: Commands and states of work VMs (`workvm.run`, `workvm.state`)
+  - Bound of the live table: no new one is stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
+  - Where: the runner writes none; the hub acknowledges those of an older runner and stores none
+  - What is kept: the events stored before, until it is decided whether they go
 - Data: Tool, file and run events
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
@@ -278,6 +287,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 - Tables, small first after the cleanup: `outbox_receipt`, `metric_sample`, `context_object`, `context_chunk`, `event`.
   Since E-66 a live table gives back only the space of the rows the jobs moved to its archive; the database as a whole
   does not shrink, the archive holds the same rows.
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) that no longer holds for `context_chunk`: its archive empties after 72 hours, and `--table context_chunk_removed` gives that space back.
 - After an applied class (section 3) name its table: `--table request_nonce_removed`, `outbox_receipt_removed`,
   `metric_sample_removed`, `row_history` or `context_chunk_removed` - never part of a default run; a table missing on
   the hub is reported as `{"table", "skipped": "missing"}`.
@@ -323,6 +333,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Since E-66 the archives
   (`*_removed`) and `row_history` grow by design and raise the figure as well: then size the disk (section 6); never
   delete from them outside a class the owner approved (section 3).
+  The exception is `context_chunk_removed`, which the hub itself keeps at 72 hours ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 - Alert `agent-hub-database-growth` (warning, 1 h): `agent_hub_database_bytes` is more than **2 GiB** above its value
   24 hours earlier (two samples of the same series in Prometheus, no state in the hub).
   Basis of the figure, measured on 2026-12-14 on a hub after `20261214104832_drop_unneeded_archives` (ADR-111 addendum
@@ -352,13 +363,16 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 
 ## 6. Growth under E-66 and sizing the disk
 
-Nothing the hub received is deleted any more, so the database grows.
+Under E-66 nothing the hub received is deleted, so the database grows, except for what [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) bounds: archived context chunks go after 72 hours, the events `session.hook` and `platform.read` after 14 days, and work VMs write no events.
+The figures of this section were measured before that decision, so the checkpoint archive below now holds about three days of its daily growth, once the backlog of the first day is gone.
+That is no fixed maximum: the job removes at most 28,800 chunks a day (200 per pass, 144 passes), so more than that a day, or a job that stands still, lets it grow.
+The file keeps its largest size until `agent-hub storage-reclaim` gives the space back (section 4): size the disk for the peak, not for the three days.
 The expected growth per table, each figure with
 its basis (cadence in the code with file and line, the measurement of 1 December, the row size from the column list),
 is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7.
 In short: about 352 MB a day for receipts, raw
 samples and (from day 90) rollups; the checkpoint archives at most about 19 GB a day (0.8 GB/h on 30 November,
-smaller since, no figure since - the main risk; a runner takes one checkpoint per main session at each end of a turn
+smaller since, no figure since - the main risk until ADR-3022; a runner takes one checkpoint per main session at each end of a turn
 and one per 600 s of work within a turn, counted from the prompt that opens the turn, so
 `session.context_saved` rows of one session seconds apart at every turn's end mean a runner of a release before 2026-12-14); in `row_history` up to 2.9 MB a day per session that makes requests
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
@@ -412,8 +426,9 @@ Measure the real daily growth after a cleanup with the `growth` line of
   Look at `agent_hub_table_bytes`; the usual
   cause is `context_chunk` or, since E-66, its archive `context_chunk_removed`.
   The job `storage.context_retention`
-  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move frees no disk, and nothing
-  is deleted from the archives (rule E-66), so neither a shorter window nor a delete is an answer to this alert.
+  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move alone frees no disk, and
+  nothing is deleted by hand from the archives (rule E-66), so a delete is no answer to this alert.
+  `context_chunk_removed` empties itself after 72 hours ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); when it still grows, look for the log line `storage.context_archive chunks= bytes=`.
   Grow
   the volume (section 6) or free space outside the database.
 - Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used.

@@ -30,7 +30,10 @@ local_error?}`` (pending call of kind
 Tool arguments that do not match ``mcp/tools/request_operation.input.json`` (no valid ``type``, a wrong type, an
 extra key) are refused by the MCP server (``params_invalid``) before this handler runs; the handler itself refuses a
 call without a ``params`` object or ``params_json`` the same way: without them there is no ``operation.request`` body
-to record (decisions GST-07).
+to record (decisions GST-07). Both messages carry the example of the type and the next step (``unmatched``,
+``reference.params_invalid``), and so does an answer ``rejected`` with ``params_invalid`` that the platform gives within
+the wait, after its own words. An answer read later with ``get_operation`` and an operation that ends ``failed`` keep
+the platform's words alone.
 
 ``params_json`` (task #813): the parameters may also come as the text of one JSON object. A tool input that is an
 object of free keys (``params`` has no properties) arrives empty on a model path that cannot produce such an object
@@ -55,7 +58,7 @@ from typing import Any
 
 from agent_guest import reference, run_timeout, vmsize
 from agent_guest.clock import Clock, SystemClock, iso_ms, uuid7
-from agent_guest.mcp import Tool, ToolCall, ToolError, ToolRefused
+from agent_guest.mcp import NO_MATCH, Tool, ToolCall, ToolError, ToolRefused
 from agent_guest.mcp_tools import _forward, get_reference
 from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaSet, pointers
@@ -163,10 +166,24 @@ def object_argument(arguments: dict[str, Any], name: str) -> dict[str, Any] | No
     return value
 
 
+def unmatched(call: ToolCall) -> str:
+    """The message for arguments the input schema refuses, for example ``params`` that is no object: the help of the
+    type when the call names one."""
+    kind = call.arguments.get("type")
+    return reference.params_invalid(kind, reader_of(call), NO_MATCH) if isinstance(kind, str) else NO_MATCH
+
+
+NO_PARAMS = "The arguments need params (an object) or params_json (that object as JSON text)."
+
+
 def request_operation(call: ToolCall) -> Any:
-    params = object_argument(call.arguments, "params")
-    if params is None:
-        raise ToolRefused(message="The arguments need params (an object) or params_json (that object as JSON text).")
+    kind = call.arguments["type"]
+    try:
+        params = object_argument(call.arguments, "params")
+        if params is None:
+            raise ToolRefused(message=NO_PARAMS)
+    except ToolRefused as refused:
+        raise ToolRefused(message=reference.params_invalid(kind, reader_of(call), refused.message)) from None
     now = clock.now()
     operation_id = uuid7(now)
     body: dict[str, Any] = {
@@ -190,6 +207,10 @@ def request_operation(call: ToolCall) -> Any:
         result: dict[str, Any] = {"operation_id": operation_id, "status": "pending"}
     else:
         result = _forward.outcome(call, answer, operation_id=operation_id)
+        if result["status"] == "rejected" and result.get("error", {}).get("code") == "params_invalid":
+            said = result["error"].get("message", reference.PARAMS_INVALID)
+            told = reference.params_invalid(kind, reader_of(call), said, elsewhere=True)
+            result = {**result, "error": {**result["error"], "message": told}}
     draft_event(call, body, result)
     return result
 
@@ -233,13 +254,15 @@ def draft_event(call: ToolCall, body: dict[str, Any], result: dict[str, Any]) ->
 TOOL = Tool(
     name="request_operation",
     description="Request a platform operation (for example github.checkout, github.commit, github.create_pull_request, "
-    "subagent.request, human.question, mail.find) with its parameters; returns the result, or status pending after "
-    "20 s (then use get_operation); mail.find waits for its wait_seconds on the platform. human.question, "
-    "human.approval and person.request take reason, what only a person can do: sign_in, missing_access, "
-    "reserved_approval or order_conflict. GitHub writes to a "
+    "subagent.request, person.request, mail.find) with its parameters; returns the result, or status pending after "
+    "20 s (then use get_operation); mail.find waits for its wait_seconds on the platform. A session asks no question "
+    "(human.question and human.approval are refused): decide yourself, record the decision and its reason, go on. "
+    "person.request records an open step for a person, the task owner included, with its reason: sign_in, "
+    "missing_access, reserved_approval, order_conflict or security. GitHub writes to a "
     "repository the account may only read go through the account's fork by themselves (the result names it as fork); "
     "always name the original repository. Give the parameters as the object params, or as params_json, the same "
     'object as JSON text (e.g. "{\\"repo\\":\\"example-org/example-repo\\",\\"number\\":42}"), when your params '
     "object arrives empty (params_invalid with an empty params).",
     handler=request_operation,
+    refusal=unmatched,
 )

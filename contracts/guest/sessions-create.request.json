@@ -290,7 +290,7 @@
       "$ref": "objects.json#/$defs/moved_target_rule"
     },
     "question_rule": {
-      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the hub's question rule (question_rule of the device state), sent only for a main session while the hub names one; the guest then refuses AskUserQuestion of the session with the text of question_needs_reason instead of passing it on as human.question; absent: AskUserQuestion of a main session is passed on as before",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the hub's question rule (question_rule of the device state), sent only for a main session while the hub names one; the guest keeps it and names it in its sandbox_ready, and the runner checks the reason of a person.request by it. The guest refuses AskUserQuestion of a main session with the text of question_needs_reason with or without it (ADR-2911); a guest before the change OPEN-STEPS refuses it only with it",
       "$ref": "objects.json#/$defs/question_rule"
     },
     "early_stop_rule": {

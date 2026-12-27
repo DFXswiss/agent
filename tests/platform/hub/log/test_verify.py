@@ -165,6 +165,13 @@ def test_epoch_holders(main_log: verify.VerifiedLog) -> None:
     assert pid("carol") in holders  # an admin held W1 by inheritance (ADR-058)
     assert pid("bob") not in main_log.epoch_holders(WG, W1, 2)
     assert main_log.epoch_holders(WG, W1, 9) == frozenset()
+    # one principal's epochs, in one pass, say the same for everybody and every scope
+    for scope, scope_id in main_log.state.scopes():
+        epochs = range(1, main_log.state.epoch(scope, scope_id) + 1)
+        named = {epoch: main_log.epoch_holders(scope, scope_id, epoch) for epoch in epochs}
+        for principal in (*main_log.state.principals, pid("nobody")):
+            held = main_log.held_epochs(principal, scope, scope_id)
+            assert held == {epoch for epoch in epochs if principal in named[epoch]}, (scope, scope_id, principal)
 
 
 def _verify(entries: list[dict[str, object]], state: platform.PlatformState | None = None) -> verify.VerifiedLog:

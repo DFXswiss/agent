@@ -90,7 +90,7 @@ def waits(world: World) -> int:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 def add_session(world: World, session_id: str, task_id: str, state: str) -> None:
@@ -279,7 +279,7 @@ def test_a_stopped_vm_starts_again_with_its_state_on_a_new_request(world: World)
     assert [operation for operation, _ in world.calls if operation in ("stop", "start")] == ["start", "stop", "start"]
     assert found["first"]["synced"]["files"] == 1
     assert found["second"]["synced"]["files"] == 0  # what the VM had is still there: nothing to send again
-    assert [state for state, _reason in states(world)] == ["starting", "created", "stopped", "created"]
+    assert [state for state, _reason in states(world)] == ["created", "stopped", "created"]
 
 
 def test_a_stopped_vm_takes_its_slot_back_from_a_ready_pool_entry(world: World) -> None:
@@ -764,9 +764,9 @@ def test_a_stopped_vm_that_started_meanwhile_is_not_marked(one_slot: World) -> N
     ]
 
 
-def test_a_stopped_vm_of_an_owned_scope_goes_without_a_state_event(one_slot: World) -> None:
-    """A VM of an owned scope (a test run, a browser, a login, a CI job) sends no `workvm.state`, also when it is
-    deleted while another VM holds its slot."""
+def test_a_stopped_vm_of_an_owned_scope_goes_while_another_vm_holds_its_slot(one_slot: World) -> None:
+    """A VM of an owned scope (a test run, a browser, a login, a CI job) is deleted like a work VM while another VM
+    holds its slot."""
 
     async def body(vms: WorkVms) -> bool:
         vm = await parked(vms)
@@ -779,7 +779,6 @@ def test_a_stopped_vm_of_an_owned_scope_goes_without_a_state_event(one_slot: Wor
         return await vms.delete(owned, reason="failed")
 
     assert one_slot.run(body) is True
-    assert ("deleted", "failed") not in states(one_slot)
     assert any("reason=failed slot_held=true" in line for line in one_slot.logs)
 
 
@@ -862,7 +861,6 @@ def test_the_slot_pass_resolves_assignments_without_a_vm(world: World) -> None:
     assert (by_id[interrupted]["state"], by_id[interrupted]["delete_reason"]) == ("deleted", "failed")
     assert by_id[outside]["state"] == "stopped"  # its disk stays; it starts again when needed
     assert by_id[fine]["state"] == "running"
-    assert ("stopped", "failed") in states(world)
     assert sum("slot_released" in line for line in world.logs) == 3
     assert any("cause=instance_missing" in line for line in world.logs)
     assert any("cause=start_interrupted" in line for line in world.logs)
@@ -916,7 +914,7 @@ def test_the_slot_pass_deletes_a_run_vm_that_no_longer_runs(world: World) -> Non
 
     assert len(world.run(body)) == 1
     assert [(row["state"], row["delete_reason"]) for row in rows(world)] == [("deleted", "failed")]
-    assert states(world) == []  # a run VM writes no work VM event
+    assert states(world) == []  # a run VM is no work VM
 
 
 def test_the_slot_pass_releases_vms_whose_sessions_all_ended(world: World) -> None:

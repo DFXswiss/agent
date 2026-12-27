@@ -3,9 +3,10 @@ below 100 ms on a real PostgreSQL. `GET .../release-approvals` with `canary` is 
 
 Volume, like production's: the estate of `test_runner_version_timing.py` (300 further online devices of the workgroup,
 100,000 tasks and 520,000 main sessions), `OPERATIONS` operations and `TRANSITIONS` transitions over `SESSIONS` of its
-sessions (as `test_central_transfers_timing.py`: about 115 operations per session), and `CANARIES` ended canaries of
-other release requests, beside the scene's canary. Calls (each `CALLS` times after `WARM`): `POST /v1/tasks` with
-`release_request` (a new task each time; the canary before it is taken away outside the timer), the hold of one
+sessions (as `test_central_transfers_timing.py`: about 115 operations per session), `CANARIES` ended canaries of other
+release requests, and `KEYS` sign-in and as many dedicated approval passkeys of other people, beside the scene's canary,
+whose release its creator approved with a sign-in passkey. Calls (each `CALLS` times after `WARM`): `POST /v1/tasks`
+with `release_request` (a new task each time; the canary before it is taken away outside the timer), the hold of one
 placement (`load.held`), the command (`canary.run`, the binding, rolled back each time) and one pass of the job over the
 canary at work after its push (`canary.read_heads` with an answer of GitHub from memory, then `canary.settle`)."""
 
@@ -31,12 +32,21 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.release.canary_support import COMMIT, Release
+from tests.platform.hub.release.support import sign_in_key
 from tests.platform.hub.scheduler.test_runner_version_timing import RESTING, SEEDED, TASKS, _estate
 from tests.platform.hub.scheduler.test_runner_version_timing import SESSIONS as ESTATE
 
 CALLS, WARM = 100, 10
 CANARIES, OPERATIONS, TRANSITIONS, SESSIONS = 20_000, 1_000_000, 1_000_000, 8_680
-FILLED = ("hub.release_request", "hub.release_canary", "hub.operation", "hub.session_transition")
+KEYS = 100_000
+FILLED = (
+    "hub.release_request",
+    "hub.release_canary",
+    "hub.operation",
+    "hub.session_transition",
+    "hub.passkey",
+    "hub.approval_passkey",
+)
 VOLUME = f"""
 INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,
   proposal_sig, issued, not_after, state, reason, created_by, created_at, updated_at)
@@ -59,7 +69,14 @@ INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
 SELECT s.id, 1000 + i / %(sessions)s, CASE WHEN i / %(sessions)s %% 2 = 0 THEN 'working' ELSE 'idle' END, x.at, x.at
   FROM generate_series(1, %(transitions)s) i JOIN busy s ON s.n = i %% %(sessions)s
   CROSS JOIN LATERAL (SELECT %(now)s - make_interval(secs => i) AS at) x;
-ANALYZE hub.release_request, hub.release_canary, hub.operation, hub.session_transition
+INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)
+SELECT decode(md5('p' || n), 'hex'), {V7}, '\\x04'::bytea || decode(repeat('ab', 64), 'hex'), %(now)s, %(now)s
+  FROM generate_series(1, %(keys)s) n;
+INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)
+SELECT decode(md5('a' || n), 'hex'), {V7}, '\\x04'::bytea || decode(repeat('cd', 64), 'hex'), 0, %(now)s
+  FROM generate_series(1, %(keys)s) n;
+ANALYZE hub.release_request, hub.release_canary, hub.operation, hub.session_transition, hub.passkey,
+  hub.approval_passkey
 """
 
 
@@ -81,6 +98,7 @@ def _volume(desk: Any, owner: psycopg.Connection[Any]) -> None:
     _estate(desk, owner)
     values = {"org": desk.org, "wg": desk.wg, "now": desk.hub.clock(), "user": desk.scene.writer.id}
     values |= {"canaries": CANARIES, "operations": OPERATIONS, "transitions": TRANSITIONS, "sessions": SESSIONS}
+    values |= {"keys": KEYS}
     for statement in VOLUME.split(";"):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
@@ -100,7 +118,7 @@ def test_every_call_of_the_canary_stays_below_100_ms(
 ) -> None:
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
-    release = Release.approved(checkpoints)
+    release = Release.approved(checkpoints, sign_in_key)
     hub, desk = release.hub, release.desk
     _volume(desk, owner)
     quiet(migrated_db, *SEEDED, *FILLED)

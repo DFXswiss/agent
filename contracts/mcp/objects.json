@@ -2161,7 +2161,7 @@
     },
     "session_notice": {
       "type": "string",
-      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; it also tells which of the organization's skills changed (ADR-433 section 4); it holds at most 5000 characters, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer, and facts that do not fit follow in the next hook answers, each a notice of its own; a ping notice may follow after a blank line",
+      "description": "platform session notice of a resumed or restored session (ADR-072 section 7, 05-runner.md section 5.5): what changed and the current session facts, attached once to the first decorated hook answer after the resume; it also tells which of the organization's skills changed (ADR-433 section 4); it holds at most 5000 characters, so it fits Claude Code's 10 000 characters of a hook's context next to the other texts of that answer, and facts that do not fit follow in the next hook answers, each a notice of its own; when the conversation began under other session rules, the current rules follow once after them, in parts over the next answers (ADR-3132); a ping notice may follow after a blank line",
       "minLength": 1,
       "maxLength": 131072,
       "pattern": "^agent\\.dfx\\.swiss session notice: (.|\\n)+$"
@@ -2193,8 +2193,7 @@
             "This path is protected in agent.dfx.swiss sessions and cannot be written.",
             "The orchestrator changes no files. Create a task for the change and instruct it through the orchestrator tools.",
             "Read, Glob and Grep are allowed only inside the session workspace and the session harness file.",
-            "Your question was passed to the person through agent.dfx.swiss. End your turn now; the answer arrives as your next prompt.",
-            "AskUserQuestion was not passed to a person: a person is asked only for what a person alone can do, named in reason: sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, such as production) or order_conflict (a contradiction to an explicit order of the person or a change of the core the person decided). Decide everything else yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional', record the decision with its reason (in the pull request text, or in your answer when there is no pull request) and go on. When one of the four applies, ask with request_operation type human.question and its reason, for example params {question: '...', reason: 'sign_in'}."
+            "AskUserQuestion was not passed to a person: a session asks no question. Decide it yourself: evaluate how the repository and the platform already solve the same kind of thing, decide by the principle 'consistent with what exists, and professional' - your recommendation is the decision -, record it with its reason (in the pull request text, or in your answer when there is no pull request) and go on. What only a person can do (a login, a missing right or secret, a reserved approval, spending money, an irreversible step, a contradiction to an explicit order, a security message) is an open step: do everything else first, then record it with request_operation type person.request for that person (the task owner is task.owner.id of get_context), naming what to do, why only a person can do it and the link or command."
           ]
         },
         {

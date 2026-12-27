@@ -1,6 +1,8 @@
 """The signed-in user's own data (03-api.md section 4.1): `GET /v1/me`, the identity bundles and the settings.
 
 - `GET /v1/me`: identity public keys, settings, the orgs of the membership projections (HUB-05; empty until then),
+  each with its `unique_name` (null without one) and its `former_names`, the names links to it may carry in place of
+  its ID (ADR-2813: the only read that resolves a name, `agent_hub.orgs.unique_name`),
   platform roles, the number of unread notifications, the active passkeys (newest first) and `cred_holders`: the
   current `cred` epoch of the user (newest `scope_epoch`, null before the first) and the devices holding a wrap of it
   (IDs only, the user's own self-wrap left out; KOR-04). Wraps of the `cred` scope stay when a device leaves an org, so
@@ -73,6 +75,7 @@ from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.models import pending
 from agent_hub.notifications import preferences
 from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.orgs import unique_name
 from agent_hub.push.store import unread as unread_count
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
@@ -197,9 +200,11 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         if identity is None:
             raise HubError("not_found")
         orgs = connection.execute(
-            "SELECT m.org_id, m.role, o.private, o.default_wg, o.log_head_seq, o.log_head_hash"
-            " FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id"
-            " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL"
+            "SELECT m.org_id, m.role, o.private, o.default_wg, o.log_head_seq, o.log_head_hash, c.unique_name, "
+            + unique_name.FORMER
+            + " FROM hub.org_member m JOIN hub.org o ON o.id = m.org_id"
+            + unique_name.CURRENT
+            + " WHERE m.principal_id = %s AND m.kind = 'user' AND m.removed_seq IS NULL"
             " ORDER BY o.created_at DESC, o.id DESC",
             (user_id,),
         ).fetchall()
@@ -229,8 +234,10 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
                 "private": private,
                 "default_wg": str(default_wg),
                 "log_head": {"seq": head_seq, "hash": head_hash},
+                "unique_name": name,
+                "former_names": former,
             }
-            for org_id, role, private, default_wg, head_seq, head_hash in orgs
+            for org_id, role, private, default_wg, head_seq, head_hash, name, former in orgs
         ],
         "platform_roles": [role for (role,) in roles],
         "unread_notifications": unread,

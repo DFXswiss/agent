@@ -581,6 +581,31 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
     },
+    "run_model": {
+      "type": "object",
+      "description": "ADR-2970: the model access a test run asks for - the models its command may call and the tokens (input, output, cache read and cache write together) all its requests may use; the hub refuses a model the session's access does not cover and a limit above its own bound",
+      "properties": {
+        "models": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/model_id"
+          }
+        },
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000000
+        }
+      },
+      "required": [
+        "models",
+        "max_tokens"
+      ],
+      "additionalProperties": false
+    },
     "task_handling": {
       "type": "string",
       "enum": [
@@ -6651,6 +6676,15 @@
       "type": "string",
       "pattern": "^(19|2[0-9])[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
       "description": "a UTC day of a sprint (ADR-906 section 12, invariant 15), YYYY-MM-DD in the years 1900 to 2999"
+    },
+    "org_unique_name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$",
+      "not": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      },
+      "description": "the unique name of an organization in its addresses (/o/<name>, ADR-2813): 2 to 40 lower-case ASCII letters, digits and hyphens, a letter or digit first and last, never the form of a UUID; the hub reads it, unlike the sealed display name"
     },
     "orchestrator_holder": {
       "type": "object",

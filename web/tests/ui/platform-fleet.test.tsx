@@ -39,6 +39,7 @@ import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import { DEVICE, deviceJson, NO_GROUPS, retiredJson, sample, vmJson } from '../core/platform/fleet-fixtures';
+import { infoTexts } from './explained';
 import { mount, names } from './org-world';
 
 const at = [
@@ -256,12 +257,15 @@ describe('platform overview: the landing page', () => {
     // the work the devices carry now, apart from the inventory of every VM
     expect(tile('active')).toHaveTextContent(/^Active sessions32 active VMs$/);
     expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(/^2 active VMs$/);
-    expect(tile('vms')).toHaveTextContent(/^VMs in total5with reserve, stopped and set aside$/);
+    // what the total also counts stands behind the (i) of the page
+    expect(tile('vms')).toHaveTextContent(/^VMs in total5$/);
+    expect(tile('vms').children).toHaveLength(2);
+    expect(infoTexts('platform-fleet.info').at(-1)).toMatch(/also counts reserve, stopped and set-aside VMs\.$/);
     // a tile's hint takes a line of its own across the tile below `md`, so the label keeps its track (label, figure and
     // hint are the tile's three grid items); below the figure from `md` on
-    const hint = screen.getByTestId('platform-fleet.tile.vms.hint');
-    expect(hint.parentElement).toBe(tile('vms'));
-    expect(tile('vms').children).toHaveLength(3);
+    const hint = screen.getByTestId('platform-fleet.tile.active.hint');
+    expect(hint.parentElement).toBe(tile('active'));
+    expect(tile('active').children).toHaveLength(3);
     expect(hint).toHaveClass('col-span-2', 'md:col-span-1');
     expect(tile('low')).toHaveTextContent(/^Devices with low capacity1$/);
     expect(within(tile('low')).getByText('1')).toHaveAttribute('data-tone', 'warn');
@@ -315,9 +319,9 @@ describe('platform overview: the landing page', () => {
       'Actions',
     ]);
     // the list names where its values come from
-    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
-      /^Each row shows its physical host: CPU and memory measured on the host by its runner/,
-    );
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
+      expect.stringMatching(/^Each row shows the physical host, measured by its runner\./),
+    ]);
     const [studio, other] = devices() as [HTMLElement, HTMLElement];
     const link = within(studio).getByTestId('platform-fleet.device.link');
     expect(link).toHaveTextContent(/^Mac Studio M5 Ultra$/);
@@ -1033,10 +1037,8 @@ describe('platform overview: one device', () => {
       /^CI: 1 · test run: 0 · active: 0 \/ 0$/,
     );
     expect(screen.getByTestId('platform-fleet.tile.active.hint')).toHaveTextContent(/^1 active VM$/);
-    // no warm pool figure from an older hub: the VMs tile keeps its own line alone, never "warm pool ready: 0"
-    expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(
-      /^with reserve, stopped and set aside$/,
-    );
+    // no warm pool figure from an older hub: the VMs tile has no line, never "warm pool ready: 0"
+    expect(screen.queryByTestId('platform-fleet.tile.vms.hint')).toBeNull();
     cleanup();
     // no active VMs sent either: the active tile has no line at all
     w.client.on(GET, () => fleetBody(w, { summary: { ...summary, active_vms: undefined } }));
@@ -2018,6 +2020,117 @@ describe('platform overview: an answer being built or outdated', () => {
     await run(2 * POLL_MS - 19_000);
     expect(reads(w)).toBe(4);
   });
+
+  it('no longer shows the answer as live once the page is shown again, while its read is slow', async () => {
+    const w = await admin();
+    const slow = held();
+    let next: () => unknown = () => answer(FRESH);
+    w.client.on(GET, () => next());
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    // shown again after a pause: at once not live, with the answer's time, before the read answers
+    next = () => slow.promise;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByTestId('platform-fleet.outdated')).toHaveTextContent(/^Updating\. Data as of /);
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(devices()).toHaveLength(1);
+    // the read stays out: the line stays
+    await run(POLL_MS - 1000);
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    // its current answer brings the live line back
+    slow.resolve(answer(FRESH, 2));
+    await run();
+    expect(devices()).toHaveLength(2);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+  });
+
+  it('keeps the answer not live when a read fails, after a pause or with the poll, until a current answer', async () => {
+    const w = await admin();
+    let fail = false;
+    w.client.on(GET, () => {
+      if (fail) throw new HubError('unavailable', 0);
+      return answer(FRESH);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    // the read after a pause fails: the failure with its code, and the data not as live
+    fail = true;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    expect(devices()).toHaveLength(1);
+    // a current answer of the poll brings the live line back
+    fail = false;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(3);
+    expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // a failed poll without a pause takes the live line as well, until the next current answer
+    fail = true;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(4);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    fail = false;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(5);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+  });
+
+  it('never shows the late answer of a read from before the pause as live, and a hidden page changes nothing', async () => {
+    const w = await admin();
+    const early = held();
+    const late = held();
+    const answers: (() => unknown)[] = [() => answer(FRESH), () => early.promise, () => late.promise];
+    w.client.on(GET, () => (answers.shift() ?? (() => answer(FRESH)))());
+    mount(w, at, '/platform/fleet');
+    await run();
+    // the poll's read leaves and is still out when the page is hidden
+    await run(POLL_MS);
+    expect(reads(w)).toBe(2);
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // shown again: a new read leaves, and the answer from before the pause arrives first
+    hidden.mockRestore();
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(3);
+    early.resolve(answer(FRESH, 2));
+    await run();
+    expect(devices()).toHaveLength(2);
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    // the read after the pause brings the live line back
+    late.resolve(answer(FRESH, 3));
+    await run();
+    expect(devices()).toHaveLength(3);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+  });
 });
 
 describe('platform overview: live', () => {
@@ -2378,7 +2491,7 @@ describe('platform overview: devices of one model and their work', () => {
     mount(w, at, '/platform/fleet', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(4));
     expect(tile('active')).toHaveTextContent(/^Aktive Sessions74 aktive VMs$/);
-    expect(tile('vms')).toHaveTextContent(/^VMs insgesamt17mit Reserve, gestoppten und beiseitegestellten$/);
+    expect(tile('vms')).toHaveTextContent(/^VMs insgesamt17$/);
     expect(tile('online')).toHaveTextContent(/^Online31 für neue Sessions pausiert$/);
     expect(tile('low')).toHaveTextContent(/^Geräte mit knapper Kapazität/);
     expect(link(FOURTH)).toHaveTextContent(/^Gerät ohne lesbaren Namen · Nr. 1$/);
@@ -3057,9 +3170,9 @@ describe('platform overview: device monitoring judges the physical host only (08
       `/platform/fleet/${DEVICE}`,
     );
     // the list names where its values come from
-    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
-      /^Each row shows its physical host: CPU and memory measured on the host by its runner/,
-    );
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
+      expect.stringMatching(/^Each row shows the physical host, measured by its runner\./),
+    ]);
     // the host under pressure with calm guests keeps its red capacity warning, and the figure counts it
     const pressed = within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.capacity-low');
     expect(pressed).toHaveTextContent(/^Capacity low: memory$/);
@@ -3092,9 +3205,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the device itself: no capacity warning, no notice of its VMs
     expect(within(device).queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
     expect(within(device).queryByTestId('platform-fleet.device.broken')).toBeNull();
-    expect(within(device).getByTestId('platform-fleet.device.host-note')).toHaveTextContent(
-      'Values of the physical host, measured by its runner.',
-    );
+    expect(infoTexts('platform-fleet.device.values.info', device)[0]).toMatch(/^Values of the physical host/);
     // the VM groups are the VM context: the alarming VM's group and the group "Set aside" open by themselves
     expect(group('agent')).toHaveAttribute('data-attention', 'true');
     expect(group('broken')).toHaveAttribute('data-attention', 'true');
@@ -3353,9 +3464,9 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the table says nothing of attention: only the filter's control above it is named so
     expect(screen.getByTestId('platform-fleet.devices').textContent).not.toMatch(/Handlungsbedarf|Aufmerksamkeit/);
     expect(screen.getByTestId('platform-fleet.filters')).toHaveTextContent(/Handlungsbedarf|Aufmerksamkeit/);
-    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
-      /^Jede Zeile zeigt ihren physischen Host: CPU und Arbeitsspeicher auf dem Host von seinem Runner gemessen/,
-    );
+    expect(infoTexts('platform-fleet.devices.info')).toEqual([
+      expect.stringMatching(/^Jede Zeile zeigt den physischen Host, gemessen von seinem Runner\./),
+    ]);
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^1 Agenten-VM · 1 beiseitegestellt$/,
     );
