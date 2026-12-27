@@ -288,11 +288,11 @@ class Forwarding:
             return
         self.done.set()
         self._kill()
-        with contextlib.suppress(Exception):
-            await self.process.wait()
-        for key in self.keys:
+        for key in self.keys:  # before the wait: a cancellation there leaves no key either
             key.forget()
         self.agents.clear()
+        with contextlib.suppress(Exception):
+            await self.process.wait()
         signatures = sum(key.signatures for key in self.keys)
         self.link.log(
             f"runner.workvm ssh_agent_ended workvm_id={self.vm.id} job_id={self.job_id} keys={len(self.keys)}"

@@ -95,10 +95,11 @@ the target's own `jobs.Shell` of the VM (`limactl shell` there), never to a host
 one of the shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn_process` of the same shell).
 
 **Each call once.** The target runs a call ID once for the life of the placement: it keeps the result of the last
-`KEPT_CALLS` calls (returncode, truncation and output in a scratch file) and answers a repeated `call.open` of a known
-ID from it, so a lost answer or a broken stream never runs a command twice; the IDs of every call it ever ran stay
-known, and a repeated ID whose result was given up is refused `call_expired`, never run again. The source, on a broken
-stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
+`KEPT_CALLS` calls (returncode, truncation and output in a scratch file), fewer when their outputs pass `KEPT_BYTES`,
+and answers a repeated `call.open` of a known ID from it, so a lost answer or a broken stream never runs a command
+twice; the IDs of every call it ever ran stay known, and a repeated ID whose result was given up is refused
+`call_expired`, never run again. The source, on a broken stream, opens the stream again and repeats the call under the
+same ID (`RemoteShell`, at most `ATTEMPTS` times).
 The IDs are in the memory of the target's runner only, so after its restart it takes no placement up again
 (`placed_target`) and a repetition finds nobody: no call runs twice. What the source still knows of such a call is in
 `Sent`: it did not run (its last record was never begun), it ran (a record of its result or `call_expired` came), or
