@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_hub import github_access
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.pulls import jobs, skips
@@ -117,6 +118,33 @@ def test_a_marker_in_a_branch_of_a_condition_counts_not() -> None:
     assert found("  it.skip('a', () => {});\n") == [(1, SKIP)]  # nothing stands above it
 
 
+def test_a_marker_after_a_condition_over_several_lines_counts_not() -> None:
+    assert found("if (\n  a &&\n  b\n) {\n  it.skip('a', () => {});\n}") == []
+    other = "if (a) {\n} else if (\n  b\n) {\n  describe('g', () => {\n    it.skip('a', () => {});\n  });\n}"
+    assert found(other) == []
+    assert found("if (\n    a\n    and b\n):\n    @pytest.mark.skip\n    def test_a(): ...", PY) == []
+    # another call over several lines is no condition, and neither is one that ended above
+    assert found("describe(\n  'g',\n  () => {\n    it.skip('a', () => {});\n  },\n);") == [(4, SKIP)]
+    ended = "if (\n  a\n) {\n  b();\n}\nit('a', ({\n  page,\n}) => {\n  it.skip('b', () => {});\n});"
+    assert found(ended) == [(9, SKIP)]
+
+
+def test_a_marker_in_a_comment_or_a_docstring_counts_not() -> None:
+    assert found("/*\nit.skip('a', () => {});\n*/\nit.skip('b', () => {});") == [(4, SKIP)]
+    assert found("/**\n  it.skip('a', () => {});\n */\nconst a = 'x /* y';\nit.skip('b', () => {});") == [(5, SKIP)]
+    assert found("// don't /* open\nconst all = `src/*`;\nit.skip('b', () => {});") == [(3, SKIP)]
+    for quote in ('"""', "'''"):
+        text = f"def a():\n    {quote}Why.\n\n    @pytest.mark.skip\n    {quote}\n\n\n@pytest.mark.skip\n"
+        assert found(text, PY) == [(8, SKIP)]
+    assert found('A = \'"""\'  # it\'s """\n@pytest.mark.skip\n', PY) == [(2, SKIP)]
+
+
+def test_the_lines_of_a_string_enclose_nothing() -> None:
+    text = 'if a:\n    B = """\nx\n"""\n\n    @pytest.mark.skip\n    def test_a(): ...'
+    assert found(text, PY) == []
+    assert found(text.replace("if a:", "class A:"), PY) == [(6, SKIP)]
+
+
 def test_only_the_test_files_of_the_repository_are_read() -> None:
     line = "it.skip('a', () => {});"
     for path in ("src/a.spec.ts", "e2e/a.ts", "src/__tests__/a.tsx", "test/a.js", "a.node-test.cjs"):
@@ -180,7 +208,7 @@ def test_a_broken_archive_is_unreadable(data: bytes) -> None:
 
 
 def test_the_read_rests_after_each_slice_of_computing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """E-87: a request of the hub waits for one slice at most, however large the archive is."""
+    """E-87: the requests of the hub get the interpreter between the files, however large the archive is."""
     now = [0.0]
     rests: list[float] = []
     monkeypatch.setattr(time, "thread_time", lambda: now[0])
@@ -297,7 +325,7 @@ class Double:
 
 
 @pytest.fixture
-def source(monkeypatch: pytest.MonkeyPatch) -> Double:
+def source(scope: github_access.Scope, monkeypatch: pytest.MonkeyPatch) -> Double:
     double = Double()
     monkeypatch.setattr(skips, "SOURCE", [double])
     return double
@@ -306,6 +334,16 @@ def source(monkeypatch: pytest.MonkeyPatch) -> Double:
 @pytest.fixture
 def seed(desk: Desk) -> Seed:
     return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+@pytest.fixture
+def scope(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> github_access.Scope:
+    """The scope of the organization's installation, which reaches every repository named here."""
+    made = github_access.Scope(str(desk.scene.org))
+    names = ("one", "two", "three", "gone", "headless", "watched")
+    made.set_installed(frozenset(f"invented/{name}" for name in names))
+    monkeypatch.setattr(github_access, "scope_of", lambda _context: made)
+    return made
 
 
 def run(desk: Desk, after: timedelta = timedelta(0)) -> int:
@@ -395,6 +433,37 @@ def test_a_failed_read_keeps_the_markers_and_is_tried_again(
     assert [run(desk, skips.RETRY - timedelta(seconds=1)), run(desk, timedelta(seconds=1))] == [0, 1]
     assert rows(desk, "SELECT head_sha, markers, failure FROM hub.core_skip_read") == [(SHA_B, 0, None)]
     assert rows(desk, "SELECT 1 FROM hub.core_skip WHERE gone_at IS NULL") == []
+
+
+def test_without_a_known_installation_no_read_begins(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1778: a public repository is not asked for either, and it is read as soon as GitHub answered."""
+    host = Host()
+    monkeypatch.setattr(skips, "SOURCE", [host.source()])
+    seed.branch(seed.repo("invented/one", private=False), "develop", head_sha=SHA_A)
+    unknown = github_access.Scope(str(desk.scene.org))
+    scopes: list[github_access.Scope | None] = [None, unknown]
+    for current in scopes:
+        monkeypatch.setattr(github_access, "scope_of", lambda _context, made=current: made)
+        assert run(desk) == 0
+    assert host.asked == []
+    assert rows(desk, "SELECT 1 FROM hub.core_skip_read") == []
+    unknown.set_installed(frozenset({"invented/one"}))
+    assert run(desk) == 1
+    assert len(host.asked) == 1
+
+
+@pytest.mark.parametrize("private", [False, True, None])
+def test_a_repository_outside_the_scope_is_not_asked_for(
+    desk: Desk, seed: Seed, scope: github_access.Scope, monkeypatch: pytest.MonkeyPatch, private: bool | None
+) -> None:
+    host, links = Host(), list[sources.Commit]()
+    monkeypatch.setattr(skips, "SOURCE", [host.source()])
+    monkeypatch.setattr(sources, "SOURCE", [SimpleNamespace(link=links.append)])
+    seed.branch(seed.repo("invented/one", private=private), "develop", head_sha=SHA_A)
+    scope.set_installed(frozenset({"invented/two"}))
+    assert run(desk) == 0
+    assert (host.asked, links) == ([], [])
+    assert rows(desk, "SELECT head_sha, failure FROM hub.core_skip_read") == [(None, "not_permitted")]
 
 
 def test_a_hub_that_stops_does_not_wait_for_the_read(

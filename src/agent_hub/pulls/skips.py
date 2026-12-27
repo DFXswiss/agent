@@ -14,10 +14,13 @@ with the read (`hub.core_skip_read.markers`), so no request counts.
 - **What counts** (`markers`): a marker that always leaves a test out or takes its failure as expected, once per marker
   also where it stands on a group of tests. One that depends on a condition does not count, since its test runs where
   the condition holds: `skipif`, `test.skip(condition, …)`, `condition ? describe : describe.skip`, `pytest.skip()`
-  while a test runs, and every marker inside an `if`.
-- **Beside the requests.** The hub is one process, so the read rests after every `SLICE` of computing (`Pace`): a
-  request never waits for more than one slice (ADR-1191). A hub that stops does not wait for the read: it breaks off
-  once the pool of connections is closed, and a later pass reads the repository anew.
+  while a test runs, and every marker inside an `if`. One in a comment or a docstring is no code.
+- **Which.** Only a repository in the current scope of the organization's own installation (`agent_hub.github_access`,
+  ADR-1778), a public one too: while there is no installation, or GitHub has not answered yet, a pass begins no read,
+  and a repository outside the scope is not asked for (`not_permitted`).
+- **Beside the requests.** The hub is one process, so the read rests between two files once it computed for a `SLICE`
+  (`Pace`, ADR-1191). A hub that stops does not wait for the read: it breaks off once the pool of connections is closed,
+  and a later pass reads the repository anew.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from uuid import UUID
 
 import httpx
 
+from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.jobs import Job
@@ -78,10 +82,22 @@ _PYTHON = re.compile(
     re.MULTILINE,
 )
 _GUARD = re.compile(rb"[ \t}]*(?:if|elif|else|case|switch|catch|except)\b")
-_LANGUAGES: Mapping[str, re.Pattern[bytes]] = {
-    **dict.fromkeys(("cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"), _SCRIPT),
-    "py": _PYTHON,
+_CLOSER = re.compile(rb"[ \t]*[)\]}]")
+"""A line that ends what a line of the same indent above it began, as the last one of a condition over several lines."""
+_STRING = rb"'(?:\\.|[^'\\\n])*'" + rb'|"(?:\\.|[^"\\\n])*"'
+_SCRIPT_ASIDE = re.compile(_STRING + rb"|//[^\n]*|(?<!\S)/\*.*?\*/", re.DOTALL)
+_PYTHON_ASIDE = re.compile(
+    rb"'''(?:\\.|[^\\])*?'''|" + rb'"""(?:\\.|[^\\])*?"""|' + _STRING + rb"|#[^\n]*",
+    re.DOTALL,
+)
+"""The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
+comment."""
+_VISIBLE = re.compile(rb"[^\n]")
+_LANGUAGES: Mapping[str, tuple[re.Pattern[bytes], re.Pattern[bytes]]] = {
+    **dict.fromkeys(("cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"), (_SCRIPT, _SCRIPT_ASIDE)),
+    "py": (_PYTHON, _PYTHON_ASIDE),
 }
+"""The markers of the test files by their ending, and what is no code there."""
 _KIND = {b"todo": TODO, b"fixme": FIXME, b"failing": FAILING, b"fails": FAILING, b"xfail": FAILING}
 
 Markers = dict[tuple[str, int], str]
@@ -116,24 +132,32 @@ def _indent(line: bytes) -> int:
     return len(line) - len(line.lstrip(b" \t"))
 
 
+def _blank(match: re.Match[bytes]) -> bytes:
+    token = match[0]
+    if token[:1] in b"/#":
+        return _VISIBLE.sub(b" ", token)
+    return _VISIBLE.sub(b"\0", token) if token[:3] in (b"'''", b'"""') else token
+
+
 def _guarded(text: bytes, start: int) -> bool:
     """Whether the statement at `start` stands in a branch of a condition, at any depth: one of the lines above it that
-    enclose it by their indent opens one."""
+    enclose it by their indent opens one. `text` is the code as `_blank` leaves it; a line that begins with NUL
+    continues a string."""
     end = text.find(b"\n", start)
     own = _indent(text[start : len(text) if end < 0 else end])
     while own and start > 0:
         begin = text.rfind(b"\n", 0, start - 1) + 1
         line = text[begin : start - 1]
-        if line.strip() and _indent(line) < own:
+        if line.strip() and line[:1] != b"\0" and _indent(line) < own:
             if _GUARD.match(line) is not None:
                 return True
-            own = _indent(line)
+            own = _indent(line) + (_CLOSER.match(line) is not None)  # the line it closes stands at the same indent
         start = begin
     return False
 
 
-def _language(path: str) -> re.Pattern[bytes] | None:
-    """The markers of the language of a test file; None for every other file."""
+def _language(path: str) -> tuple[re.Pattern[bytes], re.Pattern[bytes]] | None:
+    """The row of `_LANGUAGES` of a test file; None for every other file."""
     found = _LANGUAGES.get(path.rpartition(".")[2])
     return None if found is None or _TEST_PATH.search(path) is None or _FOREIGN.search(path) else found
 
@@ -143,8 +167,12 @@ def markers(path: str, text: bytes) -> Iterator[tuple[int, str]]:
     language = _language(path)
     if language is None:
         return
-    for match in language.finditer(text):
-        if _guarded(text, match.start()):
+    marker, aside = language
+    code = b""
+    for match in marker.finditer(text):
+        code = code or aside.sub(_blank, text)  # only here: most files hold no marker
+        at = match.start() + _indent(match[0])
+        if code[at] != text[at] or _guarded(code, match.start()):
             continue
         word = match["word"]
         kind = FAILING if match[0].endswith(b"expectedFailure") else _KIND.get(word, SKIP)
@@ -335,7 +363,11 @@ def fail(connection: Any, wanted: Wanted, code: str, now: datetime) -> None:
 
 def run_job(context: Any) -> int:
     """One pass of the job `pulls.skips` (module docstring); the number of repositories read."""
+    scope = github_access.refresh_installed(context)  # GitHub's word on the installation, outside the transaction
+    if scope is None or not scope.known:
+        return 0  # nothing says which repositories the hub may read (ADR-1778)
     with transaction(context.pool) as connection:
+        scope.refresh(connection)
         wanted = reserve(connection, context.clock())
     if wanted is None:
         return 0
@@ -343,6 +375,8 @@ def run_job(context: Any) -> int:
     found: Markers | None = None
     code = ""
     try:
+        if not scope.permits(wanted.org, wanted.name):
+            raise Unread("not_permitted")
         found = SOURCE[0].read(wanted, lambda: context.pool.closed)
     except (Unread, NotWritten, DfxAppError) as error:
         code = error.code

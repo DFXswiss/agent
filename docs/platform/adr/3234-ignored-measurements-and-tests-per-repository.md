@@ -25,12 +25,15 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
 3. A marker counts once, also where it stands on a group of tests: the hub reads the code and runs nothing, so it cannot know how many tests the group has.
 4. A marker that depends on a condition does not count, because its test runs where the condition holds: `skipif`, `test.skip(condition, …)`, `condition ? describe : describe.skip`, a skip while the test runs, and every marker inside a branch of an `if`.
    A marker whose first argument is a variable looks like a condition and does not count either.
+   A marker in a comment or a docstring is no code and does not count.
    `agent_hub.pulls.skips` holds the forms of the JavaScript and Python runners; a test holds each of them.
 5. **The branch** of the markers is `develop`, else the repository's default branch, else its first listed one.
    The lists are read on `develop` alone, as before (ADR-2784): only pull requests into `develop` renew them, so a repository without that branch keeps none.
 6. **The read of the code** is the job `pulls.skips`.
    It reads a repository when the head the webhook deliveries keep in `hub.core_branch` differs from the commit read last, so nothing is polled.
    Two reads of a repository lie at least three hours apart, or one hour after a failed one, and one pass reads one repository.
+   It reads only a repository in the current scope of the organization's own installation ([ADR-1778](1778-github-access-is-the-organizations-decision.md) section 1), a public one too, and checks that before every read.
+   While the hub has no installation, or GitHub has not answered yet which repositories it reaches, no read begins; a repository outside the scope is not asked for, and its read counts as failed.
 7. It reads the whole commit as one archive.
    A public repository's comes from GitHub's archive host without a request of the API, so it costs no quota.
    A private one costs one counted request, the link of the operation `measuring.source` ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 19): at most eight a day and repository, and 24 only when every read fails.
@@ -38,7 +41,7 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
    `hub.core_skip` keeps the path, the line and the kind of a marker, never the name of a test or a line of code.
    The read also counts the markers and keeps their number (`hub.core_skip_read.markers`), so no request counts them.
    Whether a row of a list is ignored depends on the time of the question, so the hub judges the rows it holds then, as for every other figure of the page.
-9. The job rests after every two milliseconds of computing, because the hub is one process and a request must not wait for it ([E-87](../KONZEPT.md#e-87)).
+9. The job rests between two files once it computed for two milliseconds, because the hub is one process and a request must not wait for it ([E-87](../KONZEPT.md#e-87)).
    A read breaks off when the hub stops, so a restart does not wait for it; the next hub reads again.
 10. **The table** stands in the answer of `GET /v1/orgs/{org}/github/{owner}` (`ignored_by_repo`), the repository with the most ignored entries first.
     Each number has its state and the time it was read: `current`, `running`, `waiting` (a newer state follows), `failed`, `unread`, or `none`.
@@ -60,7 +63,8 @@ Status: Accepted (2026-12-27), on the owner's order of 2026-12-27.
 
 - A number is as old as the time beside it: the lists follow a merge within minutes, the markers within three hours.
 - A new form of a marker needs a change of `agent_hub.pulls.skips`.
-- A repository that turns private is read by a link from then on; without the App the hub says that the read failed.
+- A repository that turns private is read by a link from then on; when the App gets none, the table says that the read failed.
+- A hub without an installation of its organization counts no markers, also not those of a public repository, and the table says so.
 
 ## Alternatives considered
 
