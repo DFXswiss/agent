@@ -175,11 +175,12 @@ async def _runs(
         run = await read_run(github, repo, int(params["run_id"]), OperationFailed)
         found_run = run_entry(run)
         return ops.text(run.get("head_sha"), ops.SHA_RE), [found_run], False, {found_run["id"]}
-    kept = await mirror.runs(ctx, repo, int(params["number"]) if "number" in params else str(params["ref"]))
+    named = int(params["number"]) if "number" in params else str(params["ref"])
+    kept = await mirror.runs(mirror.Asker(ctx, github), repo, named)
     if kept is not None:
-        named = [ops.obj(item) for item in kept["runs"]]
-        runs = [run_entry(item) for item in named[:RUNS_SHOWN]]
-        failed = {run["id"] for run, item in zip(runs, named, strict=False) if item.get("failed") is not False}
+        listed_here = [ops.obj(item) for item in kept["runs"]]
+        runs = [run_entry(item) for item in listed_here[:RUNS_SHOWN]]
+        failed = {run["id"] for run, item in zip(runs, listed_here, strict=False) if item.get("failed") is not False}
         return ops.text(kept.get("head_sha"), ops.SHA_RE), runs, ops.integer(kept.get("total")) > len(runs), failed
     sha = await _head(github, repo, params)
     query: dict[str, str | int] = {"head_sha": sha, "per_page": 100}

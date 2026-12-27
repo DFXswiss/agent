@@ -58,6 +58,14 @@ Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-progr
 9. The runner's last check before a clone computes the same room with the same constants, and it gives unused VMs back before the reserve is used up.
    Running work is never ended.
 10. The placement of a waiting child session never waits for the global audit lock (ADR-2964).
+11. **A start that gets no VM goes on elsewhere**, main session and subagent alike (addendum of 2026-12-26 to [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+    The runner announces `start.confirmed`: it opens a session only after the hub took its `vm_ready`, so nothing the hub ended runs later.
+12. **The parent's device is no exception.**
+    A subagent placed after its registration goes to any device with room, its parent's included, once that runner announced `subagent.beside`.
+13. **The most urgent task first.**
+    Waiting sessions are placed by the urgency of their task, then by age.
+14. **The shown reason is the last judgment.**
+    A waiting subagent names why the scheduler placed it nowhere, and nothing while no pass could judge it.
 
 ## Consequences
 
