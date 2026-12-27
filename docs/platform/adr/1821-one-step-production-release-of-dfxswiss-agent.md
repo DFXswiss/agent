@@ -493,14 +493,18 @@ There is no feature switch.
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
   Every update installs that part, because only the runner account's plan could say that nothing changed.
+  It installs it between the stop of the old runner and the start of the new one, and its way back installs the previous release's part again before that runner starts: a runner beside the boundary of another release would end the work VMs that run.
+  The source of the previous release is loaded before the switch, so the way back needs nothing from GitHub; without it no switch begins (`workvm_source`).
   A changed number of slots ends no running VM.
   With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain, and the part itself refuses the same way when a VM still runs in a slot that would go.
   When the runner already runs the release it is not restarted and would not know the boundary of another number of slots, so the update refuses that with `workvm_slots_changed`, whether a VM runs or not.
   Every slot the installed wrapper names and every account the boundary blocks must answer with its UID, because a lookup that fails looks like a missing account; else the update refuses with `workvm_slots_busy` and `unknown`.
-  More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
+  More slots than are installed it never adds; an operator adds them with `workvm install`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before, and runs it before the new runner starts, because it may change the number of slots.
-  It never ends a work VM for that either: it asks before the switch, and again once the old runner stopped, whether one runs in a slot the new release or the way back would take away, and changes nothing then (`workvm_slots_busy`).
+  It never ends a work VM for that either: it asks before the switch, after the drain and once the old runner stopped, whether one runs in a slot the new release or the way back would take away, and changes nothing then (`workvm_slots_busy`).
+  With fewer slots than installed none may run in any slot, because a runner that starts after a failed installation counts the fewer ones and would end them all.
+  When one started right before the stop, or an installation failed after it had changed the slot accounts, no runner starts while that VM runs (exit 3), and a person decides.
   The installation counts in the time the drain holds, and a new runner that would have less than two minutes for its health check is never started (`switch_out_of_time`), so no held operation runs twice.
 - **A device proves that it starts work VMs.**
   A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.

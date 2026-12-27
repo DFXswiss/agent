@@ -1211,6 +1211,20 @@ def test_a_command_that_hangs_ends_with_its_group_when_the_processes_cannot_be_l
     assert time.monotonic() - began < su.KILLED_S  # the output closed: the child of the group is gone too
 
 
+def test_the_limit_of_a_running_command_counts_the_time_the_device_sleeps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`time.monotonic` stands still while a Mac sleeps; the update that slept two hours has none left."""
+    slept, clock, look = [0.0], time.monotonic, su.descendants
+
+    def sleeps(*args: Any) -> Any:
+        slept[0] = 7200.0
+        return look(*args)
+
+    monkeypatch.setattr(su, "LOOK_S", 0.1)
+    monkeypatch.setattr(su, "uptime", lambda: clock() + slept[0])
+    monkeypatch.setattr(su, "descendants", sleeps)
+    assert su.bounded(["/bin/sleep", "5"], {}, Path("/"), 3600) is None
+
+
 def test_a_clone_whose_making_or_fetch_failed_is_made_anew(bench: Bench) -> None:
     broken = bench.place.git
     bench.place.git = "/usr/bin/false"

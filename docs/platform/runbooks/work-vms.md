@@ -157,7 +157,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
    `runner.error code=workvm_firewall_install name=<reason>` - new work VMs wait until the boundary holds again.
    After every installation by hand restart the runner when the number of slots changed, then prove it as the runner account: `agent-runner workvm prove` starts one work VM and deletes it, `state=proven`.
-   The release command does both by itself ([platform-release.md §2.5](platform-release.md#25-the-slots-and-the-proof-of-the-work-vms)): it installs before the new runner starts.
+   A release does both by itself ([platform-release.md §2.5](platform-release.md#25-the-slots-and-the-proof-of-the-work-vms)): it installs before the new runner starts.
    With **more** slots than before the runner that runs on does not know the new rules either (`anchor_mismatch`): it starts no work VM until its restart (2026-12-26, every device).
    With
    fewer slots than before (`step=retired count=<n>`) the processes of the accounts beyond the new number were ended

@@ -633,11 +633,11 @@ def bounded(
     seconds: float,
     stdin: bytes | Callable[[], None] = b"",
 ) -> subprocess.CompletedProcess[bytes] | None:
-    """A command that ends within `seconds`; one that does not is killed with every process it started (`end`):
-    None. It reads `stdin` from a file: `communicate` does not go on with what a pipe did not take before a look.
-    `NotStarted` when there never was a process; a fault of that file once there is one says nothing. In place of the
-    input a check may be given: it is asked when only the start of the process is left, and what it raises starts
-    nothing."""
+    """A command that ends within `seconds`, those the device sleeps meanwhile among them (`uptime`); one that does
+    not is killed with every process it started (`end`): None. It reads `stdin` from a file: `communicate` does not go
+    on with what a pipe did not take before a look. `NotStarted` when there never was a process; a fault of that file
+    once there is one says nothing. In place of the input a check may be given: it is asked when only the start of the
+    process is left, and what it raises starts nothing."""
     given = None
     try:
         given = tempfile.TemporaryFile()  # noqa: SIM115 - closed below, whatever its close answers
@@ -662,13 +662,13 @@ def bounded(
             with contextlib.suppress(OSError):
                 given.close()
     with process:
-        limit = time.monotonic() + seconds
+        limit = uptime() + seconds
         seen: dict[int, str] = {}
         while True:
             with contextlib.suppress(subprocess.TimeoutExpired):
-                stdout, stderr = process.communicate(timeout=max(0, min(LOOK_S, limit - time.monotonic())))
+                stdout, stderr = process.communicate(timeout=max(0, min(LOOK_S, limit - uptime())))
                 return subprocess.CompletedProcess(list(argv), process.returncode, stdout, stderr)
-            if time.monotonic() >= limit:
+            if uptime() >= limit:
                 break
             seen = descendants(process.pid, seen) or seen
         end(process.pid, seen)
@@ -680,7 +680,7 @@ def bounded(
 @contextlib.contextmanager
 def within(place: Place, seconds: float) -> Iterator[None]:
     """Every `command` inside ends within these seconds, all of them together."""
-    place.limit = time.monotonic() + seconds
+    place.limit = uptime() + seconds
     try:
         yield
     finally:
@@ -697,7 +697,7 @@ def command(place: Place, argv: Sequence[str], stdin: bytes = b"") -> subprocess
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_REPLACE_OBJECTS": "1",
     }
-    left = COMMAND_S if place.limit is None else min(COMMAND_S, max(0.0, place.limit - time.monotonic()))
+    left = COMMAND_S if place.limit is None else min(COMMAND_S, max(0.0, place.limit - uptime()))
     try:
         done = bounded(argv, env, place.base, left, stdin)
     except (OSError, NotStarted):
