@@ -183,21 +183,27 @@ The accesses of the first and of the second agent program are treated the same: 
 
 - **When the hub chooses**: for a new task that names no combination in a workgroup without an admin-set default.
   A task a session captures with `person.request` or `task.capture` is such a task: it is pinned at its creation like one captured with `POST /v1/tasks`.
+  An admin-set default is checked for it as for every new task: a default whose model the catalog no longer has is refused.
   A combination a person names and an admin-set default stay as they are.
   A `model_id` the request names decides the program by its family; the person's default model in the settings is a preference inside the first program's catalog and decides no program.
 - **The access kind** follows the creator's preference.
-  For `auto` it is a subscription when the creator holds an own one of either program, else an API key when they hold one of either, else a subscription when one of the organization serves its sessions, else DFX access when the organization holds a DFX key.
+  For `auto` it is a subscription when a device opens an own one of either program, else an API key when a device opens one of either, else a subscription when one of the organization serves its sessions, else DFX access when the organization holds a DFX key, else the kind of what the creator holds.
+  An own access of either program that no device opens serves nothing, but still needs the crossing `fallback_own_to_dfx`.
+  Without it the task takes the kind of that access and waits for it; it goes neither to a subscription of the organization nor to DFX access.
+  A new task has no consent of its own yet, so the setting alone decides.
+  A task that runs only the first program keeps the same rule: an own access of the second program bars DFX access without the crossing.
   DFX access exists for the first program only.
 - **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
   A used-up, deferred or refused subscription yields to a free one of the other program.
-  While none is free, the one released first decides; one with an unknown release comes after every known one.
+  While none is free, the one released first decides; one with an unknown release comes after every known one, then an own one that cannot serve now.
   The operator's subscriptions take part with the figure, state and release of the token files the workgroup's platform devices report.
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
 - **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
-  This holds for own and shared accesses of both programs alike: an own access no device opens sets no access kind and keeps no subscription of the organization away.
-  While the workgroup has no device at all, the own accesses of the first program count, whose runtime every device has.
+  This holds for own and shared accesses of both programs alike.
+  An own subscription no device opens keeps the organization's subscriptions away without the crossing, by the rule of the access decision's walk; one its provider refused or that needs a login does not.
+  While the workgroup has no device at all, the own accesses of both programs count.
   Without any access that takes part the task runs the first program.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.

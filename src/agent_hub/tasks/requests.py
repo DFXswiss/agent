@@ -25,8 +25,10 @@ answers the task's ID (`request_task_id`), a repetition the same ID (`request_ta
 
 The captured task takes its agent program like every new task (ADR-1027 section 5): while `multi_agent` is on, it is
 pinned to the workgroup's admin-set default with its model, else to what the hub chooses among the accesses of its owner
-and the organization for both programs (`combination`, `agent_hub.agents.defaults.within`), as a task captured with
-`POST /v1/tasks` is. The registration asks before it takes the audit lock.
+and the organization for both programs (`combination`, `agent_hub.agents.pinning.for_new_task`), as a task captured
+with `POST /v1/tasks` is and with the same checks: a default whose model the catalog no longer has is `400
+request_invalid` at `/model_id`, one whose use waits for the owner `409 combination_unavailable`. The registration asks
+before it takes the audit lock.
 
 `task.capture` captures its new task through the same `create` (`agent_hub.tasks.repairs`, ADR-2778): in the workgroup
 of the asking session's task, for that task's owner, without an assignee. A subagent may ask too: nobody is asked or
@@ -41,7 +43,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import combinations, defaults, pinning
+from agent_hub.agents import pinning
 from agent_hub.agents.combinations import Combination
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import agent_kind
@@ -52,6 +54,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.handling.settings import TODO
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orgs import rights
+from agent_hub.scheduler import settings
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import IDLE
 from agent_hub.sessions.effects import Effects
@@ -108,13 +111,15 @@ def combination(
     connection: Connection, asking: UUID, *, root_key: bytes, switches: Switches, now: datetime
 ) -> tuple[Combination | None, str | None]:
     """The combination and model of a task a session of the task `asking` captures (module docstring), in that task's
-    workgroup and for its owner; none while the feature `multi_agent` is off."""
-    if not switches.enabled(MULTI_AGENT):
+    workgroup and for its owner; none while the feature `multi_agent` is off, or before the hub bound its settings
+    (`agent_hub.scheduler.settings`)."""
+    known = settings.access()
+    if known is None or not switches.enabled(MULTI_AGENT):
         return None, None
     row = connection.execute("SELECT wg_id, owner_id FROM hub.task WHERE id = %s", (asking,)).fetchone()
     assert row is not None  # the task of a stored session
-    admin_on = switches.enabled(ADMIN_PRIVATE_ACCESSES)
-    return defaults.within(connection, row[0], row[1], root_key, combinations.FULL_PROGRAMS, admin_on=admin_on, now=now)
+    creator = pinning.Creator(row[1], root_key, admin_on=switches.enabled(ADMIN_PRIVATE_ACCESSES), now=now)
+    return pinning.for_new_task(connection, row[0], pinning.NONE, None, known.catalog, creator=creator, limited=True)
 
 
 def create(

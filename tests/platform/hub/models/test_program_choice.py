@@ -321,25 +321,117 @@ def test_two_api_keys_without_a_session_go_by_the_record(keys: Keys, kind: str) 
     assert _decided(keys) == (PROGRAM[expected], "api_key")
 
 
-@both
-@pytest.mark.parametrize("access", ["subscription", "api_key"])
-def test_an_own_access_no_device_opens_is_none_the_creator_has(keys: Keys, kind: str, access: str) -> None:
-    """It neither sets the access kind nor keeps the organization's subscriptions away."""
-    writer = keys.bill.scene.writer.id
-    _shared(keys, OTHER[kind], 90)
+def _holds(keys: Keys, kind: str, access: str) -> None:
+    """The creator holds an own access of the program of `kind`."""
     if access == "subscription":
         _own(keys, kind, 0)
     else:
-        _record(keys, writer, KEYS[kind])
+        _record(keys, keys.bill.scene.writer.id, KEYS[kind])
+
+
+def _sealed(keys: Keys) -> None:
+    """The creator is a member who has not consented: no device opens their records (`credentials.eligibility`)."""
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.writer.id)
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("crossing", [False, True])
+def test_an_own_access_no_device_opens_keeps_its_crossing_rule(
+    keys: Keys, kind: str, access: str, crossing: bool
+) -> None:
+    """It serves nothing, but without the crossing nothing of the organization takes its place (`access.walk`)."""
+    _settings(keys, own_to_dfx=crossing)
+    _shared(keys, OTHER[kind], 90)
+    _holds(keys, kind, access)
     assert _decided(keys) == (PROGRAM[kind], access)
-    # a member who has not consented: no device opens their records (`credentials.eligibility`)
-    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
-    assert _decided(keys) == (PROGRAM[OTHER[kind]], "subscription")
+    _sealed(keys)
+    assert _decided(keys) == ((PROGRAM[OTHER[kind]], "subscription") if crossing else (PROGRAM[kind], access))
 
 
-def test_without_any_device_only_the_runtime_every_device_has_is_known() -> None:
-    owner, held = UUID(new_id()), {PROGRAM[kind]: UUID(new_id()) for kind in KINDS}
-    assert choice.Seen([], {}).opening(held, owner) == {PROGRAM[FIRST]: held[PROGRAM[FIRST]]}
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_an_own_access_no_device_opens_names_the_program_while_nothing_else_serves(
+    keys: Keys, kind: str, access: str
+) -> None:
+    """Also with the crossing: the task never keeps a program and kind the creator holds nothing for."""
+    _settings(keys, own_to_dfx=True)
+    _holds(keys, kind, access)
+    _sealed(keys)
+    assert _decided(keys) == (PROGRAM[kind], access)
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("crossing", [False, True])
+@pytest.mark.parametrize("opened", [False, True])
+def test_an_own_access_never_leads_to_paid_dfx_access_without_the_crossing(
+    keys: Keys, kind: str, access: str, crossing: bool, opened: bool
+) -> None:
+    """The organization holds a live DFX key and no subscription serves: only an owner who allows the crossing and
+    whose own access no device opens takes DFX access."""
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    _settings(keys, own_to_dfx=crossing)
+    assert _decided(keys) == (PROGRAM[FIRST], "platform")  # nothing of their own
+    _holds(keys, kind, access)
+    if not opened:
+        _sealed(keys)
+    crosses = crossing and not opened
+    assert _decided(keys) == ((PROGRAM[FIRST], "platform") if crosses else (PROGRAM[kind], access))
+
+
+@both
+@pytest.mark.parametrize("crossing", [False, True])
+def test_a_task_of_the_first_program_alone_keeps_the_crossing_rule_of_both(
+    keys: Keys, kind: str, crossing: bool
+) -> None:
+    _dfx(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _own(keys, kind, 0)
+    config, scene = keys.hub.config, keys.bill.scene
+    wg, writer = UUID(scene.wg), UUID(scene.writer.id)
+    with keys.hub.pool.connection() as connection:
+        found = defaults.within(connection, wg, writer, config.platform_root_key, pinning.WINDOW_PROGRAMS)[0]
+    expected = "platform" if crossing and kind == SECOND else "subscription"
+    assert (found.program, found.kind) == (PROGRAM[FIRST], expected)
+
+
+@both
+def test_an_own_access_a_device_opens_comes_before_one_none_opens(keys: Keys, kind: str) -> None:
+    """No device runs the program of the own subscription: the own key of the other program serves, no crossing."""
+    _holds(keys, SECOND, "subscription" if kind == SECOND else "api_key")
+    _holds(keys, FIRST, "api_key" if kind == SECOND else "subscription")
+    _features(keys, keys.device, *(name for name in RUNS if name != CODEX_RUNTIME))
+    assert _decided(keys) == (PROGRAM[FIRST], "api_key" if kind == SECOND else "subscription")
+
+
+@both
+def test_an_own_subscription_no_device_opens_bars_also_while_it_needs_a_login(keys: Keys, kind: str) -> None:
+    """The walk asks first whether a device opens the record (`access.own_step`): only then does the need count."""
+    _needs_login(keys, _own(keys, kind, 0))
+    _shared(keys, OTHER[kind], 50)
+    _sealed(keys)
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+
+
+@both
+def test_an_own_subscription_that_cannot_serve_names_its_program_while_nothing_else_does(keys: Keys, kind: str) -> None:
+    _needs_login(keys, _own(keys, kind, 0))
+    assert _decided(keys) == (PROGRAM[kind], "subscription")
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("crossing", [False, True])
+def test_without_any_device_the_own_accesses_of_both_programs_count(
+    keys: Keys, kind: str, access: str, crossing: bool
+) -> None:
+    _dfx(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _holds(keys, kind, access)
+    keys.execute("UPDATE hub.wg_device SET unassigned_seq = assigned_seq WHERE wg_id = %s", keys.bill.scene.wg)
+    assert _decided(keys) == (PROGRAM[kind], access)
 
 
 @pytest.mark.parametrize("preference", ["platform", "api_key", "auto"])
@@ -547,11 +639,35 @@ def test_a_task_a_session_captures_takes_part_like_every_new_task(keys: Keys, ki
     assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[kind],)]
 
 
+@both
+@pytest.mark.parametrize("operation", ["person.request", "task.capture"])
+def test_a_captured_task_never_keeps_a_model_the_catalog_no_longer_has(keys: Keys, kind: str, operation: str) -> None:
+    """The admin's default is checked as for `POST /v1/tasks` (`pinning.for_new_task`)."""
+    ops = keys.bill.meter.ops
+    _repo(ops)
+    family = "openai" if kind == SECOND else "claude"
+    default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
+    keys.execute("UPDATE hub.wg_agent_default SET model_id = 'gone-model' WHERE wg_id = %s", keys.bill.scene.wg)
+    _asking, session = ops.session()
+    if operation == "person.request":
+        body = test_person_request._body(ops, session, keys.bill.scene.admin.id)[0]
+    else:
+        body = test_task_capture._body(ops, session, f"hub/{new_id()}")[0]
+    before = keys.rows("SELECT count(*) FROM hub.task")
+    response = ops.register(body)
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/model_id"]})
+    assert keys.rows("SELECT count(*) FROM hub.task") == before
+
+
 def test_while_the_switch_is_off_a_captured_task_is_not_pinned(keys: Keys) -> None:
     root, now = keys.hub.config.platform_root_key, keys.hub.clock()
     with keys.hub.pool.connection() as connection:
         found = requests.combination(connection, UUID(new_id()), root_key=root, switches=OFF, now=now)
-    assert found == (None, None)
+        assert found == (None, None)
+        settings.unbind()
+        features = keys.hub.config.features
+        assert requests.combination(connection, UUID(new_id()), root_key=root, switches=features, now=now) == found
 
 
 # --- a subagent ---
