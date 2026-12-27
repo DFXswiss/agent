@@ -620,8 +620,11 @@ Size limits from `04-crypto.md` E8.
   - Trigger `task_count_job_writer` (`task_count_writer`): an insert, or an update of `watermark`, `round_xmin` or `round_cursor`, by a transaction that does not name this release's job sets `by_stale`.
   - The job enters the one row at its first pass; derived, no export carries it.
 - Table: `session_transition` [AO]
-  - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`
+  - Columns: (`session_id`,`seq`) PK, `state`, `reason`, `at` (device clock), `received_at`, `reported_by`, `ready_since` NULL
   - Notes: drives the countdown status list
+    `ready_since` (hub migration `20261227113700_session_transition_ready_since`): for a step that may have taken a prompt up (`working`, `resuming`), since when its session could have taken it, as the hub knew it at the step (`agent_hub.scheduler.delivery.READY_SINCE_SQL`).
+    NULL for every other step and for every step stored before that migration.
+    The partial index `session_transition_ready` (`received_at`) `WHERE ready_since IS NOT NULL` serves the read of the prompts taken up late (`delivery.TAKEN_SQL`; built concurrently, migration `20261227113701_session_transition_ready`).
     The partial indexes `session_transition_working` (`session_id`, `received_at`) `INCLUDE (reason)` `WHERE state = 'working'` and `session_transition_first` (`session_id`) `INCLUDE (reason)` `WHERE seq = 1` serve the prompt routing from the index alone (`agent_hub.sessions.prompts.MAIN_SESSIONS_SQL`; built concurrently, migration `20261214164819_routing_indexes`).
     The partial index `session_transition_idle` (`session_id`, `at`) `WHERE state = 'idle'` binds an early stop to the idle transition of its device time: at most two rows read, over all of the session's idle transitions (`agent_hub.earlystop.store._TURN_END`; built concurrently, hub migration `20261223213041_session_transition_idle`, #2335).
 - Table: `session_access`
@@ -3047,13 +3050,14 @@ may only read and insert; 08-monitoring.md section 4.1).
     So does that of `POST /v1/device/release-update/report`, and every row `pr.release_approval` of a device's update is stored behind any waiting row of the same request (ADR-1821 section 14, `readwait.RELEASE_ROUTE`, migration `20261225105448_release_update`).
     So does that of a refusal of the two routes of one sealed piece, and the row of accepted pieces of `audit_piece_window` below when a sweep finds the lock held: `PUT /v1/device/contexts/{object}/chunks/{index}` and `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (`readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`).
     So does that of a device's asks for the answer of a log query, `POST /v1/device/loki/query` (ADR-1191, `readwait.LOKI_ROUTE`, migration `20261227081000_audit_wait_loki`); the rows `loki.read` of its admission and outcome are appended as before.
+    So does that of a report of the pull request watch, `POST /v1/device/pr-watch` (ADR-1191 V17, `readwait.PR_WATCH_ROUTE`, migration `20261227153000_audit_wait_pr_watch`), stored in the report's own transaction (`agent_hub.http.writelog.append_first`); its rows `pr.conflict` and `pr.auto_merge` are appended as before.
     So does that of `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and `POST /v1/device/run-placements/cancel` (ADR-1191 V23 and V66, `readwait.WORK_START_ROUTES`, migration `20261226103900_audit_wait_work_start`).
     A waiting repeat row's detail names `first_seq`, or `first_wait`, the `id` of its first row when that row waits here too; a pass appends the repeat row after that row, with its `seq` as `first_seq`.
     The read log's sweeper of every hub process appends the waiting rows in `id` order under the audit lock, taken only with `pg_try_advisory_xact_lock` (no wait, no timeout, no retry loop), reads them after the lock is held (no row is appended twice) and sets `chained_seq` once.
     The chained row is the same row (`at` the time of the read; a repeat row with `first_seq` for `first_wait`), only its `seq` is later.
     A pass reads only rows whose action this release knows and checks each again (`validate_row`); a row of a known action whose form it does not accept is logged and stays waiting, a row of an action it does not know (of a newer release) is not read and stays waiting without a line in the log, neither holds up the rows after it, and nothing is marked for good.
     While writers keep the lock's queue from ever being empty no pass gets the lock, and the rows wait here until it empties: committed, counted, never lost, and no request waits for them.
-    `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`).
+    `GET /v1/orgs/{org}/audit/verify` names how many rows wait and since when (`reads_waiting`), together with the windows of `audit_piece_window` below that are over and not written yet.
     Class `kept` (§2.10), hub-wide and exported, so a restored hub appends the rows that still wait.
     `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder touches it, and a lock would make reads wait for the rebuild.
 - Table: `audit_piece_window`
@@ -3065,6 +3069,8 @@ may only read and insert; 08-monitoring.md section 4.1).
     `opened_at` and `last_at` are the earliest and the latest time of its requests, in whatever order they were stored; the row names them as `at` and `until`.
     A trigger lets no position leave a window, neither time move inwards, no piece join an ended one and nothing change in a written one; no row is ever deleted.
     `reads_waiting` does not count open windows: they are not over.
+    It counts a window that is over and whose row is not written yet as one waiting row, with `opened_at` as its time (`agent_hub.audit.pieces.unwritten`): a sweep that fails leaves such windows here, committed.
+    A window that is over also counts for the moment until the next sweep, as a waiting row does.
     Class `additive` (§2.10), hub-wide and exported, so a restored hub writes the rows that are still due.
     `agent-hub rebuild-projections` neither locks nor digests it (`agent_hub.backup.rebuild.NOT_PROJECTED`).
 - Table: `audit_verify`

@@ -1969,9 +1969,10 @@ def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[It
       `pr unlink` lock the link's row, then audit, then touch its watch row, so the report never holds a watch row
       while it waits for a link's row;
     - when an item is a conflict (`pr.conflict`) or carries `auto_merge` (`pr.auto_merge`, ADR-695) - only these
-      audit -, then the audit lock, so the report never holds a link's watch row or its auto-merge state while it waits
-      for the audit lock (`agent_hub.automerge.store.set_link` takes the link's key share and then the audit lock
-      before its rows as well).
+      audit here; the route tries the lock for the row of any other report at its end and never waits for it
+      (`agent_hub.http.writelog.append_first`) -, then the audit lock, so the report never holds a link's watch row or
+      its auto-merge state while it waits for the audit lock (`agent_hub.automerge.store.set_link` takes the link's
+      key share and then the audit lock before its rows as well).
 
     Task rows come after the audit lock and are never waited for (`_task_free`): a session's transition and
     `POST /v1/device/pr-outcomes` lock the task row first and audit afterwards."""
@@ -2503,7 +2504,7 @@ def _reread(
     row. `FOR UPDATE` conflicts with each of these, so a link a writer holds right now is left out - neither audited
     nor framed - and the next pass, a minute later, takes it; a writer that comes after the lock waits for the commit
     of the link's transaction (`untold_link`), and its frame follows the pass's. The pass never waits for a row: a
-    report without a conflict item takes no audit lock, locks its links' rows and may want the audit lock after them,
+    report without a conflict item does not begin with the audit lock, locks its links' rows and may want it after them,
     so waiting would deadlock. The writers that update a link's row (`POST /v1/device/pr-outcomes`,
     `completion.settle_watched`, `link_pr`, `pr unlink`, auto-merge's `set_link`) wait at most for the commit of the
     link's transaction: none of them can hold the audit lock while the pass holds it, and the pass takes no other lock

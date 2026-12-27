@@ -9,6 +9,7 @@ import { Disclosure, DisclosureTrigger } from '../../../src/ui/calm/Disclosure';
 import { COPIED_MS, NameWithId } from '../../../src/ui/calm/NameWithId';
 import { StateLabel } from '../../../src/ui/calm/StateLabel';
 import { CLOCK_MS, TimeLabel } from '../../../src/ui/calm/TimeLabel';
+import { TimeSentence } from '../../../src/ui/calm/TimeSentence';
 import { UsageBar } from '../../../src/ui/calm/UsageBar';
 import { useQueryParam, useUrlFilters, type WriteMode } from '../../../src/ui/calm/useQuery';
 import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../../src/ui/router';
@@ -295,6 +296,25 @@ describe('TimeLabel', () => {
     expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('5 min ago');
     act(() => void vi.advanceTimersByTime(CLOCK_MS * 2));
     expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('6 min ago');
+  });
+});
+
+describe('TimeSentence', () => {
+  it('puts the time where the sentence names it, and stays text alone where it names none', () => {
+    const view = mount(
+      <p data-testid="sentence">
+        <TimeSentence at={NOW - 5 * MINUTE} now={NOW} timeZone={ZURICH} text={(time) => `Seen ${time} by the hub`} />
+      </p>,
+    );
+    expect(screen.getByTestId('sentence')).toHaveTextContent('Seen 5 min ago by the hub');
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('5 min ago');
+    view.update(
+      <p data-testid="sentence">
+        <TimeSentence at={NOW - 5 * MINUTE} now={NOW} timeZone={ZURICH} text={() => 'Never seen'} />
+      </p>,
+    );
+    expect(screen.getByTestId('sentence')).toHaveTextContent(/^Never seen$/);
+    expect(screen.queryByTestId('calm.time.toggle')).toBeNull();
   });
 });
 
