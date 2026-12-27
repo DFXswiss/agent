@@ -921,7 +921,7 @@ commands and options as `agent-platform <group> --help` lists them):
     (`header_invalid`: the signed header names another kind than the one asked for; `read_record` opens no such record of any kind, and nothing is written on it);
     `set` replaces a document and names the version and the record it is based on: without `--base-version` and `--base-record` only a document nobody stored (`invalid_argument`, reason `mission_base_missing`), with another version or record than the present one it changes nothing (`mission_base_stale`),
     both with the present `version` and `record`, also when another orchestrator writes at the same moment or the document was deleted and created again;
-    a content outside the contract is `mission_invalid`, one above 65 520 bytes `mission_size`, a file that is no UTF-8 text `mission_file`;
+    a content outside the contract is `mission_invalid`, one above 65 520 bytes, or an input of more than 1 048 576 characters on stdin or in a file, `mission_size` (it is never cut), a file that is no UTF-8 text `mission_file`;
     `add` and `remove` change the stored list, make the same change again on a version written meanwhile, write nothing when nothing changes (`record` null while nothing is stored), and refuse a stored list that does not open (`record_unreadable`);
     `history` lists who wrote which version when from the account audit (`GET /v1/me/audit?credential=`), never the content, no version a rotation of `CK` made and none from before a deletion;
     the session of a task gets `orchestrator_only`

@@ -18,6 +18,7 @@ import pytest
 from agent_platform import connector, credentials, mission, relay
 from agent_platform.account import Account
 from agent_platform.cli import API_KEY_KINDS
+from agent_platform.commands import MAX_STDIN
 from agent_platform.resign import REPAIR, Resigner
 from agent_platform.state import Home
 from agent_runner.crypto import credential as credential_format
@@ -325,6 +326,42 @@ def test_a_document_is_read_from_a_file(tool: Tool, hub: HubFake, account: User,
     for path in (source, tmp_path / "missing.md"):
         answer = refused(tool, "set", "--doc", "state", "--file", str(path), "--base-version", "1")
         assert (answer["error"], answer["reason"]) == ("invalid_argument", "mission_file")
+
+
+@pytest.mark.parametrize("source", ["stdin", "file"])
+def test_an_input_beyond_the_bound_is_refused_and_never_cut(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, source: str
+) -> None:
+    """The beginning of a longer input is a valid document by itself: nothing of it is stored."""
+
+    def put(name: str, text: str, *on: str) -> tuple[int, dict[str, Any]]:
+        path = tmp_path / "input"
+        path.write_text(text, encoding="utf-8")
+        given = ("--text", "-") if source == "stdin" else ("--file", str(path))
+        return tool.run("mission", "set", "--doc", name, *given, *on, stdin=text if source == "stdin" else "")
+
+    def filled(first: str, last: str, length: int) -> str:
+        return first + "\n" * (length - len(first) - len(last)) + last
+
+    for name, first, last in (("repositories", REPO, OTHER), ("state", "Pass 1.", "x"), ("instructions", "[]", "x")):
+        code, answer = put(name, filled(first, last, MAX_STDIN + 1))
+        assert (code, answer["error"], answer["reason"]) == (1, "invalid_argument", "mission_size")
+        assert answer["max_bytes"] == mission.MAX_BODY_BYTES
+    assert hub.credentials == {}
+    # the longest input is read to its end, and a stored document stays as it is
+    assert put("repositories", filled(REPO, OTHER, MAX_STDIN))[1]["version"] == 1
+    assert stored(hub, account, "repositories") == [REPO, OTHER]
+    before = dict(hub.credentials)
+    third = filled("example-org/third", OTHER, MAX_STDIN + 1)
+    assert put("repositories", third, *base(hub, account, "repositories"))[1]["reason"] == "mission_size"
+    assert hub.credentials == before
+
+
+def test_an_instruction_beyond_the_bound_is_refused_and_never_cut(tool: Tool, hub: HubFake, account: User) -> None:
+    words = "Merge on green." + " " * MAX_STDIN + "Never."
+    answer = refused(tool, "instructions", "add", "--text", "-", stdin=words)
+    assert (answer["error"], answer["reason"]) == ("invalid_argument", "mission_size")
+    assert hub.credentials == {}
 
 
 def test_a_document_that_does_not_open_hides_no_other_and_no_list_is_built_on_it(

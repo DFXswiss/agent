@@ -40,7 +40,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agent_platform.account import Account, unverified
-from agent_platform.commands import MAX_STDIN, Context, Tree
+from agent_platform.commands import MAX_STDIN, Context, Tree, read_whole
 from agent_platform.credentials import Guard, closed_code, put_record, read_record, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
@@ -51,6 +51,8 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 MAX_BODY_BYTES = 65520
 """The largest body of a record: the 64 KiB of `contracts/common.json` `credential_record` without the 16 bytes of the
 authentication tag."""
+TOO_LONG = {"reason": "mission_size", "max_bytes": MAX_BODY_BYTES}
+"""The refusal of an input longer than `MAX_STDIN` characters: nothing of it is stored."""
 HISTORY_PAGE = 50
 ACTION = "credential.put"
 ORCHESTRATOR_ONLY = "orchestrator_only"
@@ -286,12 +288,16 @@ def history(account: Account, name: str | None, before: str | None) -> dict[str,
 # --- commands ---
 
 
+def _text(args: argparse.Namespace, context: Context) -> str:
+    return context.read_stdin(MAX_STDIN, **TOO_LONG) if args.text == "-" else str(args.text)
+
+
 def _content(args: argparse.Namespace, context: Context) -> str:
     if args.file is None:
-        return context.read_stdin() if args.text == "-" else str(args.text)
+        return _text(args, context)
     try:
         with open(args.file, encoding="utf-8") as handle:
-            return handle.read(MAX_STDIN)
+            return read_whole(handle, MAX_STDIN, **TOO_LONG)
     except (OSError, ValueError):
         raise _invalid("mission_file") from None
 
@@ -337,8 +343,7 @@ def _remove_repositories(account: Account, args: argparse.Namespace, context: Co
 
 @_told
 def _add_instruction(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    text = context.read_stdin() if args.text == "-" else args.text
-    return add_instruction(account, text, args.date)
+    return add_instruction(account, _text(args, context), args.date)
 
 
 @_told
