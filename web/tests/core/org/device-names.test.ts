@@ -33,8 +33,6 @@ import { orgWorld, type OrgWorld } from './world';
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  vm_slots_total: 8,
-  vm_slots_free: 6,
   pool_ready: 1,
 };
 
@@ -50,7 +48,6 @@ const hubRow = (id: string, extra: Record<string, unknown> = {}) => ({
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   load: null,
-  session_limit: null,
   assigned_wgs: [],
   ...extra,
 });

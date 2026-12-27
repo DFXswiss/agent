@@ -119,7 +119,6 @@ class World:
         free_mib = (host.slots - self.slots_used(host.device_id)) * VM_MIB
         capacity = Capacity(
             vm_memory_budget_mib=host.slots * VM_MIB,
-            sessions_per_vm=VM_SESSIONS,
             optional={"memory_measured_free_mib": free_mib, "memory_free_mib": free_mib},
         )
         own = self.on(host.device_id, wg)

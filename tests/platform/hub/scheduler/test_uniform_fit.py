@@ -45,8 +45,6 @@ def figures(disk_mib: int, ram_mib: int, size_gib: int = 926, **more: int) -> Ca
     return Capacity.of(
         {
             "vm_memory_budget_mib": 400 * GIB,
-            "vm_slots_total": 48,
-            "vm_slots_free": 12,
             "memory_free_mib": ram_mib,
             "memory_measured_free_mib": ram_mib,
             "disk_container_free_mib": disk_mib,
@@ -106,7 +104,8 @@ COUNTS: dict[str, tuple[int, ...]] = {
     "vms_running": (0, 1, 90),
     "sessions_active": (0, 1, 900),
 }
-"""Every number of slots, sessions or VMs a heartbeat may carry."""
+"""Every number of slots, sessions or VMs a heartbeat may carry; the slot counters, the sessions per VM and the most VMs
+come from an older runner only and are dropped (contracts/changes/VM-SLOTS.md)."""
 
 
 @pytest.mark.parametrize("capacity", CAPACITIES)

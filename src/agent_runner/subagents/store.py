@@ -57,9 +57,11 @@ async def counts(conn: AsyncConnection[Any], task_id: str) -> tuple[int, int]:
     )
     row = await cur.fetchone()
     assert row is not None
-    # the children the hub placed on another device (ADR-631 section 7, `remote.py`) count as well
+    # the children the hub placed on another device (ADR-631 section 7, `remote.py`) count as well;
+    # one it placed beside its parent is a session row, counted above
     cur = await conn.execute(
-        "SELECT count(*) FILTER (WHERE state <> ALL(%s)), count(*) FROM runner.remote_child WHERE task_id = %s",
+        "SELECT count(*) FILTER (WHERE r.state <> ALL(%s)), count(*) FROM runner.remote_child r WHERE r.task_id = %s"
+        " AND NOT EXISTS (SELECT 1 FROM runner.session s WHERE s.id = r.session_id)",
         (sorted(FINAL | {"suspended"}), task_id),
     )
     placed = await cur.fetchone()
