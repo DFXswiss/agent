@@ -21,7 +21,7 @@ hub volume/calls,2026-12-27T05:18:39Z,2568.776,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-27T04:38:03Z,964.603,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-27T02:34:18Z,425.638,4,fail,2027-01-10T00:00:00Z
+hub/agents,2026-12-27T05:38:53Z,112.472,4,pass,
 
 hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
@@ -89,7 +89,7 @@ hub/coordinator,2026-12-27T06:51:18Z,544.833,2,pass,
 
 hub/core,2026-12-27T06:04:17Z,472.209,8,fail,2027-01-10T00:00:00Z
 
-hub/credentials,2026-12-26T20:46:55Z,84.486,4,pass,
+hub/credentials,2026-12-27T05:53:45Z,74.381,4,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -381,11 +381,11 @@ runner/workvm: manager and remote shell,2026-12-27T04:55:11Z,74.758,2,pass,
 
 runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
 
-tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
+tool/agents and models,2026-12-27T05:36:14Z,125.982,4,pass,
 
 tool/attention and boards,2026-12-27T03:31:15Z,63.197,4,pass,
 
-tool/basics,2026-12-26T19:23:03Z,40.106,4,pass,
+tool/basics,2026-12-27T05:49:51Z,79.274,4,pass,
 
 tool/billing and costs,2026-12-27T00:00:29Z,65.974,4,pass,
 
@@ -407,7 +407,7 @@ tool/subscriptions,2026-12-27T03:05:59Z,344.776,4,pass,
 
 tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
-tool/telegram and vault,2026-12-26T17:41:34Z,152.673,4,pass,
+tool/telegram and vault,2026-12-27T05:37:34Z,130.469,4,pass,
 
 tool/work management,2026-12-26T21:11:08Z,147.890,4,pass,
 
