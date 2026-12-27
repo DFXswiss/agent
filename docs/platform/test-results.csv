@@ -179,7 +179,7 @@ hub/outbox,2026-12-27T07:00:31Z,297.021,2,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
-hub/platform,2026-12-27T05:05:58Z,114.168,4,pass,
+hub/platform,2026-12-27T09:00:10Z,246.760,4,pass,
 
 hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00Z
 
@@ -489,7 +489,7 @@ web e2e/pages of visitors,2026-12-27T00:01:27Z,169.278,4,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-27T05:45:07Z,224.371,4,pass,
+web e2e/release and devices,2026-12-27T09:01:05Z,239.427,4,pass,
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
