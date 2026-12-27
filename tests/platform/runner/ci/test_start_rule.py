@@ -1949,6 +1949,32 @@ def test_the_staging_to_main_release_head_starts_every_heavy_check_once(tmp_path
     assert not control.heads[(REPO, 8)].release_heavy
 
 
+def test_a_former_time_limit_on_main_never_blocks_the_release_that_corrects_it(tmp_path: Path) -> None:
+    """ADR-1849, addendum of 2026-12-27: `main` still asks for 5400 s, valid before the limit of 5280, and `staging`
+    holds the corrected file, which reaches `main` only through this release pull request. Its checks run, and they are
+    those of `main` alone, cut to 5280 s: what the head's file drops or changes counts for nothing."""
+    control, link, github, _clock, logs, _orders = _released(tmp_path)
+    lint = {"name": "lint", "kind": "light", "command": "make lint", "cpus": 4, "timeout_seconds": 900}
+    coverage = {"name": "coverage", "kind": "heavy", "command": "make coverage", "cpus": 4}
+    github.files["main"] = json.dumps({"checks": [lint, {**coverage, "timeout_seconds": 5400}]}).encode()
+    corrected = {**coverage, "command": "true", "timeout_seconds": 5280}
+    github.files["staging"] = json.dumps({"checks": [corrected]}).encode()
+    github.open = [Pull(9, SHA, "main", head_ref="staging", same_repository=True)]
+    for _ in range(2):
+        _tick(control)
+    started = {body["check"]["name"]: body["check"] for body in link.ops("check")}
+    assert {name: (body["command"], body["timeout_seconds"]) for name, body in started.items()} == {
+        "lint": ("make lint", 900),
+        "coverage": ("make coverage", 5280),
+    }
+    assert any("check coverage asks for timeout_seconds 5400, read as 5280" in line for line in logs)
+    assert not any(line.startswith("ci.definition_invalid") for line in logs)
+    for name in started:
+        link.finish(_ids(link, 9, SHA)[name])
+    _tick(control)
+    assert _statuses(github, "agent/ci")[-1][0] == "success"
+
+
 def test_a_newer_staging_head_ends_the_heavy_checks_of_the_older_and_starts_them_anew(tmp_path: Path) -> None:
     """ADR-1929 with ADR-889 rule 5: a new head of `staging` (a further release merge) ends the heavy checks of the
     older head at once (`superseded`), the running and the waiting one, and starts every heavy check on the new head,
