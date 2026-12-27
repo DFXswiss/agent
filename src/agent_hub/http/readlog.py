@@ -327,7 +327,8 @@ class ReadLog:
 
     def repeat_window(self, row: AuditRow, query: str = "") -> _Window | None:
         """For a read whose row the caller appends inside a transaction of its own (the reads a runner reports through
-        its outbox, `agent_hub.outbox.handlers_audit`): the open window of its key whose first row is recorded - in
+        its outbox, `agent_hub.outbox.handlers_audit`; the first row of an unchanged write,
+        `agent_hub.http.writelog.append_first`): the open window of its key whose first row is recorded - in
         the chain or waiting for its place in it (`_recorded`) -, else None. With a window the caller appends nothing
         and counts the read with `count` after its commit; without one it appends the row and opens the window with
         `opened` after its commit. Counting only after the commit keeps a rolled-back read out of the counts, as
@@ -354,9 +355,9 @@ class ReadLog:
                 return
         self.admit(row, query)
 
-    def opened(self, stored: StoredAudit, query: str = "") -> None:
-        """Open the window of a read whose first row the caller appended and committed (`repeat_window`); a window of
-        the same key that another writer opened meanwhile stays."""
+    def opened(self, stored: StoredAudit | readwait.Waiting, query: str = "") -> None:
+        """Open the window of a read whose first row the caller committed (`repeat_window`), appended to the chain or
+        stored to wait for its place; a window of the same key that another writer opened meanwhile stays."""
         key = read_key(stored.row, query)
         now = self._monotonic()
         with self._lock:
@@ -365,7 +366,11 @@ class ReadLog:
                 return
             if found is not None:
                 self._end(key, found)
-            window = self._open[key] = _Window(opened=now, first=stored.row, first_seq=stored.seq)
+            window = self._open[key] = _Window(opened=now, first=stored.row)
+            if isinstance(stored, readwait.Waiting):
+                window.waiting = stored.id
+            else:
+                window.first_seq = stored.seq
             window.stored.set()
             self._trim()
 

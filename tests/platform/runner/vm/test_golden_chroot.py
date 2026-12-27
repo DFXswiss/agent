@@ -157,12 +157,19 @@ class TransportError(Exception):
 
 
 TIMEOUT = subprocess.TimeoutExpired(["bash", "chroot-build.sh"], golden.INSTALL_TIMEOUT_S)
+NESTED = "[" * 100000 + "]" * 100000 + "\n"
+"""A `close` line nested deeper than the JSON decoder recurses: `json.loads` raises `RecursionError`, not a `ValueError`
+(review of #3376)."""
 
 
 @pytest.mark.parametrize(
     ("close", "bound"),
-    [(f'{{"sha256": "{"A" * 64}", "size_bytes": 1610612736}}\n', chroot.MAX_IMAGE_BYTES), (CLOSE_LINE, 1610612735)],
-    ids=["digest out of form", "image above the bound"],
+    [
+        (f'{{"sha256": "{"A" * 64}", "size_bytes": 1610612736}}\n', chroot.MAX_IMAGE_BYTES),
+        (CLOSE_LINE, 1610612735),
+        (NESTED, chroot.MAX_IMAGE_BYTES),
+    ],
+    ids=["digest out of form", "image above the bound", "nested too deep"],
 )
 def test_a_close_result_out_of_form_is_announced_failed_not_done(source: golden.Source, close: str, bound: int) -> None:
     shell = FakeShell(source, close=close)
@@ -245,6 +252,7 @@ def test_the_last_line_names_the_image() -> None:
         f'{{"sha256": "{SHA}", "size_bytes": 0}}\n',
         f'{{"sha256": "{SHA}", "size_bytes": true}}\n',
         f'{{"sha256": "{SHA}", "size_bytes": 68719476737}}\n',
+        NESTED,
     ],
 )
 def test_a_result_out_of_form_fails_the_close(text: str) -> None:

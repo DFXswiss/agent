@@ -11,7 +11,7 @@
 // `GET /v1/sessions/{id}`, the task (title, sibling and child rows) from `GET /v1/tasks/{task}`; the chat events of the
 // session are read newest page first, older pages as the chat is scrolled (`useChatPaging`). In the DFX Work design the
 // page is a stack of cards below its head: "Sessions" (`SessionGraph`), "Overview" (the session's facts as tiles,
-// `SessionOverview`), then side by side "Subscriptions" - the Claude subscriptions that served the session with their
+// `SessionOverview`), then side by side "Subscriptions" - the subscriptions that served the session with their
 // figures (`SessionServed`, ADR-103 section 5) and why it runs on its model access (`SessionAccess`, ADR-818 section 8)
 // - and "Work VM" with the runtimes (`WorkvmPanel`), and last the card of the tabs.
 import { lazy, Suspense, useEffect, useId, useMemo } from 'react';
@@ -147,7 +147,7 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
 
 const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];
 
-/** The Claude subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
+/** The subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
 function SessionServed({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
@@ -163,7 +163,7 @@ function SessionServed({ session }: { readonly session: string }) {
   );
 }
 
-/** The card "Subscriptions": which Claude subscriptions served the session and why it runs on its access. */
+/** The card "Subscriptions": which subscriptions served the session and why it runs on its access. */
 function SubscriptionsCard({ session }: { readonly session: string }) {
   const { t } = useI18n();
   const id = useId();
