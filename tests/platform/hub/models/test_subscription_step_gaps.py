@@ -12,8 +12,10 @@ from __future__ import annotations
 import random
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -736,61 +738,99 @@ def test_a_pass_of_the_sweep_waits_for_no_request_and_leaves_what_it_holds_to_th
     assert _stale(meter, clock, records, devices) == (set(), set())
 
 
-def test_a_request_during_a_pass_of_the_sweep_waits_for_it_and_then_stores_its_sample(keys: Keys) -> None:
-    """The other order: a pass of the sweep holds the locks of the records and token files it prunes to its commit, and
-    a request of such a record waits for that one pass - a bounded batch that waits for no lock - then stores its sample
-    and writes its steps; neither waits in a circle."""
+class _HeldStep:
+    """A pass of the sweep (`jobs.StepSweep`) whose first step stays open after its work until a request that needs
+    one of its records waits for it, and whose pause after a step waits for that request's commit."""
+
+    def __init__(self, keys: Keys, clock: datetime) -> None:
+        self.keys, self.clock = keys, clock
+        self.stepped, self.release, self.pushed = threading.Event(), threading.Event(), threading.Event()
+        self.errors: list[BaseException] = []
+        self.commits: list[int] = []
+        self.removed: list[int] = []
+        self.waited = False
+
+    @contextmanager
+    def transaction(self, pool: Any) -> Iterator[Any]:
+        """A step's transaction; the first one stays open after its work until the test releases it."""
+        with transaction(pool) as connection:
+            yield connection
+            if not self.stepped.is_set():
+                self.stepped.set()
+                assert self.release.wait(30)
+        self.commits.append(len(self.commits) + 1)
+
+    def pause(self, _seconds: float) -> None:
+        """The pause after a step: here it waits for the request's commit."""
+        assert self.pushed.wait(10), "the request still waits after the step that held its record committed"
+
+    def sweep(self) -> None:
+        try:
+            context = SimpleNamespace(pool=self.keys.hub.pool, clock=lambda: self.clock)
+            self.removed.append(jobs.StepSweep()(context, sleep=self.pause))
+        except BaseException as error:  # handed to the test's thread
+            self.errors.append(error)
+            self.stepped.set()
+
+    def push(self, keep: Callable[[Any], bool]) -> None:
+        try:
+            with transaction(self.keys.hub.pool) as connection:
+                assert keep(connection)
+            self.pushed.set()
+        except BaseException as error:  # handed to the test's thread
+            self.errors.append(error)
+
+    def during_first_step(self, keep: Callable[[Any], bool]) -> None:
+        """Run the pass, and the request `keep` once its first step holds its locks; wait for both."""
+        meter = self.keys.bill.meter
+        worker = threading.Thread(target=self.sweep)
+        worker.start()
+        assert self.stepped.wait(30)
+        pusher = threading.Thread(target=self.push, args=(keep,))
+        pusher.start()
+        for _ in range(2000):  # until the push waits for the step's lock, then the step commits at once
+            if not pusher.is_alive():
+                break
+            if meter.rows(WAITING, steps.STEP_LOCK)[0][0]:
+                self.waited = True
+                break
+            time.sleep(0.002)
+        self.release.set()
+        worker.join(timeout=30)
+        pusher.join(timeout=30)
+        assert not worker.is_alive()
+        assert not pusher.is_alive()
+
+
+def test_a_request_during_a_pass_of_the_sweep_waits_for_one_step_of_it_and_then_stores_its_sample(
+    keys: Keys, monkeypatch: Any
+) -> None:
+    """The other order (Review 1 of #3046 at 959f4cd2, merge blocker, harm rule): a step of the sweep holds the locks of
+    the records and token files it prunes to its commit, and a request of such a record waits for that one step - its
+    own transaction of at most `steps.BATCH` records and token files, which waits for no lock - not for the pass: the
+    request stores its sample and writes its steps while the pass waits in its pause before the next step, which waits
+    here until the request committed (it would wait in vain, and fail, if the request waited for the whole pass). How
+    long a step holds its locks at the worst volume, and so how long a request waits at most, measures
+    `test_subscription_step_sweep_timing.py`; neither waits in a circle."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     rng = random.Random(30462)
-    record = _further(meter, writer)
-    clock = _old_course(keys, rng, [record], [])
+    records = sorted((_further(meter, writer) for _ in range(steps.BATCH + 1)), key=UUID)
+    record = records[0]  # in the pass's first step; the last record is left to its second step
+    clock = _old_course(keys, rng, records, [])
     recent = bucket_start(clock) - timedelta(seconds=260)
     values = _record_sample(rng, recent, meter.low.id)
-    swept, release = threading.Event(), threading.Event()
-    errors: list[BaseException] = []
-    results: list[steps.Pruned] = []
-
-    def sweep() -> None:
-        try:
-            with transaction(keys.hub.pool) as connection:
-                results.append(steps.prune(connection, clock, None, None))
-                swept.set()
-                assert release.wait(30)
-        except BaseException as error:  # handed to the test's thread
-            errors.append(error)
-            swept.set()
-
-    def push() -> None:
-        try:
-            with transaction(keys.hub.pool) as connection:
-                assert _keep_record(record, writer.id, recent, values)(connection)
-        except BaseException as error:  # handed to the test's thread
-            errors.append(error)
-
-    worker = threading.Thread(target=sweep)
-    worker.start()
-    assert swept.wait(30)
-    pusher = threading.Thread(target=push)
-    pusher.start()
-    waited = False
-    for _ in range(2000):  # until the push waits for the pass's lock, then the pass commits at once
-        if not pusher.is_alive():
-            break
-        if meter.rows(WAITING, steps.STEP_LOCK)[0][0]:
-            waited = True
-            break
-        time.sleep(0.002)
-    release.set()
-    worker.join(timeout=30)
-    pusher.join(timeout=30)
-    assert not worker.is_alive()
-    assert not pusher.is_alive()
-    assert errors == []
-    assert waited
-    assert results[0].removed > 0
+    monkeypatch.setattr(jobs, "SWEEP_STEPS", 2)
+    run = _HeldStep(keys, clock)
+    monkeypatch.setattr(jobs, "transaction", run.transaction)
+    run.during_first_step(_keep_record(record, writer.id, recent, values))
+    assert run.errors == []
+    assert run.waited
+    assert run.pushed.is_set()
+    assert run.commits == [1, 2]  # the request committed between the pass's two steps
+    assert run.removed[0] > 0
     drained(keys.hub)
-    assert _stale(meter, recent, [record], []) == (set(), set())
+    assert _stale(meter, recent, records, []) == (set(), set())
     assert max(value[0] for value in _table(meter, record, writer.id).values()) == summary.ms_of(recent)
 
 

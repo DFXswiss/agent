@@ -340,6 +340,102 @@ def test_expired_steps_go_with_the_next_sample_and_the_sweep(keys: Keys) -> None
         assert steps.prune(connection, clock, None, None, batch=100).removed == 0
 
 
+_MERGED = (
+    "SELECT m.since, m.at, m.read, m.general, m.fable FROM {table} s"
+    " JOIN unnest(%s::integer[], %s::timestamptz[]) AS k(step, kept) ON k.step = s.step"
+    " CROSS JOIN LATERAL hub.course_merge(s.since, s.at, {read}, s.general, s.fable,"
+    " NULL, NULL, NULL, NULL, NULL, s.step, k.kept, false) m WHERE {key} = %s ORDER BY s.step"
+)
+"""What `hub.course_merge` without new elements leaves of each packed row of a record or token file: the cut the sweep
+made before Review 1 of #3046 at 959f4cd2 (null `since`: the row goes)."""
+_PACKED = "SELECT s.since, s.at, {read}, s.general, s.fable FROM {table} s WHERE {key} = %s ORDER BY s.step"
+
+
+def _random_row(rng: random.Random, length: int, kept: datetime) -> tuple[datetime, list[Any], list[Any], list[Any]]:
+    """A packed row of `length` that starts up to five steps before `kept` and ends up to three after it (or, now and
+    then, before it), with gaps anywhere, also right at `kept`; the first and the last element hold a value."""
+    size = timedelta(seconds=length)
+    since = kept - size * rng.randint(1, 5)
+    count = rng.choice([rng.randint(1, 4), rng.randint(5, 9)])
+    held = [index in (0, count - 1) or rng.random() < 0.5 for index in range(count)]
+    at = [since + size * index + timedelta(seconds=7) if has else None for index, has in enumerate(held)]
+    general = [rng.uniform(0, 100) if has else None for has in held]
+    fabled = [has and (index == 0 or rng.random() < 0.8) for index, has in enumerate(held)]
+    fable = [rng.uniform(0, 100) if has else None for has in fabled]
+    return since, at, general, fable
+
+
+def test_the_cut_of_the_sweep_leaves_what_the_merge_without_new_steps_leaves(keys: Keys) -> None:
+    """Review 1 of #3046 at 959f4cd2 (merge blocker, harm rule): the sweep cut the older steps off a packed row through
+    the loop of `hub.course_merge`, about 1.4 ms a row of 363 elements. It cuts with array slices now
+    (`steps.CUT_FROM`): for rows of every length with gaps anywhere, also at the oldest kept step and after it, it
+    leaves exactly what that function leaves - the same start, the same elements, a row without a kept value gone."""
+    meter = keys.bill.meter
+    rng = random.Random(30463)
+    clock = meter.hub.clock()
+    lengths = list(steps.STEPS)
+    kept = [datetime.fromtimestamp(_kept_from(length, clock) / 1000, tz=clock.tzinfo) for length in lengths]
+    records = [_further(meter, meter.scene.writer) for _ in range(12)]
+    devices = [new_id() for _ in range(12)]
+    for record in records:
+        for length, oldest in zip(lengths, kept, strict=True):
+            since, at, general, fable = _random_row(rng, length, oldest)
+            meter.execute(
+                "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                record,
+                length,
+                meter.scene.writer.id,
+                since,
+                at,
+                general,
+                fable,
+            )
+    for device in devices:
+        for length, oldest in zip(lengths, kept, strict=True):
+            since, at, general, fable = _random_row(rng, length, oldest)
+            reads = [None if value is None else rng.random() < 0.7 for value in at]
+            meter.execute(
+                "INSERT INTO hub.operator_course (device_id, label, step, since, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', %s, %s, %s, %s, %s, %s)",
+                device,
+                length,
+                since,
+                at,
+                reads,
+                general,
+                fable,
+            )
+    tables = (
+        ("hub.subscription_course", "NULL::boolean[]", "s.credential_id", records),
+        ("hub.operator_course", "s.read", "s.device_id", devices),
+    )
+    expected: dict[str, list[tuple[Any, ...]]] = {}
+    for table, read, column, keys_of in tables:
+        merged = _MERGED.format(table=table, read=read, key=column)
+        for key in keys_of:
+            expected[key] = [row for row in meter.rows(merged, lengths, kept, key) if row[0] is not None]
+    assert any(len(rows) < len(lengths) for rows in expected.values())  # some rows go
+    after_record: UUID | None = None
+    after_file: tuple[UUID, str] | None = None
+    records_left = files_left = True
+    while records_left or files_left:
+        with transaction(keys.hub.pool) as connection:
+            pruned = steps.prune(
+                connection, clock, after_record, after_file, batch=5, records=records_left, files=files_left
+            )
+        if records_left:
+            after_record = pruned.credential
+            records_left = after_record is not None
+        if files_left:
+            after_file = pruned.file
+            files_left = after_file is not None
+    for table, read, column, keys_of in tables:
+        for key in keys_of:
+            found = meter.rows(_PACKED.format(table=table, read=read, key=column), key)
+            assert found == expected[key], (table, key)
+
+
 def _file_reference(meter: Meter, device: str, label: str) -> Steps:
     rows = meter.rows(
         "SELECT at, entry FROM hub.operator_sample WHERE device_id = %s AND label = %s ORDER BY at", device, label
@@ -546,11 +642,11 @@ def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Ke
     clock = meter.hub.clock()
     rng = random.Random(30463)
     gone = clock - timedelta(days=2)
-    records = [_further(meter, writer) for _ in range(steps.BATCH * 2 + 5)]
+    records = [_further(meter, writer) for _ in range(steps.BATCH * 3 - 1)]
     for record in records:
         assert _store(keys, record, writer.id, gone, _record_sample(rng, gone, meter.low.id), drain=False)
     device = new_id()
-    labels = [f"seat-{index:02}" for index in range(steps.BATCH * 2 + 4)]
+    labels = [f"seat-{index:02}" for index in range(steps.BATCH * 3 - 2)]
     for label in labels:
         entry = _subscription(label, "usable", fetched_at=format_time(gone))
         assert _store_file(keys, device, label, gone, entry, drain=False)
@@ -573,13 +669,13 @@ def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Ke
     context = SimpleNamespace(pool=keys.hub.pool, clock=lambda: clock)
     sweep = jobs.StepSweep()
     assert sweep(context, sleep=pauses.append) > 0
-    # two steps of ten records and ten token files, each its own transaction with its pause; both go on after them
+    # two steps of `steps.BATCH` records and token files, each its own transaction with its pause; both go on after them
     assert (len(commits), pauses) == (2, [jobs.FILL_PAUSE_SECONDS] * 2)
     assert None not in (sweep.credential, sweep.file)
     commits.clear()
     pauses.clear()
     assert sweep(context, sleep=pauses.append) > 0
-    # the last five records and four token files in the first step of this pass, which ends there
+    # the last records and token files (fewer than a batch) in the first step of this pass, which ends there
     assert (len(commits), pauses) == (1, [])
     assert (sweep.credential, sweep.file) == (None, None)
     for record in records:

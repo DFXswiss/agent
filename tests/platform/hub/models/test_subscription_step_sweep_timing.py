@@ -1,8 +1,11 @@
 """U-HUB-subscriptions (timing, ADR-1191; ADR-3046 decision 7): every step of the job `subscriptions.prune_steps`
 (`jobs.StepSweep`, `steps.prune`) holds the locks of its records and token files (`steps.STEP_LOCK`) for less than
-100 ms, from its first statement to its commit, and every statement of it stays within 100 ms, at the volume of Review 2
-of #3046 at 959f4cd2: 100 records and 100 devices with two token files each, every packed row of every length full (the
-kept steps and two older ones, which the sweep cuts off), so each step rewrites every packed row of its batch.
+100 ms, from its first statement to its commit, a request of a swept record waits less than 100 ms for its lock, and
+every statement stays within 100 ms, at the worst volume of the reviews of #3046 at 959f4cd2: 100 records with packed
+rows of all four lengths for three owners each (Review 1) and 100 devices with two token files each (Review 2), every
+packed row full (the kept steps and two older ones, which the sweep cuts off), so each step rewrites every packed row
+of its batch. While the first round of passes runs, a thread takes the lock of one swept record after the other, as a
+push does (`steps.lock_record`), and times how long each waits.
 
 The rows are written directly (the sweep reads only the packed rows, `hub.subscription_course` and
 `hub.operator_course`); each figure is a fixed share, as in `test_subscription_step_course_timing.py`. The job runs its
@@ -16,6 +19,8 @@ rows in one transaction of every record and token file, as one pass did before t
 from __future__ import annotations
 
 import os
+import random
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -40,6 +45,9 @@ ONE_BATCH = os.environ.get("AGENT_HUB_SWEEP_ONE_BATCH") is not None
 BOUND = timing.BUDGET_SECONDS
 """ADR-1191 section 1: every statement within 100 ms, each single one; and a step holds its locks no longer."""
 RECORDS = 100
+OWNERS = 3
+"""The worst case of Review 1 of #3046 at 959f4cd2: 100 records with packed rows of all four lengths for three owners
+each (520 ms for the cut of one statement through `hub.course_merge`)."""
 DEVICES = 100
 LABELS = ("seat-a", "seat-b")
 """The volume of Review 2 of #3046 at 959f4cd2 (`tr-49f55c22983c`): 100 devices with two token files each."""
@@ -56,11 +64,11 @@ _LENGTHS = (
 )
 _RECORD_ROWS = (
     "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
-    f" SELECT c.id, l.length, c.owner_id, l.since, {_ARRAYS.format(read='')}"
-    " FROM (SELECT id, owner_id FROM hub.credential WHERE id = ANY(%(ids)s::uuid[])) c"
-    f"{_LENGTHS} GROUP BY c.id, c.owner_id, l.length, l.since"
+    f" SELECT c.id, l.length, o.owner_id, l.since, {_ARRAYS.format(read='')}"
+    " FROM unnest(%(ids)s::uuid[]) AS c(id) CROSS JOIN unnest(%(owners)s::uuid[]) AS o(owner_id)"
+    f"{_LENGTHS} GROUP BY c.id, o.owner_id, l.length, l.since"
 )
-"""Per record and length one full packed row: every kept step and `EXTRA` older ones, each with a value."""
+"""Per record, owner and length one full packed row: every kept step and `EXTRA` older ones, each with a value."""
 _FILE_ROWS = (
     "INSERT INTO hub.operator_course (device_id, label, step, since, at, read, general, fable)"
     f" SELECT f.device_id, f.label, l.length, l.since, {_ARRAYS.format(read=' array_agg(true ORDER BY i),')}"
@@ -110,6 +118,7 @@ def _seed(keys: Keys, migrated_db: HubDatabase, now: datetime) -> dict[str, list
     """The records and token files with their full packed rows (module docstring); the lengths of `_lengths`."""
     meter = keys.bill.meter
     ids = [_further(meter, meter.scene.writer) for _ in range(RECORDS)]
+    owners = [UUID(meter.scene.writer.id), *(UUID(new_id()) for _ in range(OWNERS - 1))]
     devices = [new_id() for _ in range(DEVICES)]
     pairs = {
         "devices": [UUID(device) for device in devices for _ in LABELS],
@@ -118,13 +127,14 @@ def _seed(keys: Keys, migrated_db: HubDatabase, now: datetime) -> dict[str, list
     lengths = _lengths(now)
     shape = {key: lengths[key] for key in ("lengths", "sinces", "counts")}
     with transaction(keys.hub.pool) as connection:
-        connection.execute(_RECORD_ROWS, {"ids": [UUID(record) for record in ids], **shape})
+        connection.execute(_RECORD_ROWS, {"ids": [UUID(record) for record in ids], "owners": owners, **shape})
         connection.execute(_FILE_ROWS, {**pairs, **shape})
     with migrated_db.admin() as admin:
         admin.execute("ANALYZE hub.subscription_course")
         admin.execute("ANALYZE hub.operator_course")
-    assert _expired(keys, lengths) == (RECORDS * len(steps.STEPS), DEVICES * len(LABELS) * len(steps.STEPS))
-    return lengths
+    expected = (RECORDS * OWNERS * len(steps.STEPS), DEVICES * len(LABELS) * len(steps.STEPS))
+    assert _expired(keys, lengths) == expected
+    return {**lengths, "records": ids}
 
 
 @pytest.fixture
@@ -149,6 +159,50 @@ def _expired(keys: Keys, lengths: dict[str, list[Any]]) -> tuple[int, int]:
 def _slowest(items: list[tuple[str, float]], count: int = 2) -> str:
     ranked = sorted(items, key=lambda item: -item[1])
     return "".join(f" | {item[1] * 1000:.1f} ms {item[0][:80]}" for item in ranked[:count])
+
+
+def _round_of_passes(sweep: jobs.StepSweep, context: Any) -> tuple[int, int]:
+    """Passes of the job until both kinds reached the end once: the rows changed and the passes."""
+    removed, passes = 0, 0
+    while True:
+        removed += sweep(context, sleep=lambda _seconds: None)
+        passes += 1
+        if (sweep.credential, sweep.file) == (None, None) or passes >= 20:
+            return removed, passes
+
+
+class _Requests:
+    """Requests of the swept records in a thread of their own, one after the other, as pushes take their lock
+    (`steps.lock_record`): each timed from its start to the moment it holds the lock - the time it waits for a step
+    of the sweep."""
+
+    def __init__(self, keys: Keys, records: list[UUID]) -> None:
+        self.keys, self.records = keys, records
+        self.waits: list[float] = []
+        self.errors: list[BaseException] = []
+        self.done = threading.Event()
+        self.thread = threading.Thread(target=self.run)
+
+    def run(self) -> None:
+        rng = random.Random(30465)
+        try:
+            while not self.done.is_set():
+                record = rng.choice(self.records)
+                started = time.perf_counter()
+                with transaction(self.keys.hub.pool) as connection:
+                    steps.lock_record(connection, record)
+                    self.waits.append(time.perf_counter() - started)
+                time.sleep(0.001)
+        except BaseException as error:  # handed to the test's thread
+            self.errors.append(error)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.done.set()
+        self.thread.join(timeout=30)
+        assert not self.thread.is_alive()
 
 
 @pytest.mark.timing
@@ -186,25 +240,34 @@ def test_every_step_of_the_sweep_holds_its_locks_and_each_statement_within_100_m
     monkeypatch.setattr(jobs, "transaction", timed)
     context = SimpleNamespace(pool=keys.hub.pool, clock=lambda: clock)
     sweep = jobs.StepSweep()
+    requests = _Requests(keys, [UUID(record) for record in sweep_volume["records"]])
     captured.clear()
-    removed, passes = 0, 0
-    while True:
-        removed += sweep(context, sleep=lambda _seconds: None)
-        passes += 1
-        if (sweep.credential, sweep.file) == (None, None) or passes >= 10:
-            break
+    requests.start()
+    try:
+        removed, passes = _round_of_passes(sweep, context)
+    finally:
+        requests.stop()
+    # a record a request held at a step's try is left to the next round, which runs without requests
+    more, again = _round_of_passes(sweep, context)
+    removed, passes = removed + more, passes + again
+    assert requests.errors == []
+    waits = requests.waits
     # every packed row of every record and token file lost its older steps, in bounded steps
     assert _expired(keys, lengths) == (0, 0)
-    assert removed == (RECORDS + DEVICES * len(LABELS)) * len(steps.STEPS)
+    assert removed == (RECORDS * OWNERS + DEVICES * len(LABELS)) * len(steps.STEPS)
     assert len(held) >= (DEVICES * len(LABELS)) // steps.BATCH
+    assert waits
     statements = sorted(captured, key=lambda item: -item[1])
     text = (
-        f"STEP-SWEEP records={RECORDS} devices={DEVICES} files={DEVICES * len(LABELS)} batch={steps.BATCH}"
-        f" steps_per_pass={jobs.SWEEP_STEPS}: {removed} rows in {passes} passes and {len(held)} steps;"
-        f" step (locks held) median {sorted(held)[len(held) // 2] * 1000:.1f} ms, slowest {max(held) * 1000:.1f} ms;"
+        f"STEP-SWEEP records={RECORDS} owners={OWNERS} devices={DEVICES} files={DEVICES * len(LABELS)}"
+        f" batch={steps.BATCH} steps_per_pass={jobs.SWEEP_STEPS}: {removed} rows in {passes} passes and"
+        f" {len(held)} steps; step (locks held) median {sorted(held)[len(held) // 2] * 1000:.1f} ms,"
+        f" slowest {max(held) * 1000:.1f} ms; requests {len(waits)}, {sum(wait > 0.001 for wait in waits)} of them"
+        f" waited over 1 ms, the longest wait {max(waits) * 1000:.1f} ms;"
         f" statements {len(statements)}, slowest{_slowest(statements, 3)}"
     )
     print(f"\n{text}")
     assert max(held) < BOUND, text
+    assert max(waits) < BOUND, text
     assert statements, text
     assert statements[0][1] < BOUND, text

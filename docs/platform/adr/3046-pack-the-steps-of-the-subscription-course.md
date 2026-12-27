@@ -58,7 +58,9 @@ The owner's rule (ADR-1191) is priority 1: every request and every statement wit
    A request locks the packed rows of the lengths of a record (token file) in its own order, under the record's (file's) transaction lock of the class `steps.STEP_LOCK`, which it holds to its commit.
    A job that changed the same rows in another order could wait in a circle with it, so every writer outside a request takes that lock first, without waiting.
    The sweep (`steps.prune`) prunes only the records and token files of its batch whose lock it gets and leaves the others to their own request, which prunes them itself, and to its next round.
-   Its batch is at most ten records and ten token files per transaction, and a pass of the job runs ten such steps (`jobs.SWEEP_STEPS`), so it holds the locks of a few rows briefly (Review 2 of #3046 at 959f4cd2: one transaction of 100 devices with two token files each took 245.6 ms; figures in F-PR3046).
+   Its batch is at most five records and five token files per transaction (`steps.BATCH`), and a pass of the job runs twenty such steps (`jobs.SWEEP_STEPS`), so it holds the locks of a few rows briefly (Review 2 of #3046 at 959f4cd2: one transaction of 100 devices with two token files each took 245.6 ms; figures in F-PR3046).
+   The sweep and the expiry of a write cut the older steps off a packed row with array slices from the first element they keep (`steps.CUT_FROM`), not through `hub.course_merge`, whose loop appends element by element (Review 1 of #3046 at 959f4cd2: about 1.4 ms a row of 363 elements, 520 ms for 100 records with all four lengths and three owners in one statement); the result is the same.
+   A request of a record that a step of the sweep holds waits for that one step, not for the pass.
    A step of the backfill whose record or token file is held ends its pass and does that step in the next one; the gap job does as before.
    The deletion of an orphaned registration tries the locks of every record it changes first and leaves the registration to the job's next pass when one is held; the user's own withdrawal waits for them in the order of the records, as a request does.
 

@@ -154,6 +154,55 @@ def test_the_backfill_writes_the_steps_the_write_path_writes(keys: Keys) -> None
     assert "subscriptions.fill_steps" in [job.name for job in jobs.JOBS]
 
 
+def test_a_step_of_the_backfill_leaves_a_held_record_or_token_file_and_keeps_its_cursor(keys: Keys) -> None:
+    """To-do of Review 1 of #3046 at 959f4cd2: while a request holds the lock of `steps.STEP_LOCK` of the record (token
+    file) whose samples a step of the backfill would write, the step tries that lock without waiting, writes nothing,
+    leaves its cursor where it was and answers None; the next step, once the request committed, does that step."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    device = new_id()
+    rng = random.Random(30464)
+    now = meter.hub.clock()
+    start = bucket_start(now) - timedelta(hours=5)
+    for minutes in (3, 70, 140):
+        moment = start + timedelta(minutes=minutes, seconds=rng.randint(0, 200))
+        _raw(meter, record, writer.id, moment, _record_sample(rng, moment, meter.low.id))
+        meter.execute(INSERT_FILE, device, "seat-a", bucket_start(moment), moment, Jsonb(_entry(rng, moment, True)))
+    _start(meter)
+    meter.execute("UPDATE hub.subscription_step_fill SET record_id = %s WHERE id = 1", record)
+    for kind in ("record", "file"):
+        if kind == "file":  # the records are done; the cursor at the token file
+            meter.execute(
+                "UPDATE hub.subscription_step_fill SET records_done = true, device_id = %s, label = 'seat-a'"
+                " WHERE id = 1",
+                device,
+            )
+        before = _cursor(meter)
+        # the record's first reading, which made it, wrote its own steps through the write path
+        rows = (_table(meter, record, writer.id), _file_table(meter, device, "seat-a"))
+        with transaction(keys.hub.pool) as holding:  # a request of the record (the token file), not committed
+            if kind == "record":
+                steps.lock_record(holding, UUID(record))
+            else:
+                steps.lock_file(holding, UUID(device), "seat-a")
+            with transaction(keys.hub.pool) as connection:
+                assert steps.fill(connection, now) is None  # tries the lock without waiting, or it would never return
+            assert _cursor(meter) == before
+            assert (_table(meter, record, writer.id), _file_table(meter, device, "seat-a")) == rows  # nothing written
+        with transaction(keys.hub.pool) as connection:
+            written = steps.fill(connection, now)
+        assert written is not None
+        assert written > 0
+        assert _cursor(meter) != before
+        if kind == "record":
+            found, reference = _table(meter, record, writer.id), _reference(meter, record, writer.id)
+        else:
+            found, reference = _file_table(meter, device, "seat-a"), _file_reference(meter, device, "seat-a")
+        assert found != rows[0 if kind == "record" else 1]
+        assert found.items() <= reference.items()  # the steps of the stored samples
+
+
 def _blocked(meter: Meter) -> bool:
     """Whether a transaction waits for a lock, looked for during at most 10 s."""
     for _ in range(200):

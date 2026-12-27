@@ -60,7 +60,7 @@ file's newest read row back to the read sample before it.
   older than their length keeps of the next `batch` records after `credential` and token files after `file` (each
   found by one probe of the primary key), so a subscription no longer measured loses them too, of those whose lock of
   `STEP_LOCK` it gets without waiting (`TAKEN_RECORDS`, `TAKEN_FILES`); the place to go on from. A step is one
-  transaction of at most ten records and ten token files, and a pass of the job runs several steps
+  transaction of at most `BATCH` records and `BATCH` token files, and a pass of the job runs several steps
   (`jobs.SWEEP_STEPS`), so no statement and no hold of the locks grows with the number of subscriptions (ADR-1191).
 - `fill(connection, now, samples=FILL_SAMPLES)`: one step of the backfill, the job `subscriptions.fill_steps`
   (migration 20261224093006_subscription_step_fill): the steps of the samples kept before the write path existed, from
@@ -158,10 +158,13 @@ STEPS = (300, 1800, 7200, 21600)
 """The step lengths of the chart's ranges `24h`, `7d`, `30d` and `90d` (the lengths of `device_capacity_step`)."""
 KEPT = {300: 290, 1800: 338, 7200: 362, 21600: 362}
 """The steps each length keeps up to the one that holds the newest time: its range and two lead steps."""
-BATCH = 10
+BATCH = 5
 """The records and the token files one step of the sweep takes (`prune`), in one transaction that holds their locks of
 `STEP_LOCK` to its commit (Review 2 of #3046 at 959f4cd2: a batch of 100 devices with two token files each took
-245.6 ms in one statement, with the locks of the whole batch held). The job runs `jobs.SWEEP_STEPS` steps a pass."""
+245.6 ms in one statement, with the locks of the whole batch held). The job runs `jobs.SWEEP_STEPS` steps a pass, and
+a request of a record a step holds waits for that step alone (Review 1 of #3046 at 959f4cd2). Five, not ten: at the
+worst volume (records with all four lengths for three owners) a step of ten took up to 48.8 ms with its locks held and
+a request waited up to 46.7 ms for one (docs/platform/hub-call-inventory/F-PR3046.md)."""
 NIL = UUID(int=0)
 LAST = UUID(int=2**128 - 1)
 """After every ID: where the backfill of the newest samples begins, backwards."""
@@ -332,18 +335,31 @@ _FILE_DELETE = "DELETE FROM hub.operator_course s"
 _FILE_UPDATE = "UPDATE hub.operator_course s"
 
 
+CUT_FROM = (
+    "(SELECT min(e.k) FROM unnest(s.at) WITH ORDINALITY AS e(at, k)"
+    " WHERE e.k > (extract(epoch FROM k.kept - s.since) / s.step)::integer AND e.at IS NOT NULL)"
+)
+"""The first element of a packed row that its length keeps and that holds a value: the elements before `kept` are
+`(kept - since) / step` (both on the length's grid), and a row whose last step is not older than `kept` has one, as
+its last element holds a value."""
+
+
 def _expire(delete: str, update: str, rows: str, file: bool) -> str:
     """The steps of the packed rows `rows` (a condition on `s`) that their length no longer keeps (`kept`, per length
-    in `%(steps)s` and `%(kept)s`): a row whose last step is older goes, the others lose their older steps
-    (`hub.course_merge` without new elements). The count of the rows changed. `delete` and `update` name the table
-    (`_RECORD_DELETE`, `_RECORD_UPDATE`; `_FILE_DELETE`, `_FILE_UPDATE`)."""
-    old, columns = (_OLD_FILE, FILE_COLUMNS) if file else (_OLD_RECORD, RECORD_COLUMNS)
-    merged = ", ".join(f"m.{column}" for column in columns.split(", "))
+    in `%(steps)s` and `%(kept)s`): a row whose last step is older goes, the others lose their older steps and the
+    steps without a value after them, as `hub.course_merge` without new elements cuts them. The cut takes array slices
+    from the first element it keeps (`CUT_FROM`) instead of that function's loop, which appends element by element
+    and took about 1.4 ms a row of 363 elements (Review 1 of #3046 at 959f4cd2); the last element stays, so nothing
+    else of the row changes. The count of the rows changed. `delete` and `update` name the table (`_RECORD_DELETE`,
+    `_RECORD_UPDATE`; `_FILE_DELETE`, `_FILE_UPDATE`)."""
+    columns = FILE_COLUMNS if file else RECORD_COLUMNS
+    sliced = ", ".join(f"s.{column}[c.k:]" for column in columns.split(", ")[1:])
     return (
         "WITH k AS (SELECT * FROM unnest(%(steps)s::integer[], %(kept)s::timestamptz[]) AS k(step, kept)),"
         f" gone AS ({delete} USING k WHERE {rows} AND s.step = k.step AND {LAST_STEP} < k.kept"
-        f" RETURNING 1), cut AS ({update} SET ({columns}) = (SELECT {merged} FROM hub.course_merge({old},"
-        " NULL, NULL, NULL, NULL, NULL, s.step, k.kept, false) m) FROM k"
+        f" RETURNING 1), cut AS ({update} SET ({columns}) ="
+        f" (SELECT s.since + make_interval(secs => s.step * (c.k - 1)), {sliced}"
+        f" FROM (SELECT {CUT_FROM} AS k) c) FROM k"
         f" WHERE {rows} AND s.step = k.step AND s.since < k.kept AND {LAST_STEP} >= k.kept RETURNING 1)"
         " SELECT (SELECT count(*) FROM gone) + (SELECT count(*) FROM cut)"
     )

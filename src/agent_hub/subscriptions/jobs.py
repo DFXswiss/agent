@@ -59,7 +59,7 @@ GAP_SECONDS = 5.0
 for its row while no pass is behind."""
 GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
-SWEEP_STEPS = 10
+SWEEP_STEPS = 20
 """The steps of one pass of `subscriptions.prune_steps` (`StepSweep`), each in its own transaction of at most
 `steps.BATCH` records and token files: a pass takes 100 of each, as one transaction did before Review 2 of #3046 at
 959f4cd2, and holds the locks of only one step's batch at a time."""
