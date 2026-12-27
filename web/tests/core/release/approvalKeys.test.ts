@@ -87,7 +87,7 @@ describe('enrollment from zero', () => {
   it('enrolls two distinct keys on one account, each after a confirmation with a sign-in passkey', async () => {
     const { hub, auth, request, login, user } = await signedIn();
     const empty = await loadApprovalKeys(request);
-    expect(empty).toEqual({ rpId: RP, keys: [], signInUnusable: 0, total: 0 });
+    expect(empty).toEqual({ rpId: RP, keys: [], signInUnusable: 0, more: false });
     expect(REQUIRED_KEYS).toBe(1);
 
     const sent = hub.log.length;
@@ -268,7 +268,7 @@ describe('the key list', () => {
     const point = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)));
     const key = { credential_id: 'a2V5', public_key: point, created_at: '2026-12-19T10:00:00.000Z' };
     const lists = { rp_id: RP, approval_passkeys: [], sign_in_passkeys: [], sign_in_unusable: 0 };
-    const empty = { ...lists, total: 200, next_after: null };
+    const empty = { ...lists, next_after: null };
     const many = (count: number) =>
       Array.from({ length: count }, (_, index) => ({ ...key, credential_id: b64uEncode(new Uint8Array([index])) }));
     const bad: unknown[] = [
@@ -285,16 +285,13 @@ describe('the key list', () => {
       { ...empty, sign_in_unusable: 0.5 },
       { ...empty, sign_in_unusable: '1' },
       { ...empty, sign_in_unusable: null },
-      // without the total or the cursor of the next page, or with one that is none
+      // without the cursor of the next page, or with one that is none
       lists,
-      { ...lists, total: 0 },
-      { ...lists, next_after: null },
-      { ...empty, total: -1 },
-      { ...empty, total: '1' },
-      { ...empty, approval_passkeys: [key], total: 0 },
       { ...empty, next_after: '' },
       { ...empty, next_after: 'a b' },
       { ...empty, next_after: 7 },
+      // with a number of all keys, which no page names
+      { ...empty, total: 0 },
       // more than one page over both lists together
       { ...empty, approval_passkeys: many(60), sign_in_passkeys: many(101).slice(60) },
       // a credential has exactly one kind
@@ -374,7 +371,7 @@ describe('the key list', () => {
     const all = [...held.signIn, ...held.dedicated].map((key) => key.credential_id);
     const ten = await loadApprovalKeys(request);
     expect(ids(ten)).toEqual(all.slice(0, 10));
-    expect(ten.total).toBe(210);
+    expect(ten.more).toBe(true);
     // a dedicated key too stands before the sign-in passkeys once it is chosen; an unknown one changes nothing
     expect(ids(await loadApprovalKeys(request, all[205]))).toEqual([all[205], ...all.slice(0, 9)]);
     expect(ids(await loadApprovalKeys(request, 'dW5rbm93bg'))).toEqual(all.slice(0, 10));
@@ -389,48 +386,47 @@ describe('the key list', () => {
     const read: number[] = [];
     const every = await loadEveryKey(request, (count) => void read.push(count));
     expect(ids(every)).toEqual(all);
-    expect(every.total).toBe(210);
+    expect(every.more).toBe(false);
     expect(sent).toEqual(['limit=100', 'limit=100&after=k100', 'limit=100&after=k200']);
     // the number read so far, whenever a further page follows
     expect(read).toEqual([100, 200]);
 
-    // a page of nothing but passkeys that cannot approve is read past; both numbers are the hub's, final on every page
+    // a page of nothing but passkeys that cannot approve is read past, and those of every page read are added up
     const page = (answer: Record<string, unknown>) => ({
       ...keysAnswer({ ...held, signIn: [], dedicated: [] }),
       ...answer,
     });
     const past = async (_method: string, target: string) =>
       target.includes('after=')
-        ? page({ sign_in_passkeys: keys(1, 1), sign_in_unusable: 11, total: 1 })
-        : page({ sign_in_unusable: 11, total: 1, next_after: 'k10' });
+        ? page({ sign_in_passkeys: keys(1, 1), sign_in_unusable: 1 })
+        : page({ sign_in_unusable: 10, next_after: 'k10' });
     for (const found of [await loadApprovalKeys(past), await loadEveryKey(past)]) {
       expect(ids(found)).toEqual([all[0]]);
       expect(found.signInUnusable).toBe(11);
-      expect(found.total).toBe(1);
+      expect(found.more).toBe(false);
     }
     // a passkey that cannot approve takes no key's place among the ten: the key after it is read as well
     const asked: string[] = [];
     const nine = keys(1, 9);
     const mixed = (more: string | null) => async (_method: string, target: string) => {
       asked.push(target.split('?')[1]!);
-      const numbers = { sign_in_unusable: 1, total: more === null ? 10 : 11 };
       return target.includes('after=')
-        ? page({ ...numbers, approval_passkeys: keys(2, 1), next_after: more })
-        : page({ ...numbers, sign_in_passkeys: nine, next_after: 'k10' });
+        ? page({ approval_passkeys: keys(2, 1), next_after: more })
+        : page({ sign_in_passkeys: nine, sign_in_unusable: 1, next_after: 'k10' });
     };
     const last = keys(2, 1)[0]!.credential_id;
     const whole = await loadApprovalKeys(mixed(null));
     expect(ids(whole)).toEqual([...all.slice(0, 9), last]);
-    expect([whole.signInUnusable, whole.total]).toEqual([1, 10]);
+    expect([whole.signInUnusable, whole.more]).toEqual([1, false]);
     expect(asked).toEqual(['limit=10', 'limit=1&after=k10']);
-    // with a further key behind them the total says so, and "Show all" leads to it
-    expect((await loadApprovalKeys(mixed('k11'))).total).toBe(11);
+    // with a further page behind them the answer says so, and "Show all" leads to it
+    expect((await loadApprovalKeys(mixed('k11'))).more).toBe(true);
     // a list that never ends or names a key twice is no list
     const round = async () => page({ next_after: 'k1' });
     expect(await codeOf(() => loadEveryKey(round))).toBe('header_invalid');
     expect(await codeOf(() => loadApprovalKeys(round))).toBe('header_invalid');
     const twice = async (_method: string, target: string) =>
-      page({ sign_in_passkeys: keys(1, 1), total: 2, next_after: target.includes('after=') ? null : 'k1' });
+      page({ sign_in_passkeys: keys(1, 1), next_after: target.includes('after=') ? null : 'k1' });
     expect(await codeOf(() => loadEveryKey(twice))).toBe('header_invalid');
   });
 

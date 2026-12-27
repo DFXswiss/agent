@@ -3,9 +3,9 @@ within 100 ms in the hub's process, on a real PostgreSQL, at a volume above prod
 100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
 passkeys (one below `PER_USER`) besides those the measured calls add. The list is also measured at its limit: with 160
 active sign-in passkeys of the measured user: the largest page of 100 with the oldest key named by `first`, and the page
-after it, which reads both kinds (ADR-849 section 5 as amended on 2026-12-26). On each of the two the hub checks the
-point of every one of the 179 active keys, whose usable ones `total` counts; the sign-in passkeys are removed again
-before the other routes.
+after it, which reads both kinds (ADR-849 section 5 as amended on 2026-12-26). Each of the two reads and checks its own
+rows only, so a page of 100 is the most work a request can ask for; the sign-in passkeys are removed again before the
+other routes.
 
 Measured: the four routes of the approval passkeys; `POST /v1/passkeys/register/finish` on each path of its changed
 `_insert_passkey` (a further passkey, a first registration through an invitation, the passkey of a recovery); and
@@ -340,11 +340,9 @@ def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
     answer = ok(scene.client.get(page))
     assert (len(answer["sign_in_passkeys"]), answer["sign_in_unusable"]) == (approval_passkeys.PAGE_MAX, 0)
     assert answer["sign_in_passkeys"][0]["credential_id"] == oldest
-    assert answer["total"] == SIGN_IN + 1 + ACTIVE
     later = f"{page}&after={answer['next_after']}"
     rest = ok(scene.client.get(later))
     assert (len(rest["sign_in_passkeys"]), len(rest["approval_passkeys"])) == (SIGN_IN + 1 - 100, ACTIVE)
-    assert rest["total"] == answer["total"]
     bench.routes[LIST] = lambda: ok(scene.client.get(page))
     bench.routes[LATER] = lambda: ok(scene.client.get(later))
     measured = {name: bench.measure(name) for name in (LIST, LATER)}

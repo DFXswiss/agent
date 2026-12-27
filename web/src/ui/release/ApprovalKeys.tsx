@@ -16,7 +16,7 @@
 //   an operator", closed by default. What the operator does with a line - adds it to the target's own allowlist by
 //   hand, and removes that of a removed passkey by hand as well - stands behind the (i) beside it (C15). The page reads
 //   and shows the first ten keys (06-web.md section 12.3c, C3), the sign-in passkeys first and before them the key the
-//   person chose in the full list; with more, "Show all {n}" leads to the full list page the caller names (`allTo`, C4).
+//   person chose in the full list; with more, "Show all" leads to the full list page the caller names (`allTo`, C4).
 //   A page that lists the keys itself (`listed`) gets a link to that page instead, so no key stands there twice.
 // - A key is named by its fingerprint, the same on every page; a number would change with the order, which follows the
 //   last use of a passkey.
@@ -26,6 +26,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { CeremonyCancelled } from '../../core/account/ceremony';
 import { passkeysOf } from '../../core/account/passkeys';
+import type { I18n } from '../../core/i18n';
 import {
   type ApprovalKey,
   type ApprovalKeys as Keys,
@@ -35,6 +36,7 @@ import {
   MAX_KEYS,
 } from '../../core/release/approvalKeys';
 import { Disclosure } from '../calm/Disclosure';
+import type { SortDef } from '../calm/FullListPage';
 import { Info, InfoRow } from '../calm/Info';
 import { Overview, OverviewList } from '../calm/Overview';
 import type { RowProps } from '../lists/WindowedList';
@@ -88,6 +90,20 @@ export const keyAttributes = (key: ApprovalKey) => ({
   'data-kind': key.kind,
 });
 
+/** The orders of a page of every key (C4): the hub's own, the default, and by the fingerprint, which names a key. */
+export const keySorts = <T,>(
+  t: I18n['t'],
+  locale: string,
+  fingerprintOf: (item: T) => string,
+): readonly SortDef<T>[] => [
+  { id: 'hub', label: t('release.keys.all.sort.hub'), compare: () => 0 },
+  {
+    id: 'fingerprint',
+    label: t('release.keys.all.sort.fingerprint'),
+    compare: (a, b) => fingerprintOf(a).localeCompare(fingerprintOf(b), locale),
+  },
+];
+
 /** What an operator does with the lines, behind the (i) (C15). */
 function LinesInfo() {
   const { t } = useI18n();
@@ -107,7 +123,7 @@ function OperatorDetails({ found, allTo }: { readonly found: Keys; readonly allT
     <Disclosure summary={t('release.keys.details')} testId="release.keys.details" aside={<LinesInfo />}>
       <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-700">
         <Overview
-          total={found.total}
+          more={found.more}
           allTo={allTo}
           allState={{ from: `${pathname}${search}` }}
           testId="release.keys.overview"
@@ -126,7 +142,7 @@ function OperatorDetails({ found, allTo }: { readonly found: Keys; readonly allT
   );
 }
 
-/** `allTo` is the page of every key ("Show all {n}"), `onKeys` gets the keys after every read (for the action that signs
+/** `allTo` is the page of every key ("Show all"), `onKeys` gets the keys after every read (for the action that signs
  *  with them; a stable callback, since a new one reads again), `onAdded` is called after a key was registered in
  *  addition to a usable one. `listed`: the page lists the keys itself, so only the way to their lines stands here. */
 export function ApprovalKeys({
@@ -205,7 +221,7 @@ export function ApprovalKeys({
       className="flex min-w-0 flex-col gap-3"
       data-testid="release.keys"
       data-status={load.kind}
-      data-count={found?.total ?? ''}
+      data-count={found?.keys.length ?? ''}
       data-step={step ?? ''}
     >
       {load.kind === 'loading' && (
@@ -258,7 +274,7 @@ export function ApprovalKeys({
       )}
       {step === 'done' && (
         <p className="text-sm text-gray-700" data-testid="release.keys.ready">
-          {t(`release.keys.ready.${found!.total === 1 ? keys[0]!.kind : 'several'}`, { n: found!.total })}
+          {t(`release.keys.ready.${keys.length === 1 ? keys[0]!.kind : 'several'}`)}
         </p>
       )}
       {step === 'done' && (

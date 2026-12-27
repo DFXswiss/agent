@@ -3,9 +3,9 @@ and ADR-1821 section 2 as amended on 2026-12-26, `agent_hub.auth.approval_keys`)
 
 `GET /v1/me/approval-passkeys` offers the caller's active sign-in passkeys, most recently used first, without a
 registration and without a row of its own: a removed one, one whose stored key is no point of P-256 (counted in
-`sign_in_unusable`) and another person's are not offered. The answer is one page over both kinds (`limit`, `after`,
-`total`, `next_after`), so a key used long ago is reached as well, and `first` puts one of the caller's keys in front.
-`total` and `sign_in_unusable` are the final numbers on every page, wherever the unusable keys stand.
+`sign_in_unusable` of its page) and another person's are not offered. The answer is one page over both kinds (`limit`,
+`after`, `next_after`), so a key used long ago is reached as well, and `first` puts one of the caller's keys in front.
+A page reads and checks its own rows only, however many keys the person has.
 
 The barrier in honest code: no ceremony of a sign-in or of a fresh proof holds the challenge of an approval, and the
 assertion of an approval is refused as a sign-in and as a fresh proof of the same credential. The other direction (the
@@ -23,7 +23,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.signing import b64url_decode, b64url_encode
-from agent_hub.auth import approval_passkeys
+from agent_hub.auth import approval_keys, approval_passkeys
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.deploy import sshsig
@@ -91,7 +91,6 @@ def test_the_sign_in_passkey_is_offered_without_a_registration(
             }
         ],
         "sign_in_unusable": 0,
-        "total": 1,
         "next_after": None,
     }
     # the listing stores nothing: one sign-in passkey as before, no approval passkey
@@ -135,7 +134,7 @@ def test_a_stored_key_that_is_no_point_of_the_curve_is_counted_not_offered(
     )
     body = listed(client)
     assert [key["credential_id"] for key in body["sign_in_passkeys"]] == ids(account)
-    assert (body["sign_in_unusable"], body["total"]) == (1, 1)
+    assert body["sign_in_unusable"] == 1
     # named, it is ignored like any other key that cannot approve
     assert listed(client, f"?first={b64url_encode(second.credential_id)}") == body
     # a page that holds nothing else still names the next one
@@ -144,8 +143,9 @@ def test_a_stored_key_that_is_no_point_of_the_curve_is_counted_not_offered(
         browser.hub, "UPDATE hub.passkey SET last_used_at = %s WHERE credential_id = %s", newest, second.credential_id
     )
     page = listed(client, "?limit=1")
-    assert (page["sign_in_passkeys"], page["sign_in_unusable"], page["total"]) == ([], 1, 1)
-    assert ids_of(listed(client, f"?limit=1&after={page['next_after']}")) == ids(account)
+    assert (page["sign_in_passkeys"], page["sign_in_unusable"]) == ([], 1)
+    after = listed(client, f"?limit=1&after={page['next_after']}")
+    assert (ids_of(after), after["sign_in_unusable"], after["next_after"]) == (ids(account), 0, None)
 
 
 def ids_of(page: dict[str, Any]) -> list[str]:
@@ -191,16 +191,14 @@ def test_every_active_key_is_reached_page_by_page(
     assert [key for page in read for key in ids_of(page)] == signs_in + dedicated
     assert [len(ids_of(page)) for page in read[:-1]] == [limit] * (len(read) - 1)
     assert 0 < len(ids_of(read[-1])) <= limit
-    # the true number of the keys on every page, whatever it holds
-    assert {page["total"] for page in read} == {27}
 
 
 @pytest.mark.parametrize("limit", [1, 5, 10, 100])
-def test_every_page_answers_the_final_number_of_usable_keys(
+def test_the_pages_together_count_each_unusable_passkey_once(
     browser: FakeBrowser, account: Account, client: SignedClient, limit: int
 ) -> None:
-    """Unusable keys of both kinds on the first, a middle and the last page: none is offered, and `total` leaves all of
-    them out on every page, also with a key named by `first`."""
+    """Unusable keys of both kinds on the first, a middle and the last page: none is offered, and the pages count each
+    unusable sign-in passkey once, also with a key named by `first`."""
     signs_in = ids(account) + seeded(browser.hub, account, 12)
     dedicated = seeded(browser.hub, account, 4, "approval_passkey")
     for table, broken in (("passkey", (signs_in[1], signs_in[7], signs_in[12])), ("approval_passkey", dedicated[3:])):
@@ -211,8 +209,42 @@ def test_every_page_answers_the_final_number_of_usable_keys(
     for first in ("", dedicated[0], dedicated[3]):
         read = pages(client, limit, first)
         assert sorted(key for page in read for key in ids_of(page)) == sorted(usable)
-        # the dedicated one is in neither number of the sign-in passkeys
-        assert {(page["total"], page["sign_in_unusable"]) for page in read} == {(13, 3)}
+        # the unusable dedicated one is no sign-in passkey
+        assert sum(page["sign_in_unusable"] for page in read) == 3
+
+
+def test_a_page_checks_its_own_keys_only(
+    browser: FakeBrowser, account: Account, client: SignedClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work of a page is bounded by its limit, not by the number of the person's keys (KONZEPT E-87)."""
+    every = ids(account) + seeded(browser.hub, account, 30)
+    usable = approval_keys.usable
+    checked: list[bytes] = []
+
+    def counted(point: bytes) -> bool:
+        checked.append(point)
+        return usable(point)
+
+    monkeypatch.setattr(approval_keys, "usable", counted)
+    page = listed(client, "?limit=5")
+    assert (ids_of(page), len(checked)) == (every[:5], 5)
+    checked.clear()
+    # the named key is checked once more than the others are
+    assert ids_of(listed(client, f"?limit=5&after={page['next_after']}&first={every[20]}")) == every[5:10]
+    assert len(checked) == 6
+
+
+def test_a_page_reads_its_sign_in_passkeys_from_the_index(browser: FakeBrowser, account: Account) -> None:
+    """ADR-1191: a range of `passkey_user_used` that begins at the page's place, and no sort of all the passkeys."""
+    values = {"user": account.user_id, "first": b"", "at": browser.hub.clock(), "id": b"", "rows": 11}
+    with browser.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+            connection.execute(f"SET LOCAL {setting} = off")
+        found = connection.execute(f"EXPLAIN {approval_passkeys._LISTED['sign_in']}", values).fetchall()
+    plan = [str(row[0]) for row in found]
+    assert any("passkey_user_used" in line for line in plan), plan
+    assert any("Index Cond" in line and "last_used_at <=" in line for line in plan), plan
+    assert not any("Sort" in line for line in plan), plan
 
 
 @pytest.mark.parametrize("limit", [1, 10, 100])
@@ -228,33 +260,22 @@ def test_the_named_key_comes_first_and_only_once(
         together = [key for page in read for key in ids_of(page)]
         assert sorted(together) == sorted(every)
         assert [key for key in together if key != chosen] == [key for key in every if key != chosen]
-        assert {page["total"] for page in read} == {25}
 
 
-@pytest.mark.parametrize(("table", "ended"), [("passkey", "removed_at"), ("approval_passkey", "retired_at")])
-def test_a_named_key_removed_while_the_page_is_read_is_not_on_it(
-    browser: FakeBrowser,
-    account: Account,
-    client: SignedClient,
-    monkeypatch: pytest.MonkeyPatch,
-    table: str,
-    ended: str,
+@pytest.mark.parametrize("table", ["passkey", "approval_passkey"])
+def test_a_removed_key_stays_away_while_another_credential_has_its_point(
+    browser: FakeBrowser, account: Account, client: SignedClient, table: str
 ) -> None:
-    """The page never holds more keys than `total` says, or the client refuses the whole answer."""
-    [chosen] = seeded(browser.hub, account, 1, table)
-    assert chosen in ids_of(listed(client, f"?first={chosen}"))
-    named = approval_passkeys._named
-
-    def removed_after(*given: Any) -> tuple[str, Any] | None:
-        found = named(*given)
-        assert found is not None
-        query = f"UPDATE hub.{table} SET {ended} = %s WHERE credential_id = %s"
-        execute(browser.hub, query, browser.hub.clock(), b64url_decode(chosen))
-        return found
-
-    monkeypatch.setattr(approval_passkeys, "_named", removed_after)
-    page = listed(client, f"?first={chosen}")
-    assert (ids_of(page), page["total"], page["sign_in_unusable"]) == (ids(account), 1, 0)
+    """A key is its credential ID: an active credential with the same public point keeps no removed one on the page."""
+    gone, kept = seeded(browser.hub, account, 2, table)
+    query = f"UPDATE hub.{table} SET public_key = (SELECT public_key FROM hub.{table} WHERE credential_id = %s)"
+    execute(browser.hub, f"{query} WHERE credential_id = %s", b64url_decode(gone), b64url_decode(kept))
+    assert ids_of(listed(client, f"?first={gone}")).count(gone) == 1
+    ended = "removed_at" if table == "passkey" else "retired_at"
+    query = f"UPDATE hub.{table} SET {ended} = %s WHERE credential_id = %s"
+    execute(browser.hub, query, browser.hub.clock(), b64url_decode(gone))
+    for named in ("", f"?first={gone}"):
+        assert sorted(ids_of(listed(client, named))) == sorted([*ids(account), kept])
 
 
 def test_a_key_that_is_not_the_callers_active_one_is_ignored(

@@ -4,7 +4,7 @@
 // refusal of the hub), a list that does not load and its retry, the operator's details with at most ten keys and the way
 // to all of them, the card that shows only with a live release grant of DFXswiss/agent into `main` while the hub serves
 // merge requests, and the page of every key below the workgroup's pull requests.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { Link, MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -101,7 +101,7 @@ describe('the keys', () => {
     user.approvalKeys = [await record('dedicated')];
     inApp(made, <ApprovalKeys allTo={ALL} />);
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
-    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with one of your 3 keys');
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with one of your keys, once');
     // the operator's details: closed until asked for
     const details = screen.getByTestId('release.keys.details');
     expect(details).toHaveAttribute('data-open', 'false');
@@ -220,22 +220,23 @@ describe('the keys', () => {
         .map((entry) => entry.target)
         .filter((target) => target.startsWith('/v1/me/approval-passkeys'));
     const view = inApp(made, <ApprovalKeys allTo={ALL} />);
-    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '24'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '10'));
     expect(reads()).toEqual(['/v1/me/approval-passkeys?limit=10']);
-    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with one of your 24 keys');
+    expect(screen.getByTestId('release.keys.ready')).toHaveTextContent('You approve with one of your keys, once');
     // the operator's details hold at most ten keys and lead to the page of all of them (C3)
     fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
     const shown = () => screen.getAllByTestId('release.keys.list.item').map((row) => row.dataset.credential);
     expect(shown()).toEqual(user.signInKeys.slice(0, 10).map((key) => key.id));
     const all = screen.getByTestId('release.keys.overview.show-all');
-    expect(all).toHaveTextContent('Show all 24');
+    // the hub names no number of all keys: the link stands without one
+    expect(all).toHaveTextContent(/^Show all$/);
     expect(all).toHaveAttribute('href', ALL);
     view.unmount();
     // a chosen key comes before the first nine
     const chosen = user.approvalKeys[0]!.id;
     act(() => chooseApprovalKey(made.app.store, chosen));
     inApp(made, <ApprovalKeys allTo={ALL} />);
-    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '24'));
+    await waitFor(() => expect(keys()).toHaveAttribute('data-count', '10'));
     expect(reads().at(-1)).toBe(`/v1/me/approval-passkeys?limit=10&first=${chosen}`);
     fireEvent.click(screen.getByTestId('release.keys.details.toggle'));
     expect(shown()).toEqual([chosen, ...user.signInKeys.slice(0, 9).map((key) => key.id)]);
@@ -470,6 +471,24 @@ describe('the page of every key', () => {
     expect(screen.getByText('Sign-in passkey')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('release.keys.all.back'));
     expect(await screen.findByTestId('landing')).toBeInTheDocument();
+  });
+
+  it("keeps the hub's order by default and sorts by fingerprint when asked", async () => {
+    const t = await taskWorld();
+    const held = { signIn: await listed('sign-in', 3), dedicated: await listed('dedicated', 3) };
+    serve(t, held);
+    open(t);
+    const names = await Promise.all([...held.signIn, ...held.dedicated].map(nameOf));
+    const shown = () => rows().map((row) => row.textContent);
+    await waitFor(() => expect(shown()).toEqual(names));
+    const sort = screen.getByRole('combobox', { name: 'Sort by' });
+    expect(sort).toBe(screen.getByTestId('release.keys.all.sort'));
+    const orders = within(sort).getAllByRole('option');
+    expect(orders.map((option) => option.textContent)).toEqual(['Sign-in passkeys first', 'By fingerprint']);
+    fireEvent.change(sort, { target: { value: 'fingerprint' } });
+    await waitFor(() => expect(shown()).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en'))));
+    fireEvent.change(sort, { target: { value: 'hub' } });
+    await waitFor(() => expect(shown()).toEqual(names));
   });
 
   it('reads every page of the hub, and chooses a key for the approvals and takes the choice back', async () => {

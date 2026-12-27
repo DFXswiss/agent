@@ -134,7 +134,9 @@ RELEASE_KEYS_REQUIRED = 1
 APPROVAL_KEYS_MAX = 100
 """The most keys of one page of the hub, both kinds together (`agent_hub.auth.approval_passkeys.PAGE_MAX`)."""
 RELEASE_KEYS_FIELDS = {"rp_id", "approval_passkeys"}
-PAGE_FIELDS = {"sign_in_passkeys", "sign_in_unusable", "total", "next_after"}
+PAGE_FIELDS = {"sign_in_passkeys", "sign_in_unusable", "next_after"}
+TOTAL_FIELDS = PAGE_FIELDS | {"total"}
+"""The page of a hub before pull request #3190, whose `total` this tool does not use."""
 SIGN_IN, DEDICATED = "sign_in", "dedicated"
 SK_ECDSA = b"sk-ecdsa-sha2-nistp256@openssh.com"
 NS_PRD = "dfx-deploy-prd"
@@ -169,9 +171,10 @@ def _approval_key(item: object, rp_id: str) -> dict[str, Any]:
 
 
 def _keys_page(body: object) -> tuple[list[dict[str, Any]], int, str | None]:
-    """One checked page of `GET /v1/me/approval-passkeys`: its keys with their kind, how many sign-in passkeys of the
-    user cannot approve (the same on every page) and the cursor of the next page (None at the end)."""
-    if not isinstance(body, dict) or set(body) not in (RELEASE_KEYS_FIELDS, RELEASE_KEYS_FIELDS | PAGE_FIELDS):
+    """One checked page of `GET /v1/me/approval-passkeys`: its keys with their kind, how many sign-in passkeys the page
+    left out because they cannot approve and the cursor of the next page (None at the end)."""
+    known = (RELEASE_KEYS_FIELDS, RELEASE_KEYS_FIELDS | PAGE_FIELDS, RELEASE_KEYS_FIELDS | TOTAL_FIELDS)
+    if not isinstance(body, dict) or set(body) not in known:
         raise unverified("response_invalid")
     rp_id, unusable, following = body["rp_id"], body.get("sign_in_unusable", 0), body.get("next_after")
     if not (isinstance(rp_id, str) and 0 < len(rp_id) <= 253 and rp_id.isascii() and rp_id.isprintable()):
@@ -203,8 +206,9 @@ def release_keys(account: Account) -> dict[str, Any]:
         if following in passed:  # a hub that never ends its list
             raise unverified("response_invalid")
         passed.add(following)
-        more, unusable, following = _keys_page(account.call("GET", f"{path}?after={following}"))
+        more, left_out, following = _keys_page(account.call("GET", f"{path}?after={following}"))
         keys += more
+        unusable += left_out
     if len({key["credential_id"] for key in keys}) != len(keys):  # one credential is never of both kinds
         raise unverified("response_invalid")
     registered = min(len({key["fingerprint"] for key in keys}), RELEASE_KEYS_REQUIRED)

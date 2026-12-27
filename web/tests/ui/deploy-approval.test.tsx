@@ -325,7 +325,7 @@ describe('the approval page', () => {
     expect(screen.queryByTestId('deploy.sign.key')).toBeNull();
   });
 
-  it('lists the first ten keys in their order, two at rest, and links every key with "Show all {n}"', async () => {
+  it('lists the first ten keys in their order, two at rest, and links every key with "Show all"', async () => {
     const made = await setup({ keys: 12 });
     const id = await made.propose();
     // the first key signed in another tab: it stays first and is shown as signed
@@ -341,11 +341,11 @@ describe('the approval page', () => {
     expect(signs).toHaveAccessibleDescription(`Only for approvals: ${await nameOf(made, 1)}`);
     const toggle = screen.getByTestId('deploy.keys.rest.toggle');
     expect(toggle).toHaveTextContent('8 more approval keys');
-    // "Show all 12" stands beside the toggle, visible while the rest is closed (C3)
+    // "Show all" stands beside the toggle, visible while the rest is closed (C3)
     expect(screen.getByTestId('deploy.keys.rest')).toHaveAttribute('data-open', 'false');
     const all = screen.getByTestId('deploy.keys.all');
     expect(all).toBeVisible();
-    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveTextContent(/^Show all$/);
     expect(all).toHaveAttribute('href', `/deploy/${made.target.id}/${id}/keys`);
     fireEvent.click(toggle);
     expect(screen.getAllByTestId('deploy.keys.rest.list.item')).toHaveLength(8);
@@ -387,7 +387,21 @@ describe('the approval page', () => {
     await waitFor(() => expect(screen.getAllByTestId('deploy.key')[0]).toHaveTextContent(lastName));
     expect(screen.getAllByTestId('deploy.key')[0]).toHaveAttribute('data-state', 'signed');
     expect(screen.getAllByTestId('deploy.key')[1]).toHaveTextContent(await nameOf(made, 0));
-    expect(screen.getByTestId('deploy.keys.all')).toHaveTextContent('Show all 12');
+    expect(screen.getByTestId('deploy.keys.all')).toHaveTextContent(/^Show all$/);
+  });
+
+  it("keeps the hub's order on the sub-page of keys and sorts by fingerprint when asked", async () => {
+    const made = await setup({ keys: 5, signIn: 2 });
+    made.open(`/deploy/${made.target.id}/${await made.propose()}/keys`);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.key')).toHaveLength(5));
+    const ids = () => screen.getAllByTestId('deploy.key').map((row) => row.dataset.credential);
+    const named = await Promise.all(made.keys.map(async ({ id }, index) => ({ id, name: await nameOf(made, index) })));
+    expect(ids()).toEqual(named.map((key) => key.id));
+    fireEvent.change(screen.getByTestId('deploy.all.sort'), { target: { value: 'fingerprint' } });
+    const sorted = [...named].sort((a, b) => a.name.localeCompare(b.name, 'en')).map((key) => key.id);
+    await waitFor(() => expect(ids()).toEqual(sorted));
+    fireEvent.change(screen.getByTestId('deploy.all.sort'), { target: { value: 'hub' } });
+    await waitFor(() => expect(ids()).toEqual(named.map((key) => key.id)));
   });
 
   it('offers a key chosen in the full list first, under the name it has there', async () => {
@@ -627,7 +641,7 @@ describe('the approval page', () => {
     made.t.client.on('GET /v1/me/approval-passkeys', (body, target) => {
       reads += 1;
       const answer = list(body, target) as { approval_passkeys: unknown[] };
-      return reads === 1 ? { ...answer, approval_passkeys: [], total: 0 } : answer;
+      return reads === 1 ? { ...answer, approval_passkeys: [] } : answer;
     });
     // storing the target in `setup` read it once already: only the page's own reads count
     const target = `GET /v1/deploy-targets/${made.target.id}`;

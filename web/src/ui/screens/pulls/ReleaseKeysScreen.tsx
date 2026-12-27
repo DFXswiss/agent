@@ -1,15 +1,15 @@
 // Every key the person can approve a production release with (calm pages C4, ADR-1821 section 2):
-// `/o/:org/w/:wg/pulls/release-keys`, the page "Show all {n}" of the operator details leads to from the card "Production
+// `/o/:org/w/:wg/pulls/release-keys`, the page "Show all" of the operator details leads to from the card "Production
 // release" and from the release pull request, which show the first ten. In the shared sub-page shell (`FullListPage`): the
 // way back to the workgroup's pull requests, what an operator does with the lines behind the (i) of the heading (C15), a
 // search over the fingerprint (which the hub does not store, so the page reads every key, 06-web.md section 12.4),
-// and every key of `GET /v1/me/approval-passkeys`, read page by page, in the shared windowed list (list `release.keys`),
-// whose further rows come while scrolling: the sign-in passkeys first, with the kind, fingerprint and allowed-signers
-// line the details show. While further pages are read the page says how many keys it has read so far; without a usable
-// key it says why with the sentence of the approval pages (`noKeyReason`). The quiet button of a row chooses its key for
-// the person's approvals (`core/store/slices/approvalKey.ts`): the approval pages, which read ten keys, then offer it
-// first; pressed again it is chosen no more. The way back leads to the page whose "Show all" was followed. It is no key
-// administration: nothing here creates, removes, renames or signs.
+// the order (the hub's, or by fingerprint) and every key of `GET /v1/me/approval-passkeys`, read page by page, in the
+// shared windowed list (list `release.keys`), whose further rows come while scrolling: the sign-in passkeys first, with
+// the kind, fingerprint and allowed-signers line the details show. While further pages are read the page says how many
+// keys it has read so far; without a usable key it says why with the sentence of the approval pages (`noKeyReason`).
+// The quiet button of a row chooses its key for the person's approvals (`core/store/slices/approvalKey.ts`): the
+// approval pages, which read ten keys, then offer it first; pressed again it is chosen no more. The way back leads to
+// the page whose "Show all" was followed. It is no key administration: nothing here creates, removes, renames or signs.
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { isPlainObject } from '../../../core/encoding/json';
@@ -22,7 +22,7 @@ import { ReadState } from '../../calm/ReadState';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
-import { keyAttributes, KeyRow, noKeyReason, QUIET } from '../../release/ApprovalKeys';
+import { keyAttributes, KeyRow, keySorts, noKeyReason, QUIET } from '../../release/ApprovalKeys';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
 import { type PullsScope, ScopeGate } from './parts';
@@ -114,6 +114,7 @@ function AllKeys({ scope }: { readonly scope: PullsScope }) {
       chooseApprovalKey(app.store, already ? null : key.credentialId);
     return (read.answer?.keys ?? NO_KEYS).map((key) => ({ key, chosen: key.credentialId === chosen, onChoose }));
   }, [app, read.answer, chosen]);
+  const sorts = useMemo(() => keySorts(t, locale, keyText), [t, locale]);
   return (
     <FullListPage<ChoosableKey>
       title={t('release.keys.all.title')}
@@ -136,6 +137,7 @@ function AllKeys({ scope }: { readonly scope: PullsScope }) {
       byScroll
       rowAttributes={itemAttributes}
       text={keyText}
+      sorts={sorts}
       ready={read.answer !== null}
       empty={
         read.answer === null ? (
