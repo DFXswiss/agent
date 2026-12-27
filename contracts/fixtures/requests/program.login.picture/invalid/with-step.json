@@ -1,0 +1,9 @@
+{
+  "step": "verify",
+  "frame": 1,
+  "image": {
+    "width": 960,
+    "height": 600,
+    "data": "/9j/4AAQSkZJRgABAQ=="
+  }
+}
