@@ -362,8 +362,9 @@ def test_only_a_lack_of_room_makes_a_resume_that_left_its_vm_wait(harness: Harne
                 raise RunnerError(error, "clone")
 
             manager._choose_once = choose_once  # type: ignore[method-assign]
+            bond = Bond(str(uuid.uuid4()), "t", 0, "vm-00000001")
             with pytest.raises(RunnerError) as caught:
-                await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000001"], bond=Bond("s", "t", 0, "vm-00000001"))
+                await manager.ensure_vm(ORG, WG_A, prefer=["vm-00000001"], bond=bond)
             found.append((caught.value.code, caught.value.name))
         return found
 
