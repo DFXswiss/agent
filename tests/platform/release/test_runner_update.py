@@ -832,6 +832,24 @@ def test_a_run_the_service_would_end_begins_no_switch(device: FakeDevice) -> Non
     assert current(device) == OTHER
 
 
+def test_the_time_of_a_switch_counts_from_the_first_try_of_the_service(device: FakeDevice) -> None:
+    """The service waited twenty minutes for another release run: the preparation has only what is left of the hour. A
+    clock time ahead of this run gives it no more time either."""
+    device.service.mkdir()
+    device.pip_takes = 55 * 60
+    waited = str(device.clock() - 20 * 60)
+    assert main(device, "all", "--commit", NEW, "--exact", "--began", waited) == 1
+    assert device.lines[-1] == "release.red phase=all reason=switch_too_late exit=1"
+    assert (current(device), device.bootouts) == (OLD, [])
+    device.pip_takes = ru.SWITCH_BY_S + 1
+    ahead = str(device.clock() + 60 * 60)
+    assert main(device, "all", "--commit", OTHER, "--exact", "--began", ahead) == 1
+    assert device.lines[-1] == "release.red phase=all reason=switch_too_late exit=1"
+    device.pip_takes = 0
+    assert main(device, "all", "--commit", NEW, "--exact", "--began", str(device.clock() - 20 * 60)) == 0
+    assert current(device) == NEW
+
+
 def test_a_switch_begun_in_time_ends_before_the_service_would_end_it(device: FakeDevice) -> None:
     """The slowest one: begun at the last moment, every command of it takes as long as it may, the new runner does not
     connect and the way back is as slow."""

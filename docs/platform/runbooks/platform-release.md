@@ -614,7 +614,7 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 | `fetch_failed` | the Mac did not reach GitHub in several tries over six minutes: check its network, then use the release command of §1 |
 | `check_unanswered` | `git` or `ssh-keygen` gave no answer for six minutes: check the Mac's load and disk, then use the release command of §1 |
 | `start_failed` | the update's process could not start for six minutes: check the Mac's load and memory, then as above |
-| `busy` | another release run held the Mac for 20 tries a minute apart: wait until it ended, then compare the commits |
+| `busy` | another release run held the Mac for 20 tries a minute apart, or installed another release meanwhile: wait until it ended, then compare the commits |
 | `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
 | `update_timeout` | the update hung for two hours and was ended: check that the runner runs, see below |
 | another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
@@ -698,7 +698,7 @@ The daily backup and the organization exports
   - Meaning: the release could not be noted beside the update service's configuration (§2.4)
   - Action: with exit 1 nothing changed, with exit 4 the images and the host parts stay as they were; check the disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
 - Line: `reason=switch_too_late` (phase `all`, exit 1)
-  - Meaning: an update the device started itself needed more than an hour before its switch, so it began none (§2.4)
+  - Meaning: an update the device started itself needed more than an hour before its switch, counted from its first start and with every wait for another release run, so it began none (§2.4)
   - Action: nothing changed and the release is prepared; find in the release log what took so long, then release again
 - Line: `reason=older_than_installed` (phase `all`, exit 1)
   - Meaning: a release command started another release on the device after the update service had checked its order (§2.4)

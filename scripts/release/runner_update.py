@@ -330,9 +330,10 @@ HEALTH_POLL_S = 5
 `HEALTH_POLL_S`) in a nightly window when no session works; here the drained operations of every session on the
 device wait for the first good probe, so a shorter pause ends the drain up to 25 s earlier per device."""
 SWITCH_BY_S = 60 * 60
-"""How long after its start a run with `--exact` may still begin a switch. The update service ends such a run after two
-hours (`self_update.py` `INSTALL_S`), and every command of a switch ends within `STEP_S`, so a switch with its way back
-ends before that."""
+"""How long after its start a run with `--exact` may still begin a switch; the start is the one of the update service
+(`--began`), which may have waited for another release run since, and the hub gives an update up ten minutes later
+(`agent_hub.release.update.END_MAX`). The service ends such a run after two hours (`self_update.py` `INSTALL_S`), and
+every command of a switch ends within `STEP_S`, so a switch with its way back ends before that."""
 START_TRIES = 3
 """How often the old daemon is started again while its service manager does not answer (`start_old`)."""
 STEP_S = 60
@@ -675,7 +676,7 @@ class Device:
     """`--exact`: the runner ends on the release commit itself, also when the release changes nothing it loads. The
     device's own update service asks for it, so the hub proves an update by the commit alone."""
     began: float = 0.0
-    """The clock time this run started at (`SWITCH_BY_S`)."""
+    """The clock time this run started at, or the update service's update it is a try of (`SWITCH_BY_S`)."""
     systemd: bool = False
     """The central executor on the hub host (module docstring): `plist` is its systemd unit (`UNIT`), not a
     LaunchDaemon."""
@@ -2550,6 +2551,9 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--exact", action="store_true", help="switch the runner also when the release changes nothing it loads"
     )
+    parser.add_argument(
+        "--began", type=float, help="when the update service began this update, in seconds of the monotonic clock"
+    )
     parser.add_argument("--previous", help="a release cleanup keeps as well (default: the link `previous`)")
     parser.add_argument(
         "--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the release command (`load_conf`)"
@@ -2590,7 +2594,7 @@ def main(argv: Sequence[str], system: System | None = None) -> int:
         systemd = system.system_name() == LINUX  # the central executor on the hub host (module docstring)
         definition = Path(args.unit if systemd else args.plist)
         device = load_device(system, conf, definition, adopting=adopting, systemd=systemd)
-        device.exact, device.began = args.exact, started
+        device.exact, device.began = args.exact, started if args.began is None else min(started, args.began)
         loaded_device.append(device)
         sha = args.commit
         if adopting:
