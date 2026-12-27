@@ -72,8 +72,8 @@ line was measured in the step or at most `STALE_MS` before its end and for a ste
 read from the rows prepared with the samples, never from a sample (`agent_hub.subscriptions.stepcourse`, ADR-2721), for
 the span the prepared rows hold (`stepcourse.held`; `history` names it). The course is read in pages of subscriptions
 (`agent_hub.subscriptions.coursepages`, ADR-2469) and answered whole; `history_page` names how many it counts and
-whether the prepared rows are complete. The answer is made outside the request (`agent_hub.subscriptions.orders`): read in one
-transaction (`read`), computed afterwards (`compute`).
+whether the prepared rows are complete. The answer is made outside the request (`agent_hub.subscriptions.orders`): read
+in one transaction (`read`), computed afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
 subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and

@@ -761,7 +761,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,32.6,2026-12-27T01:09:51.450Z,
+GET /v1/me/subscriptions/summary,6.3,2026-12-27T03:05:22.189Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 

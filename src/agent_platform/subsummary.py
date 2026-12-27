@@ -194,8 +194,8 @@ the tool reports it instead of the course."""
 def whole_course(account: Account, entries: list[dict[str, Any]], span: dict[str, str]) -> dict[str, Any]:
     """The answer of `read` with the span whose course is complete: this hub's one answer; the pages of an earlier hub
     (SUB-COURSE-PAGED, ADR-2469) one after the other (`history_page.next` as `cursor`), each the course of the
-    subscriptions of the pages so far, summed by the hub; the last one's is the course of all of them. A course that keeps starting again is `hub_refused`
-    (`course_changing`), never printed as complete."""
+    subscriptions of the pages so far, summed by the hub; the last one's is the course of all of them. A course that
+    keeps starting again is `hub_refused` (`course_changing`), never printed as complete."""
     answer = read(account, entries, span)
     restarts = 0
     while True:

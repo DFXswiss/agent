@@ -732,7 +732,8 @@ def test_the_figures_are_asked_for_again_until_the_hub_has_made_them(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SUB-SUMMARY-ORDER: an answer with an `order` holds no figures yet; the tool asks again with that order and the
-    same query, with the one of the newest answer (the hub started a new one), and prints the figures once they are there."""
+    same query, with the one of the newest answer (the hub started a new one), and prints the figures once they are
+    there."""
     seed(hub, account)
     pauses: list[float] = []
     monkeypatch.setattr(subsummary, "SLEEP", pauses.append)

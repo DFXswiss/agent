@@ -1,8 +1,8 @@
 """U-HUB-subscriptions (the course of the summary read in pages, ADR-2469, ADR-2721 point 10;
 `agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span reads the prepared rows of at
-most `PAGE` subscriptions per statement and answers the course of all of them. Whatever the size of a page, the course is the
-one function computed from every sample (`_reference` of `test_subscription_step_course.py`), and every subscription is
-read in exactly one page."""
+most `PAGE` subscriptions per statement and answers the course of all of them. Whatever the size of a page, the course
+is the one function computed from every sample (`_reference` of `test_subscription_step_course.py`), and every
+subscription is read in exactly one page."""
 
 from __future__ import annotations
 
