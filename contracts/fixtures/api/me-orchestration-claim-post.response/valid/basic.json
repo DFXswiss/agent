@@ -1,0 +1,12 @@
+{
+  "claim": {
+    "holder": {
+      "agent_id": "0193002d-0000-7000-8000-0000000000a1",
+      "name": "local-lead"
+    },
+    "own": true,
+    "since": "2026-12-26T10:00:00.000Z",
+    "expires_at": "2026-12-26T10:45:00.000Z",
+    "way": "taken"
+  }
+}

@@ -115,6 +115,9 @@ earlier verdict stands, and the pass reads what the merges changed in the
 files of the pull request and in the files they import directly together
 with the text of the Markdown-only commits on that line, or the changed text.
 A behaviour the merge changed in those files is a finding.
+Where the reviews are records, the same command with `--records --run <1 or 2>`
+gives each run a review of the conflict resolution only
+([Review records](../../../../docs/a38.md#review-records)).
 
 In a repository that adopts A38 (it has `.github/a38.json` on its default
 branch, whether its guard workflow judges A38 or, as in `DFXswiss/agent`, the
