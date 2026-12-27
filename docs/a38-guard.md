@@ -83,6 +83,7 @@ The examples follow it, and an adopter installs them so:
   `DFXswiss/agent`'s `.github/workflows/ci-after-review-1.yml` is the reference of the gate.
   `DFXswiss/agent` itself goes one step further ([ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)): its light workflows have no `pull_request` trigger at all, since a release pull request takes the results of the push run of its head's commit, and one canceller, `.github/workflows/ci-cancel.yml`, runs once per push with one job per target in that target's group,
   each job only calling `.github/workflows/ci-cancel-nothing.yml`, whose one job is skipped; the example keeps the release `pull_request` trigger of the light workflows.
+  The label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).

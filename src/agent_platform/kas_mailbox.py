@@ -271,7 +271,7 @@ def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
             continue
         record_id = str(row.get("id"))
         entry: dict[str, Any] = {"id": record_id, "primary": False, "status": "unverifiable", "name": None}
-        entry.update(email=None, mailbox=None)
+        entry.update(provider=row.get("provider", subscriptions.FIRST_PROVIDER), email=None, mailbox=None)
         found = subscriptions.fetch(account, record_id)
         if found is None:
             continue
@@ -338,7 +338,9 @@ def _skip(entry: dict[str, Any]) -> str | None:
 
 
 def _row(entry: dict[str, Any]) -> dict[str, Any]:
-    return {"subscription_id": entry["id"], "name": entry.get("name"), "email": entry.get("email")}
+    """What an answer shows of a subscription: its ID, its provider (`subscriptions list`), its name and address."""
+    shown = {"subscription_id": entry["id"], "provider": entry["provider"]}
+    return {**shown, "name": entry.get("name"), "email": entry.get("email")}
 
 
 def _match(entry: dict[str, Any], accounts: list[MailAccount], used: set[str]) -> MailAccount | str:

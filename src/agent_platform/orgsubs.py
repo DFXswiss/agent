@@ -377,7 +377,8 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
     """What a dry run and an answer show of the login: its kind, ID and version and whether it may move now - never a
     token."""
     due = _renewal_due(body, now)
-    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "version": version, "renewal_due": due is not None}
+    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "provider": PROGRAM_PROVIDER, "version": version}
+    entry["renewal_due"] = due is not None
     if due is not None:
         entry["retry_after"] = format_time(datetime.fromtimestamp(due, UTC))
     return entry
@@ -560,21 +561,22 @@ def _domain(value: str) -> str:
 
 def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
     """The caller's own further subscriptions, of either provider, whose address ends in `@domain`, opened with its `CK`
-    (label and address only are kept)."""
+    (provider, label and address only are kept)."""
     found = []
     for meta in subscriptions.listed(account):
         if meta["primary"]:
             continue
+        shown = {"id": meta["id"], "provider": meta.get("provider", subscriptions.FIRST_PROVIDER)}
         try:
             kind, _version, body = _open(account, meta["id"], None)
         except subscriptions.Unverifiable as error:
-            found.append({"id": meta["id"], "unverifiable": error.code})
+            found.append({**shown, "unverifiable": error.code})
             continue
         email, name = _address(kind, body), body.get("name")
         body.pop("mailbox", {}).clear()
         body.clear()
         if isinstance(email, str) and email.lower().endswith(f"@{domain}"):
-            found.append({"id": meta["id"], "name": name, "email": email})
+            found.append({**shown, "name": name, "email": email})
     return found
 
 
@@ -720,7 +722,9 @@ def _transfer_one(
         _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
-    entry = {"id": record_id, "name": body.get("name"), "email": body.get("email")}
+    # `open_own` takes a record of the first program's kind only
+    entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
+    entry.update(name=body.get("name"), email=body.get("email"))
     body.pop("mailbox", {}).clear()
     body.clear()
     if dry_run:
