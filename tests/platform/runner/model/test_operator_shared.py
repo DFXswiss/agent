@@ -29,7 +29,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.records import time_text
 
 from ..credentials.kit import ALICE, BOB, Env, ck, kit_env, make_record
-from ..credentials.subscription_kit import KIND, SubscriptionHub, subscription_body
+from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 from .test_operator import Clock, pool_dir, put, token
 
 ORG = "0b9c6a52-4a35-4c1e-9d8e-8f3a0e8d5b11"
@@ -186,8 +186,26 @@ def test_the_shared_rows_of_the_desired_state_and_a_sealed_use_are_checked() -> 
     for desired in (None, {}, {"subscriptions": None}, {"subscriptions": {"shared": "x"}}):
         assert operator.listed_shared(desired) is None  # no list at all
     assert operator._use(ALICE, 1, {"pool": True, "orgs": [ORG]}) == Use(ALICE, True, frozenset({ORG}), 1)
-    for value in (None, {"pool": "yes", "orgs": []}, {"pool": False, "orgs": "x"}, {"pool": False, "orgs": ["x"]}):
+    for value in ("x", {"pool": "yes", "orgs": []}, {"pool": False, "orgs": "x"}, {"pool": False, "orgs": ["x"]}):
         assert operator._use(ALICE, 1, value) is None
+    # a body without a use names its owner alone: an organization's serves it, a person's nobody
+    assert operator._use(ORG, 1, None) == Use(ORG, False, frozenset({ORG}), 1)
+
+
+def test_the_rows_of_one_program_are_never_those_of_the_other() -> None:
+    """A row names its `kind` towards a runner that knows both programs; one without it is the first program's. The
+    pool holds the first program's alone, `model.ordered` reads the second one's."""
+    first, second = "01930099-0000-7000-8000-0000000000c1", "01930099-0000-7000-8000-0000000000c2"
+    rows = [
+        {"subscription_id": first, "owner_id": ALICE, "orgs": [ORG]},
+        {"subscription_id": first, "owner_id": ALICE, "orgs": [ORG], "kind": KIND},
+        {"subscription_id": second, "owner_id": ALICE, "orgs": [ORG], "kind": PROGRAM_KIND},
+        {"subscription_id": second, "owner_id": ALICE, "orgs": [ORG], "kind": "another"},
+    ]
+    desired = {"subscriptions": {"api": 11, "shared": rows}}
+    assert operator.listed_shared(desired) == [(first, ALICE, frozenset({ORG}))] * 2
+    assert operator.listed_shared(desired, PROGRAM_KIND) == [(second, ALICE, frozenset({ORG}))]
+    assert operator.listed_shared(None, PROGRAM_KIND) is None
 
 
 def run(dsn: str, body: Body) -> None:

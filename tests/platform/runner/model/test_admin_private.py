@@ -114,7 +114,7 @@ def record(monkeypatch: pytest.MonkeyPatch) -> None:
     """A further subscription whose sealed use names `ADMINED` only."""
     found = subscriptions.Subscription(id=RECORD, owner=RECORD_OWNER, primary=False, version=1, record={})
 
-    async def cached(_conn: Any, _record: str) -> Any:
+    async def cached(_conn: Any, _record: str, _kind: str) -> Any:
         return found
 
     @asynccontextmanager

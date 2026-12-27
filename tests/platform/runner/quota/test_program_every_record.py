@@ -13,7 +13,7 @@ import pytest
 
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login.program_login import KIND
-from agent_runner.quota import program_quota
+from agent_runner.quota import program_account, program_quota
 from agent_runner.quota.further import EARLY_RETRY_S
 from agent_runner.quota.parsers import program_windows
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
@@ -90,6 +90,35 @@ def test_every_record_is_measured_by_its_id(store_dsn: str) -> None:
         assert len(usage.asked) == 3
         await found.tick(STATE, NOW + POLL_S)
         assert sorted(usage.asked) == sorted(2 * ["access-a", "access-b", "access-c"])
+
+    run(store_dsn, body)
+
+
+def test_a_reading_names_the_account_only_towards_a_hub_that_takes_it(store_dsn: str) -> None:
+    """HOT-39 for the second program (owner order of 2026-12-27): `account_ref` of the login the reading was made with,
+    none for a login without an address and none towards a hub below `ACCOUNT_API`."""
+    accounts = desired(ORG_A, api=program_quota.ACCOUNT_API)
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        named, unnamed = add(hub, "a"), add(hub, "b")
+        hub.add(login(token="access-a", email="Seat@example.com"), owner=ORG_A, kind=KIND, version=2, record_id=named)
+        await synced(env)
+        await found.tick(STATE, NOW)
+        assert all("account_ref" not in item for item in await quota_items(env))
+        await found.tick(accounts, NOW + POLL_S)
+        refs = {item["subscription_id"]: item.get("account_ref") for item in (await quota_items(env))[2:]}
+        ref = program_account.ref_of(login(email="seat@example.com"))
+        assert ref is not None
+        assert refs == {named: ref, unnamed: None}
+        # another login of the record: its own account; a refused one names none
+        hub.add(login(token="access-a", email="other@example.com"), owner=ORG_A, kind=KIND, version=3, record_id=named)
+        await synced(env)
+        usage.answers["access-b"] = [httpx.Response(401)]
+        await found.tick(accounts, NOW + 2 * POLL_S)
+        last = {item["subscription_id"]: item for item in (await quota_items(env))[4:]}
+        assert last[named]["account_ref"] not in (None, ref)
+        assert last[unnamed]["unavailable"] is True
+        assert "account_ref" not in last[unnamed]
 
     run(store_dsn, body)
 
