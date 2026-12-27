@@ -83,8 +83,10 @@ from agent_hub.credentials import notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
+from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.features import (
     MULTI_AGENT,
     ORG_PROGRAM_SUBSCRIPTIONS,
@@ -378,17 +380,21 @@ async def get_subscription(context: Context, principal: CurrentPrincipal, id: st
 
 @router.get("/v1/subscriptions/{id}/limits", auth="browser", right="user", read_resource="subscription.limits")
 async def get_subscription_limits(
-    context: Context, principal: CurrentPrincipal, id: str, *, cursor: str | None = None
+    context: Context, principal: CurrentPrincipal, id: str, *, cursor: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:
     """The history of the limits of an own subscription record, or of one of an organization the caller is an active
-    admin of (`refusals.answer`, ADR-1892); another caller's record and an unknown one are `404 not_found`."""
+    admin of (`refusals.answer`, ADR-1892); another caller's record and an unknown one are `404 not_found`. With `limit`
+    a page of that size and `total`, both from one snapshot."""
     user, record_id, now, enabled = user_id(principal), _path(id), context.clock(), _org_on(context)
     after, programs = refusals.checked(cursor), _programs_on(context)
+    size = None if limit is None else ordered.size(limit)
 
     def work(connection: Any) -> dict[str, Any]:
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=programs)
-        return refusals.answer(connection, identity, identity.owner.id, after, now)
+        return refusals.answer(connection, identity, identity.owner.id, after, now, size)
 
+    if size is not None:
+        return await asyncio.to_thread(snapshot.read, context.pool, work)
     return await _in_transaction(context, work)
 
 

@@ -17,7 +17,9 @@ purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: n
 a subscription purpose (`purposes.ORG_KEY_PURPOSES`, `program_login` of the second program's login included) with
 `org` of an active admin of it the rows of that organization are the devices that hold its credential key
 (`eligibility.org_key_holders`, ADR-1892; for `program_login` the same devices, ADR-1882 amendment of 2026-12-23),
-the devices `POST /v1/device-requests` admits there. A
+the devices `POST /v1/device-requests` admits there.
+With `before` or `limit` one page of the rows in the same order with `next_before` and `total` (exact, all rows of the
+list), and `preferred` whatever the page holds. A
 malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose` too (and the purpose
 `pull_status`, which no device serves any more: the hub keeps the state of pull requests itself, ADR-1137, ADR-1316); a
 task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
@@ -33,6 +35,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from datetime import timedelta
+from functools import partial
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -41,11 +44,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
-from agent_hub.credentials.eligibility import eligible_devices, org_key_holders
+from agent_hub.credentials.eligibility import EligibleDevice, eligible_devices, org_key_holders
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -131,6 +135,25 @@ def my_devices(
     if org_holders is not None:
         holders = org_key_holders(connection, org_holders)
         items = [item for item in items if item.org_id != org_holders] + holders
+    return device_rows(connection, items, now, online_seconds)
+
+
+def _enrolled(item: EligibleDevice) -> tuple[int, int, int]:
+    """The place of a device in the list without a purpose, the order of `eligible_devices`."""
+    return *ordered.newest(item.enrolled_at, item.device_id), -item.org_id.int
+
+
+def my_devices_page(
+    connection: Any, user: UUID, now: Any, online_seconds: int, wanted: ordered.Wanted
+) -> dict[str, Any]:
+    """One page of `GET /v1/me/devices` without a purpose: the presence and the features of its rows alone are read."""
+    items = eligible_devices(connection, user)
+    page = ordered.page(items, _enrolled, (int, int, int), before=wanted.before, limit=wanted.limit)
+    return {"devices": device_rows(connection, page.rows, now, online_seconds), **page.extra()}
+
+
+def device_rows(connection: Any, items: list[EligibleDevice], now: Any, online_seconds: int) -> list[dict[str, Any]]:
+    """The devices `items` as the answer names them, in their order."""
     ids = sorted({str(item.device_id) for item in items})
     # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
     presence = {
@@ -189,6 +212,8 @@ async def get_my_devices(
     org: str | None = None,
     wg: str | None = None,
     task: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
 ) -> dict[str, Any]:
     user, now, window = user_id(principal), context.clock(), context.config.device_online_seconds
     root = context.config.platform_root_key
@@ -197,9 +222,14 @@ async def get_my_devices(
     org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
     if purpose is None and (org_id, wg_id, task_id) != (None, None, None):
         raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
+    wanted = None
+    if before is not None or limit is not None:
+        wanted = ordered.Wanted(None, ordered.size(limit), before)
     org_purpose = purpose in purposes.ORG_KEY_PURPOSES and context.config.features.enabled(ORG_SUBSCRIPTIONS)
 
     def work(connection: Any) -> dict[str, Any]:
+        if purpose is None and wanted is not None:
+            return my_devices_page(connection, user, now, window, wanted)
         # ADR-1892: an active admin's login of the organization's subscription goes to a device of its key
         admin = org_purpose and org_id is not None and rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
         holders = UUID(org_id) if admin and org_id else None
@@ -210,8 +240,13 @@ async def get_my_devices(
             return {"devices": items}
         first = None if task_id is None else purposes.task_device(connection, user, UUID(task_id))
         takers = frozenset(str(found) for found in central.serving(connection, root, central.REQUESTS))
-        ordered, preferred = purposes.choose(items, purpose, org=org_id, wg=wg_id, first=first, central=takers)
-        return {"devices": ordered, "preferred": preferred}
+        chosen, preferred = purposes.choose(items, purpose, org=org_id, wg=wg_id, first=first, central=takers)
+        if wanted is None:
+            return {"devices": chosen, "preferred": preferred}
+        front = preferred if chosen and chosen[0]["device_id"] == preferred else None
+        place = partial(purposes.position, purpose=purpose, front=front, first=first)
+        page = ordered.page(chosen, place, purposes.POSITION, before=wanted.before, limit=wanted.limit)
+        return {"devices": page.rows, "preferred": preferred, **page.extra()}
 
     return await _in_transaction(context, work)
 

@@ -1,10 +1,11 @@
 """The person's side of the step confirmations (ADR-1750 gap G1; `gate` stores and consumes them).
 
 - `open_confirmations` (`GET /v1/me/step-confirmations`): the user's open confirmations - undecided and unexpired -
-  newest first, at most `LIST_LIMIT` (`cut` says whether more exist): for the web client and for the user's agents
-  alike, each with the agent whose request it is, the step (method and route template), its concrete target, the
-  decisive fields of its body (`gate.decisive`: what the person decides, for example `allow` or `confirm`) and its
-  times.
+  newest first, at most `LIST_LIMIT` (`cut` says whether more exist), or with `before` or `limit` one page of them
+  (`agent_hub.events.paging`) with `next_before` and `total`, counted in the statement of the page (`tally`). For the
+  web client and for the user's agents alike, each with the agent whose request it is, the step (method and route
+  template), its concrete target, the decisive fields of its body (`gate.decisive`: what the person decides, for
+  example `allow` or `confirm`) and its times.
 - `confirm` (`POST /v1/me/step-confirmations/{id}/confirm {assertion}`, a browser session only: the route is an entry of
   `agents.scope.EXCEPTIONS`): the fresh passkey assertion of a `recovery_rotate` ceremony, checked exactly as before a
   further passkey is added (`agent_hub.auth.passkeys_manage.begin_add`: `recovery_code.take` consumes the caller's open
@@ -29,6 +30,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import paging, tally
 from agent_hub.http.context import HubContext
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
@@ -36,12 +38,14 @@ from agent_hub.stepconfirm.gate import audit
 
 Connection = psycopg.Connection[Any]
 LIST_LIMIT = 50
-"""The open confirmations one answer lists at most (there are rarely more than one or two)."""
+"""The open confirmations an answer without `before` and `limit` lists at most (there are rarely more than one or
+two)."""
 _COLUMNS = "id, agent_id, method, route, target, created_at, expires_at, fields"
-_OPEN = (
-    f"SELECT {_COLUMNS} FROM hub.step_confirmation WHERE user_id = %s AND outcome IS NULL AND expires_at > %s"
-    " ORDER BY expires_at DESC, id DESC LIMIT %s"
-)
+_IS_OPEN = "FROM hub.step_confirmation WHERE user_id = %(user)s AND outcome IS NULL AND expires_at > %(now)s"
+_AFTER = " AND (expires_at, id) < (%(at)s, %(id)s)"
+_ORDER = " ORDER BY expires_at DESC, id DESC LIMIT %(limit)s"
+"""The open confirmations and their order: the range of the partial index `step_confirmation_open`, which holds nothing
+else, so the page and the total read only what they answer."""
 _ROW = f"SELECT {_COLUMNS}, outcome FROM hub.step_confirmation WHERE id = %s AND user_id = %s FOR UPDATE"
 
 
@@ -59,10 +63,24 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def open_confirmations(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
+def open_confirmations(connection: Connection, user: UUID, now: datetime, window: paging.Window) -> dict[str, Any]:
     """`GET /v1/me/step-confirmations` (module docstring)."""
-    rows = connection.execute(_OPEN, (user, now, LIST_LIMIT + 1)).fetchall()
-    return {"confirmations": [_view(row) for row in rows[:LIST_LIMIT]], "cut": len(rows) > LIST_LIMIT}
+    params: dict[str, Any] = {"user": user, "now": now}
+    if window.before is not None:
+        params |= {"at": window.before[0], "id": window.before[1]}
+    page = tally.read(
+        connection,
+        window,
+        params,
+        count=f"SELECT 1 {_IS_OPEN}",
+        rows=f"SELECT {_COLUMNS} {_IS_OPEN}{'' if window.before is None else _AFTER}{_ORDER}",
+        columns=_COLUMNS,
+        order="r.expires_at DESC, r.id DESC",
+    )
+    answer = {"confirmations": [_view(row) for row in page.rows], "cut": page.more}
+    if not window.paged:
+        return answer
+    return {**answer, **page.fields, **window.extra((page.rows[-1][6], str(page.rows[-1][0])) if page.more else None)}
 
 
 def _open_row(connection: Connection, user: UUID, ident: UUID, now: datetime) -> tuple[Any, ...]:

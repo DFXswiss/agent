@@ -40,6 +40,11 @@ that names no current user member of this organization is left out, whatever els
 about an account elsewhere. `detail=false` gives each member's figures without the items they count: no `passkeys`,
 `agents` and `sessions_unlisted`, and the hub counts in the database (`access_totals.COUNTS`) instead of reading them;
 its page holds at most `FIGURES_MAX` members, also by default.
+
+An answer to `after`, `limit` or `members` also names `total`: the current user members of the organization, disabled
+accounts included, whatever the page holds - the rows all pages have together, while `totals.accounts` is what the job
+counted of the enabled ones. It is counted in the snapshot of the page and bounded: `TOTAL_MAX` + 1 says "more than
+`TOTAL_MAX`".
 """
 
 from __future__ import annotations
@@ -63,6 +68,8 @@ PAGE_MAX = 200
 FIGURES_MAX = CHOSEN_MAX
 """The default and largest page with `detail=false`: the rows a list shows. Only a list asks for figures alone, and a
 page of 200 of them took more than 100 ms in single requests (inventory of contracts/changes/LISTS-MEMBERS.md)."""
+TOTAL_MAX = 10_000
+"""The most members `total` counts exactly; the contract's `maximum` is one more."""
 SESSIONS_LISTED = 20
 """The most valid browser sessions listed per passkey; the count of the passkey stays complete."""
 
@@ -84,6 +91,11 @@ _PAGE = f"{_MEMBERS} > %s ORDER BY m.principal_id LIMIT %s"
 """One page after the cursor."""
 _CHOSEN = f"{_MEMBERS} = ANY(%s) ORDER BY m.principal_id"
 """The members among the IDs of `members`."""
+_TOTAL = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.org_member m WHERE m.org_id = %s AND m.kind = 'user'"
+    " AND m.removed_seq IS NULL LIMIT %s) AS c"
+)
+"""The number of the organization's current user members, at most the bound (`TOTAL_MAX` + 1)."""
 _COUNTED = (
     "SELECT om.principal_id, k.live, k.removed, a.active, a.inactive, s.sessions"
     f" FROM unnest(%(users)s::uuid[]) AS om(principal_id){access_totals.COUNTS}"
@@ -276,10 +288,11 @@ def overview(
     limit: int,
     chosen: Sequence[UUID] | None = None,
     detail: bool = True,
+    counted_all: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/access` (module docstring); the caller checks `org:admin` in the same
     snapshot and, for the first page and for `chosen` (`members`), has asked for the totals (`access_totals.request`).
-    `chosen` comes without a cursor and is no page: no more of it follows."""
+    `chosen` comes without a cursor and is no page: no more of it follows. `counted_all`: the answer names `total`."""
     found = _members(connection, org, after or ZERO, limit + 1, chosen)
     page = found if chosen is not None else found[:limit]
     members = {member.user: member for member in page}
@@ -290,6 +303,11 @@ def overview(
         counted = _counted(connection, members, now)
         shown = [{**_base_json(member, viewer), **_figures_json(counted.get(member.user))} for member in page]
     totals, counting = access_totals.read(connection, org, now) if after is None else (None, False)
+    total = {}
+    if counted_all:
+        row = connection.execute(_TOTAL, (org, TOTAL_MAX + 1)).fetchone()
+        assert row is not None  # an aggregate always answers one row
+        total = {"total": int(row[0])}
     return {
         "org_id": str(org),
         "as_of": format_time(now),
@@ -297,4 +315,5 @@ def overview(
         "counting": counting,
         "members": shown,
         "next_after": str(page[-1].user) if len(found) > len(page) else None,
+        **total,
     }

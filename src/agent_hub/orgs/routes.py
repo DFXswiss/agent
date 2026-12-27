@@ -298,6 +298,7 @@ def access_page(
     *,
     members: Sequence[UUID] | None = None,
     detail: bool = True,
+    counted: bool = False,
 ) -> dict[str, Any]:
     """The body of `GET /v1/orgs/{org}/access` (`agent_hub.orgs.access`): the right and every read from one snapshot,
     so a member removed or demoted meanwhile is either read with the right or refused, never half. The first page first
@@ -313,7 +314,15 @@ def access_page(
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id)
             return access.overview(
-                connection, org_id, user, now, after=after, limit=limit, chosen=members, detail=detail
+                connection,
+                org_id,
+                user,
+                now,
+                after=after,
+                limit=limit,
+                chosen=members,
+                detail=detail,
+                counted_all=counted,
             )
 
 
@@ -338,7 +347,8 @@ async def get_access(
     detail: str | None = None,
 ) -> dict[str, Any]:
     """`members`: only these members, without `after` and `limit`; `detail=false`: their figures without the items,
-    a page of at most `access.FIGURES_MAX` (`agent_hub.orgs.access`)."""
+    a page of at most `access.FIGURES_MAX` (`agent_hub.orgs.access`). A request for a page or for named members also
+    gets `total`."""
     org_id = _org_id(org)
     start = _after(after)
     if detail is None:
@@ -351,7 +361,15 @@ async def get_access(
     if detail not in (None, "false"):
         raise HubError("request_invalid", detail={"pointers": ["/detail"]})
     return await asyncio.to_thread(
-        access_page, context, org_id, user_id(principal), start, size, members=shown, detail=detail is None
+        access_page,
+        context,
+        org_id,
+        user_id(principal),
+        start,
+        size,
+        members=shown,
+        detail=detail is None,
+        counted=(after, limit, members) != (None, None, None),
     )
 
 

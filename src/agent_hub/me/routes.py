@@ -11,7 +11,8 @@
   the hub makes right after the answers of the changes are still open, when the oldest one's change was made and how
   many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4); for a user
   with a platform role also `platform`, the same of the decisions after the readings of the platform's token files,
-  which concern no single person.
+  which concern no single person. With `passkeys=<n>` (1 to 200) at most the newest n passkeys and `passkeys_total`.
+- `GET /v1/me/passkeys`: the active passkeys page by page (`agent_hub.me.passkeys`).
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
@@ -65,12 +66,12 @@ from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.auth.fields import B64u16Id, BundleCt, Empty, ModelId, Strict, decode
 from agent_hub.auth.keys import Principal
 from agent_hub.config import HubConfig
-from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import ordered, paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.me import recovery_code
+from agent_hub.me import passkeys, recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.models import pending
 from agent_hub.notifications import preferences
@@ -185,8 +186,8 @@ def settings_body(row: tuple[Any, ...]) -> dict[str, Any]:
     return body
 
 
-def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
-    """The body of `GET /v1/me`."""
+def load_me(context: HubContext, user_id: uuid.UUID, first: int | None = None) -> dict[str, Any]:
+    """The body of `GET /v1/me`; `first`: at most so many passkeys, with their number (`passkeys=<n>`)."""
     with context.pool.connection() as connection, connection.transaction():
         # one snapshot: the org list and the CK holders must agree (KOR-04)
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -213,11 +214,16 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         ).fetchall()
         # account notifications (KOR-24) are not counted: a web client of before KOR-24 cannot list them
         unread = unread_count(connection, user_id)
-        passkeys = connection.execute(
-            "SELECT credential_id, created_at, last_used_at, prf_seen FROM hub.passkey"
-            " WHERE user_id = %s AND removed_at IS NULL ORDER BY created_at DESC, credential_id DESC",
-            (user_id,),
-        ).fetchall()
+        if first is None:
+            rows = connection.execute(
+                "SELECT credential_id, created_at, last_used_at, prf_seen FROM hub.passkey"
+                " WHERE user_id = %s AND removed_at IS NULL ORDER BY created_at DESC, credential_id DESC",
+                (user_id,),
+            ).fetchall()
+            listed: dict[str, Any] = {"passkeys": [passkeys.shown(row) for row in rows]}
+        else:
+            found = passkeys.page(connection, user_id, paging.Window(paged=True, limit=first))
+            listed = {"passkeys": found["passkeys"], "passkeys_total": found["total"]}
         holders = cred_holders(connection, user_id)
         # the notification preferences of work management, read by name and only while the feature is on
         notified = preferences.answer(connection, user_id, context.config.features)
@@ -241,15 +247,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         ],
         "platform_roles": [role for (role,) in roles],
         "unread_notifications": unread,
-        "passkeys": [
-            {
-                "credential_id": b64url_encode(bytes(credential_id)),
-                "created_at": format_time(created_at),
-                "last_used_at": format_time(last_used_at),
-                "prf_seen": prf_seen,
-            }
-            for credential_id, created_at, last_used_at, prf_seen in passkeys
-        ],
+        **listed,
         "cred_holders": holders,
         "access_decisions": decisions,
     }
@@ -478,8 +476,22 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
 
 
 @router.get("/v1/me", auth="browser", right="user", read_resource="me")
-async def get_me(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    return await asyncio.to_thread(load_me, context, _user(principal))
+async def get_me(context: Context, principal: CurrentPrincipal, passkeys: str | None = None) -> dict[str, Any]:
+    first = None if passkeys is None else ordered.size(passkeys, "/passkeys")
+    return await asyncio.to_thread(load_me, context, _user(principal), first)
+
+
+def _passkeys(context: HubContext, user_id: uuid.UUID, window: paging.Window) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return passkeys.page(connection, user_id, window)
+
+
+@router.get("/v1/me/passkeys", auth="browser", right="user", read_resource="me.passkeys")
+async def get_passkeys(
+    context: Context, principal: CurrentPrincipal, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    window = paging.page(before, limit, passkeys.digest)
+    return await asyncio.to_thread(_passkeys, context, _user(principal), window)
 
 
 @router.get("/v1/me/bundles/recovery", auth="browser", right="user", read_resource="me.bundles.recovery")

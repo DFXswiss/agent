@@ -183,6 +183,35 @@ def _central_only(
     return rows, next((item["device_id"] for item in rows if item["online"]), None)
 
 
+POSITION = (int, int, int, int, int, str, int)
+"""The types of the values of `position`, for the cursor of a page."""
+
+
+def position(
+    item: dict[str, Any], purpose: str, *, front: str | None, first: str | None
+) -> tuple[int, int, int, int, int, str, int]:
+    """The place of a row of `choose` in its order, ascending: `front` the device `choose` put first when it is the
+    preferred one, `first` as `choose` takes it. Rows of one device come by the organization's ID descending."""
+    device = item["device_id"]
+    org = -UUID(item["org_id"]).int
+    if purpose in CENTRAL_ONLY_PURPOSES:
+        return 0, 0, 0, int(not item["online"]), 0, device, org
+    return (
+        int(device != front),
+        int(device != first),
+        int(not serves(purpose, item["can"])),
+        int(not item["online"]),
+        int(not item.get("in_wg", False)),
+        device,
+        org,
+    )
+
+
+def serves(purpose: str, capable: list[str]) -> bool:
+    """A device with the purposes `capable` (`can`) serves the purpose; every device serves the two unnamed ones."""
+    return purpose in (REQUEST, CREDENTIAL_CHECK) or purpose in capable
+
+
 def choose(
     items: list[dict[str, Any]],
     purpose: str,
@@ -201,13 +230,10 @@ def choose(
     if purpose in CENTRAL_ONLY_PURPOSES:
         return _central_only(kept, purpose, central)
 
-    def serves(capable: list[str]) -> bool:
-        return purpose in (REQUEST, CREDENTIAL_CHECK) or purpose in capable
-
     def key(item: dict[str, Any]) -> tuple[bool, bool, bool, bool, str]:
         device = item["device_id"]
-        return (device != first, not serves(item["can"]), not item["online"], device not in in_wg, device)
+        return (device != first, not serves(purpose, item["can"]), not item["online"], device not in in_wg, device)
 
     ordered = sorted(kept, key=key)
-    preferred = next((item["device_id"] for item in ordered if serves(item["can"]) and item["online"]), None)
+    preferred = next((item["device_id"] for item in ordered if serves(purpose, item["can"]) and item["online"]), None)
     return _central(ordered, purpose, preferred, central)
