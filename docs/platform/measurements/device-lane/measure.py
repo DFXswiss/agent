@@ -336,6 +336,7 @@ def drive(scene: Scene, rounds: int, *, load: bool) -> Counter[str]:
                     if result["status"] != "ok":
                         answers[f"item {result['status']}"] += 1
                 due += PUSH_S
+            answers["a device ran out of pushes: the rest of the phase had less load"] += 1
 
     def kept(work: Any, *args: Any) -> None:
         try:
