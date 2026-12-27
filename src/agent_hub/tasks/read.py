@@ -425,9 +425,10 @@ def list_org_tasks(
     `task_org_activity`), as IDs with their activity, and ends at the total's bound (ADR-1191). The first page is its
     start. A later page is taken from it as well while it holds every matching task. Else, with more tasks than the
     total counts, a second statement walks from the cursor and ends with the page: both walks in one statement had the
-    database plan the condition twice for every later page. Only the tasks of the page get their columns. Each is
-    planned for its own values (`prepare=False`): the generic plan of a prepared statement knows neither how many
-    workgroups the caller reads nor what a filter leaves."""
+    database plan the condition twice for every later page. So the caller of a later page runs both in one snapshot too:
+    else a task that ceased to match between them would be counted in the total and missing on the page. Only the tasks
+    of the page get their columns. Each is planned for its own values (`prepare=False`): the generic plan of a prepared
+    statement knows neither how many workgroups the caller reads nor what a filter leaves."""
     clauses_of, params_of, joins = joined
     if joins:
         # one condition, not one per clause: the planner takes each for a filter that halves the tasks, and for many of

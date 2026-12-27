@@ -809,7 +809,9 @@ def _org_list(
     **options: Any,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        if asked is not None:  # a query may read the records before the list (`read.list_org_tasks`): one snapshot
+        # a query may read the records before the list, and a later page may be a statement of its own beside the total
+        # (`read.list_org_tasks`): one snapshot
+        if asked is not None or options["before"] is not None:
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         readable = readable_workgroups(connection, org, user)
