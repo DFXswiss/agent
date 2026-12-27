@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -51,8 +52,11 @@ def _list(
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    opened_by = context.clock() - timedelta(seconds=context.read_log.window)  # as the read log's sweep judges it
     with context.pool.connection() as connection:
-        return verification.stored_verification(connection, context.signer.key_id, context.signer.public_key)
+        return verification.stored_verification(
+            connection, context.signer.key_id, context.signer.public_key, pieces_opened_by=opened_by
+        )
 
 
 @router.get(

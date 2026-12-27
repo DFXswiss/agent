@@ -48,6 +48,8 @@ checkpoint whose row the anchor's removal took holds by its signature alone (`ch
 `reads_waiting` (`agent_hub.audit.readwait.status`, read in the same snapshot) says how many first rows of reads are
 committed but still wait for their place in the chain and since when (ADR-063 section 3,
 amendment of 2026-12-18); they are no part of `head`, `unverified` or `state` until they are appended.
+It also counts the windows of accepted pieces that are over and not written yet (`agent_hub.audit.pieces.unwritten`).
+The one snapshot holds a window either as unwritten or with its row, so a record is never counted twice or left out.
 
 **Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash), or at the signed anchor's
 `seq` and hash when the audit has one, so that neither cursor reaches the rows the anchor documents as removed; the rows
@@ -69,7 +71,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.audit import readwait
+from agent_hub.audit import pieces, readwait
 from agent_hub.audit.anchor import AuditAnchor, anchor_json, anchor_valid, read_anchor
 from agent_hub.audit.chain import ChainCheck, read_audit, verify_rows
 from agent_hub.audit.checkpoint import checkpoint_valid, newest_checkpoint
@@ -300,9 +302,12 @@ def verdict(*, broken: bool, checkpoint_ok: bool, unverified: int, anchor_ok: bo
     return "intact"
 
 
-def stored_verification(connection: Connection, hub_key_id: str, hub_public_key: bytes) -> dict[str, Any]:
+def stored_verification(
+    connection: Connection, hub_key_id: str, hub_public_key: bytes, *, pieces_opened_by: datetime | None = None
+) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/audit/verify` (module docstring); `connection` must not be inside a
-    transaction."""
+    transaction. A window of pieces opened at or before `pieces_opened_by` is over, by the read log's clock and window,
+    which the route names; without it only the windows that ended early count (`pieces.unwritten`)."""
     with connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         head = _head(connection)
@@ -310,7 +315,8 @@ def stored_verification(connection: Connection, hub_key_id: str, hub_public_key:
         anchor = read_anchor(connection)
         checkpoint = newest_checkpoint(connection, hub_key_id)
         checkpoint_ok = checkpoint is None or checkpoint_valid(connection, checkpoint, hub_public_key, anchor)
-        reads_waiting = readwait.status(connection)
+        unwritten = pieces.unwritten(connection, pieces_opened_by, readwait.STATUS_LIMIT + 1)
+        reads_waiting = readwait.status(connection, unwritten=unwritten)
     anchor_ok = anchor is None or anchor_valid(anchor, hub_key_id, hub_public_key)
     head_seq, head_hash = (0, EMPTY_HASH) if head is None else head
     broken = [seq for seq in (state.broken_seq, state.sweep_broken_seq) if seq is not None]
