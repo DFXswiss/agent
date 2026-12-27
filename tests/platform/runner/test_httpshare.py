@@ -13,6 +13,7 @@ import time
 import tomllib
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,10 +22,10 @@ import certifi
 import httpx
 import pytest
 
-from agent_runner import httpshare
+from agent_runner import bulkio, httpshare
 from agent_runner.dfxdebug import client as dfxdebug_client
 from agent_runner.dfxdebug.access import SignIn
-from agent_runner.github import access, ops
+from agent_runner.github import a38, access, ops, pull_text, watch
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.loki import executors as loki
@@ -365,10 +366,96 @@ def test_a_log_query_answered_after_an_unreached_hub_leaves_nothing(monkeypatch:
     asyncio.run(body())
 
 
+@pytest.mark.parametrize("path", ["/refused", "/broken"])
+def test_a_refused_read_of_a_rule_leaves_nothing(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def read(client: GitHubClient, _repo: str, _ref: str) -> tuple[Any, str]:
+        await client.request("GET", path)
+        raise AssertionError("the refusal passed")
+
+    monkeypatch.setattr(pull_text, "rule_with_digest", read)
+    kept: Any = SimpleNamespace(rules={}, rules_asked=set())
+
+    async def call(client: GitHubClient) -> None:
+        rounds = [watch._rule_of(kept, client, "o/r", "develop", "tip") for _ in range(3)]  # one reads, two wait
+        kinds = {type(answer) for answer in await asyncio.gather(*rounds, return_exceptions=True)}
+        assert kinds == {GitHubError}
+        await asyncio.sleep(0.001)  # the loop ends the futures of the rounds
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        await call(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_failed_read_of_the_guard_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard's code runs in a thread and gets GitHub's failure as `Transient`, whose failure is raised again."""
+    monkeypatch.setattr(a38, "check_comment", lambda api, **_named: api.request("GET", "/broken"))
+    ctx: Any = SimpleNamespace(operation=SimpleNamespace(id="o1", created_at=datetime.now(UTC)))
+
+    async def call(client: GitHubClient) -> None:
+        with contextlib.suppress(GitHubError):
+            await a38.check(ctx, client, "o/r", 1, "text")
+            raise AssertionError("the failure passed")
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        client.bot_id = 1
+        await call(client)
+        await asyncio.sleep(0.01)  # the thread lets its last work go, here and below
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+            await asyncio.sleep(0.01)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_failed_file_work_leaves_nothing() -> None:
+    def work(_sent: httpx.Request) -> None:
+        raise OSError("disk full")
+
+    async def call() -> None:
+        with contextlib.suppress(OSError):
+            await bulkio.run(work, httpx.Request("POST", "https://x.example/", content=b"sent"))
+            raise AssertionError("the failure passed")
+
+    async def body() -> None:
+        await call()
+        await asyncio.sleep(0.01)  # the thread lets its last work go, here and below
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call()
+            await asyncio.sleep(0.01)
+
+    asyncio.run(body())
+
+
+def may_be(value: ast.expr | None) -> set[str]:
+    """The names whose object `value` may be itself."""
+    if isinstance(value, ast.IfExp):
+        return may_be(value.body) | may_be(value.orelse)
+    if isinstance(value, ast.BoolOp):
+        return {name for part in value.values for name in may_be(part)}
+    return {value.id} if isinstance(value, ast.Name) else set()
+
+
 def kept_names(source: str) -> list[int]:
     """The lines of `source` that keep a failure in the function's frame: they raise one the function named by an
-    assignment, or give the one of an `except` clause a second name, and no `finally` around a `raise` drops the name.
-    The name of an `except` clause Python drops itself."""
+    assignment, or give the one of an `except` clause a second name or a future, and no `finally` around a `raise`
+    drops the name; or they raise a failure another one still holds. The name of an `except` clause Python drops
+    itself."""
     found: list[int] = []
     for function in ast.walk(ast.parse(source)):
         if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -401,29 +488,41 @@ def kept_names(source: str) -> list[int]:
             and node.exc.id in named
             and (node, node.exc.id) not in dropped
         ]
-        found += [
-            node.lineno
-            for handler in nodes
-            if isinstance(handler, ast.ExceptHandler) and handler.name is not None
-            for node in ast.walk(handler)
-            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id == handler.name
-            for target in node.targets
-            if isinstance(target, ast.Name) and target.id not in {name for _, name in dropped}
-        ]
+        gone = {name for _, name in dropped}
+        for handler in nodes:
+            if not isinstance(handler, ast.ExceptHandler) or handler.name is None:
+                continue
+            for node in ast.walk(handler):
+                holders: list[ast.expr] = []
+                if isinstance(node, ast.Assign) and handler.name in may_be(node.value):
+                    holders = node.targets
+                elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and handler.name in may_be(node.value):
+                    holders = [node.target]
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    given = node.func.attr == "set_exception" and handler.name in may_be(node.args[0])
+                    holders = [node.func.value] if given else []
+                if any(isinstance(holder, ast.Name) and holder.id not in gone for holder in holders):
+                    found.append(node.lineno)
+                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Attribute):
+                    found += [node.lineno] if may_be(node.exc.value) == {handler.name} else []
     return found
 
 
 @pytest.mark.parametrize(
-    "package", ["cfpages", "dfxdebug", "github", "loki", "mail", "operations", "telegram", "vaultuse"]
+    "package", ["cfpages", "ci", "dfxdebug", "github", "loki", "mail", "operations", "telegram", "vaultuse"]
 )
 def test_no_module_that_calls_out_keeps_the_name_of_a_failure(package: str) -> None:
     kept_one = "def f():\n    code, e = 1, E()\n    raise e\n"
     typed = "def f():\n    e: E = E()\n    raise e\n"
     inline = "def f():\n    if e := g():\n        raise e\n"
     saved = "def f():\n    try:\n        g()\n    except E as e:\n        last = e\n"
+    chosen = saved.replace("last = e", "last = e if e.x else E()")
+    given = saved.replace("last = e", "future.set_exception(e)")
+    inner = saved.replace("last = e", "raise e.error from None")
     dropped = "def f():\n    e = E()\n    try:\n        raise e\n    finally:\n        del e\n"
     caught = "def f():\n    try:\n        g()\n    except E as e:\n        raise e\n"
-    assert [kept_names(source) for source in (kept_one, typed, inline, saved)] == [[3], [3], [3], [5]]
+    assert [kept_names(source) for source in (kept_one, typed, inline)] == [[3], [3], [3]]
+    assert [kept_names(source) for source in (saved, chosen, given, inner)] == [[5], [5], [5], [5]]
     assert [kept_names(source) for source in (dropped, caught)] == [[], []]
     folder = ROOT / "src" / "agent_runner" / package
     found = {
