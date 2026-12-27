@@ -2499,7 +2499,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`try_audit_lock`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
    The runner on that device neither downloads the archive nor keeps a spool of its own; on macOS it only passes the sealed order's link into the VM's start and relays the reports over the connection it already holds (D-2020-14: macOS gets nothing new).
@@ -2552,7 +2552,7 @@ An administrator starts a run by hand; the hub of production also starts one per
    A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
-   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks still wait for a Review 1 record.
+   Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 

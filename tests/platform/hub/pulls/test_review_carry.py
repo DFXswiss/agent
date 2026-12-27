@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -37,7 +39,7 @@ OFF = features.Switches("local", frozenset())
 NAME = "dfxswiss/agent"
 MAIN, OLD_BASE, LATER = "d" * 40, "1" * 40, "f" * 40
 """The commit of develop `HEAD` took in (and so its merge base), the merge base of `OTHER`, a head after `HEAD`."""
-LIST = sorted(own_change.LISTS)[0]
+LIST = "docs/response-times.csv"
 PATCH = "@@ -1,2 +1,2 @@\n a\n-b\n+c"
 LATER_ON = timedelta(minutes=5)
 
@@ -200,7 +202,7 @@ def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
 @pytest.mark.parametrize(
     "files",
     [
-        (file(patch=PATCH.replace("+c", "+conflict resolved")),),
+        (file(patch=PATCH.replace("+c", "+conflict resolved")),),  # nor do its texts, which are not there, prove it
         (file(), file("src/new.py", status="added")),
         (),
     ],
@@ -230,6 +232,67 @@ def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> No
     listed(app, head)
     found = judge(app)
     assert (found.proof, found.reason) == (proof, None if proof else "own_change")
+
+
+CODE = "one\ntwo\nthree\nfour\nfive\n"
+OWN = CODE.replace("two", "two own")
+MERGED = OWN.replace("four", "four base")
+
+
+def take_in(app: App, reviewed: str, head: str, *, code: str = MERGED, rows: tuple[int, int] = (10, 12)) -> None:
+    """`head` merges develop into `reviewed`: the merge conflicts in the list, whose row `a` the pull request and row
+    `b` develop renewed, and merges `src/a.py` by itself, where both changed lines near each other. `code` and `rows`
+    are what stands at `head`."""
+    app.commit(head, reviewed, MAIN)
+    app.compared(MAIN, MAIN, status="behind")
+    app.compared(reviewed, OLD_BASE, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10"))
+    app.compared(head, MAIN, file(patch=PATCH.replace(" a", " base")), file(LIST, "@@ -1 +1 @@\n-a\n+a10\n b12"))
+    texts = (CODE, OWN, CODE.replace("four", "four base"), code)
+    for ref, text, (a, b) in zip(
+        (OLD_BASE, reviewed, MAIN, head), texts, ((1, 1), (10, 1), (1, 12), rows), strict=True
+    ):
+        app.content("src/a.py", ref, text)
+        lines = (f"{name},1.0,2026-12-{day:02d}T10:00:00.000Z,\n" for name, day in (("a", a), ("b", b)))
+        app.content(LIST, ref, "endpoint,duration_ms,measured_at,ignored_until\n" + "".join(lines))
+
+
+CONFLICTS: dict[str, dict[str, Any]] = {
+    "edited": {"code": MERGED + "by hand\n"},
+    "resolved": {"code": OWN.replace("four", "four resolved")},
+    "row": {"rows": (10, 13)},
+}
+"""What a merge that needs a new review leaves at the new head: a file edited or resolved by hand beside the list, or a
+row of neither side."""
+
+
+def test_a_conflict_only_in_a_list_keeps_the_review_and_one_in_any_other_file_does_not(app: App) -> None:
+    take_in(app, OTHER, HEAD)
+    assert judge(app) == Judged("lists", None, OLD_BASE, MAIN)
+    for changes in CONFLICTS.values():
+        take_in(app, OTHER, HEAD, **changes)
+        assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+
+
+COORDINATED = [
+    entry["repo"]
+    for entry in json.loads(Path(review_carry.__file__).with_name("core_repos.json").read_text("utf-8"))["repositories"]
+    if "repo" in entry
+]
+
+
+@pytest.mark.parametrize("name", COORDINATED)
+def test_the_rule_holds_in_every_repository_the_hub_coordinates(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, name: str
+) -> None:
+    """No repository has a rule, a list entry or a switch of its own: the same two heads are due and judged alike."""
+    writer.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", (name.lower(), scene.repo))
+    reviewed(writer, scene)
+    app.repo = name.lower()
+    [found] = review_carry.due(writer, [scene.repo])
+    take_in(app, OTHER, HEAD)
+    assert asyncio.run(review_carry.judge(app, replace(found, repo=app.repo))).proof == "lists"  # type: ignore[arg-type]
+    for module in (own_change, review_carry):
+        assert name.lower() not in Path(str(module.__file__)).read_text(encoding="utf-8").lower()
 
 
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:

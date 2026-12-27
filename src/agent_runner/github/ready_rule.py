@@ -28,7 +28,7 @@ NODE_ID_RE = re.compile(r"^[A-Za-z0-9_=+/-]{1,128}$")
 CODES: Mapping[str, str] = {
     "review1_missing": (
         "Review 1 of this head is missing: a pull request leaves draft only after the Review 1 comment of exactly its"
-        " current head."
+        " current head, or with a review the hub kept for that head."
     ),
     "review2_defects": (
         "Review 2 of this head found defects: fix every one and review the new head; the pull request stays a draft."

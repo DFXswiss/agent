@@ -312,6 +312,7 @@ def test_missing_facts_are_rebuilt_at_once_and_ready_and_merge_follow(
     selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
     scene.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", str(scene.repo.id))
+    support.merge_rule(scene.desk, "dfxswiss/agent")
     clock = scene.desk.hub.clock
     clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the Ready rule reads the database's time
     row = {**FINISHED, "review2_on_head": False, "review2_result": None}
@@ -600,7 +601,7 @@ READ = reads.Read(
         ({"draft": True, "review1": False}, "draft"),
         ({"review1": False, "review2": False}, "review1"),
         ({"review2": False, "ci": "pending"}, "review2"),
-        ({"review2": False, "repo": "DFXswiss/agent"}, "not_read_yet"),  # there Review 2 follows the merge
+        ({"review2": False, "review2_after": "develop"}, "not_read_yet"),  # by the setting Review 2 follows the merge
         ({"ci": "pending"}, "checks"),
         ({"ci": "failure"}, "checks"),
         ({"conflict": True}, "not_mergeable"),
