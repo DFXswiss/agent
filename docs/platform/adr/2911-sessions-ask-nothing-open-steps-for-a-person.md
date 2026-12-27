@@ -4,6 +4,7 @@ Status: Proposed (2026-12-26).
 It succeeds [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) in its decision 3 and its section "Question gate": no reason lets a session ask any more.
 The principle, the goals and the section "Early stop" of ADR-2194 stay, and so does its switch `work_through`.
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (no operation of a session asks a question) and [ADR-351](351-agreements-with-people-on-the-platform.md) sections 1 and 5 (a request may name the task's own user and waits until its task is closed).
+Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the job `ask` of decision 9 comes again until the pull request has a new head, and an open step is only for a right a person alone has.
 
 - [KONZEPT](../KONZEPT.md): [E-98](../KONZEPT.md#e-98), [E-76](../KONZEPT.md#e-76), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no

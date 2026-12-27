@@ -158,13 +158,37 @@ def test_a_conflict_goes_ahead_of_the_task_s_other_work(ops: Ops) -> None:
     assert older["order"]["kind"] == "conflict"
 
 
-def _wrote(ops: Ops, task: str, session: str, repo: str, *, number: int, at: datetime) -> None:
-    """The session pushed to the pull request at `at`: the row a device's `github.push` writes."""
+def test_a_session_that_goes_idle_with_a_conflict_gets_the_job_again(ops: Ops) -> None:
+    """ADR-3364: the session took the conflict job and ended its turn without a new head; the hub orders the job again
+    and the device gets it as a new one. Red on the old state: nothing came for two hours."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE repo_id = %s", repo)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [first] = _jobs(ops)
+    assert _post(ops, first["id"], session).status_code == 200
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=10))
+    assert _jobs(ops) == []
+    _sweep(ops, now + timedelta(minutes=20))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.reoffered, order.delivered_at) == ("conflict", 1, None)
+    [again] = _jobs(ops)
+    assert again["id"] == str(order.id) != first["id"]
+    ordered = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[3].get("job") == "conflict"]
+    assert len(ordered) == 2
+
+
+def _wrote(ops: Ops, task: str, session: str, repo: str, *, number: int, at: datetime, role: str = "pushed") -> None:
+    """The session pushed to the pull request at `at`: the row a device's `github.push` writes; or another `role`."""
     operation = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
-        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', %s)",
-        *(operation, ops.desk.org, repo, number, task, session, operation, at),
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'operation', %s)",
+        *(operation, ops.desk.org, repo, number, task, session, operation, role, at),
     )
 
 
@@ -261,6 +285,25 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     wrote = store.work_on(found, store.key_of(REPO, NUMBER))
     assert (wrote.helping, wrote.busy_since) == (True, None)  # it writes the head and reviews nothing
     assert not store.work_on(found, store.key_of(REPO, NUMBER + 1)).helping
+
+
+def test_a_review_holds_only_the_pull_request_it_reads(ops: Ops) -> None:
+    """ADR-3364: a review started on the session's own order wrote no head, so the hub could tie it to no pull request
+    and it held every one of the task. Red on the old state: `helping` for both."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    reviewer = _helper(ops, session, now - timedelta(minutes=5))
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, reviewer, repo, number=NUMBER, at=now - timedelta(minutes=4), role="read")
+
+    def helping() -> list[bool]:
+        with transaction(ops.hub.pool) as connection:
+            found = store.working_of(connection, UUID(task), now)
+        return [store.work_on(found, store.key_of(REPO, number)).helping for number in (NUMBER, NUMBER + 1)]
+
+    assert helping() == [True, False]
+    _wrote(ops, task, reviewer, repo, number=NUMBER + 1, at=now - timedelta(minutes=3), role="reviewed")
+    assert helping() == [False, True]  # the newest one counts
 
 
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:

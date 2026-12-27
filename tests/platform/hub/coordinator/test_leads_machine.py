@@ -332,6 +332,104 @@ def test_one_conflict_is_ordered_once() -> None:
     assert not machine.conflict_ordered(step(led(head=OTHER), given, MINUTE).json(NOW))
 
 
+def handed(state: State, later: timedelta) -> State:
+    """The state after the device handed its job to the session `later` after `NOW`."""
+    return replace(state, order=replace(order_of(state), delivered_at=NOW + later))
+
+
+FIXES = {
+    "conflict": led(mergeable="conflict", helpers_read=True),
+    "fix_checks": led(review1=clean(1), ci="failure", helpers_read=True),
+    "fix_review": led(review1=replace(clean(1), result=machine.DEFECTS), helpers_read=True),
+}
+
+
+@pytest.mark.parametrize("kind", list(FIXES))
+def test_a_job_nobody_works_on_is_ordered_again_without_an_end(kind: str) -> None:
+    """ADR-3364: the session went idle while its pull request has a conflict, a red check or a finding. Red on the old
+    state: nothing came for two hours, then one job `ask` and nothing any more."""
+    found = FIXES[kind]
+    state, at = handed(step(found, State()), timedelta()), timedelta()
+    assert order_of(state).kind == kind
+    for number, bound in enumerate((15, 30, 60, 120, 120, 120), start=1):
+        assert step(found, state, at + bound * MINUTE).order == state.order
+        at += (bound + 1) * MINUTE
+        again = step(found, state, at)
+        order = order_of(again)
+        assert (order.kind, order.head, order.delivered_at, order.reoffered) == (kind, HEAD, None, number)
+        assert (order.leads, order.id != order_of(state).id, again.rounds) == (True, True, state.rounds)
+        state = handed(again, at)
+
+
+@pytest.mark.parametrize(
+    "works",
+    [
+        {"operating": True},
+        {"helping": True},
+        {"checking": True},
+        {"helper_busy_since": NOW},
+        {"turn_ended": False},
+        {"helpers_read": False},
+        {"helper_quiet_since": NOW + 10 * MINUTE},
+        {"operated_at": NOW + 10 * MINUTE},
+        {"checked_at": NOW + 10 * MINUTE},
+    ],
+    ids=lambda works: next(iter(works)),
+)
+def test_a_job_somebody_works_on_is_not_ordered_again(works: dict[str, object]) -> None:
+    """#3235 and #3035 on 2026-12-27: the main session was idle, but its subagent resolved the conflict."""
+    given = delivered(step(FIXES["conflict"], State()))
+    working = led(**{"mergeable": "conflict", "helpers_read": True, **works})
+    assert step(working, given, 20 * MINUTE).order == given.order
+
+
+def test_a_job_is_ordered_again_only_while_the_hub_leads() -> None:
+    before = facts(mergeable="conflict", helpers_read=True)
+    given = delivered(step(before, State()))
+    assert step(before, given, 20 * MINUTE).order == given.order
+
+
+def asked(reason: str, run: int | None = None) -> State:
+    order = Order(id=make_id(), kind="ask", head=HEAD, at=NOW, reason=reason, run=run, delivered_at=NOW, leads=True)
+    return State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order, quick=True)
+
+
+@pytest.mark.parametrize("reason", machine.REASONS)
+def test_the_job_ask_is_no_last_step(reason: str) -> None:
+    """#3035 rested in `asked` on 2026-12-27 until a new head came. The job comes again when nobody works on it, and at
+    the latest after `CHECKS_WAIT`, whatever still counts as work."""
+    state = asked(reason, run=1)
+    idle = led(helpers_read=True)
+    assert step(idle, state, 15 * MINUTE).order == state.order
+    again = step(idle, state, 16 * MINUTE)
+    order = order_of(again)
+    assert (again.step, again.waiting, order.kind, order.reason, order.run) == ("asked", True, "ask", reason, 1)
+    stuck = led(helpers_read=True, operating=True)
+    assert step(stuck, state, machine.CHECKS_WAIT).order == state.order
+    assert order_of(step(stuck, state, machine.CHECKS_WAIT + MINUTE)).reoffered == 1
+
+
+def test_the_head_goes_on_when_what_the_job_ask_came_for_is_there() -> None:
+    both = {"review1": clean(1), "review2": clean(2)}
+    checks = asked("checks")
+    assert order_of(step(led(**both, ci="success"), checks, MINUTE)).kind == "closing"
+    assert order_of(step(led(**both, ci="failure"), checks, MINUTE)).kind == "fix_checks"
+    assert step(led(**both, ci="pending"), checks, MINUTE).order == checks.order
+    assert order_of(step(led(review1=clean(1)), asked("no_verdict", 1), MINUTE)).kind == "review_2"
+    invalid = asked("no_verdict", 1)
+    assert step(led(review1=replace(clean(1), result=machine.INVALID)), invalid, MINUTE).order == invalid.order
+    before = step(facts(**both, ci="success"), checks, MINUTE)
+    assert before.order == checks.order  # the switch off: as before
+
+
+def test_a_job_that_comes_again_says_so() -> None:
+    given = delivered(step(FIXES["conflict"], State()))
+    assert texts.AGAIN not in texts.text(order_of(given), REPO, 7)
+    again = order_of(step(FIXES["conflict"], given, 16 * MINUTE))
+    assert texts.AGAIN in texts.text(again, REPO, 7)
+    assert texts.AGAIN not in texts.text(replace(again, leads=False), REPO, 7)
+
+
 def test_an_order_auto_fix_gave_before_is_waited_for() -> None:
     conflict = led(mergeable="conflict", fix_open=True)
     waiting = step(conflict, State())

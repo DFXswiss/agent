@@ -11,6 +11,7 @@ Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver ke
 Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
+Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

@@ -550,6 +550,9 @@ _WRITTEN = (
     " ORDER BY ct.at DESC, ct.id DESC LIMIT 1000"
 )
 """The pull requests the task's sessions wrote to, the newest first, through the index `core_pull_task_task`."""
+READING_ROLES = ("read", "reviewed")
+"""The links of a session to a pull request it read or gave a review of: they tell what a review works on
+(`Touches.on`), never what a session writes."""
 
 
 @dataclass(frozen=True)
@@ -592,7 +595,11 @@ class Subagent:
 class Touches:
     """The touches of a task and its subagents, sorted once, so that each question is one search (`on`)."""
 
-    def __init__(self, touches: list[Touch], subagents: Mapping[UUID, Subagent]) -> None:
+    def __init__(
+        self, touches: list[Touch], subagents: Mapping[UUID, Subagent], read: Mapping[UUID, str] | None = None
+    ) -> None:
+        """`read` the pull request each session read or reviewed last (`READING_ROLES`)."""
+        self._read = read or {}
         self._all = sorted(touches, key=_at)
         self._own: dict[UUID | None, list[Touch]] = {}
         for touch in self._all:
@@ -601,15 +608,18 @@ class Touches:
 
     def on(self, session: UUID, at: datetime | None) -> str | None:
         """The pull request (`key_of`) `session` works on at `at` (None: now): the one it wrote or got a job of last
-        until then. A subagent that did neither: a review (`reviews`) works on the job that was the task's newest turn
-        to a pull request when the subagent was created, any other one on nothing the hub knows as a head
-        (`ELSEWHERE`), since only a push makes it one. Else the hub cannot tell (None)."""
+        until then. A subagent that did neither: a review (`reviews`) works on the pull request it read or reviewed
+        last (ADR-3364), before that on the job that was the task's newest turn to a pull request when the subagent was
+        created, any other one on nothing the hub knows as a head (`ELSEWHERE`), since only a push makes it one. Else
+        the hub cannot tell (None)."""
         own = _last(self._own.get(session, []), at)
         if own is not None:
             return own.pull
         subagent = self._subagents.get(session)
         if subagent is not None and not self.reviews(session):
             return ELSEWHERE
+        if subagent is not None and session in self._read:
+            return self._read[session]
         newest = _last(self._all, at if subagent is None else subagent.at)
         return newest.pull if newest is not None and newest.job else None
 
@@ -686,7 +696,12 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
         "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s", (task_id, MODE)
     ).fetchone()
     found = [Touch(session, key_of(str(repo), int(number)), at) for session, repo, number, at in written]
-    touches = Touches(found + _given(None if driver is None else driver[0]), subagents)
+    read: dict[UUID, str] = {}
+    if any(subagent.reviews for subagent in subagents.values()):
+        links = connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall()
+        # the newest link comes first, so it is the last one written here
+        read = {session: key_of(str(repo), int(number)) for session, repo, number, _when in reversed(links)}
+    touches = Touches(found + _given(None if driver is None else driver[0]), subagents, read)
     items = [
         Item(touches.on(session, None), subagent=subagent, reviews=touches.reviews(session))
         for session, subagent in subagents.items()

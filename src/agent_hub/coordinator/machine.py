@@ -86,6 +86,12 @@ run that ends without a result is started again.
 (`_interrupted`, kinds `REOFFER_KINDS`, at most `REOFFERS` times) - so `store.wake` starts a main session for exactly
 that job within the driver's interval, instead of the next job the facts would give.
 
+**A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
+head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
+check run of it runs (`_idle`) - is ordered again, first after `REVIEW_IDLE`, then after twice the time, at most
+`FIX_WAIT`, without an end (`_rested`). So `asked` is no last step: its job comes again as well, at the latest
+`CHECKS_WAIT` after its delivery, and when what it came for is there by now the head's steps go on (`_cause_over`).
+
 Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 
 **A head without change** (live run of 2026-12-22, task #2407: `review_1` of the signed empty start commit of
@@ -354,6 +360,10 @@ on an orchestrator's order instead."""
 REOFFERS = 2
 """How often the job a session that ended left without its result is offered again to a new session (module docstring,
 "An interrupted job"); after that the step's own waits decide, as before."""
+REST_KINDS = frozenset({FIX_REVIEW, FIX_CHECKS, CONFLICT, ASK})
+"""The jobs ordered again when nobody works on them (`_rested`): those whose result is a new head."""
+REST_DOUBLINGS = 3
+"""How often the idle bound of such a job doubles (`_idle`): 15, 30, 60 and then every 120 minutes (`FIX_WAIT`)."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
@@ -1194,10 +1204,11 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _waiting(state, (TURN_OPEN, None, ()))
     if state.waiting and _overtakes(facts, state):
         return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
-    if state.waiting or (facts.leads and facts.held):
-        return state  # a pull request that waits for a person by its label gets no new job (`_named` says so)
-    if not (facts.turn_ended or _urgent(facts, state)) or (state.step == ASKED and not _asked_out(facts, state)):
+    # a pull request that waits for a person by its label gets no new job (`_named` says so)
+    if state.waiting or (facts.leads and facts.held) or not (facts.turn_ended or _urgent(facts, state)):
         return state
+    if state.step == ASKED and not (_asked_out(facts, state) or _cause_over(facts, state)):
+        return _rested(facts, state, now, make_id) or state
     return _head(facts, state, now, make_id)
 
 
@@ -1293,6 +1304,41 @@ def _asked_out(facts: Facts, state: State) -> bool:
 
 _CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON)
 """The reasons of a question to the person that a conflict ends (`_asked_out`)."""
+
+
+def _cause_over(facts: Facts, state: State) -> bool:
+    """While the hub leads, what the job `ask` came for is there by now, without a new head: the checks of the head
+    ended, or the review run has a valid result. The head's steps go on with it."""
+    order = state.order
+    if not facts.leads or order is None:
+        return False
+    if order.reason == CHECKS_REASON:
+        return facts.ci in ("success", "failure")
+    review = {1: facts.review1, 2: facts.review2}.get(order.run or 0)
+    return order.reason == NO_VERDICT and review is not None and review.result != INVALID
+
+
+def _rested(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
+    """While the hub leads, the delivered fix, conflict or ask job of the head ordered again (module docstring, "A job
+    nobody works on"): nobody works on it (`_idle`), or a job `ask` is older than `CHECKS_WAIT`, whatever still counts
+    as work. None while somebody works on it."""
+    order = state.order
+    if not facts.leads or order is None or order.kind not in REST_KINDS or order.delivered_at is None:
+        return None
+    late = order.kind == ASK and now - _began(state) > CHECKS_WAIT
+    return _offered(facts, state, order, now, make_id) if late or _idle(facts, state, order, now) else None
+
+
+def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
+    """Nobody works on the delivered job `order`: the session's turn ended, no subagent, operation or check run of the
+    pull request runs, and the bound passed since the job's delivery and since the newest end of any of them. The bound
+    is `REVIEW_IDLE`, doubled with every time the job was offered again, at most `FIX_WAIT`."""
+    working = facts.operating or facts.helping or facts.checking or facts.helper_busy_since is not None
+    if working or not facts.turn_ended or not facts.helpers_read:
+        return False
+    ends = (_began(state), facts.helper_quiet_since, facts.operated_at, facts.checked_at)
+    bound: timedelta = min(REVIEW_IDLE * 2 ** min(order.reoffered, REST_DOUBLINGS), FIX_WAIT)
+    return now - max(at for at in ends if at is not None) > bound
 
 
 def asks_on(stored: dict[str, Any]) -> bool:
@@ -1404,6 +1450,11 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         return state
     if facts.records and outdated(order):
         return _anew(state, now)
+    return _offered(facts, state, order, now, make_id)
+
+
+def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: MakeId) -> State:
+    """The state with its delivered job `order` offered again as a new, undelivered one (`_interrupted`, `_rested`)."""
     again = replace(
         _renewed(facts, order),
         id=make_id(),
@@ -2081,6 +2132,9 @@ def _unpushed(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     on, at most `CHECKS_WAIT` after the step began - as long as one check run may last. The session that waits for a run
     pushes its result: its head is not missing. `DELIVERY_BOUND` after the end of an operation or a check run is its
     time to do so; the end of a subagent wakes the session at once."""
+    again = _rested(facts, state, now, make_id)
+    if again is not None:
+        return again
     waits = now - _began(state)
     if waits > FIX_WAIT and waits <= CHECKS_WAIT:
         working = facts.operating or facts.helping or facts.helper_busy_since is not None

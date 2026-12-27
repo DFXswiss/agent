@@ -2231,8 +2231,8 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
 
 
 def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody() -> None:
-    """ADR-2911: the job `ask` names why the coordinator stopped; the session repairs the cause itself, and only the
-    same cause again, or one only a person can remove, becomes an open step."""
+    """ADR-2911: the job `ask` names why the coordinator stopped; the session repairs the cause itself, another way when
+    the same cause comes again (ADR-3364), and only what a right of a person holds becomes an open step."""
     reasons = {
         "rounds": "it took 10 rounds of fixes",
         "no_verdict": "review run 1 gave no valid result for this head after 2 starts",
