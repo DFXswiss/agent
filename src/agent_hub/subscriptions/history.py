@@ -23,6 +23,8 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
   its states by the rule of a further subscription with the limit of the family's own key (`own:<family>:<owner>`),
   under that record's ID - never mixed into a sample of the first program's records. The course shows it as
   the line of that program.
+- `record_program_reading(connection, owner, family, record)`: the same after a `quota` item that names its record
+  beside the `family`, for exactly that record of the owner.
 - `record_operator(connection, device, snapshot, at)`: after an `operator_quota` item whose snapshot the hub keeps
   (`agent_hub.models.outbox`; an older snapshot changes no sample) the sample of every token file of the snapshot: its
   snapshot entry with its windows, at its `fetched_at` (the snapshot's `at` for a file never read).
@@ -58,14 +60,14 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.analysis.reads import period
-from agent_hub.credentials.records import SUBSCRIPTION
+from agent_hub.credentials.records import SUBSCRIPTION, load_identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.models import limits
 from agent_hub.models.quotas import OPERATOR_DEVICES, further_usage, operator_entry, own_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
 from agent_hub.subscriptions import steps
-from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, reading_of
+from agent_hub.subscriptions.store import FAMILY_KINDS, access_keys, family_records, reading_of, readings_of
 
 Connection = psycopg.Connection[Any]
 SAMPLE_SECONDS = BUCKET_SECONDS
@@ -212,6 +214,34 @@ def store_sample(
     if stored is not None:
         steps.write_record(connection, record, UUID(str(stored[0])), at, (reading, state, fable))
     return stored is not None
+
+
+def record_program_reading(connection: Connection, owner: UUID, family: str, record: UUID) -> None:
+    """The sample of exactly the owner's record `record` of a further program's `family`, after a `quota` item that
+    names both (module docstring): its newest reading with the states every reader of the record sees
+    (`store.rows_for`), by the limits kept under its keys (`store.access_keys`) at the reading's time. Nothing without
+    the record or a reading."""
+    kind = FAMILY_KINDS[family]
+    identity = load_identity(connection, record, kind)
+    if identity is None or identity.owner.id != owner:
+        return
+    reading = readings_of(connection, [record]).get(record)
+    if reading is None:
+        return
+    at, windows = parse_time(reading["fetched_at"]), reading["windows"]
+    held = limits.active(connection, access_keys(identity), at)
+    limit = limits.state([found for of_key in held.values() for found in of_key])
+    store_sample(
+        connection,
+        record,
+        owner,
+        kind=kind,
+        primary=identity.primary,
+        at=at,
+        reading=reading,
+        state=further_usage(windows, at, limit),
+        fable=further_usage(windows, at, limit, fable=True),
+    )
 
 
 def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:

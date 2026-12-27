@@ -27,7 +27,7 @@ page's transaction (`model.merge`: one item per session and 10 s, totals unchang
 - `triggered_by` (ADR-083 section 2), only towards a hub whose device state has the section `prompt_queue`: the person
   whose instruction the request follows from, `credentials.acting.stamp` when the record is handled (a main session:
   the acting user of its turn; a child: the acting user of its `subagent.request`); null when unknown.
-- `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the Claude
+- `subscription_id` (ADR-103), only towards a hub whose device state has `subscriptions.api >= 2`: the
   subscription record that served the request (`model.served`); null for any other access.
 
 **The hub keeps the limits** (KONZEPT E-73, ADR-818 section 6): this device marks no access used up, blocked or
