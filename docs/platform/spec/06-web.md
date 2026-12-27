@@ -3176,8 +3176,8 @@ The other task of a link row that the browser has not loaded is looked up once (
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
 - When the main session failed with `model_access_unavailable`, or with `combination_unavailable` and the detail
   `credential` because its task is pinned to a combination of either agent program, the task's owner sees a card
-  "Connect a subscription – the task continues by itself once one its agent can use is connected" that leads to the connection (§8.2); others see
-  that the owner was asked.
+  that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
+  Others see that the owner was asked.
   A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
   An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
   The start page's button for `model_access_missing` (§4.0) names the same access as the card.
@@ -5363,8 +5363,8 @@ the client shows nothing of this section and sends no `handling`.
   log plus the rows of the open cards).
   An open card shows the first ten of these rows, and "Show all {n}" leads to their list page (§12.3c C3).
   On the subpage the unassigned VMs and sessions are shown the same way as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 150 rendered (`TREE_MAX_ROWS`, ADR-086 §1
-  "Weight, not only rows"): 200 rows measured 6 258 elements, over the page budget of 6 000 (KOR-35).
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, in a window of 150 (`TREE_MAX_ROWS`, ADR-086 §1
+  "Weight, not only rows"), which the list exceeds only to keep a focused or visible row: 200 rows measured 6 258 elements, over the page budget of 6 000 (KOR-35).
   Rows are memoized on their
   content.
   The ages ("Updated 5 s ago") count in their
