@@ -22,9 +22,11 @@ member (its capacity chart counts those) until a pass fills it: every pass - at 
 recorded orgs once each and drops an org from `pending` once it is filled. A database error is not caught: it fails
 the pass as before. Once `done` and nothing is pending, a pass reads the one row and ends.
 
-The cursor row is written by the first pass (no row: the fill has not started). It is hub-wide state that names other
-orgs, so no org's export carries it (`agent_hub.backup.tables.EXCLUDED`): a restore starts on an empty target, and the
-hub's first start fills again, which writes the span rows the restore already holds.
+The cursor row is written by the first pass (no row: the fill has not started). On a hub that had no org yet, migration
+`20261227003000_org_member_span_fill_seed` wrote it as `done`: there is nothing to fill, so a pass writes nothing and
+no commit of it waits for the disk (ADR-1191, F-PR2306). The row is hub-wide state that names other orgs, so no org's
+export carries it (`agent_hub.backup.tables.EXCLUDED_SEEDED`): a restore starts on an empty target, which holds the
+seeded row, and checks the span rows it wrote against the log.
 """
 
 from __future__ import annotations
