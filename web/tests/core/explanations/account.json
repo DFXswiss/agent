@@ -43,7 +43,7 @@
     "vault-view",
     "wg-settings"
   ],
-  "open": 2,
+  "open": 0,
   "texts": {
     "account.copy-failed": "error",
     "app.error-unknown.action": "action",
@@ -175,6 +175,7 @@
     "github.ways.token-only": "action",
     "hosted.phase.closed": "state",
     "hosted.prompt.waiting": "state",
+    "hosted.reason.claim_lost": "state",
     "hosted.reason.claim_missing": "state",
     "hosted.reason.device_restart": "state",
     "hosted.reason.model_switched": "state",
@@ -205,9 +206,7 @@
     "identities.signing.scope_missing": "error",
     "identities.signing.yes": "state",
     "identities.task.co-author": "consent",
-    "identities.task.company": "open",
     "identities.task.own": "state",
-    "identities.task.private": "open",
     "identities.wg-default.private": "state",
     "invite-org.blocked.body": "warning",
     "invite-org.existing.cancelled": "state",

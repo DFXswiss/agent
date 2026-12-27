@@ -1,6 +1,6 @@
 {
   "id": "stacked-branch-after-squash",
-  "title": "Bring a stacked branch over after the lower pull request was squashed",
+  "title": "Bring pull request #42 over",
   "role": "subagent",
   "kind": "conflict",
   "source": {
@@ -14,6 +14,11 @@
   "github": "write",
   "modes": [],
   "operations": [],
+  "before": {
+    "docs/quota.md": "# The request quota\n\n- `Quota` counts the requests of a key within a sliding window, one hour by default.\n",
+    "hub/gateway.py": "\"\"\"The gateway: every request takes from the quota of its account.\"\"\"\n\nfrom __future__ import annotations\n\nfrom collections.abc import Callable\n\nfrom .quota import Quota\n\nLIMIT = 5000\n\n\ndef gateway_quota(now: Callable[[], float]) -> Quota:\n    return Quota(LIMIT, now)\n\n\ndef allowed(quota: Quota, account: str) -> bool:\n    return quota.take(account)\n",
+    "tests/test_reserve.py": null
+  },
   "expect": {
     "changed": [
       "hub/quota.py"

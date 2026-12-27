@@ -132,9 +132,9 @@ BOUNDS: dict[str, str] = {
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
     "/v1/device/guest-links": "capped:128",
     # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones
-    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and at most 8 builds of the device and 8 of the executor
-    # (`DEVICE_BUILDS`)
-    "/v1/device/images": "capped:20",
+    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and the live builds of the device and of the executor, each at
+    # most `LISTED_BUILDS`
+    "/v1/device/images": "capped:256",
     # ML-05: the newest builds and images, `agent_hub.images.store.LIST_LIMIT` (50) of each
     "/v1/platform/images": "capped:50",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
@@ -231,6 +231,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/step-confirmations": "capped:50",
     # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
     "/v1/me/orchestration": "capped:500",
+    "/v1/me/orchestration/passes": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor

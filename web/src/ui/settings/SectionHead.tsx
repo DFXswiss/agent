@@ -5,12 +5,19 @@ import type { ReactNode } from 'react';
 import { CARD_HEAD, CARD_TITLE, TOOLS } from '../screens/task/look';
 import { sectionAnchor } from './pages';
 
-export function SectionHead(props: { readonly id: string; readonly title: string; readonly children?: ReactNode }) {
+export function SectionHead(props: {
+  readonly id: string;
+  readonly title: string;
+  /** The (i) of the title (`calm/Info.tsx`), beside it. */
+  readonly info?: ReactNode;
+  readonly children?: ReactNode;
+}) {
   return (
     <div className={CARD_HEAD}>
       <h2 id={sectionAnchor(props.id)} className={CARD_TITLE}>
         {props.title}
       </h2>
+      {props.info}
       {props.children !== undefined && <div className={TOOLS}>{props.children}</div>}
     </div>
   );

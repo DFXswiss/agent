@@ -130,6 +130,8 @@ OTHER_BRACES = {
     # commit (ADR-1661, #2801)
     "20261226095416_github_mirror_run_origin": "'^[a-z][a-z0-9_]{0,63}$'",
     "20261226095417_core_branch_linear": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the empty arrays a merge of the packed course rows starts from (ADR-3046, #3046)
+    "20261226203500_subscription_course": "at := '{}';",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

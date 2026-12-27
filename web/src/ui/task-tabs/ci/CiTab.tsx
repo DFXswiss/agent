@@ -272,8 +272,6 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
       data-testid="task.ci"
       data-status={load.status}
     >
-      {/* the design has no sentence under a heading: the explanation is for a screen reader */}
-      <p className="sr-only">{t('ci.intro')}</p>
       {run !== null && (
         <Link
           to={{ pathname: location.pathname, search: '?tab=ci' }}
