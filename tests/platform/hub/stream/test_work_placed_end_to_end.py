@@ -71,7 +71,12 @@ class Device:
         self.process = context.Process(target=run_device, args=(spec, theirs))
         self.process.start()
         theirs.close()
-        self._answer()
+        try:
+            self._answer()
+        except BaseException:  # no scene knows this device yet, so nobody else ends its process
+            self.process.kill()
+            self.process.join(30)
+            raise
 
     def _answer(self) -> Any:
         assert self.pipe.poll(90), "the device does not answer"

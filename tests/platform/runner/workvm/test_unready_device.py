@@ -311,7 +311,7 @@ SILENT = pytest.mark.parametrize(
 def test_a_silent_hub_holds_the_devices_own_refusal_back_only_shortly(
     world: World, reason: str, silence: Exception
 ) -> None:
-    """Three polls without an answer, not the whole time of the queue; then the device's own checks answer."""
+    """Two polls without an answer, not the whole time of the queue; then the device's own checks answer."""
     lack(world, reason)
 
     async def body(vms: WorkVms) -> tuple[OperationFailed, HubSide]:
@@ -321,9 +321,78 @@ def test_a_silent_hub_holds_the_devices_own_refusal_back_only_shortly(
 
     failed, hub = world.run(body)
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", False, MESSAGES[reason])
-    assert hub.actions == ["poll", "poll", "poll", "close"]
-    assert world.sleeps.count(manager_module.QUEUE_POLL) * manager_module.QUEUE_POLL == manager_module.SILENT_HUB_S
+    assert hub.actions == ["poll", "poll", "close"]
+    assert world.sleeps.count(manager_module.QUEUE_POLL) == 1  # a third poll would have no time left
     assert (rows(world), world.calls) == ([], [])
+
+
+class Hanging(HubSide):
+    """A hub that takes every connection and never answers a poll, or only never a `close` (`polls` False)."""
+
+    def __init__(self, *answers: Any, polls: bool = True) -> None:
+        super().__init__(*answers)
+        self.polls, self.waits, self.back = polls, 0, asyncio.Event()
+
+    async def start(self, body: Mapping[str, Any]) -> Any:
+        found = await super().start(body)
+        if self.polls or body["action"] == "close":
+            self.waits += 1
+            try:
+                await self.back.wait()
+            finally:
+                self.waits -= 1
+        return found
+
+
+@pytest.mark.parametrize("polls", [True, False], ids=["every-request", "close-alone"])
+@REASONS
+def test_a_hub_that_never_answers_holds_the_devices_own_refusal_back_only_shortly(
+    world: World, monkeypatch: pytest.MonkeyPatch, reason: str, polls: bool
+) -> None:
+    """The poll ends with the time of a silent hub, and the refusal does not wait for the close: that goes on by itself
+    and ends once the hub answers."""
+    lack(world, reason)
+    monkeypatch.setattr(manager_module, "SILENT_HUB_S", 0.2)
+
+    async def body(vms: WorkVms) -> OperationFailed:
+        hub = Hanging("closed", polls=polls)
+        asking(world, vms, hub)
+        async with asyncio.timeout(10):
+            failed = await refused(vms)
+        assert hub.actions == ["poll", "close"]
+        assert hub.waits == len(vms.closing) == 1  # the poll was given up, the close is on its way
+        assert not vms.hub_calls
+        closing = set(vms.closing)
+        hub.back.set()
+        await asyncio.wait(closing, timeout=10)
+        assert (hub.waits, len(vms.closing)) == (0, 0)
+        return failed
+
+    failed = world.run(body)
+    assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", False, MESSAGES[reason])
+    assert (rows(world), world.calls) == ([], [])
+
+
+@pytest.mark.parametrize("start", ["ready", "placed"])
+def test_a_slow_answer_ends_no_start_that_may_get_its_vm(
+    world: World, monkeypatch: pytest.MonkeyPatch, start: str
+) -> None:
+    """The limit holds for no start this device can take, and for none with a placement: its VM may run there."""
+    world.boundary = start == "ready"
+    monkeypatch.setattr(manager_module, "SILENT_HUB_S", 0.05)
+
+    async def slow() -> None:
+        await asyncio.sleep(0.3)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("grant") if start == "ready" else HubSide(answer("placed"), answer("running"))
+        hub.on_poll = {1 if start == "ready" else 2: slow}
+        asking(world, vms, hub)
+        assert (await vms.request(session(), {"cpus": 4}))["created"] is True
+        return hub
+
+    assert world.run(body).actions == (["poll", "close"] if start == "ready" else ["poll", "poll", "close"])
+    assert rows(world) == [("running", None, None, False) if start == "ready" else ("running", None, PLACEMENT, True)]
 
 
 @SILENT
@@ -333,7 +402,7 @@ def test_a_start_the_hub_answered_goes_on_through_a_silence(world: World, before
     silences begins the time anew."""
     world.boundary = False
     placed = [answer("placed"), silence, silence, silence, answer("running")]
-    waiting = [silence, "waiting", silence, silence, answer("running")]
+    waiting = [silence, "waiting", silence, answer("running")]
 
     async def body(vms: WorkVms) -> HubSide:
         hub = HubSide(*(placed if before == "placed" else waiting))
@@ -341,7 +410,7 @@ def test_a_start_the_hub_answered_goes_on_through_a_silence(world: World, before
         assert (await vms.request(session(), {"cpus": 4}))["created"] is True
         return hub
 
-    assert world.run(body).actions == ["poll"] * 5 + ["close"]
+    assert world.run(body).actions == ["poll"] * (5 if before == "placed" else 4) + ["close"]
     assert rows(world) == [("running", None, PLACEMENT, True)]
 
 

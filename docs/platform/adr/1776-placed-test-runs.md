@@ -157,11 +157,22 @@ Decision:
 
 1. The condition of section 9 that V1, V7, V23 and V66 of the hub call inventory are repaired before `placed_test_runs` goes on in `stg` or `prd` is lifted.
 2. The physical acceptance run of section 9 on two devices with real VMs stays the condition for switching it on, first in `dev`.
-3. The four stay in the inventory with their real values, and none of them is called repaired or within the bound because of this amendment:
-   - V1, the device's state: 129.1 ms, the slowest of 14 requests over the bound among 6,400.
-   - V7, `POST /v1/tasks`: one `COMMIT` of 107.3 ms.
-   - V23, `POST /v1/device/work-start`: one request of 116.0 ms and one `COMMIT` of 579.3 ms.
-   - V66, the report and the cancel of a placed run: one cancel of 111.2 ms on 2026-12-19; with #2845 the slowest report of its run took 17.5 ms, which is within the bound (V66).
-4. A row of `docs/platform/measurements/response-times.csv` that is over the bound gets the real value and an ignore entry; no limit, test or timeout is changed for it.
+3. **The switch goes on with these known values.**
+   The four stay in the inventory as violations, and none is called repaired or within the bound because of this amendment.
+   The newest values the inventory holds, read on 2026-12-27:
+   - [V1](../hub-call-inventory/V1.md), `GET /v1/device/state`: in production on 2026-12-27, 04:20 to 04:27 UTC, 183 of 227 requests over 100 ms, slowest 1,058 ms.
+     In a single test run 129.1 ms, the slowest of 14 requests over the bound among 6,400.
+   - [V23](../hub-call-inventory/V23.md), `POST /v1/device/work-start`: in production on 2026-12-26 a median of 0.6 to 3.1 s.
+     #2805 has since taken the global audit lock, the cause named there, off this call; the entry holds no production value from after it.
+     In single test runs of 2026-12-27 34 of 368 requests over 100 ms, slowest 513.4 ms, one request of 116.0 ms and one `COMMIT` of 579.3 ms.
+   - [V7](../hub-call-inventory/V7.md), `POST /v1/tasks`: the entry holds no production value.
+     In single test runs one `COMMIT` of 150.6 ms on 2026-12-26 and one of 107.3 ms on 2026-12-27.
+   - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: no production value, because the switch is off everywhere.
+     In a single test run of 2026-12-19 one cancel of 111.2 ms; in the run measured with #2845, on a small scene, the slowest report took 17.5 ms.
+4. No repair of these overruns is planned, by the owner's instruction; that is the answer to who repairs an ignored row of these calls.
+5. The rows of these calls in `docs/platform/measurements/response-times.csv` are within the bound today and carry no ignore entry, because that list measures the hub of the tests, not production.
+   A row that a real run puts over 100 ms gets that value and an ignore entry through `scripts/response_times.py`.
+   An entry lasts at most 30 days ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) and is renewed while the owner's instruction holds.
+   No value and no entry is written without such a run, and no limit, test or timeout is changed for it.
 
 This amendment switches nothing on.

@@ -292,8 +292,8 @@ arrives there within `START_WITHIN` or never, its VM is ready within as long aga
 ends within `START_TIMEOUT`. The rest is a margin, no proof: a `limactl` that was cut off does not say when the helper
 in the VM ended."""
 SILENT_HUB_S = 4.0
-"""How long a start this device cannot take asks a hub that does not answer (`WorkVms._heard`), in seconds: three polls
-`QUEUE_POLL` apart, then the device names its own reason."""
+"""How long a start this device cannot take waits for a hub that does not answer (`WorkVms._hub_time`), in seconds: a
+poll without an answer ends then, and none begins that would have no time left. Then the device names its own reason."""
 GIB = 1024**3
 """Bytes of a GiB (`Instance.disk_bytes` of `limactl list --json` in GiB, `_clone_disk`)."""
 _LIMA_MESSAGE = re.compile(r'\bmsg="((?:[^"\\]|\\.)*)"')
@@ -1595,6 +1595,8 @@ class WorkVms:
         self.placed_processes: Counter[str] = Counter()
         """Per placed VM the long-lived processes of its session that run in it or start for it (`placed_target._held`):
         they are no call in progress and stand in no job list, and while one lives the VM is not unused (`_unused`)."""
+        self.closing: set[asyncio.Task[None]] = set()
+        """The closes of hub tickets their start did not wait for to the end (`_end_ticket`), kept until they end."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -2616,24 +2618,41 @@ class WorkVms:
                 await self._end_ticket(waiter, request, send)
 
     def _heard(self, waiter: Waiter, state: str, asked: datetime) -> None:
-        """Note the hub's answer to the poll sent at `asked`. A start this device cannot take (`Waiter.elsewhere`) ends
-        `NotPlaced` once the hub has not answered for `SILENT_HUB_S`, so the session gets the device's own reason soon.
-        One with a placement polls on: its VM may run on the other device."""
+        """Note the hub's answer to the poll sent at `asked`. A start with a limit for a silent hub (`_hub_time`) ends
+        `NotPlaced` when its next poll would have no time left, so the session gets the device's own reason soon."""
         if state != NO_ANSWER:
             waiter.silent_since = None
             return
         waiter.silent_since = waiter.silent_since or asked
-        silent = (self.deps.now() - waiter.silent_since).total_seconds()
-        if waiter.elsewhere and waiter.placement is None and silent >= SILENT_HUB_S:
+        left = self._hub_time(waiter)
+        if left is not None and left <= QUEUE_POLL:
             raise NotPlaced
+
+    def _hub_time(self, waiter: Waiter) -> float | None:
+        """How long a start this device cannot take (`Waiter.elsewhere`) still waits for a hub that does not answer, in
+        seconds: `SILENT_HUB_S` from the first poll without an answer. None: no such limit, for every other start and
+        for one with a placement, whose VM may run on the other device."""
+        if not waiter.elsewhere or waiter.placement is not None:
+            return None
+        since = waiter.silent_since
+        silent = 0.0 if since is None else (self.deps.now() - since).total_seconds()
+        return min(max(SILENT_HUB_S - silent, 0.0), SILENT_HUB_S)
 
     async def _ask_hub(
         self, waiter: Waiter, body: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
     ) -> str | Mapping[str, Any]:
         """The hub's answer to one request of the ticket. Its `impossible` ends the start with the hub's sentence, but
-        one this device could not take as every end without a VM (`_without_vm`)."""
+        one this device could not take as every end without a VM (`_without_vm`). A hub that takes the request and never
+        answers holds such a start no longer than one that cannot be reached (`_hub_time`)."""
+        limit = asyncio.timeout(self._hub_time(waiter))
         try:
-            answer: str | Mapping[str, Any] = await send(body)
+            async with limit:
+                answer: str | Mapping[str, Any] = await send(body)
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            waiter.silent_since = waiter.silent_since or self.deps.now()
+            raise NotPlaced from None
         except HubImpossible as ended:
             if waiter.elsewhere:
                 raise await self._without_vm(waiter, ended) from None
@@ -2661,14 +2680,33 @@ class WorkVms:
         self, waiter: Waiter, request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
     ) -> None:
         """The poll of a hub ticket is over: a start without its VM closes the ticket, a granted one keeps the request
-        for the close after its boot (`_leave`)."""
+        for the close after its boot (`_leave`).
+
+        A start this device could not take (`Waiter.elsewhere`) waits for the answer to the close at most
+        `SILENT_HUB_S`, and not at all for a hub that was silent already; the close goes on by itself (`closing`). One
+        that never reaches the hub leaves nothing behind there: no poll renews the ticket any more, so its lease lapses
+        after 30 s (`agent_hub.capacity.starts.LEASE`), 90 s with a placement (`ATTEMPT_LEASE`). From then on it holds
+        no grant and counts as no waiting start, though its row stays. A placement this runner never heard of ends
+        before its VM started with its target's next report (`agent_hub.workplace.store.source_gone`), afterwards
+        because this runner does not name it among those it holds (`held` there)."""
         self.hub_calls.pop(waiter.ticket, None)
-        if not waiter.granted:
-            waiter.left.set()
-            with contextlib.suppress(Exception):
-                await send({**request, "action": "close"})
-        else:
+        if waiter.granted:
             waiter.grant = request
+            return
+        waiter.left.set()
+        close = self._close_ticket(request, send)
+        if not waiter.elsewhere:
+            await close
+            return
+        closing = asyncio.create_task(close, name=f"{TEARDOWN}{waiter.ticket}")
+        self.closing.add(closing)
+        closing.add_done_callback(self.closing.discard)
+        await asyncio.wait({closing}, timeout=SILENT_HUB_S if waiter.silent_since is None else 0)
+
+    @staticmethod
+    async def _close_ticket(request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]) -> None:
+        with contextlib.suppress(Exception):
+            await send({**request, "action": "close"})
 
     async def _granted(self, waiter: Waiter, found: WorkVm) -> WorkVm:
         """The start of a hub ticket has its VM: it leaves the queue once its caller has it (`_leave`)."""

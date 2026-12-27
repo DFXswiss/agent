@@ -11,7 +11,8 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
   - the device state lists `work_placements` to it, always empty;
   - it sends `{held: []}` to `POST /v1/device/work-placements/cancel` once a minute, one call per device, and gets `{ended: []}`;
   - a device without a work image, without the volume of its slot homes or without its boundary asks the hub before it refuses a work VM: its poll names the reason as `unready` and is answered like a `close`, so the refusal is the one of today.
-    A hub that does not answer holds that refusal back for about 4 s (three polls, 2 s apart), or for one unanswered request where that takes longer.
+    A hub that does not answer holds that refusal back for at most 4 s, also one that takes the request and stays silent.
+    The refusal does not wait for the close of the ticket then: it is sent in the background, and one that never arrives leaves a ticket whose lease lapses by itself.
 - **What the switch changes once it is on:** the hub places a work start of a device that announced `work.placed` on any eligible device that announced it as well, the caller's own device by the same path.
   A device whose runner does not announce it neither gets nor hands over a work VM and works as before.
 - **Deploy order: the hub first, then the runners.**

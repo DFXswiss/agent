@@ -123,7 +123,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   `retryable:false`).
   Once the runner's connection announced `work.placed` (ML-18, every runner since contracts/changes/ML-18-ANNOUNCED.md) it asks the hub first, also while the volume of the slot homes is away: its polls name the reason as `unready`, and the hub places the start on another device (`WorkVms._elsewhere`, contracts/changes/ML-18-UNREADY-DEVICE.md).
   A device that becomes unready only between that look and the check of the start asks the hub as well before it refuses.
-  A hub that has not answered such a start for 4 s and placed nothing for it is asked no longer: the device names its own reason then.
+  A hub that does not answer such a start and placed nothing for it holds it for at most 4 s, whether it cannot be reached or takes the request and stays silent: a poll ends then, and the device names its own reason.
+  The device does not wait longer for the answer to the close of the ticket either; a ticket whose close never arrives holds nothing at the hub once its lease lapsed (30 s, with a placement 90 s).
   When no other device gives it a VM, the device's own checks answer: the session gets the true reason, with the code and message above, or a start here by a new ticket if the device can start again.
   This holds for `closed`, also after a placement that never started, for `impossible`, for a wait the hub or the queue's time ends, and for a grant to this device.
   The time already waited for another device comes on top of the time of these checks and of that new ticket.
