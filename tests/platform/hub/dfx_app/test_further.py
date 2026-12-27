@@ -409,6 +409,41 @@ def test_an_answer_from_before_a_withdrawal_never_counts_after_the_name_is_back(
     assert not made.further_pending()
 
 
+def test_an_installation_off_the_list_is_not_asked_for_by_a_check_that_named_it(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """While GitHub is asked for the first installation, the organization takes the second one off. Asked for then, its
+    good answer would count as soon as the name is back, though the check of the new name got no answer."""
+    world.named = (GIFTS, THIRD)
+    made = _provider(world, key)
+    made.verify()
+    gifts, third = world.gifts.handler, world.third.handler
+    asked: list[httpx.Request] = []
+
+    def withdrawn_meanwhile(request: httpx.Request) -> httpx.Response:
+        world.gifts.handler = gifts  # type: ignore[method-assign]
+        world.named = (GIFTS,)
+        made.verify_further()
+        return gifts(request)
+
+    def named_again_meanwhile(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        if len(asked) == 1:
+            world.named = (GIFTS, THIRD)
+            assert made.verify_further()[8484] == "unreachable"
+        elif len(asked) == 2:
+            raise httpx.ConnectError("down")
+        return third(request)
+
+    world.gifts.handler = withdrawn_meanwhile  # type: ignore[method-assign]
+    world.third.handler = named_again_meanwhile  # type: ignore[method-assign]
+    outcome = made.verify_further()
+    assert isinstance(outcome[7373], Further)
+    assert outcome[8484] == "further_ended"
+    assert asked == []
+    assert _code(made, "third-org/site") == "repo_outside_account"
+
+
 def test_an_earlier_refusal_neither_drops_nor_decides_for_a_check_still_running(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
