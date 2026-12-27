@@ -33,8 +33,8 @@ from typing import Any
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.pulls import reader, store, told
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import etag_figures, reader, store, told
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 
 LOG = logging.getLogger("agent_hub.pulls")
 INTERVAL_SECONDS = 5.0
@@ -57,7 +57,7 @@ class _Lane:
 def _client(context: Any, found: reader.Reader) -> GitHubApp | None:
     """The job's own client under the reader's guard (tied again on every pass: the reader may get a new one)."""
     if _Lane.app is None:
-        _Lane.app = github_access.client_for(context.config, parallel=True)
+        _Lane.app = named(github_access.client_for(context.config, parallel=True), etag_figures.READY)
     if _Lane.app is not None and found.app is not None:
         _Lane.app.guard = found.app.guard
     return _Lane.app

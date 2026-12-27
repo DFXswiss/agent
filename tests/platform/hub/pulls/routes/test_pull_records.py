@@ -229,6 +229,39 @@ def test_a_page_of_the_records_holds_the_named_limit_and_the_total_of_every_page
         assert refused == {"error": "request_invalid", "detail": {"pointers": ["/limit"]}}, value[:9]
 
 
+def test_a_page_of_the_records_and_its_total_are_one_snapshot(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record that commits on another connection between the page and the count is in neither of them; the next read
+    has it in both."""
+    world = World(desk, seed)
+    written = [str(world.notice(seconds).id) for seconds in range(2)][::-1]
+    path = pull_path(desk) + "/records"
+    original = store.records_of_pull
+    meanwhile: list[str] = []
+
+    def written_between(connection: Any, *args: Any, **kwargs: Any) -> store.Page:
+        execute = connection.execute
+
+        def then_write(query: Any, *more: Any, **named: Any) -> Any:
+            found = execute(query, *more, **named)
+            if query == store.RECORDS_OF_PULL:
+                meanwhile.append(str(world.notice(9).id))
+            return found
+
+        with monkeypatch.context() as patch:
+            patch.setattr(connection, "execute", then_write)
+            return original(connection, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "records_of_pull", written_between)
+        answer = get(desk, path)
+    assert len(meanwhile) == 1
+    assert ([item["id"] for item in answer["records"]], answer["total"]) == (written, 2)
+    after = get(desk, path)
+    assert ([item["id"] for item in after["records"]], after["total"]) == ([*meanwhile, *written], 3)
+
+
 def test_the_records_of_the_earlier_heads_leave_the_current_head_out(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:

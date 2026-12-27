@@ -11,7 +11,7 @@ import {
   prefsCollapseLocks,
   shownOpen,
 } from '../../src/core/calm/collapse';
-import { countsNeedAttention, type OverviewCounts } from '../../src/core/subscriptions/overview-view';
+import { countsNeedAttention } from '../../src/core/subscriptions/overview-view';
 
 function memory(): PrefStorage & { readonly map: Map<string, string> } {
   const map = new Map<string, string>();
@@ -123,16 +123,17 @@ describe('the locks of a user in the preferences', () => {
 });
 
 describe('the warning that opens the sections of the subscriptions', () => {
-  const counts = (workspace: { counted: number; usable: number } | null, asking: number): OverviewCounts =>
-    ({ all: 3, view: 0, asking, workspace }) as unknown as OverviewCounts;
+  const none = { own: 0, orgs: 0 };
 
   it('is the red of "Usable now" or "Action needed", nothing else', () => {
-    expect(countsNeedAttention(counts({ counted: 3, usable: 2 }, 0))).toBe(false);
-    expect(countsNeedAttention(counts({ counted: 3, usable: 0 }, 0))).toBe(true);
+    expect(countsNeedAttention({ counted: 3, usable: 2 }, none)).toBe(false);
+    expect(countsNeedAttention({ counted: 3, usable: 0 }, none)).toBe(true);
     // nothing counted is no warning (the figure shows a dash)
-    expect(countsNeedAttention(counts({ counted: 0, usable: 0 }, 0))).toBe(false);
-    expect(countsNeedAttention(counts(null, 0))).toBe(false);
-    expect(countsNeedAttention(counts(null, 1))).toBe(true);
-    expect(countsNeedAttention(counts({ counted: 3, usable: 3 }, 2))).toBe(true);
+    expect(countsNeedAttention({ counted: 0, usable: 0 }, none)).toBe(false);
+    expect(countsNeedAttention(null, none)).toBe(false);
+    expect(countsNeedAttention(null, { own: 1, orgs: 0 })).toBe(true);
+    expect(countsNeedAttention({ counted: 3, usable: 3 }, { own: 0, orgs: 2 })).toBe(true);
+    // a number that is not known warns of nothing
+    expect(countsNeedAttention({ counted: 3, usable: 3 }, { own: null, orgs: null })).toBe(false);
   });
 });

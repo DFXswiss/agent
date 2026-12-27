@@ -32,6 +32,7 @@ import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
+import { account, answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { addresses, sealedAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
@@ -1065,7 +1066,7 @@ describe('who used how much: one subscription', () => {
     const total = await screen.findByTestId('subusage.total');
     expect(total).toHaveTextContent('Total16K tokens');
     expect(within(total).getByTestId('subusage.total.estimated')).toHaveTextContent(/^–$/);
-    expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&since=2026-11-');
+    expect(t.client.of(USAGE).at(-1)!.target).toContain(`period=range&subscription=${SUB}&since=2026-11-`);
     expect(screen.getByTestId('subusage.from')).toHaveValue('2026-11-20');
     expect(screen.getByTestId('subusage.to')).toHaveValue('2026-11-21');
     // only the end of the span changes: a valid span is read
@@ -1132,9 +1133,12 @@ describe('the pages of "Who used how much"', () => {
   it('is linked from "My subscriptions", which reads no usage overview, and links back', async () => {
     const t = await world();
     onUsage(t, () => answer('five_hour', [entry(t)], peopleOf(t)));
+    // the overview reads the summary alone, no list: the reader's own subscription and the two shared ones
+    const three = [account(SUB), account(POOL, { source: 'shared' }), account(OTHER, { source: 'shared' })];
+    t.client.on(SUMMARY, () => summaryAnswer(NOW, variant(NOW, three)));
     const { router } = mount(t, PAGES, '/subscriptions');
-    // the subscriptions are read and shown: the page has everything it shows, and still no request of the overview
-    expect(await screen.findByTestId('subscriptions.add')).toBeVisible();
+    // the totals are read and shown: the page has everything it shows, and still no request of the overview
+    expect(await screen.findByTestId('subscriptions.all.link')).toBeVisible();
     expect(screen.queryByTestId('subusage.section')).toBeNull();
     expect(t.client.of(USAGE)).toHaveLength(0);
     const link = screen.getByTestId('subscriptions.usage.link');

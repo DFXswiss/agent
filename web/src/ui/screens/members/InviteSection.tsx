@@ -38,6 +38,7 @@ import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { useTableSort } from '../../calm/useTableSort';
 import { DialogActions } from '../../responsive/Sheet';
+import { AccessPicker } from './AccessPicker';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
 import { sameValue, useRowWindow } from './lists';
 import { PagedNotes } from './PagedNotes';
@@ -95,12 +96,6 @@ export function InviteForm({ org, state, directory, onCreated, onCancel }: Invit
       setCode(actionErrorCode(failure));
     }
     setBusy(false);
-  };
-  const choose = (wg: string, value: string) => {
-    const next = { ...wgs };
-    if (value === '') delete next[wg];
-    else next[wg] = value as Access;
-    setWgs(next);
   };
   return (
     <form
@@ -166,21 +161,7 @@ export function InviteForm({ org, state, directory, onCreated, onCancel }: Invit
           })}
         </select>
       </label>
-      {choices.map((wg) => (
-        <label key={wg} className={LABEL}>
-          {directory.workgroups.get(wg) ?? t('members.wg.unnamed')}
-          <select
-            className={FIELD}
-            value={wgs[wg] ?? ''}
-            onChange={(event) => choose(wg, event.target.value)}
-            data-testid={`members.invite.wg.${wg}`}
-          >
-            <option value="">{t('members.access.none')}</option>
-            <option value="read">{t('members.access.read')}</option>
-            <option value="write">{t('members.access.write')}</option>
-          </select>
-        </label>
-      ))}
+      <AccessPicker wgs={choices} directory={directory} value={wgs} onChange={setWgs} testId="members.invite.wg" />
       <InfoField
         info={
           <Info topic={t('members.invite.message')} testId="members.invite.message.info">

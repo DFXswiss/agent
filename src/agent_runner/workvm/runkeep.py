@@ -4,20 +4,32 @@
 A daemon start empties `<runner home>/tmp`, where a run has its scratch directory, so these files lie next to the result
 files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind per operation:
 
-- `workspace`: the exported workspace as it was when the run was requested - a hard link to the run's scratch file, no
-  second copy. A run the platform starts again tests exactly that state, not what the session changed since;
+- `workspace`: the exported workspace as it was when the run was requested, with the files of the earlier runs it names
+  (`files_from`) - a hard link to the run's scratch file, no second copy. A run the platform starts again tests exactly
+  that state, not what the session changed since;
+- `snapshot`: the digest of that workspace, against which it is checked before it is used again, and the `files_from` of
+  the result; written before the workspace. It also names the digest of the requested state (`requested`, None when it
+  was never known) and says whether the kept workspace is another one (`anew`);
 - `begun`: what the next runner needs to go on with the run whose job is about to start (`testrun.TestRuns._begin`): the
   job in its VM with its start and time limit, the VM's lifetime as it was fixed, the hash of the duplicate key and the
-  result files the run names and got;
+  result files the run names and got; of a placed run the ticket at the hub instead of the job;
+- `tail`: the end of the output of the run that goes on, its length and the job's time by then, renewed while the output
+  grows and when the runner stops: the last lines of a run whose VM did not outlive the restart;
 - `result`: the result of a run that ended, with its tail, written before its row says so. The row keeps no output
   (ADR-776 section 2a), so without this file a restart between the end of the run and the end of its operation would
   lose the result of a finished run;
 - `lost`: the same of a run a restart ended (`error`, `restart`), for the operation that starts it again.
 
+One more is named by an attempt instead of an operation, since its operation is another device's:
+
+- `placed`: the `begun` of an attempt the hub placed on this device (`agent_runner.runplace.target`), with its order,
+  its VM, the end of its output (`saved`, as `tail`) and, before that VM goes, the end of its run (`ended`). It goes
+  once the sealed result is in the store (`Folder.forget`).
+
 Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
-afterwards (`taskwipe`, `sealfile`); the hub gets none. A file goes once its operation is not `executing` any more
-(`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run goes
-on without it."""
+afterwards (`taskwipe`, `sealfile`); the hub gets none. A file of an operation goes once that is not `executing` any
+more (`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run
+goes on without it."""
 
 from __future__ import annotations
 
@@ -36,16 +48,20 @@ from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
 
 WORKSPACE = "workspace"
+SNAPSHOT = "snapshot"
 BEGUN = "begun"
+TAIL = "tail"
 RESULT = "result"
 LOST = "lost"
+PLACED = "placed"
 PART = ".part"
-_NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|begun|result|lost)(?:\.part)?$")
+_NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|snapshot|begun|tail|result|lost)(?:\.part)?$")
+_PLACED_RE = re.compile(r"^([0-9a-f-]{36})\.([0-9a-f-]{36})\.placed(?:\.part)?$")
 
 
-def _names(root: Path) -> list[str]:
+def _names(root: Path, wanted: re.Pattern[str] = _NAME_RE) -> list[str]:
     try:
-        return [name for name in os.listdir(root) if _NAME_RE.fullmatch(name)]
+        return [name for name in os.listdir(root) if wanted.fullmatch(name)]
     except FileNotFoundError:
         return []
 
@@ -109,8 +125,8 @@ class Folder:
         return True
 
     async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
-        """Keep a record of a run (`BEGUN`, `RESULT` or `LOST`), in place of an earlier one of the operation; False
-        when it could not be written."""
+        """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation (of the
+        attempt for `PLACED`); False when it could not be written."""
         try:
             await bulkio.run(
                 _write, self.path(task_id, operation_id, kind), task_id, json.dumps(dict(record)).encode("utf-8")
@@ -129,6 +145,24 @@ class Folder:
             self._failed(kind, operation_id, error)
             return None
         return found if isinstance(found, dict) else None
+
+    async def placed(self) -> list[tuple[str, str]]:
+        """The task and the attempt of every kept `PLACED` record; none when the directory cannot be read, so the runs
+        of this device are judged all the same."""
+        try:
+            names = await bulkio.run(_names, self.directory, _PLACED_RE)
+        except OSError as error:
+            self._failed(PLACED, "unknown", error)
+            return []
+        return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
+
+    async def forget(self, task_id: str, placement_id: str) -> None:
+        """Remove the `PLACED` record of an attempt."""
+        name = self.path(task_id, placement_id, PLACED).name
+        try:
+            await bulkio.run(_remove, self.directory, [name, name + PART])
+        except OSError as error:
+            self._failed(PLACED, placement_id, error)
 
     async def names(self) -> list[str]:
         """The kept files by name (`sweep`)."""

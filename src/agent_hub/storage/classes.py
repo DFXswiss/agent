@@ -389,6 +389,7 @@ def _same_queue(newer: Any, older: Any) -> bool:
 
 
 MEASURED_CAPACITY = frozenset({"vm_memory_used_mib", "vm_slots_free"})
+"""`vm_slots_free` stands only in versions kept from before contracts/changes/VM-SLOTS.md; the hub stores it no more."""
 
 
 def _same_capacity(newer: Any, older: Any) -> bool:

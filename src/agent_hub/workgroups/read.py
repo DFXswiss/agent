@@ -39,11 +39,11 @@
   that failed on the device in the hub's window and whether they take it out of the placement of new sessions.
 
 Every device row of these lists carries the capacity fields of `agent_hub.scheduler.core.Capacity.fields` (the reported
-`capacity`, `capacity_low` with `capacity_reasons`, `memory_use`, `load` and `session_limit`): the scheduler's
-own rule, served once, which the clients show without judging the inputs again. `load` is the device's one load
-score with the two figures behind it and whether it is fresh (ADR-819, `agent_hub.scheduler.load.load_json`; null for
-a device that never reported a measurement), and the free figure the hub stored with the same measurement (`free`,
-`free_binding`, `free_shares`; ADR-2020 D-2020-15), read from its columns, never computed here.
+`capacity`, `capacity_low` with `capacity_reasons`, `memory_use` and `load`): the scheduler's own rule, served once,
+which the clients show without judging the inputs again. `load` is the device's one load score with the two figures
+behind it and whether it is fresh (ADR-819, `agent_hub.scheduler.load.load_json`; null for a device that never reported
+a measurement), and the free figure the hub stored with the same measurement (`free`, `free_binding`, `free_shares`;
+ADR-2020 D-2020-15), read from its columns, never computed here.
 
 Both lists are bounded (ADR-086 section 2, `agent_hub.events.paging`): without `before`/`limit` at most `DEVICES_MAX`
 devices (the newest enrolments; `truncated: true` when cut, the candidates are ranked within them), or one page in

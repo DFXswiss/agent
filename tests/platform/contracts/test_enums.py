@@ -49,6 +49,9 @@ SPEC_ERRORS: dict[int, str] = {
     " identity_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction"
+    # ADR-1417 (contracts/changes/COORDINATOR-STAYS-ON.md): a session never switches the coordinator off while its task
+    # has an open pull request
+    " mode_stays_on"
     # ADR-1750 section 5 (contracts/changes/STEP-CONFIRMATION.md): a step of the person without its confirmation
     " confirmation_required",
     404: "not_found invite_unknown pairing_unknown identity_unproven",
@@ -738,6 +741,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR1661_PARITY_AUDIT = "pr.parity"
+"""The hub compared the recorded pull request intents of a core repository with what happened on a day (ADR-1661
+section 6 step 3, contracts/changes/ADR-1661.md)."""
 ADR2925_AUDIT = "pr.note"
 """A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
 contracts/changes/ADR-2925.md)."""

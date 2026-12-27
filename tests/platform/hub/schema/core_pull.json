@@ -67,7 +67,12 @@
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
     "(repo_id, number) WHERE (state = 'open'::text)",
-    "(repo_id, number) WHERE (release AND (state = 'open'::text))"
+    "(repo_id, number) WHERE (release AND (state = 'open'::text))",
+    "(repo_id DESC, state, number DESC, release, author, class, mergeable, merge_ready, id) WHERE (state <> 'open'::text)",
+    "(repo_id DESC, author, state, number DESC, release, class, mergeable, merge_ready, claimed, id, title) WHERE (state <> 'open'::text)",
+    "(repo_id DESC, class, state, number DESC, release, author, mergeable, merge_ready, id) WHERE ((state <> 'open'::text) AND ((class <> 'waiting'::text) OR release OR (mergeable = 'conflict'::text) OR merge_ready))",
+    "(repo_id DESC, state, number DESC, release, author, class, mergeable, merge_ready, id, title) WHERE ((state <> 'open'::text) AND (NOT claimed))",
+    "(repo_id DESC, class, number DESC, release, author, mergeable, merge_ready, claimed, id, title) WHERE (state = 'open'::text)"
   ],
   "plaintext_allowed": [
     "repo_id",

@@ -37,6 +37,7 @@ from agent_hub.subscriptions import checks, refusals, verdict
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
@@ -287,7 +288,7 @@ def test_the_store_creates_no_further_record_of_a_person(desk: Any) -> None:
     author = records.Author(id=UUID(admin.id), kind="user", sig_public=key)
 
     def put(owner: records.Owner, record: Json, **options: Any) -> None:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             records.put_identity(
                 connection,
                 owner=owner,
@@ -681,7 +682,7 @@ def _second(studio: Studio) -> Any:
 def _fill(studio: Studio, kind: str, count: int) -> None:
     """`count` further records of the kind, written past the hub (placeholder bytes)."""
     now = studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for _ in range(count):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -1117,8 +1118,9 @@ def test_the_list_names_every_record_with_its_reading_state_need_and_address(des
     _reading(studio, primary, 40)
     _reading(studio, further, 100)
     found = _list(studio, query="?records=sealed")
-    assert [row["id"] for row in found["subscriptions"]] == [first]
+    assert [(row["id"], row["provider"]) for row in found["subscriptions"]] == [(first, "claude")]
     rows = found["program_records"]
+    assert [row["provider"] for row in rows] == ["openai", "openai"]
     assert [(row["id"], row["primary"], row["kind"]) for row in rows] == [(primary, True, KIND), (further, False, KIND)]
     assert [row["record"]["header"]["id"] for row in rows] == [primary, further]
     assert [row["owner_id"] for row in rows] == [studio.org] * 2
@@ -1338,10 +1340,11 @@ def test_a_device_reads_the_records_by_id_and_lists_them_by_kind(desk: Any) -> N
     left = (noticed, studio.scene.other_device.id, studio.org)
     assert studio.rows(*left) == [(first_program.KIND,), (KIND,)]
     base = f"/v1/device/subscriptions?owner_id={studio.org}"
-    assert [row["id"] for row in other.get(base).json()["subscriptions"]] == [first]
+    assert [(row["id"], row["provider"]) for row in other.get(base).json()["subscriptions"]] == [(first, "claude")]
     assert studio.rows(*left) == [(KIND,)]
     listed = other.get(f"{base}&kind={KIND}").json()["subscriptions"]
     assert {row["id"]: row["primary"] for row in listed} == {primary: True, further: False}
+    assert [row["provider"] for row in listed] == ["openai", "openai"]
     assert studio.rows(*left) == []
     for record_id in (primary, further):
         read = other.get(f"/v1/device/subscriptions/{record_id}")
