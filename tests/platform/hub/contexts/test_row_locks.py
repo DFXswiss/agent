@@ -613,8 +613,8 @@ AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
         " rows the same way in a savepoint, without the placement lock and the audit lock, and wait for neither row"
     ),
     ("contexts/outbox.py", "audit"): (
-        "a handler of the outbox (`HANDLERS`): `outbox.process` stores the push's events (`append_events`, the audit"
-        " lock after the scope heads) before it runs any handler"
+        "a handler of the outbox (`HANDLERS`) behind the base handler of the kind `audit` in the same savepoint, which"
+        " appends the item's audit row and so takes the audit lock first (`outbox.handlers_audit`)"
     ),
     ("records/store.py", "insert_visual"): (
         "no caller in the hub's code (the tests store visual records with it): the registration stores a visual record"

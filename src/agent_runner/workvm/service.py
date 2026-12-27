@@ -1295,24 +1295,27 @@ def _vm_pid(text: str) -> int:
 
 
 def footprints_of(
-    slot_accounts: Sequence[str], tools: Tools | None = None
+    slot_accounts: Sequence[str], tools: Tools | None = None, wrapper_text: Callable[[], str] = _wrapper_text
 ) -> Callable[[Sequence[int]], Awaitable[dict[int, int]]]:
     """`Deps.footprints_mib` with slot accounts: the physical footprint of the VM process each slot account runs, from
     the process table (`pgrep`) and `top` of the host, so no guest has a say in it. `metrics.vm` finds the process
     through the disk file, which the runner may not see in a slot account's home. That both commands show the processes
-    of another account to the runner is assumed for macOS, not verified on a device; a slot without exactly one VM
-    process or without a footprint, and every slot in self mode, is left out."""
+    of another account to the runner is assumed for macOS, not verified on a device. `pgrep` gets the numeric UID of the
+    table in the slot wrapper (`installed_slots`), never a name, which it would ask the directory service for (E-96). A
+    slot without a UID there, without exactly one VM process or without a footprint, and every slot in self mode, is
+    left out."""
     host = tools or Tools()
 
     async def footprints(slots: Sequence[int]) -> dict[int, int]:
         from agent_runner.metrics.vm import top_argv  # noqa: PLC0415 - the monitoring imports the VM area
 
+        uids = accounts.wrapper_accounts(wrapper_text()) or {}
         pids: dict[int, int] = {}
         for slot in slots:
-            if slot < len(slot_accounts):
-                pid = await probe(host, (PGREP, "-l", "-u", slot_accounts[slot]), _vm_pid)
-                if pid is not None:
-                    pids[slot] = pid
+            uid = uids.get(slot_accounts[slot]) if slot < len(slot_accounts) else None
+            pid = None if uid is None else await probe(host, (PGREP, "-l", "-u", str(uid)), _vm_pid)
+            if pid is not None:
+                pids[slot] = pid
         found = (await probe(host, top_argv(list(pids.values())), parse_top_mem) if pids else None) or {}
         return {slot: found[pid] // MIB for slot, pid in pids.items() if pid in found}
 
@@ -1573,6 +1576,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
+        reports_job_disk=lambda: work_cap.reports_job_disk(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
         run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,

@@ -106,6 +106,9 @@ NOT_PULL_REQUEST_PREFIXES = (
     # (migration 20261223213000_pull_record_pull)
     "pull_record",
     "pull_finding",
+    # the notes of tasks about a pull request, `pull_note` and its indexes, beside the records above (ADR-2925,
+    # migration 20261226153000_pull_note): each names a pull request the hub keeps, its text is sealed
+    "pull_note",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",

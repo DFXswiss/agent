@@ -111,6 +111,8 @@ from agent_hub.credentials.records import (
 from agent_hub.crypto import request as request_format
 from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
@@ -1024,19 +1026,21 @@ _ORG_REQUESTS = (
 """`request_org` and the right `org:admin` of the sender there, of many requests (`active_for_device`)."""
 
 
+def active_read(device_id: UUID, now: datetime) -> Read:
+    """The read of the requests of `active_for_device`."""
+    return Read(
+        f"SELECT {_COLUMNS} FROM hub.device_request WHERE device_id = %s AND state IN ('pending', 'delivered')"
+        " AND expires_at > %s ORDER BY created_at, id",
+        (device_id, now),
+    )
+
+
 def active_for_device(
     connection: Connection, device_id: UUID, now: datetime, root_key: bytes = b""
 ) -> list[dict[str, str]]:
     """The active requests addressed to the device (oldest first) that it still serves: `serves` for all of them at
     once (ADR-1191: one to six statements per request before), read in the device state's repeatable-read snapshot."""
-    rows = [
-        _row(record)
-        for record in connection.execute(
-            f"SELECT {_COLUMNS} FROM hub.device_request WHERE device_id = %s AND state IN ('pending', 'delivered')"
-            " AND expires_at > %s ORDER BY created_at, id",
-            (device_id, now),
-        )
-    ]
+    rows = [_row(record) for record in kept.rows(connection, active_read(device_id, now))]
     if not rows:
         return []
     named = [row.id for row in rows if row.kind in ORG_KINDS]

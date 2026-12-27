@@ -77,6 +77,8 @@ OTHER_BRACES = {
     "20261223205700_topic_move": "NOT NULL DEFAULT '{}'",
     # the closed form of the unique name of an organization (ADR-2813)
     "20261226234000_org_unique_name": "'^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$'",
+    # the check of the waiting audit rows widened again for the choice of an App's installation (ADR-1191 V52)
+    "20261227044500_audit_wait_installation": "'/v1/github-identities/{id}/installation'",
     # the quantifier of an automation rule's trigger field (ADR-906), which no entry listed: the test failed on
     # develop from 20261219174512_automation_rules on (found by ADR-2032 S3b, #2243)
     "20261219174512_automation_rules": "'^[a-z][a-z0-9_]{0,62}$'",
@@ -96,6 +98,8 @@ OTHER_BRACES = {
     "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",
     # the same check widened again for the work start and the report and cancel of a placed test run (ADR-1191 V23, V66)
     "20261226103900_audit_wait_work_start": "'/v1/device/image-builds/{id}/report'",
+    # the same check widened again for a device's asks for the answer of a log query (ADR-1191, #3168)
+    "20261227081000_audit_wait_loki": "'/v1/device/image-builds/{id}/report'",
     # the closed form of a work VM's or a session VM's ID of the guest's own link (ML-06, second part, #2885)
     "20261226120245_guest_link_session": "'^w?vm-[0-9a-f]{8}$'",
     # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment

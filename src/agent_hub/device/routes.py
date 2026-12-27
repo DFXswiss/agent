@@ -127,7 +127,7 @@ async def _read[T](context: HubContext, work: Callable[[Any], T], begin: str = S
 async def _read_state(context: HubContext, device: UUID, kind: str | None) -> dict[str, Any]:
     """The state of an active device at the hub clock of now, in one transaction (`STATE_SNAPSHOT`). Its statements are
     prepared at their first use (`agent_hub.db.pool.prepared_at_first_use`): a connection without them - the pool opened
-    it while the hub serves, or a transaction or savepoint on it rolled back - plans them in the first request that
+    it in place of a broken one, or a transaction or savepoint on it rolled back - plans them in the first request that
     reads the state on it, not in each of the first six (V1 of the hub call inventory, ADR-1191)."""
     now = context.clock()
 

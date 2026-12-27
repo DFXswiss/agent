@@ -62,6 +62,8 @@ from agent_hub.capacity import disk, room
 from agent_hub.capacity.room import booked_many as booked
 from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import WORK_PLACED, announced
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
@@ -744,11 +746,16 @@ ORDERS_SQL = (
 `work_placement_target` (one statement)."""
 
 
+def orders_read(device: UUID) -> Read:
+    """The read of `orders`."""
+    return Read(ORDERS_SQL, (device, WORK_PLACED))
+
+
 def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`work_placements` of the device's desired state, None for a device that did not announce `work.placed`: its live
     placements with what it needs to hold the VM - the source to serve and to read the call key from, the session and
     task the VM is billed to, the cores; never a command, a workspace or a credential."""
-    rows = db.execute(ORDERS_SQL, (device, WORK_PLACED)).fetchall()
+    rows = kept.rows(db, orders_read(device))
     if not rows:
         return None
     return [
