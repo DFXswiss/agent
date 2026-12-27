@@ -97,6 +97,7 @@ PLACED = dataclasses.replace(
     remote_placement="0193002d-0000-7000-8000-0000000000d1",
     remote_target="0193002d-0000-7000-8000-0000000000b1",
     remote_ticket="a" * 16,
+    remote_resumed_at="2026-12-27T12:00:00.123Z",
 )
 """A work VM the hub placed on another device (ML-18)."""
 
@@ -181,6 +182,15 @@ def test_the_store_refuses_a_half_placed_vm(dsn: str, change: str) -> None:
             with pytest.raises(psycopg.errors.CheckViolation):
                 await conn.execute(f"UPDATE runner.workvm SET {change}")
             await conn.rollback()
+
+    run(dsn, body)
+
+
+def test_only_a_vm_on_another_device_names_a_resume(dsn: str) -> None:
+    async def body(db: Any) -> None:
+        await records.insert(db, ROW)
+        with pytest.raises(psycopg.errors.CheckViolation):
+            await records.update(db, ROW.id, remote_resumed_at=PLACED.remote_resumed_at)
 
     run(dsn, body)
 

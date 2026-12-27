@@ -20,6 +20,9 @@ state - for sessions of other devices and of this one, by the same path -, and t
    the same physical check as every stopped VM of the device (`_again`), never a new one. A start that fails is
    `refused` and the disk stays; a disk that is gone is `ended`. It goes when the list no longer names the placement,
    and at the latest after the device's own keep time (`WorkVms.idle_pass`), also when the hub is never reached.
+   Every start of the disk is an attempt of its own, which the order names (`resumed_at`) and every report repeats
+   (`attempts`). To a report of an older attempt the hub answers `stopped`: the session stopped the VM and may need it
+   again already, so it stops, and the newer attempt starts from the disk.
 5. **The end**: a placement the list no longer names, one a report finds ended, and a VM that went (its keep time, its
    closed task) end the same way: the calls and the stream end, the VM is deleted, its scratch directory removed, and
    `ended` reported with the reason. Nothing of it stays.
@@ -86,6 +89,8 @@ STOPPED = "stopped"
 UNSTARTED = frozenset({"placed", "accepted"})
 KEPT = "kept_until"
 """The field of an order whose disk is kept: a stopped placement, or the start of its disk again."""
+ATTEMPT = "resumed_at"
+"""The field of an order and of a report that names the resume it belongs to; neither has it for the first start."""
 DISK_GONE = "disk_gone"
 """The reason of the last report of a placement whose kept disk is no longer here."""
 UNKNOWN = "unknown"
@@ -116,9 +121,9 @@ class PlacedTarget:
     begun: set[str] = field(default_factory=set)
     """The carried placements whose `started` was sent: they are never reported `refused` (module docstring)."""
     listed: dict[str, Mapping[str, Any]] = field(default_factory=dict)
-    """The orders of the last list by placement, without those a task took up since (`carry`)."""
-    serving: set[str] = field(default_factory=set)
-    """The carried placements the hub answered `running`."""
+    """The orders of the last list by placement."""
+    attempts: dict[str, Any] = field(default_factory=dict)
+    """Per listed or carried placement the attempt its reports name (`ATTEMPT`), None for its first start."""
     asks: dict[str, asyncio.Event] = field(default_factory=dict)
     """Per carried placement: its next report `alive` is sent now (`_alive`)."""
     kept: set[str] = field(default_factory=set)
@@ -137,29 +142,35 @@ class PlacedTarget:
         self.over = {placement: left for placement, left in self.over.items() if placement in listed}
         keeps = {placement for placement, order in listed.items() if placement in self.kept or KEPT in order}
         self.kept = keeps - self.over.keys()
+        self.attempts = {key: named for key, named in self.attempts.items() if key in listed or key in self.tasks}
         for placement, task in list(self.tasks.items()):
             if task.done():
                 del self.tasks[placement]
             elif placement not in listed:
                 self._end(placement, "withdrawn")
         for placement, order in listed.items():
-            stopped = order.get("state") == STOPPED
             if placement in self.tasks:
                 if KEPT in order and (ask := self.asks.get(placement)) is not None:
                     ask.set()  # the hub's answer decides, never a list that may be older than a report
-                continue
-            if placement in self.over:
+            elif placement in self.over:
                 left = self.over[placement]
                 if left is not None:
                     self._begin(placement, self._close(placement, *left))
-            elif stopped:  # looked at again with every list: a stop that failed is repeated, a lost disk ends it
-                self._begin(placement, self._keep(placement))
-            elif order.get("state") == "running" and placement in self.kept:
-                continue  # a list from just before the stop
-            elif order.get("state") == "running":  # of a former daemon (module docstring, "After a restart")
-                self._begin(placement, self._close(placement, "ended", "restart"))
             else:
-                self._begin(placement, self.carry(placement, order))
+                self._take_up(placement, order)
+
+    def _take_up(self, placement: str, order: Mapping[str, Any]) -> None:
+        """What the order asks of a placement this daemon carries not now."""
+        state = order.get("state")
+        if state == "running" and placement in self.kept:
+            return  # a list from just before the stop
+        self.attempts[placement] = order.get(ATTEMPT)
+        if state == STOPPED:  # looked at again with every list: a stop that failed is repeated, a lost disk ends it
+            self._begin(placement, self._keep(placement))
+        elif state == "running":  # of a former daemon (module docstring, "After a restart")
+            self._begin(placement, self._close(placement, "ended", "restart"))
+        else:
+            self._begin(placement, self.carry(placement, order))
 
     def _begin(self, placement: str, work: Coroutine[Any, Any, None]) -> None:
         self.stops[placement] = asyncio.get_running_loop().create_future()
@@ -211,7 +222,8 @@ class PlacedTarget:
         meanwhile; the others give up after `REPORT_TRIES` (`UNKNOWN`)."""
         from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415 - as `runplace.target`
 
-        body = {"placement_id": placement, "event": event, **({} if reason is None else {"reason": reason})}
+        named = {"reason": reason, ATTEMPT: self.attempts.get(placement)}
+        body = {"placement_id": placement, "event": event, **{key: value for key, value in named.items() if value}}
         stop = self.stops[placement]
         tries = 0
         while event in UNTIL_ANSWERED or tries < REPORT_TRIES:
@@ -231,42 +243,41 @@ class PlacedTarget:
 
     async def _close(self, placement: str, event: str, reason: str, alive: asyncio.Task[None] | None = None) -> None:
         """The placement's last report, after what it left is deleted (`_clear`; `alive` keeps its lease until then);
-        one the hub did not answer is kept for the next desired state (`over`)."""
+        one the hub did not answer is kept for the next desired state (`over`), and one of an older attempt ended
+        nothing: the next list is judged anew."""
         self.over[placement] = (event, reason)
         self.kept.discard(placement)
         await self.workvms._step("placed_end", f"placement_id={placement}", self._clear())
         if alive is not None:
             await _stop(alive)
         state = await self._report(placement, event, reason)
-        if state != UNKNOWN:
+        if state == STOPPED:
+            self.over.pop(placement, None)
+        elif state != UNKNOWN:
             self.over[placement] = None
         self.log(f"runner.workvm placed_over placement_id={placement} event={event} reason={reason} state={state}")
 
     async def _alive(self, placement: str) -> None:
         """Keep the lease; an answer that names an ended placement ends it here, and one that names a stopped one stops
-        it: also `placed` or `accepted` for one that served already, which its session stopped and needs again since. An
-        unexpected failure of one report is logged, and the next one follows. A list with a kept disk asks at once."""
+        it, also when its session needs it again already. An unexpected failure of one report is logged, and the next
+        one follows. A list with a kept disk asks at once."""
         ask = self.asks.setdefault(placement, asyncio.Event())
         while True:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(ask.wait(), self.report_seconds)
             ask.clear()
-            served = placement in self.serving  # before it is sent: the answer may be older than the start
             try:
                 state = await self._report(placement, "alive")
             except Exception as error:
                 self._failed(placement, error)
                 continue
-            if state in OVER:
+            if state in OVER or state == STOPPED:
                 self._end(placement, state)
-            elif state == STOPPED or (served and state in UNSTARTED):
-                self._end(placement, STOPPED)
 
     # -- one placement ---------------------------------------------------------------------------------------------
 
     async def carry(self, placement: str, order: Mapping[str, Any]) -> None:
         """One placement from its admission to its end (module docstring)."""
-        self.listed.pop(placement, None)  # taken up: only a newer list asks for the disk again
         stop, reason = self.stops[placement], "failed"
         alive, again = asyncio.ensure_future(self._alive(placement)), KEPT in order
         try:
@@ -289,14 +300,15 @@ class PlacedTarget:
         if ended == STOPPED or (again and ended is None and placement not in self.begun):
             await self._keep(placement, alive, None if ended == STOPPED else reason)
             wanted = self.listed.get(placement, {})
-            if ended == STOPPED and placement in self.kept and KEPT in wanted and wanted.get("state") in UNSTARTED:
+            newer = wanted.get("state") in UNSTARTED and wanted.get(ATTEMPT) != self.attempts[placement]
+            if ended == STOPPED and placement in self.kept and newer:
+                self.attempts[placement] = wanted.get(ATTEMPT)
                 self.stops[placement] = asyncio.get_running_loop().create_future()
                 await self.carry(placement, wanted)  # its session needs it again already
             return
         self.owned.pop(placement, None)
         event = "ended" if stop.done() or placement in self.begun else "refused"
         self.begun.discard(placement)
-        self.serving.discard(placement)
         await self._close(placement, event, _reason(stop.result()) if stop.done() else reason, alive)
 
     async def _keep(
@@ -309,7 +321,6 @@ class PlacedTarget:
         self.owned.pop(placement, None)
         ran = placement in self.begun
         self.begun.discard(placement)
-        self.serving.discard(placement)
         await self._taken_up()
         try:
             there = await self._stopped(placement, ran=ran)
@@ -407,8 +418,6 @@ class PlacedTarget:
             if state != "running":
                 self._end(placement, state)
                 return
-            self.serving.add(placement)
-            self.listed.pop(placement, None)  # from before it ran
             self.log(f"runner.workvm placed_started placement_id={placement} workvm_id={vm.id}")
             await self._hold(placement, vm)
         finally:

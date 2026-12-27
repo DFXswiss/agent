@@ -19,6 +19,10 @@ that the placement ended.
   record goes `running`, `stopping`, `stopped`, `starting`, each written before the hub is asked, so after a crash the
   pass tells the hub to stop what stands between two of them. A hub that knows no stop keeps no disk: the stop ends
   the VM, as every stop did before. A test run's or browser's VM is never stopped, as on this device.
+- **Attempts** (`_act`): every resume is an attempt the hub names (`resumed_at`), kept in the record. A stop and a
+  resume name the newest one this device knows; one that names an older attempt changes nothing at the hub, however
+  late it arrives, and its answer names the newer one, with which it is asked once more. A resume without an answer
+  may still arrive, so it is repeated until the hub answers and only then stopped (`unheard`).
 - **End** (`end`): every end of the VM - release, session, task - tells the hub (`CANCEL`), which has the
   target delete the VM. A hub that does not answer leaves the record `deleting`, and `settle` tells it again.
   A start given up before its VM had a record keeps that end in `runner.workvm_placement_end` instead (`_give_up`).
@@ -207,6 +211,8 @@ class PlacedSource:
     """The VMs whose end this daemon began while their row may still say that they run, because the store failed: the
     pass ends one of `OWNED_SCOPES` (`_over`), which nobody else would. Marked before the first look at the store that
     can fail, and dropped once the VM is held no more (`settle`) or a new VM takes its ID (`_record`)."""
+    unheard: set[str] = field(default_factory=set)
+    """The VMs with a resume the hub has not answered yet, which may still reach it (`_act`, `stop`)."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 
@@ -377,6 +383,7 @@ class PlacedSource:
         if not await self._cancel(str(vm.remote_placement), CANCEL_REASONS.get(reason, "stopped")):
             return False
         self.known.discard(vm.id)
+        self.unheard.discard(vm.id)
         await self._hang_up(vm.id)
         return True
 
@@ -389,13 +396,34 @@ class PlacedSource:
 
     # -- stop and resume ---------------------------------------------------------------------------------------
 
+    async def _act(self, vm: WorkVm, action: str) -> tuple[Mapping[str, Any], bool]:
+        """The hub's answer to `stop` or `resume`, which names the newest attempt this device knows, and whether the
+        answer names a newer one (module docstring, "Attempts"), which the record keeps then."""
+        row = await records.get(self.db, vm.id)
+        known = None if row is None else row.remote_resumed_at
+        attempt = {} if known is None else {"resumed_at": known}
+        if action == "resume":
+            self.unheard.add(vm.id)
+        answer = await self.post(CANCEL, {"placement_id": str(vm.remote_placement), "action": action, **attempt})
+        named = answer.get("resumed_at")
+        newer = named is not None and named != known
+        if newer:
+            await records.update(self.db, vm.id, remote_resumed_at=named)
+        if action == "resume":
+            self.unheard.discard(vm.id)
+        return answer, newer
+
     async def stop(self, vm: WorkVm, reason: str) -> str | None:
         """Have the hub stop the VM and keep its disk (module docstring, "Stop"; a repetition changes nothing):
         `STOPPED`, or the teardown reason with which the VM ends because no disk is kept (`reason` where the hub
         names none), or None while the hub gives no word."""
         await self._hang_up(vm.id)
         try:
-            answer = await self.post(CANCEL, {"placement_id": str(vm.remote_placement), "action": "stop"})
+            if vm.id in self.unheard:
+                await self._act(vm, "resume")  # answered it is an older attempt, and a late one starts nothing
+            answer, newer = await self._act(vm, "stop")
+            if newer and answer.get("state") not in {STOPPED, *ENDED}:
+                answer, _ = await self._act(vm, "stop")  # the first one named an older attempt and changed nothing
         except HubRefusal as error:
             self.log(f"runner.workvm placed_stop_refused workvm_id={vm.id} status={error.status}")
             return reason if error.status in NOT_KEPT else None
@@ -416,7 +444,9 @@ class PlacedSource:
         sealed = storage.seal_local(self.storage_key(), PURPOSE, context, remote.new_key())
         await records.update(self.db, vm.id, remote_key=sealed)
         try:
-            answer = await self.post(CANCEL, {"placement_id": placement, "action": "resume"})
+            answer, newer = await self._act(vm, "resume")
+            if newer and answer.get("state") == STOPPED:
+                answer, _ = await self._act(vm, "resume")  # the first one named an older attempt and changed nothing
         except Exception as error:
             return f"error_{type(error).__name__}"
         state, reason = answer.get("state"), answer.get("reason")
@@ -531,6 +561,8 @@ class PlacedSource:
                 standing = await self._standing(vms, current)
                 if standing is None or standing[0] == STOPPED:
                     return False
+            if vms._resumed(current):
+                self.unheard.add(current.id)  # the daemon ended within the resume: whether the hub has it is unknown
             await vms.keep_placed(current, reason="failed")
         return await vms.gone(workvm_id)
 

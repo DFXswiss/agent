@@ -26,11 +26,20 @@ from .test_remote_calls_stream import ORG, PLACEMENT
 __all__ = ["world"]
 
 SERVED = [("accepted", None), ("started", None)]
+FIRST, SECOND = "2026-12-27T12:00:00.001Z", "2026-12-27T12:00:00.002Z"
+"""The hub's names of two resumes."""
 
 
-def kept(state: str = "stopped") -> dict[str, Any]:
-    """The hub's order of a placement whose disk is kept (`stopped`), or is to start again (`placed`)."""
-    return {**order(state), "kept_until": "2026-12-28T12:00:00.000Z"}
+def kept(state: str = "stopped", attempt: str | None = None) -> dict[str, Any]:
+    """The hub's order of a placement whose disk is kept (`stopped`), or is to start again (`placed`), after the resume
+    `attempt`, if any."""
+    named = {} if attempt is None else {"resumed_at": attempt}
+    return {**order(state), "kept_until": "2026-12-28T12:00:00.000Z", **named}
+
+
+def attempts(reports: Reports, event: str) -> list[str | None]:
+    """The attempt each report of the event named."""
+    return [seen.get("resumed_at") for seen in reports.seen if seen["event"] == event]
 
 
 async def row(vms: WorkVms, vm: WorkVm) -> WorkVm:
@@ -55,8 +64,8 @@ async def stopped(vms: WorkVms, reports: Reports) -> tuple[PlacedTarget, WorkVm]
     return target, vm
 
 
-async def runs_again(target: PlacedTarget, reports: Reports, times: int = 2) -> None:
-    target.follow([kept("placed")])
+async def runs_again(target: PlacedTarget, reports: Reports, attempt: str = FIRST, times: int = 2) -> None:
+    target.follow([kept("placed", attempt)])
     await until(lambda: reports.life().count(("started", None)) == times)
 
 
@@ -87,6 +96,9 @@ def test_a_stopped_placement_keeps_its_disk_and_starts_from_it(world: World) -> 
 
         await told(target)
         assert reports.life()[-1] == ("ended", "withdrawn")
+        for event in ("accepted", "started"):
+            assert attempts(reports, event) == [None, FIRST]
+        assert attempts(reports, "ended") == [FIRST]
         assert target.kept == set()
         await nothing_left(world, target, vm)
 
@@ -117,7 +129,6 @@ def test_a_list_with_a_kept_disk_asks_the_hub_at_once(world: World) -> None:
         target = carrier(vms, reports)
         target.report_seconds = 60.0
         vm = await started(target, reports)
-        await until(lambda: PLACEMENT in target.serving)
 
         def renewals() -> int:
             return sum(1 for seen in reports.seen if seen["event"] == "alive")
@@ -133,21 +144,59 @@ def test_a_list_with_a_kept_disk_asks_the_hub_at_once(world: World) -> None:
 
 
 def test_a_vm_its_session_stopped_and_needs_again_starts_from_its_disk(world: World) -> None:
-    """The device heard neither of the stop nor of the resume until its next report: the answer `placed` to one that
-    served says both, and the calls before the stop end."""
+    """The device heard neither of the stop nor of the resume until its next report, which names the attempt before
+    them: the answer `stopped` ends the calls from before the stop, and the listed attempt starts the disk."""
 
     async def body(vms: WorkVms) -> None:
         vms.reconciled = True
-        reports = Reports(alive=["placed"])
+        reports = Reports(alive=["stopped"])
         target = carrier(vms, reports)
         target.report_seconds = 60.0
         vm = await started(target, reports)
-        await until(lambda: PLACEMENT in target.serving)
-        target.follow([kept("placed")])
+        target.follow([kept("placed", FIRST)])
         await until(lambda: reports.life() == SERVED * 2)
+        assert (attempts(reports, "alive"), attempts(reports, "started")) == ([None], [None, FIRST])
         assert [found.id for found in await records.live(vms.deps.db, "running")] == [vm.id]
         assert "stop" in {name for name, _ in world.calls}
         await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_resume_the_hub_stopped_is_not_started_again(world: World) -> None:
+    """The list still names the attempt the hub ended meanwhile, by its time or by its session: only a newer one starts
+    the disk again."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        target, vm = await stopped(vms, reports)
+        reports.script["accepted"] = ["stopped"]
+        target.follow([kept("placed", FIRST)])
+        await told(target, kept("placed", FIRST))
+        assert reports.life()[2:] == [("accepted", None)]
+        assert ((await row(vms, vm)).state, target.kept) == ("stopped", {PLACEMENT})
+        await runs_again(target, reports, SECOND)
+        assert attempts(reports, "accepted") == [None, FIRST, SECOND]
+        await told(target)
+
+    world.run(body)
+
+
+def test_a_lost_disk_is_reported_for_the_newest_attempt_as_well(world: World) -> None:
+    """The hub takes the end of an older attempt for no end: its session resumed the VM in between."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports(ended=["stopped"])
+        target, vm = await stopped(vms, reports)
+        assert await vms.delete(vm, reason="idle")
+        await told(target, kept())
+        assert target.over == {}
+        await told(target, kept("placed", FIRST))
+        assert reports.life()[2:] == [("ended", "disk_gone")] * 2
+        assert (attempts(reports, "ended"), target.over) == ([None, FIRST], {PLACEMENT: None})
+        await told(target)
+        assert target.attempts == {}
         await nothing_left(world, target, vm)
 
     world.run(body)
@@ -158,13 +207,14 @@ def test_a_start_that_fails_is_refused_and_leaves_the_disk(world: World) -> None
         reports = Reports()
         target, vm = await stopped(vms, reports)
         world.exhausted.add(ORG)
-        await told(target, kept("placed"))
+        await told(target, kept("placed", FIRST))
         assert reports.life()[2:] == [("refused", "credit_exhausted")]
+        assert attempts(reports, "refused") == [FIRST]
         assert (await row(vms, vm)).state == "stopped"
         assert (target.kept, target.over) == ({PLACEMENT}, {})
         world.exhausted.clear()
-        await told(target, kept())
-        await runs_again(target, reports)
+        await told(target, kept(attempt=FIRST))
+        await runs_again(target, reports, SECOND)
         assert (await row(vms, vm)).state == "running"
         await told(target)
 
