@@ -683,24 +683,6 @@ describe('My subscriptions: the overview', () => {
     expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
   });
 
-  it('reads the list again at once when the reader gains that role after its first read failed', async () => {
-    byMinutes();
-    const t = await manyWorld();
-    const list = t.client.routes.get(LIST)!;
-    t.client.on(LIST, () => {
-      throw new HubError('unavailable', 503);
-    });
-    mount(t, PAGES, '/subscriptions');
-    await waitFor(() => expect(t.client.of(LIST)).toHaveLength(1));
-    await settled();
-    t.client.on(LIST, list);
-    // no minute passes: the figures of the new role wait for this list alone
-    await act(() => operatorOf(t));
-    expect(await screen.findByTestId('subscriptions.availability', {}, { timeout: 5000 })).toBeVisible();
-    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    expect(t.client.of(LIST).length).toBeGreaterThan(1);
-  });
-
   it.each([
     ['figures', false],
     ['failure', true],
@@ -1106,6 +1088,22 @@ describe('All subscriptions: the rows of the list', () => {
       expect(keys()).toHaveLength(13);
       expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
     }
+  });
+
+  it('reads the list again at once when the reader becomes operator after its first read failed', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    const list = t.client.routes.get(LIST)!;
+    t.client.on(LIST, unavailable);
+    mount(t, PAGES, '/subscriptions/all');
+    expect(await screen.findByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(t.client.of(LIST)).toHaveLength(1);
+    t.client.on(LIST, list);
+    // no minute passes: the figures of the new role wait for this list
+    await act(() => operatorOf(t));
+    await listed();
+    expect(keys()).toHaveLength(13);
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
   });
 
   it('says that none waits only while the newest answers say so', async () => {
