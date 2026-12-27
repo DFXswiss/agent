@@ -82,7 +82,7 @@ export function watchEdges(list: Element, onChange: () => void): () => void {
   return () => observer.disconnect();
 }
 
-/** The view and everything below it:an element outside of it is above the view. */
+/** The view and everything below it: an element outside of it is above the view. */
 export const BELOW_MARGIN = '-1px 0px 10000000px 0px';
 
 /** Whether the whole height of `row` is in view: nothing of the list stands below the view. */

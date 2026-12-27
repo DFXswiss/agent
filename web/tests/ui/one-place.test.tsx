@@ -1026,8 +1026,8 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/home/HomeScreen.tsx',
     view: 'src/ui/screens/home/OpenSteps.tsx',
   },
-  // the other organizations with tasks of a situation, or with open tasks by person: the rows the closed line "In other
-  // organizations" shows the first ten of
+  // the other organizations with tasks of a situation, or with open tasks by person: the one link "In other
+  // organizations" with their number leads here (`ElsewhereLink`)
   '/o/:org/situation/organizations': {
     landing: '/o/:org/situation',
     module: 'src/ui/screens/home/ElsewhereScreen.tsx',

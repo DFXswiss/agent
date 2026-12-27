@@ -77,6 +77,8 @@ export interface Pulls {
   readonly status: PullsStatus;
   /** Reads the page after the loaded ones (paging with `after`). */
   readonly loadMore: () => void;
+  /** Reads the list again from its first page, after that read failed. */
+  readonly reload: () => void;
 }
 
 const LOADING: PullsStatus = { kind: 'loading' };
@@ -114,6 +116,8 @@ async function readPages(
 export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const { app } = useAppEnv();
   const changes = useChanges(org);
+  // how often the reader read the list again
+  const [turn, setTurn] = useState(0);
   const [held, setHeld] = useState<Held>({ of: null, status: LOADING });
   // the status as last set (before React renders it): a further page reads from it, never from an older render
   const latest = useRef<Held>(held);
@@ -151,7 +155,11 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
         if (generation.current === mine) put(filter, { kind: 'error', code: sendErrorCode(failure) });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, limit, total, filter, changes, put]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, limit, total, filter, changes, turn, put]);
+  const reload = useCallback(() => {
+    put(filter, LOADING);
+    setTurn((value) => value + 1);
+  }, [filter, put]);
   const loadMore = useCallback(() => {
     const now = latest.current.status;
     if (now.kind !== 'ready' || now.next === null || now.more) return;
@@ -174,5 +182,5 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
       },
     );
   }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, limit, filter, put]);
-  return { status: held.of === filter ? held.status : LOADING, loadMore };
+  return { status: held.of === filter ? held.status : LOADING, loadMore, reload };
 }

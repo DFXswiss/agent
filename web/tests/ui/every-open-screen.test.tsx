@@ -2,7 +2,7 @@
 // "Every open pull request" (`/o/:org/pulls/open`) in jsdom against the core task world and a fake hub. The page asks
 // the hub for ten rows and leads to the list page with the hub's total and the chosen filters; the list page reads its
 // pages while scrolling, keeps its rows when a page fails and says when it shows a part.
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MAX_PAGES } from '../../src/ui/screens/open-pulls/EveryOpenScreen';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
@@ -124,6 +124,16 @@ describe('the list page', () => {
     }
     expect(screen.getByTestId('pulls.open.capped')).toHaveTextContent(String(MAX_PAGES));
   }, 30_000);
+
+  it('names the number of a filter of the hub alone, and "x of y" once the search narrows its rows', async () => {
+    const t = await taskWorld();
+    serve(t, () => ({ total: 2, uncounted: 0, pulls: [row(1), row(2)], more: false, next: null }));
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?ostate=red`);
+    expect(await screen.findByTestId('pulls.open.count')).toHaveTextContent(/^2 entries$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Pull 2' } });
+    expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1);
+    expect(screen.getByTestId('pulls.open.count')).toHaveTextContent(/^1 of 2 entries$/);
+  });
 
   it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
     const t = await taskWorld();

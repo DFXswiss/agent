@@ -38,7 +38,14 @@ export function usePreviewQueries(
   if (!ready) return { open: null, owed: null };
   const base = { person, age, limit: OVERVIEW_LIMIT };
   return {
-    open: { ...base, sort: linkSort(sort), kept: values.state ?? '', auto: values.auto ?? '' },
+    open: {
+      ...base,
+      sort: linkSort(sort),
+      kept: values.state ?? '',
+      auto: values.auto ?? '',
+      // the hub answers its numbers per person with every read of the open list: never those of everybody
+      people: OVERVIEW_LIMIT,
+    },
     owed: { ...base, obligations: true },
   };
 }

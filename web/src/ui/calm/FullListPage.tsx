@@ -118,8 +118,8 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly sorts?: readonly SortDef<T>[];
   /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
-  /** The hub filtered the items: nobody knows how many there are without the filters, so the page names the number of
-   *  these alone. */
+  /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
+   *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
@@ -321,6 +321,8 @@ function Listed<T>(
   const count = (value: number) => formatNumber(value, locale);
   // while the hub has a further page the loaded items are not the whole list: the page states no number of them
   const partial = props.hasMore === true;
+  // "x of y" where the search or a filter narrows the items here, not where the hub did
+  const narrowed = props.filteredByHub === true ? query.trim() !== '' : props.filtered;
   return (
     <>
       <div
@@ -328,7 +330,7 @@ function Listed<T>(
       >
         {!partial && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-            {props.filtered && props.filteredByHub !== true
+            {narrowed
               ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
               : items.length === 1
                 ? t('calm.list.count.one')

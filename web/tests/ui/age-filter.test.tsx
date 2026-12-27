@@ -252,7 +252,7 @@ describe('the age filter (switch on)', () => {
         reads(t, '/open-counts').some((target) => ageIn(target) === '24h' && target.includes(`person=${t.me.id}`)),
       ).toBe(true),
     );
-    const key = queryKey(t.wg, linkSearch({ person: t.me.id, age: '24h', sort: 'need', limit: 10 }));
+    const key = queryKey(t.wg, linkSearch({ person: t.me.id, age: '24h', sort: 'need', limit: 10, people: 10 }));
     await waitFor(() => expect(t.store.getState().pulls.lists[key]?.status).toBe('ready'));
     // the repository's link carries the person and the age, and its page reads and keeps them
     const link = await screen.findByTestId('open-pulls.name');

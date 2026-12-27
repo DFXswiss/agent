@@ -136,8 +136,9 @@ function LinkListPage({
   const { person, ready } = usePersonChoice();
   const { age } = useAgeChoice();
   const back = useBack(scope, page === 'all' ? 'list' : 'obligations');
-  // read once the workgroup's key is there: a body read without it never opens
-  const links = useLinkQuery(org, wg, locked || !ready ? null : { ...query, person, age, limit: LINK_PAGE });
+  // read once the workgroup's key is there: a body read without it never opens. The page shows no numbers per person,
+  // so it asks for the fewest the hub answers (`people`)
+  const links = useLinkQuery(org, wg, locked || !ready ? null : { ...query, person, age, limit: LINK_PAGE, people: 1 });
   const { list, items } = links;
   const entries = useMemo(
     () => items.map((link): LinkEntry => ({ org, link, writer, showTask: true })),
@@ -160,6 +161,7 @@ function LinkListPage({
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
+      filteredByHub
       {...(sorts !== undefined && { sorts })}
       listId="pulls"
       items={entries}

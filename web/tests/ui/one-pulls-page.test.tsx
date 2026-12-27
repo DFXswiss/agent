@@ -101,6 +101,12 @@ async function scene(t: TaskWorld) {
 /** The reads of the workgroup's lists. */
 const linkReads = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/pr-links?'));
 
+/** The different values of `people` in every read of the open list so far (null: every person). */
+const peopleAsked = (t: TaskWorld) => {
+  const open = linkReads(t).map((call) => queryIn(call.target));
+  return [...new Set(open.filter((query) => query.get('state') === 'open').map((query) => query.get('people')))];
+};
+
 describe('the one page "Pull Requests" (switch on)', () => {
   it('shows every view on one page, top to bottom, and the figures filter the list in place', async () => {
     const t = await taskWorld();
@@ -209,7 +215,7 @@ describe('the one page "Pull Requests" (switch on)', () => {
       linkReads(t).some((call) => call.target.includes('state=obligation') && call.target.includes('person=')),
     ).toBe(true);
     const lists = () => t.store.getState().pulls.lists;
-    const key = (person: string | null) => queryKey(t.wg, linkSearch({ person, sort: 'need', limit: 10 }));
+    const key = (person: string | null) => queryKey(t.wg, linkSearch({ person, sort: 'need', limit: 10, people: 10 }));
     await waitFor(() => expect(lists()[key(t.me.id)]?.counts?.open).toBe(2));
     expect(lists()[key(null)]?.counts?.open).toBe(2);
     // another person's list is empty with zeros: the hub's figures of that person, never a part of the whole list
@@ -346,7 +352,42 @@ describe('the lists of the one page with more than ten entries', () => {
     );
     const queries = linkReads(t).map((call) => queryIn(call.target));
     expect(queries.filter((query) => Number(query.get('limit')) > 10 || query.has('cursor'))).toEqual([]);
-    expect(queries.filter((query) => query.has('people')).every((query) => query.get('people') === '10')).toBe(true);
+    expect(peopleAsked(t)).toEqual(['10']);
+  }, 30_000);
+
+  it('asks for no more than ten persons with every order and filter of the linked list', async () => {
+    const t = await taskWorld();
+    await many(t, 12);
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    await screen.findByTestId('pulls.all.sort');
+    // the choices of the address and what the hub is asked for them
+    for (const [choices, name, value] of [
+      ['person=all&sort=newest', 'sort', 'newest'],
+      ['person=all&sort=oldest', 'sort', 'oldest'],
+      ['person=all&state=conflict', 'kept', 'conflict'],
+      ['person=all&auto=waiting', 'auto', 'waiting'],
+      [`person=${t.me.id}`, 'person', t.me.id],
+    ] as const) {
+      await act(() => router.navigate(`/o/${t.org}/pulls?${choices}`));
+      const asked = () =>
+        linkReads(t)
+          .map((call) => queryIn(call.target))
+          .filter((query) => query.get('state') === 'open' && query.get(name) === value);
+      await waitFor(() => expect(asked().length).toBeGreaterThan(0));
+    }
+    expect(peopleAsked(t)).toEqual(['10']);
+  }, 30_000);
+
+  it('asks for one person on the list page, which shows no numbers per person, and counts what the search leaves', async () => {
+    const t = await taskWorld();
+    await many(t, 12);
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls/all?state=untold&sort=oldest`);
+    expect(await screen.findByTestId('pulls.all.count')).toHaveTextContent(/^12 entries$/);
+    expect(peopleAsked(t)).toEqual(['1']);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'App#12' } });
+    await waitFor(() => expect(screen.getByTestId('pulls.all.count')).toHaveTextContent(/^1 of 12 entries$/));
   }, 30_000);
 
   it('shows ten entries without a link when there are no more', async () => {

@@ -381,6 +381,26 @@ describe('FullListPage', () => {
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
     });
 
+    it('says "x of y" of items the hub filtered only while the search narrows them', () => {
+      const chips = [{ key: 'repo', label: 'Repository', value: 'web', onRemove: vi.fn() }];
+      const count = () => screen.getByTestId('calm.list.count');
+      mount(
+        page({ text, filters: FILTERS, filteredByHub: true, custom: { controls, chips } }),
+        'en',
+        '/all?state=active',
+      );
+      // both filters are the hub's: the number of the items alone
+      expect(count()).toHaveTextContent(/^3 entries$/);
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zen' } });
+      expect(names()).toEqual(['Zentrale']);
+      expect(count()).toHaveTextContent(/^1 of 3 entries$/);
+      expect(count()).toHaveAttribute('data-count', '1');
+      // blanks search nothing
+      fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' ' } });
+      expect(names()).toHaveLength(3);
+      expect(count()).toHaveTextContent(/^3 entries$/);
+    });
+
     it('keeps the open state of "More filters" in the address under the key of the page', () => {
       mount(page({ text, custom: { controls, chips: [] }, moreKey: 'filters' }), 'en', '/all?filters=1&sort=used');
       // a link opens the filters

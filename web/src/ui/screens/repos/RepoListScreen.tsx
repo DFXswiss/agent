@@ -10,15 +10,16 @@ import { useParams } from 'react-router-dom';
 import { addressWith } from '../../../core/calm/query';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { asGiven, useWholeList } from '../../calm/orders';
+import { ReadState } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import { usePulls } from './hooks';
-import { repoPath, Status } from './parts';
+import { repoPath } from './parts';
 import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
 
 function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { t } = useI18n();
   const { values, query, filters, custom, set } = useRepoFilters(repo);
-  const { status, loadMore } = usePulls(org, query);
+  const { status, loadMore, reload } = usePulls(org, query);
   const ready = status.kind === 'ready';
   const items: readonly Item[] = ready ? status.pulls.map((item) => ({ ...item, org })) : [];
   const sorts = useMemo<readonly SortDef<Item>[]>(
@@ -53,19 +54,22 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       sorts={sorts}
       filters={filters}
       custom={custom}
+      filteredByHub
       ready={ready}
       hasMore={further.hasMore}
       loading={further.loading}
       failed={further.failed}
       onLoadMore={loadMore}
-      intro={
-        <>
-          <Switches query={query} set={set} />
-          {status.kind === 'error' && <Status status={status} />}
-        </>
-      }
+      intro={<Switches query={query} set={set} />}
       empty={
-        status.kind === 'error' ? null : (
+        status.kind === 'error' ? (
+          <ReadState
+            read={{ answer: null, error: status.code, reload }}
+            failed="repos.open.failed"
+            loading="repos.repo.loading"
+            testId="repos.repo.all"
+          />
+        ) : (
           <p className="text-sm text-gray-600" data-testid="repos.repo.all.empty">
             {status.kind === 'loading' ? t('repos.repo.loading') : t('repos.repo.empty')}
           </p>

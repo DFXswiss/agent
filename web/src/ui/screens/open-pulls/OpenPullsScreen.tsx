@@ -666,6 +666,7 @@ function All({ org }: { readonly org: string }) {
       back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.title') }}
       intro={<AgeFilter />}
       filters={filters}
+      filteredByHub
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
       getKey={(item) => item.repo}

@@ -105,6 +105,7 @@ export function EveryOpenScreen() {
       searchLabel={t('pulls.all.search')}
       searchPlaceholder={t('pulls.all.search')}
       filters={filters}
+      filteredByHub
       sorts={sorts}
       intro={
         <>

@@ -235,6 +235,8 @@ describe('the repository overview', () => {
     mount(t, `/o/${t.org}/repos/all?show=blocked`);
     await waitFor(() => expect(screen.getAllByTestId('repos.all.row')).toHaveLength(1));
     expect(state.queries.map(String)).toEqual(['show=blocked']);
+    // the hub filtered: the number of these alone
+    expect(screen.getByTestId('repos.all.count')).toHaveTextContent(/^1 entry$/);
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'superseded' } });
     expect(await screen.findByTestId('repos.empty')).toHaveTextContent('No repository matches');
     fireEvent.change(screen.getByLabelText('Show'), { target: { value: '' } });
@@ -494,6 +496,47 @@ describe('a repository', () => {
     expect(queries[1]!.get('limit')).toBe('50');
   });
 
+  it('names the number of a filter of the hub alone, and "x of y" once the search narrows its rows', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => ({
+      pulls: [pullRow(1), pullRow(2)],
+      more: false,
+      next: null,
+    }));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls?class=draft&author=other`);
+    expect(await screen.findByTestId('repos.repo.all.count')).toHaveTextContent(/^2 entries$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Change 2' } });
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['2']);
+    expect(screen.getByTestId('repos.repo.all.count')).toHaveTextContent(/^1 of 2 entries$/);
+  });
+
+  it('reads the first page of the list page again on request after it failed', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    let fail = true;
+    let reads = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => {
+      reads += 1;
+      if (fail) throw new HubError('unavailable', 503);
+      return { pulls: [pullRow(1)], more: false, next: null };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+    const failed = await screen.findByTestId('repos.repo.all.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('repos.repo.all.empty')).toBeNull();
+    expect(reads).toBe(1);
+    fireEvent.click(screen.getByTestId('repos.repo.all.reload'));
+    expect(screen.getByTestId('repos.repo.all.empty')).toHaveTextContent('Reading the pull requests…');
+    // a second failure offers it again
+    expect(await screen.findByTestId('repos.repo.all.failed')).toBeInTheDocument();
+    expect(reads).toBe(2);
+    fail = false;
+    fireEvent.click(screen.getByTestId('repos.repo.all.reload'));
+    expect((await screen.findAllByTestId('repos.pull')).map((row) => row.dataset.number)).toEqual(['1']);
+    expect(screen.queryByTestId('repos.repo.all.failed')).toBeNull();
+  });
+
   it('orders the whole list by age, and reads the further pages for it', async () => {
     const t = await taskWorld();
     serveSummary(t);
@@ -618,7 +661,7 @@ describe('a repository', () => {
     readOn('repos.repo.all.rows');
     expect(await screen.findByTestId('repos.repo.all.rows.retry')).toBeInTheDocument();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
-    expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.all.failed')).toBeNull();
     // a live frame reads the first page again; a further page that fails after a newer first page arrived is dropped
     mode = 'hold';
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -633,7 +676,7 @@ describe('a repository', () => {
       held.reject!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.queryByTestId('repos.error')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.all.failed')).toBeNull();
     expect(screen.queryByTestId('repos.repo.all.rows.retry')).toBeNull();
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
   });
