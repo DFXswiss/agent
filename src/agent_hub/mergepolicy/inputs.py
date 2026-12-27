@@ -48,11 +48,12 @@ DECLARED_GATES: Mapping[tuple[str, str], tuple[str, ...]] = {
     ("dfxswiss/agent", "main"): ("release gate",),
     ("dfxswiss/app", "main"): ("release gate",),
     ("dfxswiss/wallet-api", "main"): ("release gate",),
+    ("dfxswiss/packages", "main"): ("release gate",),
 }
 """The release gates of the mandate's repositories, by repository (lower case) and base: the overall commit status of
 each repository's own release gate workflow (`platform-release-gate.yml` of agent, `release-gate-main.yml` of app and
-wallet-api; ADR-1065, CONTRIBUTING.md "Merge"). A repository or base not named has no gate of its own (ADR-1658
-inventory: front-api, packages, docs and the private repositories have none on `main`)."""
+wallet-api, `release-gate.yml` of packages; ADR-1065, CONTRIBUTING.md "Merge"). A repository or base not named has no
+gate of its own (front-api, docs and the private repositories have none on `main`)."""
 
 
 def enabled(switches: Switches | None) -> bool:

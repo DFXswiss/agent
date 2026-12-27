@@ -205,12 +205,37 @@ def test_a_declared_gate_holds_also_when_the_ruleset_does_not_name_it(monkeypatc
     2026-12-18) never makes the gate `none` - without its status on the head the release waits."""
     assert inputs.declared("DFXswiss/agent", "main") == ("release gate",)
     assert inputs.declared("DFXswiss/agent", "staging") == ()
-    assert inputs.declared("DFXswiss/packages", "main") == ()
+    assert inputs.declared("DFXswiss/docs", "main") == ()
     assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD)) == "missing"
     pending = [{"context": "release gate", "state": "pending"}]
     assert _run(inputs.release_gate(FakeRead(_answers(rules=[], statuses=pending)), REPO, "main", HEAD)) == "pending"
     monkeypatch.setattr(inputs, "DECLARED_GATES", {})
     assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD)) == "none"
+
+
+@pytest.mark.parametrize(
+    ("statuses", "state"),
+    [
+        ([], "missing"),
+        ([{"context": "release gate", "state": "pending"}], "pending"),
+        ([{"context": "release gate", "state": "success"}], "success"),
+        ([{"context": "release gate / PR CI", "state": "success"}], "missing"),
+    ],
+)
+def test_a_release_of_packages_waits_for_its_gate(statuses: list[dict[str, str]], state: str) -> None:
+    """The ruleset of `main` of packages requires no status, so only the declaration holds its release (ADR-1065
+    section 12); the status of one item never counts for the overall one."""
+    repo = "DFXswiss/packages"
+    assert inputs.declared(repo, "main") == ("release gate",)
+    assert inputs.declared(repo, "staging") == ()
+    read = FakeRead(
+        {
+            f"/repos/{repo}/rules/branches/main": [],
+            f"/repos/{repo}/commits/{HEAD}/check-runs": [],
+            f"/repos/{repo}/commits/{HEAD}/status": {"statuses": statuses, "total_count": len(statuses)},
+        }
+    )
+    assert _run(inputs.release_gate(read, repo, "main", HEAD)) == state
 
 
 def test_a_run_and_a_status_of_one_context_count_the_worse() -> None:
