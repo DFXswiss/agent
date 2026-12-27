@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -232,6 +233,32 @@ def near_the_end(desk: Desk, condition: str) -> str:
     return encode_cursor(*found[0])
 
 
+class Planned:
+    """A connection that keeps the plan of every statement run through it."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.plans: list[str] = []
+
+    def execute(self, statement: str, params: Any = None, **options: Any) -> Any:
+        plan = self.connection.execute(f"EXPLAIN {statement}", params, prepare=False).fetchall()
+        self.plans.append("\n".join(row[0] for row in plan))
+        return self.connection.execute(statement, params, **options)
+
+
+def reads_the_records_from_the_index(database: HubDatabase, desk: Desk) -> None:
+    """The list of one task state takes the attention records from `task_attention_org_reason` alone: read from the
+    table, its first call fetched up to 22 MB from the disk and took up to 542 ms (`V-PR3275.md`)."""
+    readable = [row[0] for row in desk.rows("SELECT wg_id FROM hub.wg_access WHERE user_id = %s", desk.scene.writer.id)]
+    ticket = read.TicketFilter(work_state="merge")
+    with database.admin() as admin:
+        planned = Planned(admin)
+        read.list_org_tasks(
+            cast(Any, planned), UUID(str(desk.org)), readable, state=None, before=None, limit=10, ticket=ticket
+        )
+    assert "Index Only Scan using task_attention_org_reason" in planned.plans[0], planned.plans[0]
+
+
 @pytest.mark.timing
 def test_every_page_of_the_organization_s_list_answers_within_100_ms(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
@@ -308,3 +335,4 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         if seconds >= BOUND_SECONDS
     ]
     assert not late, late
+    reads_the_records_from_the_index(migrated_db, desk)  # last: before the requests it would warm the first of them
