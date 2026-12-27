@@ -5,11 +5,13 @@ that record tells it (`agent_hub.attention.store.refresh_all`, in the same trans
 is missed. A row keeps the newest event no pass has named yet: several of one task become one, and one that comes while
 a pass is open or runs stays for the next (`passes`). Only the kind is kept, never a title, a text or a reason.
 
-An event is recorded only for a user with a hosted orchestrator, and never for that orchestrator's own task.
+An event is recorded only for a user with a hosted orchestrator who reads the task, and never for that orchestrator's
+own task.
 
 A watch outlives the user's access to the workgroup of its task, so whatever tells the user or the orchestrator
 something about a watched task asks for the access again (`in_reach`): a task the user reads no more counts, wakes and
-is named nowhere, also in a pass that was ordered before. Only the user's own access counts, not a support release.
+is named nowhere, also in a pass that was ordered before, and nothing it does is recorded, so it cannot move the newest
+events a look reads either. Only the user's own access counts, not a support release.
 """
 
 from __future__ import annotations
@@ -42,27 +44,14 @@ started has none."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
-"""The open events one look at a user reads at most, the newest ones: an event that just came is always among them, so
-older ones of tasks another orchestrator leads never keep it from waking."""
+"""The open events one look at a user reads at most, the newest ones, so older ones of tasks another orchestrator leads
+never keep one that just came from waking. Only more than this many newer ones of led tasks between two looks would:
+then a pass by the schedule brings it, since each takes `EVENTS_MAX` of them."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
     """The event a new occasion of a record is, None for none. A pause inside `working` ends by itself soon."""
     return None if category == WORKING else _OF_STATE.get(agent_state(category, reason))
-
-
-_RECORD = (
-    "UPDATE hub.orchestrator_watch w SET event = k.event, event_at = %s"
-    " FROM unnest(%b::uuid[], %b::text[]) AS k(task_id, event)"
-    " WHERE w.task_id = k.task_id AND w.ended_at IS NULL"
-    f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.user_id = w.user_id AND h.task_id <> w.task_id)"
-)
-
-
-def record(connection: Connection, found: Sequence[tuple[UUID, str]], now: datetime) -> None:
-    """Keep the events `(task, kind)` for every user whose passes watch the task. The caller holds the audit lock."""
-    if found:
-        connection.execute(_RECORD, (now, [task for task, _kind in found], [kind for _task, kind in found]))
 
 
 def led_by_other(task: str, user: str) -> str:
@@ -89,6 +78,22 @@ def workgroups(user: str) -> str:
 def in_reach(task: str, user: str) -> str:
     """The SQL whether the user (`user`: SQL) reads the task (`task`: SQL) now. `OFFSET 0` as in `led_by_other`."""
     return f"EXISTS (SELECT 1 FROM hub.task r WHERE r.id = {task} AND r.wg_id = ANY({workgroups(user)}) OFFSET 0)"
+
+
+_RECORD = (
+    "UPDATE hub.orchestrator_watch w SET event = k.event, event_at = %s"
+    " FROM unnest(%b::uuid[], %b::text[]) AS k(task_id, event)"
+    " WHERE w.task_id = k.task_id AND w.ended_at IS NULL"
+    f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.user_id = w.user_id AND h.task_id <> w.task_id)"
+    f" AND {in_reach('w.task_id', 'w.user_id')}"
+)
+
+
+def record(connection: Connection, found: Sequence[tuple[UUID, str]], now: datetime) -> None:
+    """Keep the events `(task, kind)` for every user who watches the task and reads it. The caller holds the
+    audit lock."""
+    if found:
+        connection.execute(_RECORD, (now, [task for task, _kind in found], [kind for _task, kind in found]))
 
 
 _WATCH = "SELECT 1 FROM hub.orchestrator_watch w WHERE w.user_id = {user} AND w.ended_at IS NULL"
@@ -166,6 +171,9 @@ _OPEN = (
     " ORDER BY w.event_at, w.task_id"
 )
 _COUNT = f"SELECT count(*) FROM ({_newest('%(user)s')}) e WHERE {in_reach('e.task_id', '%(user)s')}"
+_READABLE = (
+    f"SELECT count(*) FROM hub.task r WHERE r.id = ANY(%(tasks)b::uuid[]) AND r.wg_id = ANY({workgroups('%(user)s')})"
+)
 _TAKE = (
     "UPDATE hub.orchestrator_watch SET event = NULL, event_at = NULL"
     " WHERE user_id = %s AND task_id = ANY(%b::uuid[]) AND event_at IS NOT NULL"
@@ -187,6 +195,14 @@ def opened(connection: Connection, user: UUID, now: datetime) -> list[Event]:
 def count(connection: Connection, user: UUID) -> int:
     """How many open events of tasks they read the user has, among the newest `SCAN_MAX`."""
     return int(cast(tuple[Any, ...], connection.execute(_COUNT, {"user": user}).fetchone())[0])
+
+
+def readable(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> int:
+    """How many of these tasks the user reads now."""
+    if not tasks:
+        return 0
+    row = connection.execute(_READABLE, {"user": user, "tasks": list(tasks)}).fetchone()
+    return int(cast(tuple[Any, ...], row)[0])
 
 
 def take(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> None:

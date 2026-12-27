@@ -8,7 +8,7 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - At once when a watched task goes idle, asks, fails or stops: `hub.orchestrator_watch` keeps the newest event of each task, written with the task's attention record.
 - Events of the time between two looks (15 seconds) and events during a pass go into one next pass; none is lost.
 - An event of a task another orchestrator leads starts no pass; the next pass names it as one to report only.
-- A task whose workgroup the user reads no more counts, wakes and is named nowhere, also in a pass ordered before; only the user's own access counts, not a support release.
+- A task whose workgroup the user reads no more counts, wakes and is named nowhere, also in a pass ordered before, and no new event of it is recorded; only the user's own access counts, not a support release.
 - One look reads the user's newest 500 open events, and a pass names at most 100, those of the user's own work first.
 - The schedule lies in `hub.orchestrator_passes`, one row per user, and in no session.
 
@@ -22,6 +22,7 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 ## The prompt
 - A notice of the kind `monitor` (`GET /v1/device/notices`), so every runner hands it; it has its own `prompt_id` and covers its own `pass_id`.
 - Fixed text of the platform with task IDs and event kinds only; no title, no text of a task, of GitHub or of a log.
+- A suspended session whose VM lost the orchestrator tool gets no pass until something else resumes it; the state then names `claim_missing`, and its events stay open.
 - What keeps the session from a turn (used-up credit, the model quota, the urgency rule) keeps an ordered pass back too.
 - The events of a pass may be named twice, when its delivery report is lost and the pass is cancelled before the session rests; none is lost.
 - A session that ended is placed again for it as for a monitor notice (`monitor.orchestrator`), at most 3 times an hour, never after a person stopped it.

@@ -5,7 +5,7 @@ from __future__ import annotations
 import secrets
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
@@ -164,6 +164,12 @@ class Hosted:
         self.desk.execute("UPDATE hub.session SET state = %s WHERE task_id = %s", state, task)
         self.desk.execute("UPDATE hub.task SET state = %s WHERE id = %s", state, task)
         self.refresh(task)
+
+    def kept(self, task: str) -> str | None:
+        """The event the watch of the task keeps, whoever reads it."""
+        with self.hub.pool.connection() as connection:
+            row = connection.execute("SELECT event FROM hub.orchestrator_watch WHERE task_id = %s", (task,)).fetchone()
+        return cast(tuple[str | None], row)[0]
 
     def apart(self, task: str) -> str:
         """The task lies in a workgroup of its own, which the user reads."""

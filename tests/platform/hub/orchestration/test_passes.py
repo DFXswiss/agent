@@ -292,9 +292,22 @@ def test_nothing_tells_of_a_task_whose_workgroup_the_user_reads_no_more(crew: Cr
     hosted.revoke(wg)
     seen = hosted.seen()
     assert (seen["events"], seen["interval_seconds"]) == (0, 1500)
+    assert hosted.kept(task) == "idle"
     hosted.turn(task, "failed")
-    assert hosted.seen()["events"] == 0
+    assert (hosted.seen()["events"], hosted.kept(task)) == (0, "idle")  # nothing new is recorded
     assert (hosted.steer("resume")["reason"], hosted.sweep(60), hosted.steps()[-1]) == ("no_watched_task", 0, "resumed")
+
+
+def test_an_open_pass_counts_only_the_tasks_the_user_still_reads(hosted: Hosted) -> None:
+    gone, own = hosted.watched(), hosted.watched()
+    wg = hosted.apart(gone)
+    hosted.sweep()
+    hosted.passed()
+    hosted.turn(gone, "idle")
+    hosted.turn(own, "idle")
+    assert (hosted.sweep(), hosted.seen()["open"]["events"]) == (1, 2)
+    hosted.revoke(wg)
+    assert hosted.seen()["open"]["events"] == 1
 
 
 # --- the leads ---

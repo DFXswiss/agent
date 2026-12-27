@@ -453,7 +453,7 @@ def view(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
             "pass_id": str(row.pass_id),
             "cause": row.cause,
             "ordered_at": _time(row.ordered_at),
-            "events": len(row.event_tasks),
+            "events": events.readable(connection, user, row.event_tasks),
         }
     last = None
     if row.last_pass is not None:
