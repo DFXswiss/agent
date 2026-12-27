@@ -294,10 +294,9 @@ def _admitted(
 def _orders(hub: Any, device: str, target: Any) -> None:
     """`orders` of the module docstring: the statement over every live placement of the target within `BOUND`, by the
     index of the live placements of a target; the whole device state printed beside it (V1)."""
+    read = store.orders_read(UUID(device))
     with hub.pool.connection() as connection:
-        plan = "\n".join(
-            str(row[0]) for row in connection.execute("EXPLAIN " + store.ORDERS_SQL, (device, "work.placed"))
-        )
+        plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + read.query, read.params))
         seconds = []
         for _ in range(TRIES):
             started = time.perf_counter()

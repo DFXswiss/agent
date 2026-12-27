@@ -5,6 +5,7 @@ without work sent every one of these queries, one after the other."""
 
 from __future__ import annotations
 
+import threading
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -12,13 +13,17 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.central.store import HANDOVER
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import state
+from agent_hub.device.features import RUN_PLACED, WORK_PLACED
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
+from agent_runner.sync import ws
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.device.test_platform_join import join_entry, offered, post
 from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import World
 
@@ -27,12 +32,15 @@ Connection = psycopg.Connection[Any]
 
 @pytest.fixture
 def sent(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The texts of the statements sent through the hub's cursors."""
+    """The texts of the statements the test's own thread sends through the hub's cursors (a request before may have left
+    work to another thread)."""
     found: list[str] = []
+    own = threading.get_ident()
     execute = timing.TimedCursor.execute
 
     def noted(self: Any, query: Any, params: Any = None, **options: Any) -> Any:
-        found.append(timing.query_text(query))
+        if threading.get_ident() == own:
+            found.append(timing.query_text(query))
         return execute(self, query, params, **options)
 
     monkeypatch.setattr(timing.TimedCursor, "execute", noted)
@@ -145,8 +153,15 @@ def test_a_device_without_work_waits_for_the_database_twice(
 ) -> None:
     """Every list the areas name is counted in one statement and none of those without rows is sent; what the areas read
     for every device goes out beside that count, and no provider sends a statement of its own. Every named read is read
-    with exactly the query and the values its area named: with all lists sent, each named query is among them."""
+    with exactly the query and the values its area named: with all lists sent, each named query is among them. The
+    device announced what the runner of this release does and belongs to an organization, so every section has its
+    field."""
     device, _ = fleet.platform_device()
+    features = [*ws.FEATURES, RUN_PLACED, WORK_PLACED, HANDOVER]
+    fleet.execute("UPDATE hub.device SET features = %s WHERE id = %s", features, device.id)
+    fleet.world.private_org()
+    for item in offered(fleet, device):
+        assert post(fleet, device, item["org_id"], join_entry(fleet.world, device, item)).status_code == 200
     hub = fleet.hub
     calls: list[tuple[list[Read], list[Read]]] = []
     foresee = kept.foresee
@@ -159,13 +174,15 @@ def test_a_device_without_work_waits_for_the_database_twice(
     with hub.pool.connection() as connection:
         now = hub.clock()
         sent.clear()
-        answer(connection, hub, device.id, "platform", now)
+        found = answer(connection, hub, device.id, "platform", now)
         short = list(sent)
         sent.clear()
         with kept.every_list():
             answer(connection, hub, device.id, "platform", now)
     [(none, first), (lists, second)] = calls[:2]
     assert none == []
+    assert found["assigned"]
+    assert (found["run_placements"], found["work_placements"], found["central"]["transfers"]) == ([], [], [])
     queries = {read.query for read in lists}
     assert len(queries) >= 15
     assert queries <= set(sent)
