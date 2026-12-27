@@ -486,6 +486,10 @@ CORE_REPO_REFERRERS = (
     # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
     # number of the pull request of that repository it ended with
     "measuring_run",
+    # docs/platform/pull-request-records.md, "How a release is recorded" (migration
+    # `20261226105959_release_review_run`): the review of a release pull request a person started, one task per kind and
+    # head, with the number of that pull request
+    "release_review_run",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
 pull request only of a listed core repository of one organization (`org_id`)."""

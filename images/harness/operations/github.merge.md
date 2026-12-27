@@ -17,6 +17,13 @@
   an admin of the organization created needs no such request: the hub merges it once its conditions hold (section
   "Working mode: auto_merge"), and a request changes nothing for it; every other pull request, a release pull request,
   one from a fork and one that changes the merge rules keep their own route.
+  When the hub merges is a setting of the organization per repository and target branch, which only an admin changes:
+  after a clean Review 1 with Review 2 following the merge, for every pull request or only for those whose creating task
+  belongs to an admin, or after both reviews, as everywhere without such a rule.
+  On 2026-12-26 the setting names Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of
+  DFXswiss/app, for those of admins; the setting decides, not this sentence, and the page "When the hub merges" and
+  `agent-platform repo merge-rule list` show it.
+  The reason your pull request waits for follows the setting: `review2` means that Review 2 holds its merge.
 <!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.

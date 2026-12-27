@@ -63,6 +63,26 @@ def _facts() -> dict[str, Any]:
     return data
 
 
+def _by_admin(owner: psycopg.Connection[Any], repo: UUID) -> None:
+    """A task of an admin of the organization created the pull request, so the hub merges it by itself
+    (`agent_hub.automerge.admins`, read live with the kept facts)."""
+    task, admin = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        (ORG, admin),
+    )
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+        (task, ORG, ORG, admin, NOW, NOW, NOW),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+        (uuid7(), ORG, repo, OPEN_WITH_FACTS, task, uuid7(), NOW),
+    )
+
+
 def _seed(owner: psycopg.Connection[Any]) -> UUID:
     repo = UUID(str(uuid7()))
     owner.execute(
@@ -89,6 +109,7 @@ def _seed(owner: psycopg.Connection[Any]) -> UUID:
                 NOW - timedelta(minutes=5),
             ),
         )
+    _by_admin(owner, repo)
     # the trigger `core_pull_changed` sets `changed_at` from `read_at`; the facts were built after it
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"

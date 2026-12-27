@@ -581,7 +581,7 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     assert found.rules is not None
     assert (found.rules["head"], found.rules["stage"]) == (HEAD, "feature")
     outcomes = {code: (outcome, word) for code, outcome, word in found.rules["rules"]}
-    assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible"} - {"merge_blockers"}
+    assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible", "not_admin"} - {"merge_blockers"}
     assert outcomes["checks"] == ("fail", "pending")
     assert outcomes["not_eligible"] == (("pass", "tests") if change_class == "tests" else ("fail", "no_class"))
     assert {code for code, (outcome, _word) in outcomes.items() if outcome != "pass"} - {"not_eligible"} == {

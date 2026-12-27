@@ -743,8 +743,8 @@ Records decide only together with the switch `pull_records`, which the activatio
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->
-- Where the organization's setting says that Review 2 follows the merge, the Review 2 record of a later head follows
-  Ready and the merge as well: its Review 1 record decides them (section "Working mode: auto_merge").
+- Where Review 2 follows the merge, the Review 2 record of a later head follows Ready and the merge as well: its Review
+  1 record decides them (section "Working mode: auto_merge").
 <!-- switch end -->
 <!-- switch: finding_classes -->
 
@@ -782,9 +782,8 @@ Every finding of a review has exactly one class.
   names that count as `merge_blockers` in place of `blocks_merge`.
 <!-- switch end -->
 <!-- switch: finding_classes hub_self_merge -->
-- Where the organization's setting says that Review 2 follows the merge, the hub's Ready needs Review 1 alone without
-  an open merge blocker, and where records decide its merge as well; Review 2 of the same head follows (section
-  "Working mode: auto_merge").
+- Where Review 2 follows the merge, the hub's Ready needs Review 1 alone without an open merge blocker, and where
+  records decide its merge as well; Review 2 of the same head follows (section "Working mode: auto_merge").
 <!-- switch end -->
 <!-- switch: task_todos -->
 
@@ -1156,10 +1155,7 @@ The hub merges by itself, and takes out of draft for that, only a pull request t
 Every other pull request waits `not_admin`, whatever its setting, its class or the mode say, and a person merges it: once both reviews are recorded at its head, take it out of draft yourself, unless an instruction says draft only, and name its merge in your last answer as open for a person.
 Request `github.merge` for it only when your instructions ask for its merge.
 The hub also takes an admin's finished draft out of draft once both reviews are recorded at its head without a merge blocker, and merges it at once, also while your session still works: push every commit that belongs to the change before the last review; a new commit starts the conditions anew.
-When the hub merges is a setting of the organization per repository and target branch, which only an admin changes: after a clean Review 1 with Review 2 following the merge, for every pull request or only for those whose creating task belongs to an admin, or after both reviews, as everywhere without such a rule.
-On 2026-12-26 the setting names Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins; the setting decides, not this sentence, and the page "When the hub merges" and `agent-platform repo merge-rule list` show it.
-The reason your pull request waits for follows the setting: `review2` means that Review 2 holds its merge.
-Where Review 2 follows the merge, the hub takes an admin's draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+Where Review 2 follows the merge (a setting, see `github.merge`), the hub takes an admin's draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks as well: still run Review 2, and repair its findings in one later pull request.
 When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
@@ -1190,9 +1186,9 @@ defect, every required check green, no conflict, no protected path changed.
 <!-- switch: hub_self_merge -->
 The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every condition holds
 on exactly its current head: the guard's status `success` (in a repository without the guard, the approval gate's
-`agent/approval`), Review 1 and a Review 2 without any defect (where the setting lets Review 2 follow the merge and
-records decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict,
-no protected path changed.
+`agent/approval`), Review 1 and a Review 2 without any defect (where Review 2 follows the merge and records
+decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict, no
+protected path changed.
 While the hub merges by itself, every finished pull request of an admin into `develop` of a listed, coordinated core repository is one the platform merges by itself, except those that stay with a person below.
 <!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no

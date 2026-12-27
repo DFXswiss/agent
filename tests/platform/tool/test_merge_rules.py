@@ -27,7 +27,8 @@ def org(hub: HubFake, account: User) -> str:
 
 
 def test_a_rule_is_set_and_listed(tool: Tool, hub: HubFake, org: str) -> None:
-    assert tool.run("repo", "merge-rule", "list", "--org", org) == (0, {"rules": [], "repos": [AGENT, APP]})
+    code, shown = tool.run("repo", "merge-rule", "list", "--org", org)
+    assert (code, shown) == (0, {"ok": True, "rules": [], "repos": [AGENT, APP]})
     save = ("repo", "merge-rule", "set", "--org", org)
     code, shown = tool.run(*save, "--repo", AGENT, "--merge-after", "review1")
     assert code == 0, shown
