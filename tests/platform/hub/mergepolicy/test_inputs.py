@@ -323,7 +323,7 @@ def _built(base: str = "main") -> Built:
 def test_with_inputs_keeps_the_profile_and_the_gate_beside_the_facts() -> None:
     statuses = [{"context": "release gate", "state": "success"}]
     text = (CONFIGS / "DFXswiss__agent.json").read_text()
-    read = FakeRead(_answers(statuses=statuses),{(".github/pr-guard.json", "develop"): text})
+    read = FakeRead(_answers(statuses=statuses), {(".github/pr-guard.json", "develop"): text})
     built = _run(inputs.with_inputs(read, REPO, _built()))
     assert built.facts["open"] is True
     expected = inputs.config_subset(load_pr_guard_config(text))
