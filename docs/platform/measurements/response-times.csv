@@ -609,7 +609,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,2.1,2026-12-26T20:56:42.102Z,
+POST /v1/device/work-start,2.6,2026-12-27T12:55:40.777Z,
 
 GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
@@ -1419,7 +1419,7 @@ GET /v1/workgroups/{wg}/ci-starts,4.6,2026-12-26T22:46:54.752Z,
 
 POST /v1/workgroups/{wg}/ci-starts,2.1,2026-12-26T09:25:22.319Z,
 
-GET /v1/workgroups/{wg}/deploy-targets,2.4,2026-12-26T10:53:08.488Z,
+GET /v1/workgroups/{wg}/deploy-targets,3.4,2026-12-27T13:17:33.441Z,
 
 POST /v1/workgroups/{wg}/deploy-targets,3.1,2026-12-26T10:53:38.757Z,
 
@@ -1491,7 +1491,7 @@ GET /v1/workgroups/{wg}/release-approvals,10.7,2026-12-26T18:10:01.276Z,
 
 POST /v1/workgroups/{wg}/release-approvals,24.6,2026-12-26T18:10:12.239Z,
 
-GET /v1/workgroups/{wg}/release-overview,2.8,2026-12-26T11:11:13.075Z,
+GET /v1/workgroups/{wg}/release-overview,8.3,2026-12-27T13:18:06.064Z,
 
 GET /v1/workgroups/{wg}/tasks,15.9,2026-12-26T11:10:21.779Z,
 
