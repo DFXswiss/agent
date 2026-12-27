@@ -28,17 +28,21 @@ from agent_hub.device.features import (
     SUBAGENT_RETRY,
     TASK_MODEL,
 )
+from agent_hub.features import OFF
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED
 from agent_hub.scheduler import settings
+from agent_hub.tasks import requests
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _further, _kind, _read, _settings
+from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _kind, _read, _settings
 from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import CODEX, CODEX_RUNTIME, ROOM, _features
 from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record
+from tests.platform.hub.operations import test_person_request, test_task_capture
+from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import window
 
@@ -128,6 +132,16 @@ def _new(keys: Keys, **request: Any) -> tuple[str, str]:
     return task, session
 
 
+def _decided(keys: Keys) -> tuple[str, str]:
+    """`(program, access kind)` the hub chooses for a new task of the writer now."""
+    scene, config = keys.bill.scene, keys.hub.config
+    now = keys.hub.clock()
+    asked = choice.Asked(UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), config.platform_root_key, now)
+    with keys.hub.pool.connection() as connection:
+        found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+    return found.program, found.kind
+
+
 def _pin(keys: Keys, task: str) -> tuple[Any, ...]:
     """`(program, access kind, chosen by the hub)` the task keeps."""
     [row] = keys.rows("SELECT agent_program, access_kind, by_hub FROM hub.task_combination WHERE task_id = %s", task)
@@ -207,16 +221,34 @@ def test_with_nothing_free_the_subscription_released_first_decides(keys: Keys, k
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
 
 
-def test_without_a_known_release_or_any_access_the_task_runs_the_first_program(keys: Keys) -> None:
+@both
+@pytest.mark.parametrize("until", [None, timedelta(hours=1)])
+def test_a_tie_of_the_releases_goes_by_the_record_and_never_by_the_program(
+    keys: Keys, kind: str, until: timedelta | None
+) -> None:
+    """Released at the same time or at an unknown one: the smallest ID, whichever program it belongs to."""
+    records = {_shared(keys, found, 10): found for found in (kind, OTHER[kind])}
+    for record in records:
+        _mark(keys, record, until=until)
     task, _session = _new(keys)
-    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)  # no access at all
-    for kind in KINDS:
-        _mark(keys, _shared(keys, kind, 10), until=None)
+    assert _pin(keys, task) == (PROGRAM[records[min(records)]], "subscription", True)
+
+
+@both
+def test_an_unknown_release_comes_after_a_known_one_and_a_refused_one_never(keys: Keys, kind: str) -> None:
+    unknown = _shared(keys, kind, 10)
+    known = _shared(keys, OTHER[kind], 10)
+    _mark(keys, unknown, until=None)
+    _mark(keys, known, until=timedelta(hours=9))
     task, _session = _new(keys)
-    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
-    [(second,)] = keys.rows("SELECT id::text FROM hub.credential WHERE kind = %s", SECOND)
-    _lifted(keys, second)
-    _needs_login(keys, second)
+    assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "subscription", True)
+    _lifted(keys, known)
+    _needs_login(keys, known)
+    task, _session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+
+
+def test_without_any_access_the_task_runs_the_first_program(keys: Keys) -> None:
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
 
@@ -275,6 +307,39 @@ def test_an_own_api_key_of_either_program_counts_alike(keys: Keys, kind: str, pr
     _record(keys, keys.bill.scene.writer.id, KEYS[OTHER[kind]])
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[OTHER[kind]], "api_key", True)
+
+
+@both
+def test_two_api_keys_without_a_session_go_by_the_record(keys: Keys, kind: str) -> None:
+    """The tie of the keys names no program: the smallest ID of the two records."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "api_key")
+    for found in (kind, OTHER[kind]):
+        _record(keys, writer, KEYS[found])
+    held = dict(keys.rows("SELECT id::text, kind FROM hub.credential WHERE owner_id = %s", writer))
+    [expected] = [found for found in KINDS if KEYS[found] == held[min(held)]]
+    assert _decided(keys) == (PROGRAM[expected], "api_key")
+
+
+@both
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+def test_an_own_access_no_device_opens_is_none_the_creator_has(keys: Keys, kind: str, access: str) -> None:
+    """It neither sets the access kind nor keeps the organization's subscriptions away."""
+    writer = keys.bill.scene.writer.id
+    _shared(keys, OTHER[kind], 90)
+    if access == "subscription":
+        _own(keys, kind, 0)
+    else:
+        _record(keys, writer, KEYS[kind])
+    assert _decided(keys) == (PROGRAM[kind], access)
+    # a member who has not consented: no device opens their records (`credentials.eligibility`)
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
+    assert _decided(keys) == (PROGRAM[OTHER[kind]], "subscription")
+
+
+def test_without_any_device_only_the_runtime_every_device_has_is_known() -> None:
+    owner, held = UUID(new_id()), {PROGRAM[kind]: UUID(new_id()) for kind in KINDS}
+    assert choice.Seen([], {}).opening(held, owner) == {PROGRAM[FIRST]: held[PROGRAM[FIRST]]}
 
 
 @pytest.mark.parametrize("preference", ["platform", "api_key", "auto"])
@@ -381,13 +446,7 @@ def test_a_combination_a_person_or_an_admin_named_is_no_choice_of_the_hub(keys: 
     assert (found.program, found.by_hub) == (PROGRAM[FIRST], False)
 
 
-@pytest.mark.parametrize("granted", [False, True])
-def test_the_operators_subscriptions_take_part_as_one_of_the_first_program(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, granted: bool
-) -> None:
-    """The operator's access, which a platform device serves, has no figure here: it wins only where no measured
-    subscription does (`access.order_key`)."""
-
+def _granted(monkeypatch: pytest.MonkeyPatch, granted: bool) -> None:
     class Granted:
         @staticmethod
         def operator_subscribed(_org: str) -> bool:
@@ -395,23 +454,104 @@ def test_the_operators_subscriptions_take_part_as_one_of_the_first_program(
 
     monkeypatch.setattr(choice, "platform_state", lambda *_args: Granted())
     monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
-    second = _shared(keys, SECOND, 90)
-    asked = choice.Asked(
-        UUID(keys.bill.scene.writer.id),
-        UUID(keys.org),
-        UUID(keys.bill.scene.wg),
-        keys.hub.config.platform_root_key,
-        keys.hub.clock(),
-    )
 
-    def chosen() -> str:
-        with keys.hub.pool.connection() as connection:
-            return choice.decide(connection, asked, combinations.FULL_PROGRAMS).program
 
-    assert chosen() == CODEX
-    _mark(keys, second)
+SOON = format_time(T0 + timedelta(minutes=30))
+
+
+@pytest.mark.parametrize(
+    ("file", "used", "winner"),
+    [
+        (_file("max-01", 10), 60, FIRST),
+        (_file("max-01", 95), 60, SECOND),  # nearly used up
+        (_file("max-01", 100), 99, SECOND),  # used up by its reading
+        (_file("max-01"), 99, SECOND),  # not measured: after every measured one
+        (_file("max-01", 10, "exhausted", until=SOON), 99, SECOND),
+        (_file("max-01", 10, "deferred", until=SOON), 99, SECOND),
+        (_file("max-01", 10, "blocked"), 99, SECOND),
+        (_file("max-01", 10, "ignored"), 99, SECOND),
+    ],
+)
+def test_the_operators_subscriptions_take_part_by_their_figure(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, file: dict[str, Any], used: float, winner: str
+) -> None:
+    _granted(monkeypatch, True)
+    _shared(keys, SECOND, used)
     _kind(keys, keys.device, "platform")
-    assert chosen() == (PROGRAM[FIRST] if granted else CODEX)
+    _files(keys, keys.device, file)
+    assert _decided(keys) == (PROGRAM[winner], "subscription")
+
+
+@pytest.mark.parametrize("state", ["exhausted", "deferred"])
+def test_an_operators_subscription_released_first_decides(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    _granted(monkeypatch, True)
+    _mark(keys, _shared(keys, SECOND, 10), until=timedelta(hours=9))
+    _kind(keys, keys.device, "platform")
+    until = format_time(keys.hub.clock() + timedelta(minutes=30))
+    _files(keys, keys.device, _file("max-01", 10, state, until=until))
+    assert _decided(keys) == (PROGRAM[FIRST], "subscription")
+
+
+def test_only_the_files_a_platform_device_reports_to_a_granted_organization_take_part(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _granted(monkeypatch, True)
+    _shared(keys, SECOND, 60)
+    _files(keys, keys.device, _file("max-01", 10))
+    assert _decided(keys)[0] == CODEX  # no platform device
+    _kind(keys, keys.device, "platform")
+    assert _decided(keys)[0] == PROGRAM[FIRST]
+    _granted(monkeypatch, False)
+    assert _decided(keys)[0] == CODEX
+    _granted(monkeypatch, True)
+    _files(keys, keys.device)
+    assert _decided(keys)[0] == CODEX  # no file
+    # one label on two devices: free on one of them is free
+    _files(keys, keys.device, _file("max-01", 10, "ignored"))
+    _kind(keys, keys.issuer, "platform")
+    _files(keys, keys.issuer, _file("max-01", 10))
+    _features(keys, keys.issuer, *RUNS)
+    _desk(keys).online(keys.issuer, ROOM)
+    assert _decided(keys)[0] == PROGRAM[FIRST]
+
+
+# --- a task a session captures ---
+
+
+def _captured(keys: Keys, operation: str) -> str:
+    """The task a session captures with `operation`."""
+    ops = keys.bill.meter.ops
+    _asking, session = ops.session()
+    keys.hub.clock.advance(1)  # after every reading and placement before it (`_new`)
+    if operation == "person.request":
+        return str(test_person_request._ask(ops, session, keys.bill.scene.admin.id)[1])
+    return str(test_task_capture._capture(ops, session, f"hub/{new_id()}")[1])
+
+
+@both
+@pytest.mark.parametrize("operation", ["person.request", "task.capture"])
+def test_a_task_a_session_captures_takes_part_like_every_new_task(keys: Keys, kind: str, operation: str) -> None:
+    """No captured task is left without a program: it takes the best free subscription's, else the admin's default with
+    its model."""
+    _repo(keys.bill.meter.ops)
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    assert _pin(keys, _captured(keys, operation)) == (PROGRAM[kind], "subscription", True)
+    family = "openai" if kind == SECOND else "claude"
+    default = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    assert _put(keys, {**default, "model_id": MODEL[kind]}).status_code == 200
+    task = _captured(keys, operation)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", False)
+    assert keys.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(MODEL[kind],)]
+
+
+def test_while_the_switch_is_off_a_captured_task_is_not_pinned(keys: Keys) -> None:
+    root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+    with keys.hub.pool.connection() as connection:
+        found = requests.combination(connection, UUID(new_id()), root_key=root, switches=OFF, now=now)
+    assert found == (None, None)
 
 
 # --- a subagent ---

@@ -28,8 +28,9 @@
 // `agent_program`, `provider_family` and `access_kind`, and the field "Model" then offers only the models of its
 // family. Rows the hub holds back (`held`) are listed disabled. Where the workgroup's default is the migrated one
 // (the creator's current access), the field starts on "your current access" and sends no combination, so the hub
-// chooses it at creation; the field "Model" then offers the models of both programs, and a chosen one decides which. A refusal of the hub (`combination_unavailable`) is shown with the part it names
-// as missing. Off: neither the field nor a request field - the composer as before.
+// chooses it at creation; the field "Model" then offers the models of both programs, and a chosen one decides which.
+// A refusal of the hub (`combination_unavailable`) is shown with the part it names as missing. Off: neither the field
+// nor a request field - the composer as before.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 // How the task is handled (ADR-1012, `HandlingChoice`, only while the hub has the feature on): above the prompt field;

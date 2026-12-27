@@ -182,6 +182,7 @@ Every other triple is refused (`400 request_invalid`).
 The accesses of the first and of the second agent program are treated the same: they take part in one choice, by the rules of the access decision ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)), implemented in `agent_hub.agents.choice`.
 
 - **When the hub chooses**: for a new task that names no combination in a workgroup without an admin-set default.
+  A task a session captures with `person.request` or `task.capture` is such a task: it is pinned at its creation like one captured with `POST /v1/tasks`.
   A combination a person names and an admin-set default stay as they are.
   A `model_id` the request names decides the program by its family; the person's default model in the settings is a preference inside the first program's catalog and decides no program.
 - **The access kind** follows the creator's preference.
@@ -190,14 +191,18 @@ The accesses of the first and of the second agent program are treated the same: 
 - **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
   Own subscriptions and the organization's take part under the same crossing rule for both programs.
   A used-up, deferred or refused subscription yields to a free one of the other program.
-  While none is free, the one released first decides.
+  While none is free, the one released first decides; one with an unknown release comes after every known one.
+  The operator's subscriptions take part with the figure, state and release of the token files the workgroup's platform devices report.
 - **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
+- **A tie favours no program**: it goes to the access with the fewest placements, then to the smallest ID of the record.
 - **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
-  Without such an access the task runs the first program.
+  This holds for own and shared accesses of both programs alike: an own access no device opens sets no access kind and keeps no subscription of the organization away.
+  While the workgroup has no device at all, the own accesses of the first program count, whose runtime every device has.
+  Without any access that takes part the task runs the first program.
 - **The third program** is only ever named, never chosen.
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
-  It runs the other program only when that one has the better free subscription and a device can take the child now; otherwise it runs its task's program.
+  It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
   A task whose program was decided by a person, an admin or a model keeps it for its subagents.
   So does a task of a test workgroup: its sessions share the one VM of the task ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).

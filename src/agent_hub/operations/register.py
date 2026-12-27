@@ -1147,9 +1147,11 @@ def _answer_person_request(
     parent: Parent,
     now: datetime,
     switches: Switches,
+    chosen: tuple[combinations.Combination | None, str | None],
 ) -> None:
     """An accepted `person.request` captures its task for the person (ADR-351) and answers its ID; an accepted
-    `task.capture` answers the entry's open target, else the one it assigns (ADR-2778)."""
+    `task.capture` answers the entry's open target, else the one it assigns (ADR-2778). `chosen`: what a captured task
+    runs (`requests.combination`)."""
     if not accepted or request.type not in {PERSON_REQUEST, TASK_CAPTURE}:
         return
     by: dict[str, Any] = {
@@ -1161,6 +1163,7 @@ def _answer_person_request(
         "effects": outcome.effects,
         "switches": switches,
         "depth": parent.depth,
+        "chosen": chosen,
     }
     # the refusal checks required the field of the type, and the entry of a `task.capture`
     if request.type == PERSON_REQUEST:
@@ -1849,7 +1852,8 @@ def _place_chosen(
     """The device of a subagent whose program the hub chooses anew (ADR-1027 section 5,
     `agent_hub.agents.choice.for_child`): one that nobody named a model for - neither its request, the orchestrator's
     executor model, its owner's setting for subagents nor its task -, of a task whose program the hub chose as well. It
-    runs the other program only while that one has the better free subscription and a device takes the child on it now;
+    runs the other program only while that one's access wins the same choice as for a new task - the better free
+    subscription, or for a task on API keys the key with fewer live sessions - and a device takes the child on it now;
     its combination is then this registration's decision (`_REVIEWED`), which the child is created with. None: it runs
     its task's program and is placed as any child."""
     known = settings.access()
@@ -1989,6 +1993,8 @@ class _Accepted:
     """The entry of a `task.capture`, read once by `register` (ADR-2778)."""
     todo: dict[str, Any] | None = None
     """The answer of the to-do work `register` did before the operation's audit row (`_todo_work`)."""
+    chosen: tuple[combinations.Combination | None, str | None] = (None, None)
+    """What a task the operation captures runs, read by `register` before the audit lock (`requests.combination`)."""
 
 
 def _answer_work(
@@ -2017,6 +2023,7 @@ def _answer_work(
         parent=decided.parent,
         now=now,
         switches=switches,
+        chosen=decided.chosen,
     )
     _answer_milestone(
         connection,
@@ -2260,6 +2267,25 @@ def _new_task(request: RegistrationRequest) -> requests.PersonRequest | requests
     return None
 
 
+def _captures(
+    connection: Connection,
+    request: RegistrationRequest,
+    session: _Session,
+    *,
+    root_key: bytes,
+    switches: Switches,
+    now: datetime,
+) -> tuple[list[Any], dict[str, str], tuple[combinations.Combination | None, str | None]]:
+    """The events the registration stores, the task it may capture with its workgroup, and what that task runs
+    (`requests.combination`), read here before the audit lock, so that no other registration waits for it (ADR-1191)."""
+    asked = _new_task(request)
+    if asked is None or request.local_check != "passed":
+        return [request.params_event], {}, (None, None)
+    requests.check_meta(asked, session.wg_id)
+    chosen = requests.combination(connection, session.task_id, root_key=root_key, switches=switches, now=now)
+    return [request.params_event, asked.meta_event], {asked.task_id: str(session.wg_id)}, chosen
+
+
 def _store_params(
     connection: Connection,
     request: RegistrationRequest,
@@ -2401,13 +2427,7 @@ def _register(
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
     requested_at = _requested_at(request, now)
     session = _session(connection, UUID(request.session_id), device)
-    events = [request.params_event]
-    created: dict[str, str] = {}
-    asked = _new_task(request)
-    if asked is not None and request.local_check == "passed":
-        requests.check_meta(asked, session.wg_id)
-        events.append(asked.meta_event)
-        created[asked.task_id] = str(session.wg_id)
+    events, created, chosen = _captures(connection, request, session, root_key=root_key, switches=switches, now=now)
     params_event_id, store_params = _store_params(
         connection, request, events, device, now=now, root_key=root_key, created=created
     )
@@ -2579,6 +2599,7 @@ def _register(
             recorded=recorded,
             entry=entry,
             todo=worked,
+            chosen=chosen,
         ),
         now=now,
         switches=switches,
