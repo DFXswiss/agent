@@ -29,9 +29,9 @@ standard library, so the script runs without an installed hub.
   request changed is its own. Of one both changed a list of results (a header with one of `TIME_COLUMNS`) holds what the
   script of the list makes of the conflict (`--resolve` of `scripts/last_test_results.py` and
   `scripts/response_times.py`): the newer run, and `ignored_until` follows the row (`_until`). Where no script decides,
-  in every other CSV file as well, the row of either side stands there. A row of neither side is another change. No
-  list is named here: the kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone,
-  and a test holds this module to what it writes.
+  in every other CSV file as well, the row of either side stands there. A row of neither side is another change, and
+  so is another first row, the header (`_first`). No list is named here: the kinds the platform merges by itself stand
+  in `agent_runner.github.merge_lists.FORMS` alone, and a test holds this module to what it writes.
 - Everything else, a resolved conflict in any other file included, is another change.
 """
 
@@ -460,16 +460,18 @@ def _until(old: Row | None, own: Row, new: Row, won: Row, header: Row) -> str:
 def _good(row: Row, header: Row) -> bool:
     if "result" in header:
         return row[header.index("result")] == "pass"
+    if "duration_ms" not in header or NEVER in _times(row, row, header):  # nothing was measured
+        return False
     try:
-        return "duration_ms" in header and float(row[header.index("duration_ms")]) <= FAST
+        return float(row[header.index("duration_ms")]) <= FAST
     except ValueError:
         return False
 
 
 def _full(rows: Mapping[Row, Row], header: Row) -> dict[Row, Row] | None:
-    """The rows with a last value for `ignored_until`, also where the list or a row leaves it out; None for a row of
-    another width."""
-    width = len(header) - (header[-1] == UNTIL)
+    """The rows of a list of results with a last value for `ignored_until`, which a row has with or without the column
+    in the header; None for a row of another width."""
+    width = len(header) - 1
     if any(len(row) not in (width, len(header)) for row in rows.values()):
         return None
     return {name: (*row[:width], row[width] if len(row) > width else "") for name, row in rows.items()}
@@ -488,22 +490,22 @@ def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
 
 def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bool:
     """`rows_kept` over the rows. The three sides alone say what names a row: a name the new head has twice is a row
-    neither side has, never a longer name; and a first row all three share, the header, stays the first."""
-    if old[:1] == own[:1] == new[:1] != now[:1]:
-        return False
+    neither side has, never a longer name; and the first row, the header, stays the first."""
     width = _name((old, own, new))
+    header = _results(old, own, new) if width == 1 else None
+    if (now[0] if now else None) not in _first(old, own, new, header):
+        return False
     if width is None:
         return _counted(old, own, new, now)
     if _name((now,), width) is None:
         return False
     old_rows, own_rows, new_rows, found = ({row[:width]: row for row in table} for table in (old, own, new, now))
-    header = _results(old, own, new) if width == 1 else None
     if header is not None:
-        if now[:1] not in (own[:1], new[:1]) or _full(found, now[0]) is None:
-            return False
-        # `ignored_until` in the header is no row to merge: the platform keeps the column while one side has it
         full = [_full(dict(list(rows.items())[1:]), header) for rows in (old_rows, own_rows, new_rows, found)]
-        old_rows, own_rows, new_rows, found = (rows or {} for rows in full)
+        rows_full = [rows for rows in full if rows is not None]
+        if len(rows_full) != len(full):
+            return False
+        old_rows, own_rows, new_rows, found = rows_full
     for name in old_rows.keys() | own_rows.keys() | new_rows.keys() | found.keys():
         before, mine, theirs = old_rows.get(name), own_rows.get(name), new_rows.get(name)
         rows = _merged_row(before, mine, theirs, header) if header is not None else _one_side(before, mine, theirs)
@@ -512,20 +514,26 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     return True
 
 
-def _headed(table: list[Row], header: Row) -> bool:
-    """Whether a table starts with a header, which may leave `ignored_until` out."""
-    return bool(table) and table[0] in (header, header[:-1] if header[-1:] == (UNTIL,) else header)
-
-
 def _results(*tables: list[Row]) -> Row | None:
-    """The header of a list of results, None for another file: the three sides start with the same one, which has one of
-    `TIME_COLUMNS` and may leave `ignored_until` out, and their rows have its width."""
-    header = max((table[0] for table in tables if table), key=len, default=())
-    if not any(name in header for name in TIME_COLUMNS) or not all(_headed(table, header) for table in tables):
+    """The header of a list of results with `ignored_until` last, None for another file: the three sides start with it,
+    with or without that column, it has one of `TIME_COLUMNS`, and their rows have its width."""
+    first = min((table[0] if table else () for table in tables), key=len)
+    header = first if first[-1:] == (UNTIL,) else (*first, UNTIL)
+    if not any(name in header for name in TIME_COLUMNS):
         return None
-    if any(_full({row[:1]: row for row in table}, header) is None for table in tables):
-        return None
+    for table in tables:
+        if table[0] not in (header, header[:-1]) or _full({row[:1]: row for row in table}, header) is None:
+            return None
     return header
+
+
+def _first(old: list[Row], own: list[Row], new: list[Row], header: Row | None) -> tuple[Row | None, ...]:
+    """The rows that may stand first: the one of the side that changed it, else of either; in a list of results the
+    longer one, because the scripts keep the column `ignored_until` while one side has it."""
+    if header is not None:
+        return (max(own[0], new[0], key=len),)
+    before, mine, theirs = (table[0] if table else None for table in (old, own, new))
+    return _one_side(before, mine, theirs) or (mine, theirs)
 
 
 def _one_side(old: Row | None, own: Row | None, new: Row | None) -> tuple[Row | None, ...]:

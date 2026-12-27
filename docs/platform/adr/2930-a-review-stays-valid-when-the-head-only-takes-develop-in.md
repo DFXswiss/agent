@@ -119,7 +119,9 @@ The same holds for some correct resolutions the hub cannot prove:
 - a file both sides changed with only blank or repeated lines between the two changes.
 
 What names a row and which script judges it is read from the two sides and their merge base, never from the new head.
-So a file that holds both rows of a conflict, or whose header no longer comes first, gets a new review.
+So a file that holds both rows of a conflict gets a new review.
+So does one whose first row, the header, is not that of the side that changed it (of either side when both did).
+A list of results keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
 The order of the other rows is not compared.
 The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
 

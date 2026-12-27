@@ -467,6 +467,11 @@ COUNTED = "kind,limit\na,1\na,1\nb,2\n"
         (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), "path,limit\n/a,2\n/a,3\n/b,1\n", False),
         (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", "/c,1\n/d,1\n" + VALUES, False),  # the header not first
         (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", "", False),
+        # a header one side renamed comes first as well, also in a file with a row twice
+        (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "path,max\n/a,1\n/b,1\n/c,1\n", True),
+        (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "/a,1\npath,max\n/b,1\n/c,1\n", False),
+        (COUNTED, COUNTED.replace("limit", "max"), COUNTED + "c,1\n", "kind,max\na,1\na,1\nb,2\nc,1\n", True),
+        (COUNTED, COUNTED.replace("limit", "max"), COUNTED + "c,1\n", "a,1\nkind,max\na,1\nb,2\nc,1\n", False),
         # the lines of a value that merge by themselves are no row of either side
         (SPREAD, SPREAD.replace("one", "own"), SPREAD.replace("three", "base"), SPREAD.replace("one", "own"), True),
         (SPREAD, SPREAD.replace("one", "own"), SPREAD.replace("three", "base"), MIXED, False),
@@ -481,57 +486,63 @@ def test_any_other_csv_file_holds_a_row_of_either_side_and_none_by_hand(
     assert own_change.rows_kept(old, own, new, head) is kept
 
 
-def test_the_hub_keeps_every_list_the_platform_merges_as_it_merges_it() -> None:
+MADE = {
+    "test": (
+        ("2026-12-24T10:00:00Z,1.000,1,pass", "2027-01-02T00:00:00Z"),
+        ("2026-12-25T10:00:00Z,2.000,1,fail", "2027-01-03T00:00:00Z"),
+        ("0,0,,", "2027-01-04T00:00:00Z"),
+        ("2099-12-25T10:00:00Z,3.000,1,pass", "2027-01-05T00:00:00Z"),
+    ),
+    "endpoint": (
+        ("12.5,2026-12-24T10:00:00.000Z", "2027-01-02T00:00:00Z"),
+        ("140.2,2026-12-25T10:00:00.000Z", "2027-01-03T00:00:00Z"),
+        ("0,0", "2027-01-04T00:00:00Z"),
+        ("9.5,2099-12-25T10:00:00.000Z", "2027-01-05T00:00:00Z"),
+    ),
+}
+"""The values of a row for each kind of list, each with the time it is ignored until in half of the cases: a good and a
+bad result, one that never was and one of a wrong clock."""
+
+
+def listed(header: tuple[str, ...], full: bool, row: tuple[str, str] | None, other: str) -> str:
+    """A list with the column `ignored_until` in every line, or only in the row that has a time."""
+    lines = [",".join(header if full else header[:-1])]
+    for name, (values, until) in (*([] if row is None else [("a", row)]), ("b", (other, ""))):
+        lines.append(f"{name},{values}" + (f",{until}" if full or until else ""))
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("kind", list(MADE))
+def test_the_hub_keeps_every_list_the_platform_merges_as_it_merges_it(kind: str) -> None:
     """`merge_lists.FORMS` is the one definition of the kinds of lists: for each of them, over every triple of rows,
-    a run never made and one of a wrong clock among them, and with the column `ignored_until` in some of the sides, what
-    the platform writes keeps the review and a value changed in it does not."""
+    ignored or not, and with the column `ignored_until` in some of the sides, what the platform writes keeps the review,
+    and another value, time or header in it does not."""
     from agent_runner.github import merge_lists  # noqa: PLC0415 - the hub does not import the runner
 
-    until = "2027-01-02T00:00:00Z"
-    made = {
-        "test": (
-            "2026-12-24T10:00:00Z,1.000,1,pass,",
-            "2026-12-25T10:00:00Z,2.000,1,fail," + until,
-            "0,0,,,",
-            "2099-12-25T10:00:00Z,3.000,1,pass,",
-        ),
-        "endpoint": (
-            "12.5,2026-12-24T10:00:00.000Z,",
-            "140.2,2026-12-25T10:00:00.000Z," + until,
-            "0,0,",
-            "9.5,2099-12-25T10:00:00.000Z,",
-        ),
-    }
-    assert {form.header[0] for form in merge_lists.FORMS} == made.keys()
-    for form in merge_lists.FORMS:
-        merges = 0
-        values = (*made[form.header[0]], None)
-        for triple, dated in itertools.product(
-            itertools.product(values, repeat=3), itertools.product((True, False), repeat=3)
-        ):
-            if any(
-                not has and row is not None and not row.endswith(",") for row, has in zip(triple, dated, strict=True)
-            ):
-                continue  # a time without its column
-            texts = [
-                "".join(
-                    (line if has else line.rsplit(",", 1)[0]) + "\n"
-                    for line in (
-                        ",".join(form.header),
-                        *([] if row is None else [f"a,{row}"]),
-                        f"b,{values[0]}",
-                    )
-                )
-                for row, has in zip(triple, dated, strict=True)
-            ]
-            head = merge_lists.merge(*(text.encode() for text in texts))
-            if head is None:
+    forms = {form.header[0]: form for form in merge_lists.FORMS}
+    assert forms.keys() == MADE.keys()
+    header, other = forms[kind].header, MADE[kind][0][0]
+    values = [None, *((row, until) for row, date in MADE[kind] for until in ("", date))]
+    merges = 0
+    for triple in itertools.product(values, repeat=3):
+        for full in itertools.product((True, False), repeat=3):
+            old, own, new = (listed(header, has, row, other) for row, has in zip(triple, full, strict=True))
+            found = merge_lists.merge(old.encode(), own.encode(), new.encode())
+            if found is None:
                 continue
             merges += 1
-            old, own, new = texts
-            assert own_change.rows_kept(old, own, new, head.decode()), triple
-            assert not own_change.rows_kept(old, own, new, head.decode().replace("\nb,", "\nc,")), triple
-        assert merges > 20
+            head = found.decode()
+            first, *lines = head.splitlines()
+            wrong = [head.replace("\nb,", "\nc,")]
+            wrong.append("\n".join([",".join(header[:-1] if any(full[1:]) else header), *lines]) + "\n")
+            if lines[0].startswith("a,"):
+                cells = [*lines[0].split(","), ""][: len(header)]
+                changed = ",".join([*cells[:-1], "" if cells[-1] else "2027-02-01T00:00:00Z"])
+                wrong.append("\n".join([first, changed, *lines[1:]]) + "\n")
+            assert own_change.rows_kept(old, own, new, head), (triple, full)
+            for text in wrong:
+                assert not own_change.rows_kept(old, own, new, text), (triple, full, text)
+    assert merges > 2000
 
 
 def test_the_automatic_merge_is_one_of_two_changes_with_a_line_between_them() -> None:
