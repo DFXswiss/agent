@@ -5113,6 +5113,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "checks_pending",
                         "checks_held",
                         "light_missing",
+                        "fork_head",
                         "auto_fix",
                         "conflict_list",
                         "rerun_pending",
