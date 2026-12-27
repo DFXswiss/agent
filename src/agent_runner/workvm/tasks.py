@@ -156,7 +156,8 @@ async def run_workvm_disk(context: Any) -> None:
 
 async def run_workvm_placed(context: Any) -> None:
     """Daemon task `workvm_placed` (ML-18): every `INTERVAL` seconds the sessions' work VMs on other devices are held
-    against what the hub says of their placements (`placed_source.PlacedSource.settle`). A task of its own: a call to
+    against what the hub says of their placements, and the hub gets the list of the placements this device holds
+    (`placed_source.PlacedSource.settle`). A task of its own: a call to
     another device never delays the passes of this device's own VMs, the boundary guard above all."""
     workvms = workvms_for(context)
     if workvms is None or workvms.deps.placed is None:

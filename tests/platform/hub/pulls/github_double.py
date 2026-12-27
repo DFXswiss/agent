@@ -275,7 +275,9 @@ class GitHub:
             while f"entries{index}" in variables:
                 branch, _, path = variables[f"entries{index}"].removeprefix("refs/heads/").partition(":")
                 held = repo.folder(branch, path)
-                data[f"entries{index}"] = {"oid": tree_id(held)} if held else None
+                file = repo.files.get((branch, path))
+                oid = tree_id(held) if held else None if file is None else blob_id(file)
+                data[f"entries{index}"] = None if oid is None else {"oid": oid}
                 index += 1
             index = 0
             while f"list{index}" in variables:
@@ -306,7 +308,11 @@ class GitHub:
             }
             for folder in folders
         }
-        found = {name: trees.get(sha) for name, sha in variables.items() if name.startswith("entries")}
+        found = {
+            name: trees.get(sha, {} if sha in held else None)
+            for name, sha in variables.items()
+            if name.startswith("entries")
+        }
         return found | {
             name: {"isTruncated": sha in repo.truncated, "text": None if sha in repo.binary else held[sha]}
             if sha in held and sha not in repo.lost

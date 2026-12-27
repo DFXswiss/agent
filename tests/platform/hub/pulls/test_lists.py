@@ -223,6 +223,8 @@ def test_the_entries_of_an_answer() -> None:
         graphql.ListText("x", True, {"a.csv": "1", "b.csv": "2"}),
     )
     assert graphql.parse_lists(answer(tree=False), 1, [0]) == (None,)
+    file_there = GraphQLAnswer({"repository": {"list0": {"isTruncated": False, "text": "x"}, "entries0": {}}})
+    assert graphql.parse_lists(file_there, 1, [0]) == (graphql.ListText("x"),)
     for none in ({}, None, {"isTruncated": False, "text": None}):  # a folder, a file that is no text
         assert graphql.parse_lists(answer(file, {"name": "b.csv", "object": none}), 1, [0]) == (graphql.ListText(None),)
     with pytest.raises(AnswerInvalid):
@@ -381,6 +383,22 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     assert held.operations().count("lists") == 2
     assert _rows(held, "develop", TESTS) == [failed, ("b", "run", AT + timedelta(hours=3), 4.0, 1, "pass", None)]
     assert _files(held)["develop", TESTS][0] != seen
+
+
+@pytest.mark.parametrize("text", ["no folder\n", ""], ids=["a text", "empty"])
+def test_a_file_in_place_of_the_folder_holds_no_list_back(held: Scene, text: str) -> None:
+    """It has no entries, as for the scripts, and both lists of the query are taken over."""
+    folder = TEST_PATH.removesuffix(".csv")
+    held.github.repos[NAME].files["develop", folder] = text
+    named = {"cursor": None, "first": True, "guard": False, "entries0": f"refs/heads/develop:{folder}"}
+    named["entries1"] = f"{named['entries0']}-none"
+    answer = held.github._reconcile(held.github.repos[NAME], named)
+    assert (answer["entries0"], answer["entries1"]) == ({"oid": blob_id(text)}, None)
+    held.run()
+    assert [row[0] for row in _rows(held, "develop", TESTS)] == ["a", "b"]
+    for kind in (TESTS, TIMES):
+        seen, _, written, *_, refused, _ = _files(held)["develop", kind]
+        assert (written, refused) == (seen, None)
 
 
 def test_an_entry_github_failed_to_read_is_asked_for_again(held: Scene) -> None:
