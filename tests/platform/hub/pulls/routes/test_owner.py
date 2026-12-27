@@ -734,8 +734,8 @@ def test_the_ignored_tests_of_a_repository_are_the_rows_behind_its_figure(
 
 
 def test_the_markers_of_an_older_commit_wait_for_the_next_read(desk: Desk, seed: Seed) -> None:
-    """The number stays until the next read, but is never called current, also where the read before found no marker: its
-    first one may stand in the newer commit. Beside no list such a repository has no number, never a 0."""
+    """The number stays until the next read, but is never called current, also where the read before found no marker:
+    its first one may stand in the newer commit. Beside no list such a repository has no number, never a 0."""
     one, listed, bare = repo(seed), repo(seed, "invented/listed"), repo(seed, "invented/bare")
     for made in (one, bare):
         held(seed, made, seen_sha=None, blob_sha=None, written_at=None)
