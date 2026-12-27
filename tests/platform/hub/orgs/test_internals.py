@@ -296,12 +296,10 @@ def test_a_lock_holds_neither_the_verification_nor_the_stop_up(
     world: World,
     later: logs.LaterLogs,
     migrated_db: HubDatabase,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     draft = three_orgs(world)[1]
     path = f"/v1/orgs/{draft.id}/catch-up"
-    monkeypatch.setattr(logs, "LATER_LIMITS", "SET LOCAL lock_timeout = '100ms'")
     with migrated_db.admin() as admin, admin.transaction():
         admin.execute("LOCK TABLE hub.membership_entry IN ACCESS EXCLUSIVE MODE")
         assert draft.founder.browser.get(path).headers["retry-after"] == "1"

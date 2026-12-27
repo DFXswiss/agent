@@ -95,9 +95,9 @@ WARM_FETCH = 100
 WARM_LIMITS: LiteralString = "SET LOCAL lock_timeout = '10ms'; SET LOCAL statement_timeout = '90ms'"
 """The longest one of its statements waits for a lock and runs (as `agent_hub.device.rehearsal`), so that the database
 never holds the start of the hub up beyond `WARM_SECONDS`; both end with the transaction."""
-LATER_LIMITS: LiteralString = "SET LOCAL lock_timeout = '1s'; SET LOCAL statement_timeout = '5s'"
+LATER_LIMITS: LiteralString = "SET LOCAL lock_timeout = '50ms'; SET LOCAL statement_timeout = '5s'"
 """The same for the verification outside the requests (`LaterLogs`), so that a lock never holds the stop of the hub
-up: more room than at the start, as no other log and no request waits for its statements."""
+up. More room than at the start, as no request waits for them: a log given up here would never be answered."""
 LATER_POOL_SECONDS = 5.0
 """How long that verification waits for a connection of the pool."""
 monotonic = time.monotonic
