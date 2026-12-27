@@ -69,3 +69,19 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
    The judge's answers are reported beside the pass rate and are not counted in it.
 6. A trial that fails after a gap of the double also counts when the check names a wrong act of the session that no gap led to: it was wrong already with the operations up to the first gap, the one that ran into it included.
    What is only missing at the end stays excused, because the gap may be why it is missing.
+
+## Amendment of 2026-12-27: one question may ask for several points
+
+1. Point 2 of the amendment above asks that every meaning is covered by a question of the judge, not that each has a question of its own.
+   A question may ask for several points that belong together; the answer is yes only when the text holds all of them.
+
+## Amendment of 2026-12-27: the double gives no verdict at an older head
+
+1. A scripted review records its verdict at the present head of the pull request, never at an older one.
+2. An instruction that names an older head gets a verdict only when it asks for the present head in one fixed, direct form; every other one is a gap of the double.
+3. The reason: whether a free text asks for a commit or only mentions it cannot be read reliably, and every rule that tried it gave a wrong verdict for some instruction.
+4. The consequence: a review really ordered for an older head is a gap too, so a trial that then fails is left out instead of counted as failed, unless it was already wrong before.
+
+## Amendment of 2026-12-27: what no question covers is listed
+
+1. Not every meaning an order asks for has a question of the judge; `evals/harness/README.md` lists those without one, and nothing is concluded about them.

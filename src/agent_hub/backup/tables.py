@@ -852,6 +852,11 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "measuring_source": (
+        "runtime state: the short-lived download links of the VMs of measuring runs that wait for their source"
+        " (migration 20261227073000_measuring_sources); a link opens a private repository for some minutes, and a"
+        " restored hub's devices ask again"
+    ),
     "org_rotation_record": (
         "runtime state: the uploaded records of a rotation that did not switch the key yet (migration"
         " 20261225014115_org_rotation_record); the client of an admin uploads them again"

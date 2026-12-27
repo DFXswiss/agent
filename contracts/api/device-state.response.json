@@ -283,6 +283,11 @@
           "const": true,
           "description": "FLEET-ASSIGNMENT: this hub takes the assignment of a work VM (role, image, executing, the check of a CI VM) in its workvm metric samples; the runner names assignment only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "report_job_disk": {
+          "type": "boolean",
+          "const": true,
+          "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
+        },
         "review2_models": {
           "type": "object",
           "maxProperties": 64,
@@ -1685,7 +1690,7 @@
             },
             "review2_after": {
               "type": "array",
-              "description": "ADR-1153, amendment of 2026-12-24: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on its Review 2. Absent (an older hub): none",
+              "description": "ADR-1153, amendments of 2026-12-24 and 2026-12-27: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on a Review 2 that is not there yet, but one with a merge blocker holds it. Absent (an older hub): none",
               "maxItems": 100,
               "items": {
                 "type": "object",
