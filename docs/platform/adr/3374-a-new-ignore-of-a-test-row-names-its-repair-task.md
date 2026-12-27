@@ -1,0 +1,77 @@
+# ADR-3374: A new ignore of a test row names its repair task and lasts at most 3 days
+
+Status: Accepted (2026-12-27), on the owner's decision of that day.
+It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) points 2 and 5, [ADR-2778](2778-a-session-assigns-who-repairs-an-ignored-entry.md), [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) and [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) points 4 and 5.
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
+- Deviates from DESIGN.md: no
+- Summary: In the list of the test runs of DFXswiss/agent, a new or extended `ignored_until` is valid only when it lies at most 3 days ahead and its entry names an open task that repairs the row.
+  The script, the light check and the hub refuse every other one.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The goal is that every test run is green and none is ignored.
+- A time could lie 30 days ahead, and nothing held a pull request back whose ignored row nobody repaired: the assignment of ADR-2778 was a second step that could be left out.
+- The light check runs on GitHub without access to the hub, so it cannot know whether a task exists or is open.
+
+## Decision
+
+1. **The rule.**
+   For a row of `docs/platform/test-results.csv` with its entries, a new or extended `ignored_until` is valid only if
+   - it lies at most 3 days ahead, and
+   - its entry names the task that repairs the row; the task exists, is not closed, and is not the task that sets the entry, unless that task repairs the row itself.
+
+   Where a pull request repairs the row, its task is the one to name.
+   What a session does stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
+2. **How the task is named.**
+   The first field of the entry's line holds the mark and, after a space, the task's ID: `<mark> <task ID>`.
+   Every reader passed over that field before, so an older branch and the hub that runs before this release read such a line as before.
+   No table, column or migration is needed.
+   A later red run repeats the time of its row and names the same task again.
+3. **What counts as new.**
+   A time is new or extended when it lies ahead and is later than the row's time on the base branch.
+   The light check compares with the commit the branch left and with the tip of `develop`, the hub with its rows of `develop`.
+   A time that comes from `develop` is none of the branch.
+4. **The script refuses first.**
+   `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
+5. **The light check refuses the form.**
+   `scripts/due_tests.py check`, a part of `platform-pr-check`, fails for a new or extended time that is too far ahead or names no task ID, in any row, also in the CSV file.
+6. **The hub refuses the task.**
+   The build of a pull request's merge facts reads the entries the pull request changes and judges the time again and the task by the hub's own tables (`agent_hub.automerge.ignores`).
+   - A task is one that sets the entry when it opened the pull request, stands in its title or is responsible for it.
+     It repairs the row itself when `task.capture` assigned the row to it or to this pull request (`hub.entry_repair`).
+   - A refusal counts as a failed check of the head: nothing merges it, and the coordinator gives it back to its session.
+     The merge conditions name each row with its reason: `ignore_unnamed`, `ignore_too_far`, `ignore_task_closed` or `ignore_own_task`.
+   - An entry the hub could not read (`ignore_unread`) holds the head until a build reads it.
+   - The hub keeps the row's name and the reason with the facts, and nothing else of the file.
+   - The reads run in the background with the build, never in a request of the Agent API.
+7. **Existing times stay.**
+   A time from before this decision stays valid until it comes, at most 30 days ahead as before.
+   It can be extended only under this rule.
+8. **Only the test runs.**
+   The list of the response times keeps its 30 days and names no task, and so do the lists of the other repositories.
+9. **Only pull requests into `develop`.**
+   A release carries the times `develop` took, and its gate reads them as before.
+10. **An entry with a long line is tidied later.**
+    With the task a line of a long name exceeds the 128 bytes of ADR-3245 point 4, so its entry is removed only once every time in it has come and no row needs it.
+    No new line names a task for such an old time, so git takes no new entry for the removed one renamed.
+
+## Consequences
+
+- A session that meets a foreign red run assigns the repair first and ignores the row then.
+- When a repair takes longer than 3 days, the time is set again in a visible change, with a task that is still open.
+- When the named task closes before the merge, the next build of the facts refuses the pull request; the facts are built again after about 5 minutes.
+  A merge in between can still pass.
+- After the merge nothing takes the time back when the task closes: it ends by itself within 3 days.
+- The page of ignored tests and measurements reads nothing new.
+  Who repairs an entry still comes from `hub.entry_repair`; the task in the entry's line is in none of the hub's tables.
+
+## Alternatives considered
+
+- **A column of its own in the entry**: the hub that runs reads the entries of `develop` and refuses a line with another number of fields, so the lists would stand still until the release.
+- **The task in `ignored_until`**: every older reader calls such a text an unreadable time.
+- **Only `hub.entry_repair`, without a name in the entry**: the light check could not see that a repair is missing, and the change itself would not show who repairs the row.
+- **A question of the light check to the hub**: it needs a credential in a check that runs the code of a pull request.
+- **A commit status of its own**: it is one more write to GitHub for each head, and the merge conditions already show the reason.

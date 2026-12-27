@@ -351,7 +351,10 @@ BASE_STEP = (
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
 FIX_CHECKS_STEPS = (
-    "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
+    "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
+    " on GitHub is red, the hub refused a test run this change ignores, because the task its entry names is closed,"
+    " missing or this pull request's own: name a task that may repair it, as your rules say, or take the ignored time"
+    " back.",
     BASE_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"

@@ -278,6 +278,14 @@ def test_the_tree_shows_the_stored_outcomes_the_records_and_the_checks_of_the_he
     assert entry(found, "switch")["state"] == "met"
 
 
+def test_the_tree_names_a_test_run_the_change_may_not_ignore(checkpoints: Checkpoints) -> None:
+    pull(checkpoints, NUMBER)
+    facts(checkpoints, ignores=[["hub/tasks", "ignore_task_closed"]])
+    decided(checkpoints, rules(checks=("fail", "failure")), blockers=("checks",))
+    found = entry(read(checkpoints), "check", "hub/tasks")
+    assert (found["state"], found["found"]["code"], found["link"]) == ("open", "ignore_task_closed", {"kind": "files"})
+
+
 def test_the_records_are_read_only_while_they_decide(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
     """With the switch `records_decide` off the stored decision alone gives the state and no record is linked."""
     pull(checkpoints, NUMBER)

@@ -58,10 +58,12 @@ A red run or a value over 100 ms for a reason outside your change does not hold 
 row you cannot renew for such a reason.
 
 1. Enter what the real run gave.
-2. Ignore the row with the script of its list: `--ignore "<name>" <time>`, a time in UTC at most 30 days ahead, for
-   example `2027-01-10T00:00:00Z`.
-3. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
+2. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
    When the operation is refused, name the missing task in your last answer.
+3. Ignore the row with the script of its list: `--ignore "<name>" <time>`, a time in UTC at most 30 days ahead, for
+   example `2027-01-10T00:00:00Z`.
+   A new or longer time of a test run of DFXswiss/agent is `--ignore "<name>" <time> <task ID>`, at most 3 days ahead.
+   The task repairs the row, is open, and is yours only if `task.capture` assigned it this row; a check refuses others.
 4. Name in the pull request the row, the time, the evidence that your change is not the cause, and who repairs it.
 5. Finish your pull request now; do not wait for the repair.
 

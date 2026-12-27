@@ -272,6 +272,45 @@ def test_a_line_has_the_mark_first_and_the_name_last() -> None:
     assert entries.read(TIMES, file(5), line) == {"a": ("7.0", "2026-12-24T08:05:00.000Z", "")}
 
 
+TASK, OTHER = "01a2b852-4481-792b-b74a-ad21e12f5c24", "01a2b852-49cb-7009-b4e6-05c2d19e5bfe"
+
+
+def test_a_line_with_a_time_names_the_task_that_repairs_its_row() -> None:
+    """In the field every reader of the rows passes over, so one from before ADR-3374 takes the line as well."""
+    rows = {"a": ran(5, "fail", UNTIL), "b": ran(5, "fail"), "c": ran(5, "fail", entries.TAKEN_BACK)}
+    lines = entries.text_of(TESTS, MARK, rows, dict.fromkeys("abcd", TASK))
+    assert [line.split(",")[0] for line in lines.splitlines()] == [f"{MARK} {TASK}", MARK, MARK]
+    assert entries.read(TESTS, file(5), lines) == rows
+    assert entries.repairs(TESTS, {file(5): lines}) == {("a", UNTIL): TASK}
+
+
+def test_the_latest_entry_with_a_time_names_its_task() -> None:
+    line = {"a": ran(5, "fail", UNTIL)}
+    first, plain, other, wrong = (
+        entries.text_of(TESTS, MARK, line, {"a": task}) for task in (TASK, "", OTHER, "somebody")
+    )
+    assert entries.repairs(TESTS, {file(1): plain}) == entries.repairs(TESTS, {file(1): wrong}) == {("a", UNTIL): ""}
+    assert entries.repairs(TESTS, {file(1): first, file(2): plain}) == {("a", UNTIL): TASK}
+    assert entries.repairs(TESTS, {file(2): other, file(1): first}) == {("a", UNTIL): OTHER}
+
+
+def test_a_failure_that_repeats_the_time_names_the_task_again_until_it_has_come(tmp_path: Path) -> None:
+    made = Tests(tmp_path)
+    until = f"{at(60):%Y-%m-%dT%H:%M:%SZ}"
+    results.ignore(made.file, LONGEST, until, at(1), TASK)
+    (first,) = entries.held(made.file)
+    made.renew(LONGEST, 10, bad=True)
+    files = entries.held(made.file)
+    assert first in files  # git could take its long line for the new one's, so it stays while its time lies ahead
+    assert entries.repairs(TESTS, {name: files[name] for name in files if name != first}) == {(LONGEST, until): TASK}
+    made.renew(LONGEST, 70, bad=True)
+    files = entries.held(made.file)
+    assert first not in files
+    assert len(files) == 1  # both entries with the task went once its time had come
+    assert entries.repairs(TESTS, files) == {(LONGEST, until): ""}
+    assert made.held()[LONGEST] == ran(70, "fail", until)
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [("other.csv", ""), (file(1), "a,b\n"), (file(1), text(TIMES, a=("1", "0", ""))), (file(1), '"')],
