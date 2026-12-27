@@ -580,21 +580,32 @@ class DfxAppProvider:
         installation: int | None = None,
         status: int | None = None,
     ) -> None:
+        """Take an answer's rate headers into the hub's meter and, under the resource they name (`resource` when they
+        name none), into the guard of the installation. An answer to a request with the App's JWT (`app`) names the
+        App's own bucket, also `core`: the guard keeps it apart (`RateGuard.windows`), so it never stands for the
+        installation's quota. Neither takes those of a `401`, which may be another bucket's
+        (`hub_meter.Meter.headers`)."""
         identity = self._meter_of(app, installation)
         # GitHub's word (none of a `401`); S0 counted the request
         hub_meter.METER.headers(identity, headers, default=resource, status=status)
+        if status == 401:
+            return
 
         def number(name: str) -> int | None:
             value = headers.get(name)
             return int(value) if value is not None and value.isdigit() and len(value) <= 15 else None
 
         remaining, reset = number("x-ratelimit-remaining"), number("x-ratelimit-reset")
-        guard = self.guard_of(installation)
-        guard.limit = number("x-ratelimit-limit") or guard.limit
-        if remaining is not None and reset is not None:
+        now, named = self._clock(), hub_meter.resource_of(headers.get("x-ratelimit-resource"), resource)
+        self.guard_of(installation).observe(
+            remaining,
             # at most `MAX_WAIT_SECONDS` ahead, as the reader App's client takes it: an absurd reset never reaches
             # a reader's state (`iso`, `datetime.fromtimestamp`)
-            guard.observe(remaining, _bounded(float(reset), self._clock()))
+            None if reset is None else _bounded(float(reset), now),
+            github_calls.APP if app else named,
+            now=now,
+            limit=number("x-ratelimit-limit"),
+        )
 
     def _exchange(
         self,

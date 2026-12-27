@@ -148,15 +148,17 @@ Source = bytes | str | os.PathLike[str]
 LOCK_TIMEOUT_MS = 60000
 COUNTS: tuple[tuple[str, LiteralString, str | None], ...] = (
     ("hub.audit_count_fold", "SELECT hub.audit_count_fold(2147483647)", None),
+    ("hub.audit_count_fold", "SELECT hub.audit_count_close(true)", None),
     ("hub.operation_count_fold", "SELECT hub.operation_count_fold(2147483647)", "operation_count_delta"),
     ("hub.session_figure_fold", "SELECT hub.session_figure_fold(2147483647)", "session_figure_delta"),
     ("hub.session_open_fold", "SELECT hub.session_open_fold()", "session_open_delta"),
 )
-"""The folds of the kept counts: the text of the advisory lock each takes, one step over every waiting row (no request
-waits for it, unlike the steps of the jobs) and the table of the changes it empties."""
+"""The folds of the kept counts, and the move of the audit's days that are over: the text of the advisory lock each
+takes, one step over every waiting row (no request waits for it, unlike the steps of the jobs) and the table of the
+changes it empties."""
 SETTLED = (
-    *("audit", "audit_count", "audit_prefix_count", "operation", "operation_count", "session", "session_figure"),
-    "session_open_count",
+    *("audit", "audit_count_open", "audit_count_closed", "audit_prefix_count", "operation", "operation_count"),
+    *("session", "session_figure", "session_open_count"),
 )
 """The tables `settle` vacuums."""
 SESSION_STATEMENTS: tuple[LiteralString, ...] = (
