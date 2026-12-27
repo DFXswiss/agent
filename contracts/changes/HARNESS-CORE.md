@@ -18,3 +18,4 @@ The name lets the runner tell a guest with those rules from an older one.
 
 The runner and the guest image may be released in either order.
 A new guest on an older runner gets the former lines: they say nothing its rules contradict, but the text at its start is longer than the bound.
+A subagent then still gets the former line of the working modes, although its rules have no section on them, until the runner is released.
