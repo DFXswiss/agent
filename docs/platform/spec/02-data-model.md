@@ -2678,7 +2678,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `subscription_quota`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
   - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`)
-  - Notes: also the newest reading of an owner's own subscription login of the second agent program (`quota.family`, 05-runner.md §10.6)
+  - Notes: also the newest reading of each subscription of the second agent program (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the central executor elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`), `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`
@@ -2725,7 +2725,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
   - Notes: the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub writes the prepared rows of the chart "net free" of `GET /v1/me/subscriptions/summary` from it, in the same transaction (`subscription_course`, `subscription_newest`; ADR-091 §3e, ADR-2721, ADR-3046)
-  - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
+  - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, for a named record `history.record_program_reading`, 05-runner.md §10.6)
+    with the states of a further subscription and the limits of the record's own access keys
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read,

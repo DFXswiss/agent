@@ -8,7 +8,8 @@ platform key
 subscriptions and their snapshot `operator_quota` (`operator.OperatorPoller`, `operator.report`; KOR-50, ADR-081
 section 6). Each poller keeps its own 900 s schedule per owner, key or file; a tick only checks what is due.
 After a `429` of the provider on a subscription access the read of that access is brought forward and one round runs
-at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10).
+at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10). After a
+login of a subscription one round runs at once as well (`after_login`).
 A failing round is logged and the loop goes on. The task ends at once on a device that is not enrolled.
 
 Tests set `quota_options` (`QuotaOptions`) on the context to inject the HTTP client factory.
@@ -57,6 +58,9 @@ class Round:
     def operator(self) -> operator.OperatorPoller | None:
         found = getattr(self.context, OPERATOR, None)
         return found if isinstance(found, operator.OperatorPoller) else None
+
+    def program(self) -> program_quota.ProgramQuotaPoller:
+        return program_quota.poller(self.context)
 
     async def run(self) -> None:
         async with self.lock:

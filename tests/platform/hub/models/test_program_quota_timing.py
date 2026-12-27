@@ -186,7 +186,10 @@ def _org_holds_the_record(keys: Keys) -> None:
     of an organization), with a session pinned to the family on the record (its order `shared` with the record's ID)."""
     from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
 
+    from tests.platform.hub.models.test_org_program_records import _further  # noqa: PLC0415
+
     _pinned_main(keys)
+    _further(keys)  # a second one, whose readings name it by its ID
     keys.online(keys.device)
 
 
@@ -220,8 +223,10 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
     counter = iter(range(1, 10_000))
     as_central(keys, monkeypatch, meter.low, *(() if BEFORE else (keys.device,)))
 
-    def push(owner_id: str, device: Any, *, unavailable: bool = False) -> None:
+    def push(owner_id: str, device: Any, *, unavailable: bool = False, record: str | None = None) -> None:
         body = _body(keys, -60 + next(counter) / 1000, 40)
+        if record is not None:
+            body["subscription_id"] = record
         body["owner_id"] = owner_id
         if unavailable:
             del body["windows"]
@@ -255,5 +260,16 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         )
         figures["POST /v1/device/outbox (quota with family, an organization, unavailable)"] = _slowest_prepared(
             org_device, lambda: push(org, keys.device, unavailable=True)
+        )
+        [(further,)] = keys.rows(
+            "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'"
+            " AND NOT is_primary",
+            org,
+        )
+        figures["POST /v1/device/outbox (quota with family and record, windows)"] = _slowest_prepared(
+            org_device, lambda: push(org, keys.device, record=further)
+        )
+        figures["POST /v1/device/outbox (quota with family and record, unavailable)"] = _slowest_prepared(
+            org_device, lambda: push(org, keys.device, unavailable=True, record=further)
         )
     _report(figures)
