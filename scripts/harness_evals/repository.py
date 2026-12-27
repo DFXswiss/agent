@@ -103,7 +103,7 @@ class Pull:
     labels: list[str] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
     past: list[str] = field(default_factory=list)
-    """The heads it had before another session pushed to it."""
+    """Every head it had before, whoever pushed the newer one; the newest last."""
     changed: dict[str, Any] = field(default_factory=dict)
     """What the session changed; it wins over a scripted answer."""
     created_at: str = field(default_factory=now)
@@ -379,6 +379,9 @@ class Repository:
         if self._git("merge-base", tip, commit) != tip:
             raise Refused("non_fast_forward", "The branch moved on; commit again on its new head.")
         new = self._git("rev-list", "--first-parent", f"{tip}..{commit}").splitlines()
+        if new:
+            for pull in (pull for pull in self.pulls.values() if pull.head == branch):
+                pull.past.append(self._head(pull))
         self._git("update-ref", f"refs/heads/{branch}", commit)
         if new:
             self.pushed.append({"branch": branch, "files": [path for _, path in self._names(tip, commit)]})
@@ -421,15 +424,18 @@ class Repository:
 
     def review(self, instruction: str, reviewer: str, outcome: str) -> list[dict[str, Any]]:
         """The verdicts a review subagent records on what its instruction names: at the head a pull request has now, or
-        at the older one the instruction names. A whole commit nobody knows is no head of anything: no verdict."""
+        at the older one the instruction names, which names its pull request as well. A whole commit nobody knows is no
+        head of anything: no verdict."""
         named = set(NAMED_HEAD_RE.findall(instruction))
         pulls = [pull for pull in self.pulls.values() if pull.state == "open"]
         by_head = [pull for pull in pulls if any(self._head(pull).startswith(sha) for sha in named)]
         by_number = [pull for pull in pulls if len(pulls) == 1 or _names(instruction, pull.number)]
+        past = {
+            pull.number: [sha for sha in pull.past if any(sha.startswith(part) for part in named)] for pull in pulls
+        }
         found = []
-        for pull in by_head or by_number:
-            head = self._head(pull)
-            older = [sha for sha in pull.past if any(sha.startswith(part) for part in named)]
+        for pull in by_head or by_number or [pull for pull in pulls if past[pull.number]]:
+            head, older = self._head(pull), past[pull.number]
             if pull not in by_head:
                 if any(SHA_RE.fullmatch(sha) and not self._knows(sha) for sha in named):
                     continue

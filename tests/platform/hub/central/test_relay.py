@@ -253,6 +253,23 @@ def test_the_route_stores_and_tells_the_runner(desk: Desk, two: tuple[Actor, Act
     assert runner.id in told
 
 
+@pytest.mark.parametrize("sealed", ["A" * 97, "A" * 97 + "B"], ids=["length", "trailing-bits"])
+def test_a_grant_whose_ciphertext_is_no_canonical_base64url_is_refused(
+    desk: Desk, two: tuple[Actor, Actor], sealed: str
+) -> None:
+    """The whole push is refused, the good grant before it as well, and nothing is stored."""
+    runner, executor = two
+    session = session_on(desk, runner)
+    executor_ready(desk, executor, runner)
+    report_key(desk, runner, session, KEY)
+    items = [item(session), {**item(session), "sealed": sealed}]
+    unchecked: Json = {"extensions": {"contract": False}}  # the hub refuses it itself
+    answer = desk.client(executor).post("/v1/device/relay-grants", json={"items": items}, **unchecked)
+    assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")
+    with desk.hub.pool.connection() as connection:
+        assert connection.execute("SELECT 1 FROM hub.relay_grant").fetchall() == []
+
+
 def test_the_outbox_handlers_of_the_relay(
     desk: Desk, two: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch
 ) -> None:
