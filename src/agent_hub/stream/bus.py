@@ -20,18 +20,18 @@ hub's pool. Its transactions store nothing and a notification does not survive a
 commits do not wait for the disk (`synchronous_commit` off for each alone, `NOTIFY_ALL`); and since no transaction that
 stores an event notifies in a hub process, none holds the server's one lock of notifying commits while its own commit
 goes to the disk (ADR-1191, #3300).
-A batch that cannot be sent is logged. Its event notifications stay first in line and are sent again (backoff 0.2 s
-doubling to 5 s) until they are out, since a listener learns of a stored event only this way; one that was sent after
-all arrives twice, which a listener ignores. The other frames and hints of the batch are dropped, as the hub never
-queues them for a receiver (03-api.md section 6.2). `stop` sends what is queued; what is handed over later, or still
-unsent then, goes out on a connection of its own (`_send_apart`); what that cannot send either is lost and logged, and
-the next event of its scope closes the gap.
+A batch that cannot be sent is logged. Its event notifications and its `close_keys` frames stay first in line and are
+sent again (backoff 0.2 s doubling to 5 s) until they are out, since a listener learns of a stored event, and of a
+revoked key, only this way; one that was sent after all arrives twice, which changes nothing. The other frames
+and hints of the batch are dropped, as the hub never queues them for a receiver (03-api.md section 6.2). `stop`
+sends what is queued; what is handed over later, or still unsent then, goes out on a connection of its own
+(`_send_apart`); what that cannot send either is lost and logged, and the next event of its scope closes the gap.
 The queue is bounded, and no caller ever waits for it: once more than `QUEUE_MAX` messages wait (a database out of
-reach for long), they give way to one `GAP` on `hub_events`. It is sent again like an event notification, and every
-process that receives it, this one included, reports the gap (`on_gap`), so all receivers pull what they missed. Only
-the frames that end the streams of a revoked key (`close_keys`) stay queued, since no pull replaces them.
+reach for long), they all give way to one `GAP` on `hub_events`. It is sent again like an event notification, and every
+process that receives it, this one included, reports the gap (`on_gap`).
 When the listening connection breaks, the bus reconnects (backoff 0.2 s doubling to 5 s) and reports the gap
-(`on_gap`): notifications sent meanwhile are lost, so the process resyncs every local receiver.
+(`on_gap`) as well: notifications sent meanwhile are lost. After a gap the process resyncs every local receiver and
+checks the keys of its open streams and screens itself (`agent_hub.stream.service`).
 """
 
 from __future__ import annotations
@@ -213,31 +213,26 @@ class Bus:
             if not self._ended:
                 self._enqueue(EVENT_CHANNEL, texts)
                 return
-        self._send_apart(texts)
+        self._send_apart([(EVENT_CHANNEL, text) for text in texts])
 
     def _enqueue(self, channel: str, texts: Sequence[str]) -> None:
-        """Queue messages (under `_ending`). When more than `QUEUE_MAX` wait then, all of them give way to one `GAP`,
-        except the `close_keys` frames. The events given up are committed already, so the pull after the gap finds
+        """Queue messages (under `_ending`). When more than `QUEUE_MAX` wait then, all of them give way to one `GAP`.
+        The events and revocations given up are committed already, so what each process reads after the gap holds
         them. After the stop the queue only empties: nothing is given up."""
         for text in texts:
             self._queue.put((channel, text))
         if self._ended or self._queue.qsize() <= QUEUE_MAX:
             return
         given_up = 0
-        staying: list[tuple[str, str] | None] = [(EVENT_CHANNEL, GAP)]
         with contextlib.suppress(queue.Empty):
             while True:
-                message = self._queue.get_nowait()
-                if message is None or _ENDS_KEYS in message[1]:
-                    staying.append(message)
-                else:
-                    given_up += 1
-        for message in staying:
-            self._queue.put(message)
+                self._queue.get_nowait()
+                given_up += 1
+        self._queue.put((EVENT_CHANNEL, GAP))
         LOG.error("live bus: %d unsent message(s) given up; every process resyncs its receivers instead", given_up)
 
     def _send_loop(self) -> None:
-        kept: list[tuple[str, str]] = []  # the event notifications of a batch that failed
+        kept: list[tuple[str, str]] = []  # the event notifications and `close_keys` frames of a batch that failed
         delay = RECONNECT_MIN_SECONDS
         while True:
             batch = kept
@@ -256,11 +251,11 @@ class Bus:
             if self._send(batch):
                 kept, delay = [], RECONNECT_MIN_SECONDS
                 continue
-            kept = [message for message in batch if message[0] == EVENT_CHANNEL]
+            kept = [message for message in batch if message[0] == EVENT_CHANNEL or _ENDS_KEYS in message[1]]
             if not kept:
-                continue  # nothing waits, so the next event notification is still sent again after the shortest wait
+                continue  # nothing waits, so the next message kept is still sent again after the shortest wait
             if self._stop.wait(delay):
-                self._send_apart([text for _, text in kept])
+                self._send_apart(kept)
                 kept = []
             delay = min(delay * 2, RECONNECT_MAX_SECONDS)
 
@@ -275,16 +270,17 @@ class Bus:
             return False
         return True
 
-    def _send_apart(self, texts: Sequence[str]) -> None:
-        """Send event notifications the sender no longer takes, on a connection of their own: the bus is stopping, and
-        the pool may be closing. Its statement, the commit included (autocommit), is timed as those of the pool
-        (`timing.TimedCursor`). When this fails too, the notifications are lost and logged."""
+    def _send_apart(self, messages: Sequence[tuple[str, str]]) -> None:
+        """Send messages the sender no longer takes, on a connection of their own: the bus is stopping, and the pool
+        may be closing. Its statement, the commit included (autocommit), is timed as those of the pool
+        (`timing.TimedCursor`). When this fails too, the messages are lost and logged."""
         kwargs = {**self._connect_kwargs, "autocommit": True, "cursor_factory": timing.TimedCursor}
         try:
             with self._connect(**kwargs) as connection:
-                connection.execute(NOTIFY_ALL, ([EVENT_CHANNEL] * len(texts), list(texts)))
+                channels, texts = [channel for channel, _ in messages], [text for _, text in messages]
+                connection.execute(NOTIFY_ALL, (channels, texts))
         except Exception:
-            LOG.error("live bus: %d event notification(s) are lost at the stop", len(texts), exc_info=True)
+            LOG.error("live bus: %d message(s) are lost at the stop", len(messages), exc_info=True)
 
     def _dispatch(self, channel: str, payload: str) -> None:
         if payload == WAKE:

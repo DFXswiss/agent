@@ -233,6 +233,50 @@ def test_the_events_of_a_failed_batch_are_sent_again_first(monkeypatch: pytest.M
     assert waits == [0.2, 0.3, 0.2]
 
 
+def test_a_revocation_outlives_failed_batches_also_after_the_queue_overflowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A `close_keys` frame is sent again like an event notification, also one that joins a batch kept from before the
+    queue gave way to a gap; at the stop it goes out on its own channel."""
+    sent: list[list[tuple[str, str]]] = []
+    waits: list[float] = []
+    revoked = bus_module.encode("me", Published(Audience("user", USER), "close_keys", {"key_ids": ["a key"]}))
+    keys, gap = (bus_module.STREAM_CHANNEL, revoked), (notify.CHANNEL, bus_module.GAP)
+
+    class Pool:
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            if len(waits) < 2:
+                raise RuntimeError("no connection")
+            yield self
+
+        def execute(self, _query: str, params: tuple[list[str], list[str]]) -> None:
+            sent.append(list(zip(*params, strict=True)))
+            bus._queue.put(None)
+
+    monkeypatch.setattr(bus_module, "QUEUE_MAX", 3)
+    bus = Bus({}, cast(Any, Pool()), "me", on_event=print, on_message=print, on_gap=print)
+
+    def wait(delay: float) -> bool:
+        waits.append(delay)
+        if len(waits) == 1:
+            bus.send_events(["the second", "the third", "the fourth", "the fifth"])  # more than may wait
+            bus.send(revoked)
+        return False
+
+    monkeypatch.setattr(bus._stop, "wait", wait)
+    bus.send_events(["the first"])
+    bus._send_loop()
+    assert sent == [[(notify.CHANNEL, "the first"), gap, keys]]
+    assert len(waits) == 2  # the batch with the gap and the revocation failed once more in between
+    waits.clear()
+    apart: list[Any] = []
+    monkeypatch.setattr(bus._stop, "wait", lambda _delay: True)
+    monkeypatch.setattr(bus, "_send_apart", apart.append)
+    bus.send(revoked)
+    bus._queue.put(None)
+    bus._send_loop()
+    assert apart == [[keys]]
+
+
 def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
     """The listener skips a message this process sent (it delivered it at once) by the start `encode` gives it, before
     parsing it; one of this instance in another form is still skipped after parsing, and one of another instance is

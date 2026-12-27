@@ -10,7 +10,9 @@ reaches it. All registries live on the event loop; publishers and the bus thread
   here - and offered to the org's streams, those of one scope in the order of their `scope_seq` whatever the order of
   their notifications (`_on_event`); a frame of another process is delivered like a local one; an oversized
   frame of another process becomes a `resync`/`reconcile` for its audience; a lost bus connection, or a gap a
-  process reports whose bus gave up unsent messages, resyncs every stream and sends every device `reconcile`.
+  process reports whose bus gave up unsent messages, resyncs every stream and sends every device `reconcile`. A
+  `close_keys` frame may be among what was lost, so the process then looks up the keys of its open streams and screens
+  and ends those of a key that ended (`_check_keys`).
 - Watched kinds (`agent_hub.events.watched`): a committed event of a watched kind is read only when a local stream
   watches its session with the kind's parameter (the event notification names kind and session).
 - Platform browsers (KOR-44, `agent_hub.stream.browser`): the service keeps the lease of every session whose browser a
@@ -46,6 +48,7 @@ from fastapi import FastAPI
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.auth.keys import resolver_for
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool
@@ -93,6 +96,9 @@ LOG = logging.getLogger("agent_hub.stream")
 LEASES_OWNER = "live.leases"
 """The owner of the statements of the watch leases (`task live.leases`, `agent_hub.http.timing`): their renewal and the
 writes a closed stream starts, which outlive the stream's request."""
+KEYS_OWNER = "live.keys"
+"""The owner of the lookups of the keys after a gap (`task live.keys`, `StreamService._check_keys`)."""
+KEYS_RETRY_SECONDS = 1.0
 FLUSH_SECONDS = 5.0
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
@@ -335,10 +341,7 @@ class StreamService:
     def _deliver(self, item: Published) -> None:
         if item.frame == CLOSE_KEYS:
             keys = set(item.data.get("key_ids", ()))
-            for stream in self._browsers(item.audience):
-                if stream.key_id in keys:
-                    stream.close()
-            TUNNELS.close_keys(keys)
+            self._end_keys(keys, self._browsers(item.audience))
             return
         if item.audience.kind == "device":
             socket = self.devices.get(item.audience.id)
@@ -391,6 +394,47 @@ class StreamService:
                 stream.resync("buffer_overflow")
         for socket in list(self.devices.values()):
             socket.offer("reconcile", {})
+        self._spawn(self._check_keys(), KEYS_OWNER)
+
+    @staticmethod
+    def _end_keys(keys: set[str], streams: Sequence[BrowserStream]) -> None:
+        """End those of the streams, and every screen here, that were opened with one of the keys."""
+        for stream in streams:
+            if stream.key_id in keys:
+                stream.close()
+        TUNNELS.close_keys(keys)
+
+    async def _check_keys(self) -> None:
+        """After a gap: end the streams and screens here whose key was revoked or whose session ended, since the
+        `close_keys` frame of it may be lost. A lookup that fails is repeated until it succeeds or the hub stops."""
+        while not self.closing:
+            streams = [stream for found in self.by_user.values() for stream in found]
+            keys = {stream.key_id for stream in streams} | {pair.key for pair in TUNNELS.pairs.values()}
+            try:
+                ended = await asyncio.to_thread(self._ended_keys, keys - {None})
+            except Exception:
+                LOG.error("live service: the keys of the open streams could not be checked", exc_info=True)
+                await asyncio.sleep(KEYS_RETRY_SECONDS)
+                continue
+            self._end_keys(ended, streams)
+            return
+
+    def _ended_keys(self, keys: set[str | None]) -> set[str]:
+        """The keys the signature gate would refuse now (`agent_hub.auth.gate`), each looked up by its resolver."""
+        ended: set[str] = set()
+        for key in keys:
+            if key is None:
+                continue
+            resolver = resolver_for(self.context.resolvers, key)
+            try:
+                found = None if resolver is None else resolver(self.context, key)
+            except HubError as error:
+                if error.code not in ("key_revoked", "session_expired"):
+                    raise
+                found = None
+            if found is None or found.refusal is not None:
+                ended.add(key)
+        return ended
 
     # --- browser streams ---
 
@@ -444,9 +488,9 @@ class StreamService:
         if ended:
             self._spawn(self._sync(ended))
 
-    def _spawn(self, work: Any) -> None:
-        # the lease work outlives the stream or request that started it: its statements count under `task live.leases`
-        task = asyncio.get_running_loop().create_task(work, context=timing.owned_context("task", LEASES_OWNER))
+    def _spawn(self, work: Any, owner: str = LEASES_OWNER) -> None:
+        # the work outlives the stream or request that started it: its statements count under `task <owner>`
+        task = asyncio.get_running_loop().create_task(work, context=timing.owned_context("task", owner))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
