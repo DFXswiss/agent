@@ -38,6 +38,9 @@ them. `total` of `entries` is null while the hub holds none of the lists asked f
 ignored, the most first. A cell's `state` is `none` where the repository keeps nothing that could be ignored, neither
 a list nor a marker, `unread` until the hub knows it, `running`, `waiting` or `failed` while a figure is that of an
 older read (`read_at`), else `current`; the tests' figure is the sum of `runs` and `markers` as far as they are known.
+The number of the markers was counted by the read itself (`hub.core_skip_read.markers`), never by a request; it is
+`waiting` once the branch has a newer head. The rows of a list whose file is gone are ignored nowhere: neither the table
+nor `skipped` counts or shows them.
 
 Every statement of an answer reads the same state of the database: the caller opens the transaction as `REPEATABLE READ`
 (`agent_hub.pulls.routes`), so a list written meanwhile never makes a count differ from its rows.
@@ -181,22 +184,24 @@ IGNORED: LiteralString = (
 )
 
 SKIPS: LiteralString = (
-    "WITH " + LISTED + " SELECT s.repo_id, s.read_at, s.started_at, s.failed_at,"
-    " (SELECT count(*) FROM hub.core_skip k WHERE k.repo_id = s.repo_id AND k.gone_at IS NULL)"
-    " FROM listed r JOIN hub.core_skip_read s ON s.repo_id = r.id"
+    "WITH " + LISTED + " SELECT s.repo_id, s.read_at, s.started_at, s.failed_at, s.markers,"
+    " coalesce(b.head_sha <> s.head_sha, false) FROM listed r JOIN hub.core_skip_read s ON s.repo_id = r.id"
+    " LEFT JOIN LATERAL " + skips.BRANCH + " b ON true"
 )
-"""The hub's read of the markers of each repository, with their number."""
+"""The hub's read of the markers of each repository, with their number and whether the branch has a newer head."""
 
 IGNORED_TESTS: LiteralString = (
     ", skipped AS MATERIALIZED (SELECT full_name, repo_id, branch, list, entry, verdict, reason, at, duration, cores,"
-    " result, slow, invalid, ignored_until, due_at, line, kind FROM judged WHERE ignored UNION ALL"
+    " result, slow, invalid, ignored_until, due_at, line, kind FROM judged j WHERE ignored AND EXISTS (SELECT 1"
+    " FROM hub.core_list f WHERE f.repo_id = j.repo_id AND f.branch = j.branch AND f.list = j.list"
+    " AND (f.seen_sha IS NOT NULL OR f.failed_at IS NOT NULL)) UNION ALL"
     " SELECT r.full_name, r.id, s.branch, '" + TESTS + "', k.path, 'ignored', NULL::text, NULL::timestamptz,"
     " NULL::double precision, NULL::integer, NULL::text, false, false, NULL::timestamptz, NULL::timestamptz, k.line,"
     " k.kind FROM listed r JOIN hub.core_skip_read s ON s.repo_id = r.id"
     " JOIN hub.core_skip k ON k.repo_id = r.id AND k.gone_at IS NULL"
     " WHERE %(repo)s::text IS NULL OR r.full_name = %(repo)s)"
 )
-"""The rows of `SKIPPED` (module docstring)."""
+"""The rows of `SKIPPED` (module docstring); a list that is gone (`_list_state`) has none."""
 
 CHECKS: LiteralString = (
     "SELECT h.repo_id, c.head_sha, c.kind, c.workflow, c.name, c.status, c.conclusion, c.github_id"
@@ -297,13 +302,13 @@ def _skip_cell(row: Sequence[Any] | None, now: datetime) -> Cell:
     """The markers of a repository by its row of `SKIPS`; one whose code has none keeps none."""
     if row is None:
         return {"state": "unread", "count": None, "read_at": None}
-    read_at, started_at, failed_at, count = row[1:5]
+    read_at, started_at, failed_at, count, newer = row[1:6]
     ended = max((at for at in (read_at, failed_at) if at is not None), default=None)
     if ended is None or ended < started_at:
         state = "running" if now - started_at < skips.GIVE_UP else "failed"
     else:
-        state = "failed" if failed_at is not None else "current" if count else "none"
-    return {"state": state, "count": None if read_at is None else int(count), "read_at": _time(read_at)}
+        state = "failed" if failed_at is not None else "none" if not count else "waiting" if newer else "current"
+    return {"state": state, "count": count, "read_at": _time(read_at)}
 
 
 def _joined(cells: Sequence[Cell]) -> Cell:
@@ -639,21 +644,20 @@ def entries(
         + "), page AS (SELECT * FROM picked WHERE position > %(after)s ORDER BY position"
         " LIMIT %(limit)s) SELECT " + _ENTRY + ", j.position FROM page j" + _TARGET + " ORDER BY j.position"
     )
-    count: LiteralString = (
-        "WITH " + LISTED + ", " + judged + " SELECT count(*) FROM " + source + " WHERE " + _where(found)
-    )
-    total = connection.execute(count, params).fetchone()
     page = connection.execute(query, params).fetchall()
     readable = pull_overview.readable(connection, org, user)
     more = len(page) > PAGE
     names = LISTS if found.list is None else (found.list,)
     markers = _markers(connection, rows, params) if skipped else {}
-    held = any(
-        lists[row[0]][found.branch][name]["counts"] is not None or (skipped and markers[row[1]]["count"] is not None)
-        for row in rows
-        if found.repo is None or row[1] == params["repo"]
-        for name in names
-    )
+    chosen = [row for row in rows if found.repo is None or row[1] == params["repo"]]
+    total: int | None = None
+    if skipped:  # the sum of the numbers already kept, as the table of the ignored shows it
+        runs = [_list_cell(lists[row[0]][found.branch][TESTS], None, None) for row in chosen]
+        total = _sum([cell["count"] for cell in (*runs, *(markers[row[1]] for row in chosen))])
+    elif any(lists[row[0]][found.branch][name]["counts"] is not None for row in chosen for name in names):
+        count: LiteralString = "WITH " + LISTED + ", " + judged + " SELECT count(*) FROM judged WHERE " + _where(found)
+        counted = connection.execute(count, params).fetchone()
+        total = None if counted is None else int(counted[0])
     return {
         "owner": owner,
         "now": format_time(now),
@@ -668,7 +672,7 @@ def entries(
             }
             for row in rows
         ],
-        "total": int(total[0]) if held and total is not None else None,
+        "total": total,
         "entries": [_entry(row, readable) for row in page[:PAGE]],
         "next": int(page[PAGE - 1][19]) if more else None,
     }

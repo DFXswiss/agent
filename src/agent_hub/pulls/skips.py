@@ -1,7 +1,8 @@
 """The tests a core repository skips by a marker in its code (ADR-3234): the job `pulls.skips`.
 
 A test left out by its code stands in no list (`agent_hub.pulls.lists`), so the hub counts the markers itself, on the
-branch the changes go into (`develop`, else `main`, else the first listed one).
+branch the changes go into (`BRANCH`: `develop`, else the default branch, else the first listed one). The number is kept
+with the read (`hub.core_skip_read.markers`), so no request counts.
 
 - **When.** A repository is read once its head differs from the commit read last. The hub knows the head from the
   webhook deliveries (`hub.core_branch.head_sha`), so nothing is polled. Two reads of a repository lie `WAIT` apart, or
@@ -30,7 +31,7 @@ import zlib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, BinaryIO, cast
+from typing import Any, BinaryIO, LiteralString, cast
 from uuid import UUID
 
 import httpx
@@ -260,10 +261,14 @@ SOURCE: list[Any] = [Source()]
 
 # --- the rows ---
 
+BRANCH: LiteralString = (
+    "(SELECT x.name, x.head_sha FROM hub.core_branch x WHERE x.repo_id = r.id AND x.unlisted_at IS NULL"
+    " ORDER BY x.name <> 'develop', x.name IS DISTINCT FROM r.default_branch, x.listed_at, x.name LIMIT 1)"
+)
+"""The branch whose markers count, with its head, for the row `r` of `hub.core_repo`."""
 _DUE = (
     "SELECT r.id, r.org_id::text, r.full_name, r.alias, r.private, b.name, b.head_sha, s.started_at"
-    " FROM hub.core_repo r JOIN LATERAL (SELECT x.name, x.head_sha FROM hub.core_branch x WHERE x.repo_id = r.id"
-    " AND x.unlisted_at IS NULL ORDER BY x.name <> 'develop', x.name <> 'main', x.listed_at, x.name LIMIT 1) b"
+    " FROM hub.core_repo r JOIN LATERAL " + BRANCH + " b"
     " ON b.head_sha IS NOT NULL LEFT JOIN hub.core_skip_read s ON s.repo_id = r.id"
     " WHERE r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND s.head_sha IS DISTINCT FROM b.head_sha AND (s.started_at IS NULL OR s.started_at <= %(now)s"
@@ -313,9 +318,9 @@ def write(connection: Any, wanted: Wanted, found: Markers, now: datetime) -> Non
         part = gone[start : start + BATCH]
         connection.execute(_GONE, (now, wanted.repo_id, [path for path, _ in part], [line for _, line in part]))
     connection.execute(
-        "UPDATE hub.core_skip_read SET branch = %s, head_sha = %s, read_at = %s, failed_at = NULL, failure = NULL"
-        " WHERE repo_id = %s",
-        (wanted.branch, wanted.head, now, wanted.repo_id),
+        "UPDATE hub.core_skip_read SET branch = %s, head_sha = %s, markers = %s, read_at = %s, failed_at = NULL,"
+        " failure = NULL WHERE repo_id = %s",
+        (wanted.branch, wanted.head, len(found), now, wanted.repo_id),
     )
 
 

@@ -603,6 +603,7 @@ def test_the_own_job_of_the_gate_is_no_item_of_it(desk: Desk, seed: Seed, conclu
 def marked(seed: Seed, repo_id: str, *lines: int, path: str = "tests/a.test.ts", **values: Any) -> None:
     """The hub's read of the markers of a repository, with one marker for each line."""
     read = {"head_sha": SHA_A, "read_at": seed.now, **values}
+    read["markers"] = None if read["head_sha"] is None else len(lines)
     seed.insert(
         "core_skip_read",
         {"org_id": seed.org, "repo_id": repo_id, "branch": "develop", "started_at": seed.now - HOUR, **read},
@@ -630,11 +631,8 @@ def test_the_table_of_the_ignored_has_the_most_ignored_first(desk: Desk, seed: S
         entry(seed, most, "elsewhere", name, branch="staging", ignored_until=now + DAY)
     marked(seed, bare)
     marked(seed, few, 4)
-    marked(seed, most, 1, 2)
+    marked(seed, most, 1)
     marked(seed, alike, 4)
-    seed.run(
-        "UPDATE hub.core_skip SET gone_at = %(now)s WHERE repo_id = %(repo)s AND line = 2", {"now": now, "repo": most}
-    )
     table = get(desk)["ignored_by_repo"]
     assert [row["repo"] for row in table] == [f"invented/{name}" for name in ("most", "alike", "few", "bare")]
     assert table[0] == {
@@ -653,6 +651,7 @@ def test_the_table_of_the_ignored_has_the_most_ignored_first(desk: Desk, seed: S
     [
         ({}, "current", 1),
         ({"started_at": 0}, "current", 1),
+        ({"head_sha": SHA_B}, "waiting", 1),  # the branch has a newer head
         ({"read_at": -2, "started_at": 0}, "running", 1),
         ({"read_at": None, "head_sha": None, "started_at": 0}, "running", None),
         ({"read_at": None, "head_sha": None, "started_at": -1}, "failed", None),  # it broke off with its process
@@ -673,7 +672,7 @@ def test_the_table_says_how_the_read_of_the_markers_stands(
     read_at = facts.get("read_at", seed.now)
     unread = cell(state, count, read_at)
     # the list of the runs was never asked for: that matters less than a read that runs or failed
-    shown = "unread" if state == "current" else state
+    shown = "unread" if state in ("current", "waiting") else state
     assert row["tests"] == {**unread, "state": shown, "runs": None, "markers": count}
 
 
@@ -732,6 +731,38 @@ def test_the_ignored_tests_of_a_repository_are_the_rows_behind_its_figure(
     rest = get(desk, "/entries", state="skipped", repo="one", after=str(first["next"]))
     assert [*first["entries"], *rest["entries"]] == found["entries"]
     assert (first["total"], rest["next"]) == (3, None)
+
+
+def test_the_markers_of_an_older_commit_wait_for_the_next_read(desk: Desk, seed: Seed) -> None:
+    """The number stays until the next read, but is never called current; a repository without a marker keeps none."""
+    one, bare = repo(seed), repo(seed, "invented/bare")
+    for made in (one, bare):
+        held(seed, made, seen_sha=None, blob_sha=None, written_at=None)
+    marked(seed, one, 7, head_sha=SHA_B)
+    marked(seed, bare, head_sha=SHA_B)
+    [first, second] = get(desk)["ignored_by_repo"]
+    assert first["tests"] == {**cell("waiting", 1, seed.now), "runs": None, "markers": 1}
+    assert second["tests"]["state"] == "none"
+
+
+def test_no_request_counts_the_markers(desk: Desk, seed: Seed) -> None:
+    """The number is the one the read of the code kept, on the page and behind it."""
+    one = repo(seed)
+    marked(seed, one, 1, 2)
+    seed.run("UPDATE hub.core_skip_read SET markers = 40", {})
+    assert get(desk)["ignored_by_repo"][0]["tests"]["markers"] == 40
+    assert get(desk, "/entries", state="skipped")["total"] == 40
+
+
+def test_the_ignored_rows_of_a_removed_list_are_neither_counted_nor_shown(desk: Desk, seed: Seed) -> None:
+    one = repo(seed)
+    held(seed, one, seen_sha=None)
+    entry(seed, one, "old", ignored_until=seed.now + DAY)
+    marked(seed, one, 3)
+    shown = get(desk)["ignored_by_repo"][0]["tests"]
+    found = get(desk, "/entries", state="skipped")
+    assert (shown["count"], shown["runs"], found["total"]) == (1, None, 1)
+    assert [row["marker"]["line"] for row in found["entries"]] == [3]
 
 
 def test_without_a_read_the_number_of_ignored_tests_is_null(desk: Desk, seed: Seed) -> None:

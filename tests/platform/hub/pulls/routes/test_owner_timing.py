@@ -63,8 +63,8 @@ _REPAIRS = (
     " CROSS JOIN unnest(%(lists)s::text[]) l CROSS JOIN generate_series(5, %(rows)s, 5) i"
 )
 _READS = (
-    "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, read_at)"
-    " SELECT r.org_id, r.id, 'develop', %(now)s, %(sha)s, %(now)s FROM hub.core_repo r"
+    "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, markers, read_at)"
+    " SELECT r.org_id, r.id, 'develop', %(now)s, %(sha)s, %(markers)s, %(now)s FROM hub.core_repo r"
 )
 _MARKERS = (
     "INSERT INTO hub.core_skip (org_id, repo_id, path, line, kind, gone_at) SELECT r.org_id, r.id,"

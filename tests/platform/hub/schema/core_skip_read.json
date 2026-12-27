@@ -5,6 +5,7 @@
     ["branch", "text"],
     ["started_at", "timestamp with time zone"],
     ["head_sha", "text"],
+    ["markers", "integer"],
     ["read_at", "timestamp with time zone"],
     ["failed_at", "timestamp with time zone"],
     ["failure", "text"]

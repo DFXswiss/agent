@@ -2168,7 +2168,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A row the file no longer has is marked, never deleted (E-66); every overwrite is kept by `hub.keep_row()`.
 - Table: `core_skip_read` **(new, ADR-3234)**
   - Columns: `repo_id` PK → `core_repo`, `org_id`, `branch` (the branch read), `started_at` (when the newest read began),
-    `head_sha` NULL and `read_at` NULL (both or neither: the commit whose markers `core_skip` holds, and when they were taken over), `failed_at` NULL and `failure` NULL (both or neither: the newest read failed, and its code)
+    `head_sha` NULL, `markers` NULL and `read_at` NULL (all or none: the commit whose markers `core_skip` holds, their number, and when they were taken over), `failed_at` NULL and `failure` NULL (both or neither: the newest read failed, and its code)
   - Keys: PK (`repo_id`)
   - Notes: the hub's read of the tests a core repository skips in its code (hub migration `20261227094500_core_skips`), written by the job `pulls.skips` (`agent_hub.pulls.skips`) alone.
     A read runs while `started_at` lies after `read_at` and `failed_at`; every overwrite is kept by `hub.keep_row()` (bump column `started_at`).

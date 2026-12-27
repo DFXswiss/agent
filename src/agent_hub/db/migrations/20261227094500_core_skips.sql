@@ -1,10 +1,11 @@
 -- 20261227094500_core_skips: the tests a core repository skips by a marker in its code (ADR-3234)
 -- requires: 20261214110324_core_pulls
 --
--- `core_skip_read` is the hub's read of one core repository: `started_at` is when the newest one began (it also keeps the
--- wait between two reads across a restart), `head_sha` the commit of `branch` whose markers `core_skip` holds and
--- `read_at` when they were taken over. `failed_at` and `failure` say that the newest read failed, and how; the markers of
--- the one before stay. A read runs while `started_at` lies after both `read_at` and `failed_at`.
+-- `core_skip_read` is the hub's read of one core repository: `started_at` is when the newest one began (it also keeps
+-- the wait between two reads across a restart), `head_sha` the commit of `branch` whose markers `core_skip` holds,
+-- `markers` their number, counted by the read so that no request counts them, and `read_at` when they were taken over.
+-- `failed_at` and `failure` say that the newest read failed, and how; the markers of the one before stay. A read runs
+-- while `started_at` lies after both `read_at` and `failed_at`.
 --
 -- `core_skip` is one marker: the file, the line and its kind (`skip`, `todo`, `fixme`, `failing`), never the name of the
 -- test or any other text of the file (rule E-67). A marker the code no longer has gets `gone_at`.
@@ -18,10 +19,12 @@ CREATE TABLE hub.core_skip_read (
   branch     text        NOT NULL CHECK (octet_length(branch) BETWEEN 1 AND 255),
   started_at timestamptz NOT NULL,
   head_sha   text        CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  markers    integer     CHECK (markers >= 0),
   read_at    timestamptz,
   failed_at  timestamptz,
   failure    text        CHECK (failure ~ '^[a-z][a-z0-9_]{{0,63}}$'),
   CHECK ((head_sha IS NULL) = (read_at IS NULL)),
+  CHECK ((head_sha IS NULL) = (markers IS NULL)),
   CHECK ((failed_at IS NULL) = (failure IS NULL))
 );
 

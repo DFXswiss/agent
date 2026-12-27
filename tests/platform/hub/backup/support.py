@@ -603,8 +603,8 @@ class Estate:
             ),
             (
                 # the read of the tests its code skips, with one marker (ADR-3234)
-                "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, read_at)"
-                " VALUES (%s, %s, 'develop', %s, %s, %s)",
+                "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, markers, read_at)"
+                " VALUES (%s, %s, 'develop', %s, %s, 1, %s)",
                 (org, core_repo, now, "a" * 40, now),
             ),
             (

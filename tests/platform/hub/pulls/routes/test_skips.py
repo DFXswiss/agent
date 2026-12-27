@@ -347,13 +347,15 @@ def test_a_repository_is_read_once_per_commit_and_not_more_often_than_the_wait(
     source.answer = dict(MARKERS)
     assert [run(desk, skips.WAIT - timedelta(seconds=1)), run(desk, timedelta(seconds=1))] == [0, 1]
     assert rows(desk, kept) == [(PY, 1, FAILING), (SPEC, 2, SKIP)]  # a marker that came back
-    assert rows(desk, "SELECT branch, head_sha, failure FROM hub.core_skip_read") == [("develop", SHA_A, None)]
+    [read] = rows(desk, "SELECT branch, head_sha, markers, failure FROM hub.core_skip_read")
+    assert read == ("develop", SHA_A, len(MARKERS), None)
 
 
 def test_one_pass_reads_one_repository_the_longest_unread_first(desk: Desk, seed: Seed, source: Double) -> None:
     repos: dict[str, dict[str, Any]] = {
-        "one": {},
-        "two": {},
+        "one": {"default_branch": "main"},
+        "two": {"default_branch": "trunk"},
+        "three": {},
         "gone": {"unlisted_at": seed.now},
         "watched": {"coordinated": False},
     }
@@ -363,8 +365,13 @@ def test_one_pass_reads_one_repository_the_longest_unread_first(desk: Desk, seed
         seed.branch(made, "main", head_sha=SHA_B)
     seed.branch(seed.repo(None, alias="nameless"), "develop", head_sha=SHA_A)
     seed.branch(seed.repo("invented/headless"), "develop")
-    assert [run(desk) for _ in range(3)] == [1, 1, 0]
-    assert source.asked == [("invented/one", "main", SHA_B), ("invented/two", "main", SHA_B)]
+    assert [run(desk) for _ in range(4)] == [1, 1, 1, 0]
+    # without `develop` the default branch, and the first listed one while the hub does not know it
+    assert source.asked == [
+        ("invented/one", "main", SHA_B),
+        ("invented/two", "trunk", SHA_A),
+        ("invented/three", "main", SHA_B),
+    ]
 
 
 @pytest.mark.parametrize("error", [skips.Unread("http_404"), NotWritten("no_app")], ids=["host", "link"])
@@ -380,12 +387,12 @@ def test_a_failed_read_keeps_the_markers_and_is_tried_again(
         assert run(desk, skips.WAIT) == 0
     assert "not_read=" in caplog.text
     assert "invented" not in caplog.text
-    [(sha, failed, failure)] = rows(desk, "SELECT head_sha, failed_at, failure FROM hub.core_skip_read")
-    assert (sha, failed, failure) == (SHA_A, desk.hub.clock(), error.code)  # type: ignore[attr-defined]
+    [read] = rows(desk, "SELECT head_sha, markers, failed_at, failure FROM hub.core_skip_read")
+    assert read == (SHA_A, len(MARKERS), desk.hub.clock(), error.code)  # type: ignore[attr-defined]
     assert len(rows(desk, "SELECT 1 FROM hub.core_skip WHERE gone_at IS NULL")) == len(MARKERS)
     source.answer = {}
     assert [run(desk, skips.RETRY - timedelta(seconds=1)), run(desk, timedelta(seconds=1))] == [0, 1]
-    assert rows(desk, "SELECT head_sha, failed_at, failure FROM hub.core_skip_read") == [(SHA_B, None, None)]
+    assert rows(desk, "SELECT head_sha, markers, failure FROM hub.core_skip_read") == [(SHA_B, 0, None)]
     assert rows(desk, "SELECT 1 FROM hub.core_skip WHERE gone_at IS NULL") == []
 
 
