@@ -22,10 +22,10 @@ record that is due - every `openai_subscription` record of an owner is measured 
   only the record of `credentials.cache` is read and reported without its ID, as before;
 - **when**: as the first program's subscriptions (`further.FurtherPoller`), every `POLL_S` per record; a version this
   device has not read yet - a new record, a new login, a renewal - at once; after `429` not before `max(Retry-After,
-  300 s)`, also for a new version; after a refusal of the login (`refused`) the record version is not read again for
-  `UNAVAILABLE_S`. When the first reading of a version fails for a passing reason (a transport error, another status,
-  an invalid document or one without windows) it is tried again after `further.EARLY_RETRY_S`; a record that does not
-  open yet (its key is not synced) is tried again at the next tick;
+  300 s)` from the arrival of that answer (`waited`), also for a new version; after a refusal of the login (`refused`)
+  the record version is not read again for `UNAVAILABLE_S`. When the first reading of a version fails for a passing
+  reason (a transport error, another status, an invalid document or one without windows) it is tried again after
+  `further.EARLY_RETRY_S`; a record that does not open yet (its key is not synced) is tried again at the next tick;
 - **how**: `GET` with the header set the pinned program's own client sends (tag `rust-v0.166.0`,
   `codex-rs/backend-client/src/client.rs` lines 257 and 294-313): its `User-Agent` (`user_agent`, the form of
   `codex-rs/login/src/auth/default_client.rs` lines 152-178 for the pinned version `config.PROGRAM_VERSION`, with the
@@ -48,6 +48,7 @@ record that is due - every `openai_subscription` record of an owner is measured 
 from __future__ import annotations
 
 import platform
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -238,6 +239,10 @@ class ProgramQuotaPoller:
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
     """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
     only then does the poller read (module docstring, "where")."""
+    clock: Callable[[], float] = time.monotonic
+    """Seconds that only run forward: how long the round has taken when an answer arrives (`waited`)."""
+    began: float | None = None
+    """The `clock` at the start of the running round."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -254,7 +259,13 @@ class ProgramQuotaPoller:
         state = self.records.get(record_id)
         return float("-inf") if state is None else state.settled_at
 
+    def waited(self, now: float) -> float:
+        """The time an answer arrived: `now` is the start of the round, and slow records before this one, or a slow
+        answer, move the wait a `429` demands by as much."""
+        return now if self.began is None else now + max(0.0, self.clock() - self.began)
+
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
+        self.began = self.clock()
         if not accepted(desired) or not self.central(self.context, desired):
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
@@ -384,7 +395,8 @@ class ProgramQuotaPoller:
             await self.enqueue({**reading, "unavailable": True, "fetched_at": time_text(now)})
             return
         if status == 429:
-            state.next_at = state.limited_until = now + backoff(response, now)
+            arrived = self.waited(now)
+            state.next_at = state.limited_until = arrived + backoff(response, arrived)
             state.failures = None  # settled: the wait decides the next reading
             self.line(f"program_rate_limited owner={owner} id={item.id}")
             await self.gave_none(item, outcome.RATE_LIMITED, now)

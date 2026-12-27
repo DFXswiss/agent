@@ -9,7 +9,7 @@ owner that is due:
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
-- **when**: every 900 s per owner, a new record version (a new login) at once; after `429` not before
+- **when**: every 900 s per owner, a new record version (a new login) or another record at once; after `429` not before
   `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts as 24 h);
 - **how**: `GET` with `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept:
   application/json`, 8 s timeout, no redirects (a redirect is a failure); the token is decrypted for this request
@@ -116,6 +116,8 @@ class SubscriptionPoller:
     """Owner -> (record version, `account_ref` of its token), HOT-39."""
     facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
     """Owner -> (record version, record ID, what the judgement of its need reads)."""
+    ids: dict[str, str] = field(default_factory=dict)
+    """Owner -> the ID of the record the state above belongs to: another record may carry the same version."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -162,8 +164,22 @@ class SubscriptionPoller:
                 except Exception as exc:
                     self.line(f"credential_fetch_failed owner={owner} error={type(exc).__name__}")
             if current is not None:
+                self.belongs(owner, str(current[1]["header"]["id"]))
                 polled.append((owner, current[0]))
         return polled
+
+    def belongs(self, owner: str, record_id: str) -> None:
+        """The owner's record is another one than before: nothing known of the former record holds for it, so it is
+        read at once; only a wait the usage endpoint demanded stays."""
+        known = self.ids.get(owner)
+        self.ids[owner] = record_id
+        if known is None or known == record_id:
+            return
+        self.refs.pop(owner, None)
+        self.facts.pop(owner, None)
+        former = self.owners.get(owner)
+        if former is not None:
+            self.owners[owner] = OwnerState(limited_until=former.limited_until)
 
     async def _refresh_logs(self) -> bool:
         """The desired state and the logs up to the hub's heads before an unprompted record is judged: a newly elected
@@ -189,6 +205,7 @@ class SubscriptionPoller:
             del self.owners[owner]
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
+            self.ids.pop(owner, None)
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())

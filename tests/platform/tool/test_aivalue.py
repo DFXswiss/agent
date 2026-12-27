@@ -109,6 +109,30 @@ def unchanged(shown: dict[str, Any], answer: dict[str, Any]) -> None:
 # --- costs value ---
 
 
+@pytest.mark.parametrize("command", ["value", "value-settings"])
+def test_a_subscription_the_own_list_does_not_hold_is_named_by_the_address_of_its_row(
+    tool: Tool, on: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """ADR-1892 section 6d: every subscription shows its address; the hub's sealed form is not printed."""
+    _bob_tool, _bob, org, _wg = reader(tool, on, tmp_path)
+    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: "seat@example.com")
+    if command == "value":
+        answer = answer_of(org, "subscription-addresses")
+        value_route(on, org, (200, copy.deepcopy(answer)))
+        key = "subscriptions"
+    else:
+        answer = stored_of(org, "assignment-address")
+        stored_route(on, org, (200, copy.deepcopy(answer)))
+        key = "assignments"
+    code, shown = tool.run("costs", command, "--org", org)
+    assert code == 0, shown
+    assert [row["title"] for row in shown[key]][:1] == ["seat@example.com"]
+    assert all("address" not in row for row in shown[key])
+    if command == "value":
+        outside = answer[key][1]
+        assert shown[key][1]["title"] == subaddresses.missing("outside", outside["subscription_id"])["title"]
+
+
 def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     tool: Tool, on: HubFake, account: User, tmp_path: Path
 ) -> None:

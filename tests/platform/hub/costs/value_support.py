@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.subaddress import SEALED_BYTES
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.orgs.support import Actor, new_id
 
@@ -81,6 +83,20 @@ class Value:
             created,
         )
         return record
+
+    def address(self, record: str) -> str:
+        """A sealed address of the record for the organization, as long as each one is (random: the hub opens none)."""
+        sealed = b64u_encode(secrets.token_bytes(SEALED_BYTES))
+        self.costs.execute(
+            "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+            " record_version) VALUES (%s, %s, 1, %s, 'written', %s, %s, 1)",
+            record,
+            self.org,
+            sealed,
+            self.scene.admin.id,
+            self.costs.now(),
+        )
+        return sealed
 
     def use(self, record: str, *orgs: str, pool: bool = False) -> None:
         """The record's use mirror names `orgs` (and the operator's pool with `pool`)."""

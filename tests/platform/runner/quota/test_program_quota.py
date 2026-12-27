@@ -112,6 +112,7 @@ def poller(env: Env, endpoint: Endpoint) -> program_quota.ProgramQuotaPoller:
         context=env.context,
         client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler)),
         central=central,
+        clock=lambda: 0.0,
     )
 
 
@@ -488,6 +489,7 @@ def test_a_transport_error_is_logged_by_type_only(store_dsn: str) -> None:
             context=env.context,
             client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(broken)),
             central=central,
+            clock=lambda: 0.0,
         )
         await found.tick(desired(ALICE), NOW)
         assert f"runner.quota program_poll_failed owner={ALICE} error=ConnectError" in env.log()

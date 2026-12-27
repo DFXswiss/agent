@@ -321,6 +321,7 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - A record of the first program that names no address, a setup token, is asked for at the provider's profile with its own token.
   A login of the second program names its address in its access token, which the login now also stores in the record.
 - A client never ends an address the device stored for the version the client opened; the owner's and the admins' clients read a stored address where their opened record names none.
+- The AI value overview and its settings carry the `address` of each subscription as well: an admin's own list does not hold every record that served the organization.
 - What stays without an address, each with its sentence: a setup token whose provider refuses the profile (`absent`; a login with the account names it), and a row of an organization whose own devices keep the platform out, until a client stores it.
 
 **A subscription is listed only with the outcome of its measurement.**

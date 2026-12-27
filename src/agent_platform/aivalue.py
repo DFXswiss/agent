@@ -210,8 +210,9 @@ def value(account: Account, org: str, query: dict[str, str]) -> dict[str, Any]:
 def _subscription(row: dict[str, Any], names: costs._People, titles: OwnNames) -> dict[str, Any]:
     """A subscription row with its `title` (its address) and the member name of its owner (`owner_name`)."""
     record = row.get("subscription_id")
-    title = titles.title(record)["title"] if isinstance(record, str) else None
-    return {**row, "title": title, "owner_name": names.name(row.get("owner_id"))}
+    title = titles.addressed(record, row)["title"] if isinstance(record, str) else None
+    shown = {key: value for key, value in row.items() if key != "address"}  # sealed: opened for the title
+    return {**shown, "title": title, "owner_name": names.name(row.get("owner_id"))}
 
 
 def settings(account: Account, org: str, prices: list[str], tiers: list[str]) -> dict[str, Any]:

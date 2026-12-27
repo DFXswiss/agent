@@ -1719,6 +1719,17 @@ class OwnNames:
             self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
         )
 
+    def addressed(self, record_id: str, row: dict[str, Any]) -> dict[str, Any]:
+        """The `title` of a row of an organization's answer that carries the record's `address`: one the user's list
+        does not hold is named by that address, never as gone."""
+        if self.get(record_id) or record_id in self.owners or "address" not in row:
+            return self.title(record_id)
+        owner = row.get("owner_id")
+        found = self.own_program(record_id)
+        return found or subaddresses.named(
+            self.opener, record_id, row["address"], owner if isinstance(owner, str) else None
+        )
+
     def own_program(self, record_id: str) -> dict[str, Any] | None:
         """The title of the user's own login of the second program when `record_id` is it (its address from the opened
         own record, `subaddresses.own_program`, read once), else None."""

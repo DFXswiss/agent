@@ -242,6 +242,7 @@ def test_a_further_subscription_is_measured_by_the_notice_of_its_login(
             context=env.context,
             client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(answer)),
             central=central,
+            clock=lambda: 0.0,
         )
 
         async def read(begun: Callable[[], None] = lambda: None) -> None:

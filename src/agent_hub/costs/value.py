@@ -67,6 +67,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
 
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
@@ -264,7 +265,8 @@ _SUBSCRIPTIONS = (
     " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
     " greatest(c.created_at, %(start)s) AS a_from, %(until)s::timestamptz AS a_to,"
     " (SELECT a.tier FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = c.id"
-    f" ORDER BY a.set_at DESC LIMIT 1) AS tier, {_SHOWN_OWNER} AS owner, {_POOL} AS pool"
+    f" ORDER BY a.set_at DESC LIMIT 1) AS tier, {_SHOWN_OWNER} AS owner, {_POOL} AS pool,"
+    " c.owner_id AS holder"
     " FROM found f JOIN hub.credential c ON c.id = f.id"
     " WHERE c.kind = 'claude_subscription' AND greatest(c.created_at, %(start)s) < %(until)s"
     " GROUP BY c.id, c.created_at, c.owner_id),"
@@ -280,7 +282,7 @@ _SUBSCRIPTIONS = (
     " GROUP BY x.tier, x.a_from)"
     " SELECT x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
     " extract(epoch FROM (x.a_to - x.a_from)) * 1000000 AS active_us, coalesce(v.numerator, 0),"
-    " coalesce(v.priced, false), coalesce(v.before_first, false)"
+    " coalesce(v.priced, false), coalesce(v.before_first, false), x.holder"
     " FROM x LEFT JOIN v ON v.tier = x.tier AND v.a_from = x.a_from"
 )
 """Every subscription the organization counts in the span (module docstring; `released` and `pooled`: `_released`)
@@ -329,6 +331,8 @@ class Subscription:
     cost: int
     priced: bool
     before_first: bool
+    holder: UUID
+    """The record's owner whoever it is, for its address alone (`_addressed`); the answer names `owner`."""
 
     @property
     def active_days(self) -> float:
@@ -337,9 +341,8 @@ class Subscription:
 
 def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Subscription]:
     found = []
-    for sub, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in connection.execute(
-        _SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN
-    ).fetchall():
+    rows = connection.execute(_SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN).fetchall()
+    for sub, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before, holder in rows:
         found.append(
             Subscription(
                 id=sub,
@@ -352,6 +355,7 @@ def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Su
                 cost=round_even(numerator, MONTH_US),
                 priced=bool(priced) and tier is not None,
                 before_first=bool(before),
+                holder=holder,
             )
         )
     return found
@@ -529,6 +533,23 @@ def _subscription_row(sub: Subscription) -> dict[str, Any]:
     }
 
 
+def _addressed(
+    connection: Connection, org: UUID, rows: Sequence[dict[str, Any]], holders: Sequence[UUID | None]
+) -> list[dict[str, Any]]:
+    """The rows with the `address` of each subscription sealed for the organization's members, or why there is none
+    (`addresses.annotate`, ADR-1892 section 6c; three statements for every row at once): the admin's own list does not
+    hold every subscription that served the organization. A row whose record is gone (`holders` None) has none."""
+    held = [(row, holder) for row, holder in zip(rows, holders, strict=True) if holder is not None]
+    wanted = [addresses.Wanted(row["subscription_id"], holder, (str(org),)) for row, holder in held]
+    for (row, _holder), address in zip(held, addresses.annotate(connection, wanted), strict=True):
+        row["address"] = address
+    return list(rows)
+
+
+def _subscription_rows(connection: Connection, org: UUID, found: Sequence[Subscription]) -> list[dict[str, Any]]:
+    return _addressed(connection, org, [_subscription_row(sub) for sub in found], [sub.holder for sub in found])
+
+
 def overview(
     connection: Connection,
     org: UUID,
@@ -646,9 +667,8 @@ def overview(
     if limit is None and models_count > MODELS_MAX:
         body["models_truncated"] = True
     if rights.can(connection, caller, rights.ORG_ADMIN, org_id=org):
-        body["subscriptions"] = [
-            _subscription_row(sub) for sub in _by_cost(subscriptions)[: limit or SUBSCRIPTIONS_MAX]
-        ]
+        listed = _by_cost(subscriptions)[: limit or SUBSCRIPTIONS_MAX]
+        body["subscriptions"] = _subscription_rows(connection, org, listed)
         if limit is None and len(subscriptions) > SUBSCRIPTIONS_MAX:
             body["subscriptions_truncated"] = True
     return body
@@ -674,7 +694,7 @@ def page(
     params = _params(org, span, now, _released(connection, org, root_key), buckets=False)
     subscriptions = _subscriptions(connection, params)
     if part == pages.SUBSCRIPTIONS:
-        rows, total, following = _subscriptions_page(subscriptions, wanted)
+        rows, total, following = _subscriptions_page(connection, org, subscriptions, wanted)
     else:
         cost = _cost(subscriptions)
         statement = _ordered(part, _LISTED[part], sort)
@@ -706,7 +726,7 @@ def page(
 
 
 def _subscriptions_page(
-    subscriptions: Sequence[Subscription], wanted: pages.Wanted
+    connection: Connection, org: UUID, subscriptions: Sequence[Subscription], wanted: pages.Wanted
 ) -> tuple[list[dict[str, Any]], int, str | None]:
     """The rows, the total and the next cursor of a page of the subscriptions: read as a whole, because the cost of
     the span is their sum."""
@@ -714,7 +734,8 @@ def _subscriptions_page(
     left = [sub for sub in _by_cost(subscriptions) if after is None or (-sub.cost, str(sub.id)) > after]
     rows, more = paging.cut(left, wanted.limit)
     following = pages.cursor(rows[-1].cost, 0, 0, str(rows[-1].id)) if more else None
-    return [_subscription_row(sub) for sub in rows], min(len(subscriptions), pages.TOTAL_MAX + 1), following
+    total = min(len(subscriptions), pages.TOTAL_MAX + 1)
+    return _subscription_rows(connection, org, rows), total, following
 
 
 # --- the settings ---
@@ -740,7 +761,7 @@ _NEWEST_ASSIGNMENTS = (
     " UNION ALL SELECT (SELECT a.credential_id FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id > sub.id ORDER BY a.credential_id LIMIT 1)"
     " FROM sub WHERE sub.id IS NOT NULL)"
-    f" SELECT sub.id, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER} FROM sub"
+    f" SELECT sub.id, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER}, c.owner_id FROM sub"
     " JOIN LATERAL (SELECT a.tier, a.set_at, a.set_by FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id = sub.id ORDER BY a.set_at DESC LIMIT 1) n ON true"
     " LEFT JOIN hub.credential c ON c.id = sub.id WHERE sub.id IS NOT NULL ORDER BY sub.id"
@@ -771,16 +792,21 @@ def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], l
             ),
             key=lambda row: TIERS.index(row["tier"]),
         ),
-        [
-            {
-                "subscription_id": str(sub),
-                "tier": tier,
-                "set_at": format_time(at),
-                "set_by": str(user),
-                "owner_id": None if owner is None else str(owner),
-            }
-            for sub, tier, at, user, owner in assignments
-        ],
+        _addressed(
+            connection,
+            org,
+            [
+                {
+                    "subscription_id": str(sub),
+                    "tier": tier,
+                    "set_at": format_time(at),
+                    "set_by": str(user),
+                    "owner_id": None if owner is None else str(owner),
+                }
+                for sub, tier, at, user, owner, _holder in assignments
+            ],
+            [row[5] for row in assignments],
+        ),
     )
 
 

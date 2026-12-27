@@ -365,6 +365,11 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
     compared with because they do not open here (`_not_compared`). The login's own record is among them when it does not
     open: then it was compared with none."""
     rows = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
+    if all(_header(item).get("id") != record_id for item in rows):
+        # the list names a record from the outcome of its first measurement on (ADR-1892 section 6d); by its ID it is
+        # served from its creation
+        fresh = subscriptions.fetch(account, record_id)
+        rows += [] if fresh is None else [fresh]
     written = {str(_header(item).get("id")): str(_header(item).get("ts")) for item in rows}
     found: dict[str, tuple[int, Login]] = {}
     skipped: list[dict[str, str]] = []

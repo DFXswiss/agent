@@ -220,6 +220,15 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     body = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
     rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
     assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, False, "served")}
+    told = {row["subscription_id"]: row["address"] for row in body["subscriptions"]}
+    assert told == {
+        own: {"sealed": None, "missing": "owner"},
+        pooled: {"sealed": None, "missing": "outside"},  # its owner is no member of the organization
+    }
+    sealed = ai.address(pooled)
+    page = ai.read(part="subscriptions", period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
+    told = {row["subscription_id"]: row["address"] for row in page["subscriptions"]}
+    assert told[pooled] == {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}, "missing": None}
     assert "view_only_not_counted" in body["assumptions"]
 
 

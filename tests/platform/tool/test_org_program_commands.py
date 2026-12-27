@@ -55,6 +55,7 @@ class Routes:
         self.refusal: PlatformError | None = None
         self.removed_kind: str | None = PROGRAM
         self.hidden = False
+        self.unlisted: set[str] = set()  # served by its ID only: no outcome of a measurement yet
         self.logins: dict[str, str] = {}  # the record each `program.login` wrote, as the hub names it
         found.hub.call = self.call  # type: ignore[method-assign]
 
@@ -93,6 +94,7 @@ class Routes:
         self.hub.program_rows = [
             {"kind": PROGRAM, "record": record, "primary": found == self.primary, "state": None, "need": None}
             for found, record in sorted(self.hub.program.items(), key=lambda item: item[0] != self.primary)
+            if found not in self.unlisted
         ]
         return self.inner(method, path, body)
 
@@ -515,6 +517,17 @@ def test_a_login_of_an_account_the_organization_has_is_taken_back(routes: Routes
     ended = _followed(found)
     assert (ended["step"], ended["not_compared"]) == ("done", [skipped])
     assert routes.puts == []
+
+
+def test_a_login_the_list_does_not_name_yet_is_compared_all_the_same(routes: Routes, done: None) -> None:
+    """ADR-1892 section 6d: the list names a record from the outcome of its first measurement on, its ID serves it from
+    its creation."""
+    older = routes.hold(_body("seat@example.com"), primary=True, ts=EARLIER)
+    new = routes.hold(_body("seat@example.com", name="Twin"))
+    routes.unlisted = {new}
+    routes.logins["r1"] = new
+    assert _refused_twin(lambda: _followed(routes.account))[0] == older
+    assert set(routes.hub.program) == {older}
 
 
 @pytest.mark.parametrize("side", ["new", "older", "none"])

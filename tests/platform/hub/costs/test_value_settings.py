@@ -233,6 +233,12 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     owners = {row["subscription_id"]: (row["tier"], row["owner_id"]) for row in body["assignments"]}
     assert owners == {named: ("pro", ai.scene.writer.id), serving: ("max_5x", None)}
     assert [row["subscription_id"] for row in body["assignments"]] == sorted(owners)
+    # nobody stored an address yet: each row says why there is none, also the one whose owner is no member (any more)
+    told = {row["subscription_id"]: row["address"] for row in body["assignments"]}
+    assert told == {
+        named: {"sealed": None, "missing": "owner"},
+        serving: {"sealed": None, "missing": "outside"},
+    }
     assert written["assignments"][0]["owner_id"] is not None
     # a read (03-api.md section 1): a member who is no admin is refused, anyone else learns nothing of the organization
     response = ai.stored(ai.scene.writer, contract=False)

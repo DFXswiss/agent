@@ -98,6 +98,32 @@ def test_a_due_owner_is_polled_and_its_windows_reported(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("refused", [False, True], ids=["read", "refused"])
+def test_another_record_of_the_same_version_is_read_at_once(store_dsn: str, refused: bool) -> None:
+    """The owner's record is removed and another one takes its place: both carry version 1, but nothing known of the
+    former one - its schedule, a refused token - holds for the new one."""
+
+    async def body(env: Env, double: UsageDouble) -> None:
+        polls = poller(env, double)
+        if refused:
+            double.queue(USAGE_PATH, 401, {"error": "x"})
+        await polls.tick(DESIRED, NOW)
+        former = polls.ids[ALICE]
+        await polls.tick(DESIRED, NOW + 60)
+        assert len(double.requests) == 1
+        del env.hub.records[(ALICE, "claude_subscription")]
+        await cache.fetch(env.context, ALICE, "claude_subscription")  # the hub's `404` purges the former one
+        store_record(env, "claude_subscription", subscription_body())  # another ID, version 1 again
+        await cache.fetch(env.context, ALICE, "claude_subscription")
+        await polls.tick(DESIRED, NOW + 120)
+        assert polls.ids[ALICE] != former
+        assert len(double.requests) == 2
+        await polls.tick(DESIRED, NOW + 180)
+        assert len(double.requests) == 2
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_the_first_refusal_marks_the_credential_unavailable_for_a_day(store_dsn: str, status: int) -> None:
     async def body(env: Env, double: UsageDouble) -> None:

@@ -57,6 +57,7 @@ def run(dsn: str, body: Body) -> None:
                 context=env.context,
                 client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(usage.handler)),
                 central=central,
+                clock=lambda: 0.0,
             )
             await body(env, hub, usage, found)
 
@@ -161,6 +162,26 @@ def test_the_wait_after_a_429_holds_for_a_new_login_and_for_a_read_after_a_limit
         await found.tick(STATE, NOW + 1201)
         assert len(usage.asked) == 3
         assert not found.hasten("another", NOW)
+
+    run(store_dsn, body)
+
+
+def test_the_wait_after_a_429_counts_from_the_answer_and_not_from_the_start_of_the_round(store_dsn: str) -> None:
+    """A slow record before it: the wait of the second record starts when its own answer arrives."""
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        second = add(hub, "b")
+        await synced(env)
+        at = iter([100.0, 145.0])  # the start of the round, the arrival of the `429` 45 s later
+        found.clock = lambda: next(at, 0.0)
+        usage.answers["access-b"] = [httpx.Response(429, headers={"retry-after": "1200"})]
+        await found.tick(STATE, NOW)
+        assert found.records[second].limited_until == NOW + 45 + 1200
+        found.clock = lambda: 0.0
+        await found.tick(STATE, NOW + 1244)
+        assert usage.asked == ["access-b"]
+        await found.tick(STATE, NOW + 1245)
+        assert usage.asked == ["access-b", "access-b"]
 
     run(store_dsn, body)
 
