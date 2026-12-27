@@ -50,9 +50,9 @@ FILL_STEPS = 20
 """The steps of one pass of the backfill."""
 FILL_PAUSE_SECONDS = 0.05
 """The pause after each step of the backfill (as `agent_hub.tasks.kept.PAUSE_SECONDS`)."""
-CHECK_STEPS = 100
-"""The steps of one pass of the check of the newest rows: a pass ends within the time a stop of the hub waits for it
-(`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
+CHECK_STEPS = 50
+"""The steps of one pass of the check of the newest rows: with their pauses a pass takes less than half the time a stop
+of the hub waits for it (`agent_hub.jobs.runner.STOP_GRACE_SECONDS`)."""
 GAP_SECONDS = 5.0
 """The time between two passes of `subscriptions.fill_gaps`: how long at most a step a request left after a gap waits
 for its row while no pass is behind."""
@@ -123,8 +123,8 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
 class NewestCheck:
     """The job `subscriptions.check_newest`: the check of `steps.check_newest` once after each start of the hub, at most
     `CHECK_STEPS` steps per pass, each in its own transaction with the pause of the backfill after it. The place lives
-    in the hub's process; a pass after the end reads nothing. A step that could do nothing now (a push of the device or
-    another step runs) ends the pass, and the next one tries again."""
+    in the hub's process; a pass after the end reads nothing. A step that could do nothing now (a push of the device, a
+    write of the record's sample or another step runs) ends the pass, and the next one tries again."""
 
     def __init__(self) -> None:
         self.place = steps.Checked()

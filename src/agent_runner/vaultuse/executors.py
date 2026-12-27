@@ -85,7 +85,10 @@ async def web_request(ctx: OperationContext) -> dict[str, Any]:
         await _audit(ctx, found, int(result["status"]), int(result["body_bytes"]), "ok")
         return result
     await _audit(ctx, found, None, 0, outcome)
-    raise failed
+    try:
+        raise failed
+    finally:  # no cycle with its traceback (`GitHubClient._ask`)
+        del failed
 
 
 # --- the owner's Telegram account (ADR-904 stage S2b) ---
