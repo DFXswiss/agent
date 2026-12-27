@@ -189,6 +189,7 @@ DEVICE_WATCHED = (
     "placement_pause_reason",
     "placement_paused_release",
     "runner_commit",
+    "host_name",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
@@ -381,6 +382,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
         # the org's current unique name, overwritten by an admin's change (ADR-2813)
         "org_current_name": (Kept(ORG, ("org_id",)),),
+        # when the hub merges, per repository and base, overwritten by an admin's change (ADR-1153)
+        "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -762,6 +765,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
+        # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
+        "workflow_run_request": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
@@ -1072,6 +1077,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
             " 20261224090137_subscription_address_head)",
         ),
+        "merge_obligation_open": (
+            "3c",
+            "the links of the open merge obligations, added and removed only by the insert triggers of merge_obligation"
+            " and merge_obligation_step, whose append-only rows keep every change"
+            " (20261226171500_merge_obligation_open)",
+        ),
         "subscription_usage_hour": (
             "3c",
             "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
@@ -1149,6 +1160,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " never was a record of the organization; the rotation is in the audit chain, and no kept row of credential"
             " carries a ciphertext either (20261225014115_org_rotation_record)",
         ),
+        "support_access_due": (
+            "3c",
+            "the first accesses of support persons still to be told: the job support.tell_access takes off what it"
+            " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
+            " 20261227101518_support_access_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
@@ -1208,6 +1225,29 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "cost_day_delta": (
+            "3c",
+            "the differences the triggers of hub.cost_hour insert, deleted when the job costs.days folds them into the"
+            " kept sums; every hour row is in hub.cost_hour (ADR-1010 section 4a, 20261226115850_cost_day)",
+        ),
+        "cost_day": (
+            "3c",
+            "the computed costs summed per UTC day and type, written only by the job costs.days from the rows of"
+            " hub.cost_hour, which are never deleted (ADR-1010 section 4a)",
+        ),
+        "cost_day_task": ("3c", "as cost_day, per UTC day and task (ADR-1010 section 4a)"),
+        "cost_day_task_hours": (
+            "3c",
+            "as cost_day, per UTC day and task the running sums per hour (ADR-1010 section 4a)",
+        ),
+        "cost_day_session": ("3c", "as cost_day, the tokens per UTC day and session (ADR-1010 section 4a)"),
+        "cost_day_model": ("3c", "as cost_day, the tokens per UTC day and model (ADR-1010 section 4a)"),
+        "cost_day_task_model": ("3c", "as cost_day, the tokens per UTC day, task and model (ADR-1010 section 4a)"),
+        "cost_day_org": (
+            "3c",
+            "the state of an organization's kept sums and the times and number of their checks, written by the job"
+            " costs.days and a restore; a difference is also in the hub's log (ADR-1010 section 4a)",
         ),
         "operation_count": (
             "3c",

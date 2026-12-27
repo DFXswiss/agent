@@ -476,6 +476,7 @@ CORE_REPO_REFERRERS = (
     # platform names the core pull request `(repo_id, number)` and head it is about, a to-do of a task the pull request
     # of its origin and the one that did it, each bound to a listed core repository; their texts are sealed events
     "pull_record",
+    "pull_record_comparison",
     "task_todo_item",
     # docs/platform/pull-request-records.md, "Releases" (migration `20261224090000_release_todos_due`): the queue of the
     # count of open to-dos of a release, one row per listed core repository of one organization, no pull request state
@@ -517,6 +518,9 @@ CORE_SETTINGS = {
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
     # them; its counts are read from `hub.core_pull` (section 3), so it keeps no state of a pull request itself
     "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
+    # ADR-1153, amendment of 2026-12-26 (migration `20261227090552_core_merge_rule`): when the hub merges, one row per
+    # organization, repository and base as an admin wrote it; it names no pull request
+    "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at"),
 }
 """The `hub.core_*` tables that are no pull request table: an organization's setting, each with exactly these columns
 and no foreign key, so none can come to hold a second copy of the pull request state of `CORE_PULL_TABLES`."""
@@ -648,6 +652,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_finding",),
         ("pull_record",),
+        # the comparison of a new head with the head a review record names (ADR-2930, migration
+        # `20261226150000_review_carry`): SHAs and codes of a pull request that is listed or a
+        # row of the last table below
+        ("pull_record_comparison",),
         # the last step of docs/platform/pull-request-records.md (migration `20261223213000_pull_record_pull`): one row
         # per pull request outside the core repositories a task created, pushed to or rebased through the platform, with
         # repository, number, head and task in the clear, of one organization and behind the switch

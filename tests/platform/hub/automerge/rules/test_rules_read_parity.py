@@ -208,17 +208,22 @@ def test_a_directory_entry_that_misses_a_part_holds_the_head(missing: str) -> No
     assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": [entry]}), "success") == "missing"
 
 
-def test_a_build_after_a_merge_judges_on_the_base_after_it() -> None:
-    """Review 2 of #2914: the builds of a pass share one `AppRead`, which gave the second build the directory of the
-    base from before the merge, so a head with the ID the merged one took passed."""
-    client = _declaring()
+def _shared(client: FakeGitHub) -> hubfacts.AppRead:
+    """The read the builds of one pass share, whose clock stands still, so every answer stays within its memo."""
 
     class App:
         async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
             return RestAnswer(await Read(client).get(path, params))
 
-    shared = hubfacts.AppRead(cast(Any, App()), lambda: datetime(2026, 12, 26, tzinfo=UTC))
     migrations.REQUIRED.clear()
+    return hubfacts.AppRead(cast(Any, App()), lambda: datetime(2026, 12, 26, tzinfo=UTC))
+
+
+def test_a_build_after_a_merge_judges_on_the_base_after_it() -> None:
+    """Review 2 of #2914: the builds of a pass share one `AppRead`, which gave the second build the directory of the
+    base from before the merge, so a head with the ID the merged one took passed."""
+    client = _declaring()
+    shared = _shared(client)
 
     async def builds() -> tuple[str, str]:
         before = await migrations.state(shared, "o/r", "develop", [], ADDED)
@@ -226,6 +231,26 @@ def test_a_build_after_a_merge_judges_on_the_base_after_it() -> None:
         client.answers[f"/repos/o/r/contents/{parent}"] = [{"name": name, "type": "dir", "sha": "9" * 40}]
         client.answers[f"/repos/o/r/git/trees/{'9' * 40}"] = _tree("0001_a.sql", "20261226120000_z.sql")
         return before, await migrations.state(shared, "o/r", "develop", [], ADDED)
+
+    assert run(builds()) == ("success", "failure")
+
+
+def test_a_build_after_a_release_judges_on_the_released_files_after_it() -> None:
+    """Review 2 of #3027: the repair of a duplicate passes only until a release holds the file it moves, also for the
+    second build of a pass."""
+    stem = "20261225120000_b"
+    path = f"/repos/o/r/contents/{HUB_DIR}/released.txt"
+    tree = _tree("20261225120000_a.sql", f"{stem}.sql")
+    client = _declaring(
+        answers={f"/repos/o/r/git/trees/{TREE}": tree, path: contents(b"# seed 3\n0001_x 4\n")},
+    )
+    shared = _shared(client)
+    moved = [{**ADDED[0], "previous_filename": f"{HUB_DIR}/{stem}.sql", "status": "renamed", "changes": 0}]
+
+    async def builds() -> tuple[str, str]:
+        before = await migrations.state(shared, "o/r", "develop", [], moved)
+        client.answers[path] = contents(f"# seed 3\n0001_x 4\n{stem} 5\n".encode())
+        return before, await migrations.state(shared, "o/r", "develop", [], moved)
 
     assert run(builds()) == ("success", "failure")
 

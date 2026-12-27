@@ -227,6 +227,17 @@ def test_light_checks_that_do_not_start_after_review_1_are_an_error_after_the_bo
     assert set(machine.LATE_CAUSES) == {*machine.LATE_WAITS, "light_missing"}
 
 
+@pytest.mark.parametrize("waits", [{"review2_unread": True}, {"light_absent": True}], ids=["review", "light"])
+def test_a_late_start_ends_when_the_hub_no_longer_leads(waits: dict[str, object]) -> None:
+    """The switch goes off while the head is late: the pull request page and the task show the error no longer."""
+    waiting = led(review1=clean(1, NOW), **waits)
+    began = step(waiting, State())
+    late = step(waiting, began if began.order is None else delivered(began), machine.LATE_AFTER + MINUTE)
+    assert late.late is not None
+    after = step(replace(waiting, leads=False), late, machine.LATE_AFTER + 2 * MINUTE)
+    assert (after.late_since, after.late) == (None, None)
+
+
 def test_the_text_of_the_quick_checks_names_the_repository_s_own_test() -> None:
     order = order_of(step(led(), State()))
     own = texts.text(order, "DFXswiss/agent", 7)

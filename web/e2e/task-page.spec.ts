@@ -442,23 +442,23 @@ test('the full list of the children pages by the opaque cursor, by keyboard, and
   expect(first.get('order')).toBe('rank');
   expect(first.get('limit')).toBe('200');
   expect(first.has('before')).toBe(false);
-  // the window moves to its end and "Load more" reads the next page, all by keyboard
-  for (let step = 0; step < 30; step += 1) {
-    const more = bob.page.getByTestId(/task\.children\.page\.rows\.load-more/);
-    if (await more.isVisible().catch(() => false)) break;
-    const older = bob.page.getByTestId('task.children.page.rows.older');
-    await older.focus();
-    await bob.page.keyboard.press('Enter');
+  // by keyboard: the focus on the last row brings the rows behind it, those of the next page too, and stays on its row
+  for (let step = 0; step < 60 && pages.length < 2; step += 1) {
+    await rows.last().getByTestId('task.children.link').focus();
+    await bob.page.waitForTimeout(100);
+    expect(await focused(bob.page)).not.toBe('body');
   }
-  const loadMore = bob.page.getByTestId(/task\.children\.page\.rows\.load-more/);
-  await loadMore.focus();
-  await bob.page.keyboard.press('Enter');
   await expect.poll(() => pages.length).toBe(2);
   // the cursor is opaque: the ID of the last child of the first page, never a rank
   const cursor = new URLSearchParams(pages[1]).get('before')!;
   expect(JSON.parse(Buffer.from(cursor, 'base64url').toString())).toEqual({ id: stories[199] });
-  // the second page is the last: once it is shown there is nothing more to load, and the focus is on a row of it
-  await expect(loadMore).toHaveCount(0);
+  // the second page is the last: once every row is shown there is nothing further, and the focus is still on a row
+  const further = bob.page.getByTestId('task.children.page.rows.older');
+  for (let step = 0; step < 10 && (await further.count()) > 0; step += 1) {
+    await rows.last().getByTestId('task.children.link').focus();
+    await bob.page.waitForTimeout(100);
+  }
+  await expect(further).toHaveCount(0);
   await expect.poll(() => focused(bob.page)).not.toBe('body');
   // the search over key and title, typed: the last child is there
   await bob.page.getByTestId('calm.filter.search').focus();

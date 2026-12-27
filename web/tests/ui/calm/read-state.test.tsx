@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { type HubReadView, ReadState, StaleFailure } from '../../../src/ui/calm/ReadState';
 import { I18nProvider } from '../../../src/ui/i18n';
-// the sentences of the probe (the topics' own, WM-18)
+// the sentences of the probe (the topics' own, WM-18; the approval keys' for a read that says how far it is)
+import '../../../src/core/i18n/lazy/release';
 import '../../../src/core/i18n/lazy/worknav';
 
 afterEach(cleanup);
@@ -73,5 +74,12 @@ describe('the calm read state', () => {
     );
     expect(screen.queryByTestId('probe.loading')).toBeNull();
     expect(screen.queryByTestId('probe.failed')).toBeNull();
+  });
+
+  it('says how far a read is with the values of its loading text', () => {
+    const read = { answer: null, error: null, reload: () => undefined };
+    const props = { failed: 'release.keys.all.failed', loading: 'release.keys.loading.read', testId: 'probe' };
+    mount(<ReadState read={read} {...props} loadingParams={{ count: '1,200' }} />);
+    expect(screen.getByTestId('probe.loading')).toHaveTextContent('Reading your approval keys… (1,200 so far)');
   });
 });

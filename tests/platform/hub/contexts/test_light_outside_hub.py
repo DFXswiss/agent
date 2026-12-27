@@ -32,9 +32,11 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     HUB_OFF,
     NUMBER,
     OUTSIDE_OFF,
+    WAITING,
     Installation,
     context,
     kept,
+    others,
     read,
 )
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
@@ -90,12 +92,16 @@ class Provider:
         return SimpleNamespace(client=client)
 
 
-def started(ops: Ops, provider: Provider | None, *, seconds: float = 0.0, known: bool = True) -> dict[str, int]:
+def started(
+    ops: Ops, provider: Provider | None, *, seconds: float = 0.0, known: bool = True, decides: bool = True
+) -> dict[str, int]:
     """One pass of the job `records.outside_light` with `provider` as the process's provider; `known` whether GitHub
-    has named the installation's repositories yet."""
+    has named the installation's repositories yet, `decides` whether also those of the row's account."""
     found: Any = provider
     scope: Any = Installation(ops.desk.org)  # stands for `github_access.Scope`
     scope.known = known
+    if not decides:
+        scope.decides, scope.reached = lambda _repo: False, False
     writer = outside_light.Dispatches(lambda: scope, lambda: found)
     return outside_light.run_pass(ops.hub.pool, ops.hub.clock() + timedelta(seconds=seconds), writer)
 
@@ -156,8 +162,42 @@ def test_the_job_waits_for_the_first_read_and_a_known_scope(ops: Ops) -> None:
     assert lights(ops) == [(HEAD, None)]
     read(ops, STARTABLE)
     assert started(ops, Provider(ops.desk.org, client), known=False) == {"wait": 1}  # right after a start of the hub
+    # known, but GitHub did not answer for the row's account yet (ADR-2842): before, it was `refused:not_found`
+    assert started(ops, Provider(ops.desk.org, client), decides=False) == {"wait": 1}
     assert client.sent == []
     assert started(ops, Provider(ops.desk.org, client)) == {"done": 1}
+
+
+def test_a_start_whose_repository_became_undecided_after_the_claim_waits_again(ops: Ops) -> None:
+    """ADR-2842: nothing was sent, so the claimed row has no outcome and a later pass starts it."""
+    marked(ops)
+    client = Client()
+    found: Any = Provider(ops.desk.org, client)
+    scope: Any = Installation(ops.desk.org)
+
+    class Meanwhile(outside_light.Dispatches):
+        def write(self, write: Any, names: tuple[str, ...]) -> None:
+            scope.known = False
+            super().write(write, names)
+
+    writer = Meanwhile(lambda: scope, lambda: found)
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": 1}
+    assert (client.sent, lights(ops)) == ([], [(HEAD, None)])
+    assert started(ops, found) == {"done": 1}
+
+
+def test_starts_of_an_undecided_account_hold_back_none_behind_them(ops: Ops) -> None:
+    """ADR-2842; before, a pass read only the oldest page, which such rows filled."""
+    marked(ops)
+    others(ops, "light_at")
+    client = Client()
+    found: Any = Provider(ops.desk.org, client)
+    scope: Any = Installation(ops.desk.org)
+    scope.decides = lambda repo: repo.lower() == REPO.lower()
+    writer = outside_light.Dispatches(lambda: scope, lambda: found)
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": WAITING, "done": 1}
+    assert len(client.sent) == len(LIGHT)
+    assert sorted(lights(ops), key=str) == [(HEAD, "done"), *[(HEAD, None)] * WAITING]
 
 
 def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:
@@ -224,7 +264,7 @@ def test_the_read_outside_shares_the_readers_rate_guard(monkeypatch: pytest.Monk
     made = SimpleNamespace(guard=object())
     monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: made if outside else None)
     shared = object()
-    switches = features.Switches("local", frozenset(features.FEATURES)) if on else HUB_OFF
+    switches = features.Switches("local", frozenset(features.FEATURES)) if on else OUTSIDE_OFF
     found = reader.Reader(app=cast(Any, SimpleNamespace(guard=shared)))
     try:
         client = found._outside(SimpleNamespace(config=SimpleNamespace(features=switches)))

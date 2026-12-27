@@ -1002,6 +1002,67 @@ def test_an_obligation_of_another_workgroup_never_answers_for_the_same_tag(check
     assert str(found.id) == str(foreign)
 
 
+OPEN_LINKS = (
+    "SELECT o.id, o.wg_id, o.epoch, o.tag FROM hub.merge_obligation o WHERE o.tag IS NOT NULL AND NOT EXISTS (SELECT 1"
+    " FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met') UNION SELECT o.id, o.wg_id,"
+    " s.epoch, s.tag FROM hub.merge_obligation o JOIN hub.merge_obligation_step s ON s.obligation_id = o.id"
+    " AND s.kind = 'linked' WHERE NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id"
+    " AND m.kind = 'met') ORDER BY 1, 3, 4"
+)
+"""The links of the open obligations by the rule itself, which `hub.merge_obligation_open` holds."""
+
+
+def test_the_kept_links_are_those_of_the_open_obligations_in_every_order_of_the_rows(checkpoints: Checkpoints) -> None:
+    """`hub.merge_obligation_open` (migration `20261226171500_merge_obligation_open`) after every insert, whatever its
+    order: an obligation with a link of its own, one a link is attached to later, one whose steps come before it - as a
+    restore may write them -, and each of them met, in one statement with its link and alone."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
+    org, wg = org_of(checkpoints, task), checkpoints.scene.wg
+    own, attached, late, at_once = (new_id() for _ in range(4))
+
+    def owed(key: str, number: int, tag: str | None) -> None:
+        desk.execute(
+            "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, repo_id, number, opened_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            *(key, org, wg, task, None if tag is None else 1, tag, repo, number, now),
+        )
+
+    def steps(key: str, *kinds: tuple[str, str | None]) -> None:
+        desk.execute(
+            "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, epoch, tag)"
+            " SELECT %s, 100 * length(k) + n, %s, k, CASE WHEN t IS NOT NULL THEN 1 END, t"
+            " FROM unnest(%s::text[], %s::text[]) WITH ORDINALITY AS x(k, t, n)",
+            *(key, now, [kind for kind, _tag in kinds], [tag for _kind, tag in kinds]),
+        )
+
+    def held() -> list[str]:
+        query = "SELECT obligation_id, wg_id, epoch, tag FROM hub.merge_obligation_open ORDER BY 1, 3, 4"
+        kept_rows = desk.rows(query)
+        assert [tuple(row) for row in kept_rows] == [tuple(row) for row in desk.rows(OPEN_LINKS)]
+        return sorted(str(row[0]) for row in kept_rows)
+
+    owed(own, 1, TAG)
+    assert held() == [str(own)]
+    owed(attached, 2, None)
+    assert held() == [str(own)]  # no link yet
+    steps(attached, ("linked", OTHER))
+    assert held() == sorted([str(own), str(attached)])
+    steps(late, ("linked", TAG))
+    assert held() == sorted([str(own), str(attached)])  # its obligation is not written yet
+    owed(late, 3, None)
+    assert held() == sorted([str(own), str(attached), str(late)])
+    owed(at_once, 4, None)
+    steps(at_once, ("linked", OTHER), ("met", None))
+    assert held() == sorted([str(own), str(attached), str(late)])
+    steps(own, ("instructed", None))
+    assert held() == sorted([str(own), str(attached), str(late)])
+    for key, left in ((own, [attached, late]), (attached, [late]), (late, [])):
+        steps(key, ("met", None))
+        assert held() == sorted(str(other) for other in left)
+
+
 def merged_pull(number: int, comments: tuple[Comment, ...], at: datetime) -> Pull:
     """A pull request into develop merged at `at` with `comments`, as the reader's GraphQL read parses it."""
     return Pull(

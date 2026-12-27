@@ -214,6 +214,11 @@ support person's prompt changes neither the reads nor the GitHub identity of the
   person), and when a person joins or leaves support while a release is active.
   Every roster person is notified of a
   new release.
+- **When the first access is notified** (amendment of 2026-12-26, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): the request that reads records the access in `support_access`, and one row per organization in `support_access_due`, before it answers.
+  It writes no notification itself; the read log stays as it is.
+  The job `support.tell_access` writes them within seconds (every 5 seconds, `agent_hub.support.jobs`) and removes the row in the same transaction, so each access is told once, also after a crash.
+  Who is told stays the same: the admins of the organization when the job writes, and the member that gave the release the access was recorded under, also when that release ended meanwhile.
+  Before, one call that was the first access of 1,000 released workgroups wrote their 3,000 notifications itself and took up to 157 ms.
 - **The release dialog** (workgroup settings) says, before the release: what support then sees ("Support sieht alle
   Aufgaben, Gespräche und das Whiteboard dieser Workgroup – auch frühere – sowie technische Kennungen der
   Mitglieder; mit Schreibrecht kann Support in bestehenden Aufgaben schreiben."), the names of the current support

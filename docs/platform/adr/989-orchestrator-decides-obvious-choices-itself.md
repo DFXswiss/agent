@@ -54,6 +54,7 @@ place for the rule.
 
 - The section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`, points 6 to 9).
 - The harness brief of the hosted orchestrator (`agent_guest.harness.ORCHESTRATOR_BRIEF`).
+  Since #3125 the section and the brief are the block "You are the user's hosted orchestrator" of `images/harness/RULES.md` and the topic `hosted-orchestrator`; the constant is gone ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - The guide of the agent tool (`src/agent_platform/guide.md`, "Where your user is needed"), which the orchestrator
   reads first and which every orchestrator of a user follows: "never decide for them" now means a business decision,
   and what follows plainly from the user's instructions is decided already.
