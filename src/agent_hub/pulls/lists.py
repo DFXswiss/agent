@@ -1,6 +1,6 @@
 """The two lists of a core repository in the hub: its test runs and its response times (ADR-2784).
 
-A core repository keeps one row per test run and one per endpoint in two CSV files (`images/harness/RULES.md`, "What a
+A core repository keeps one row per test run and one per endpoint in two CSV files (`images/harness/topics/tests.md`, "What a
 pull request tests and measures"; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
 asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
 its ID is another one than the hub holds.
@@ -71,7 +71,7 @@ BATCH_BYTES = 20 * 1024
 so 250 of the longest names wrote 1 MB of WAL in one statement where 250 of today's write a quarter of it (ADR-1191)."""
 RUN, NEVER, UNREADABLE = "run", "never", "unreadable"
 NO_TIME = frozenset({"", "0"})
-"""A time that stands for none: the run or the measurement never was (`images/harness/RULES.md`)."""
+"""A time that stands for none: the run or the measurement never was (`images/harness/topics/tests.md`)."""
 RESULTS = frozenset({"pass", "fail"})
 REFUSALS = frozenset({"unreadable", "too_large"})
 _UNTIL = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", re.ASCII)

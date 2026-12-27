@@ -53,8 +53,7 @@ IGNORED_ROWS = (
     " merge blocker, with the harm regression. That the pull request's text does not name an ignored row's evidence or"
     " who repairs it is a to-do."
 )
-"""How a review reads an ignored row (ADR-2777; the rule: images/harness/RULES.md, "What a pull request tests and
-measures"); a part of `CLASSES_PROMPT`."""
+"""How a review reads an ignored row (ADR-2777; the rule: images/harness/topics/tests.md); a part of `CLASSES_PROMPT`."""
 CLASSES_PROMPT = (
     ' Finding classes (REVIEW.md, "Three classes of finding"): first read the task\'s to-do list with task.todo_list;'
     " what stands there as open is known and is not reported again. Check every to-do the pull request claims as done;"
@@ -238,7 +237,7 @@ HAND_BACK_OUTSIDE = (
 )
 """The step a hand-back adds while the hub keeps pull requests outside the core repositories
 (`agent_hub.records.outside.on`, docs/platform/pull-request-records.md, "Light checks, Ready and the prompts outside
-the core repositories"); the session's rules say the same (images/harness/RULES.md, the block of
+the core repositories"); the session's rules say the same (images/harness/topics/, the blocks of
 `pull_records_all_repositories`)."""
 HAND_BACK_STEP_OUTSIDE_HUB = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
@@ -287,7 +286,7 @@ HAND_BACK_OUTSIDE_HUB = (
 """The step a hand-back adds in place of `HAND_BACK_OUTSIDE` while the hub also acts outside the core repositories
 (`agent_hub.records.outside_read.acting`, switch `pull_records_outside_hub`; docs/platform/pull-request-records.md, "The
 hub acts outside the core repositories"): the hub starts the light checks, decides Ready and asks for the merge; the
-session's rules say the same (images/harness/RULES.md, the block of `pull_records_outside_hub`)."""
+session's rules say the same (images/harness/topics/, the blocks of `pull_records_outside_hub`)."""
 ROLES_SHOWN = 6
 """The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
 
@@ -325,6 +324,12 @@ FIX_REVIEW_STEPS = (
     " head: run the review of this head once more as its review job says (subagent.request with the same model and"
     " prompt), so the hub reads its new result.",
 )
+NO_SUITE = (
+    "Run no whole suite for a local CI report without a person's order; when no waiver of the repository applies, name"
+    " the missing report as a remaining point of your answer."
+)
+"""What a job says of the local CI report of a private repository (images/harness/topics/tests.md): no job asks a session
+for a whole suite."""
 BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"
@@ -342,7 +347,7 @@ FIX_CHECKS_STEPS = (
     BASE_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
-    " local CI report of a private repository: post that report of this head.",
+    f" local CI report of a private repository: {NO_SUITE}",
 )
 STOP_REVIEW = (
     "0. Review 1 of this head may still be running in your review subagent: stop waiting for it and end it with"
@@ -759,10 +764,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
         elif order.hub:
             steps.append(HUB_LABEL)
         if order.report:
-            steps.append(
-                "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
-                " a clone of github.bundle)."
-            )
+            steps.append(f"0b. {NO_SUITE}")
     # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
     # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
     # policy keeps the job before it while its subagent posts a comment of its own; the base's model where the pull

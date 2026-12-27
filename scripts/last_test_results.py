@@ -16,7 +16,7 @@ column is read as one that is not ignored.
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most 30
 days ahead at every moment a check reads it (`ignored` of `scripts/response_times.py`). When it may be used says
-`images/harness/RULES.md`, "What a pull request tests and measures". A pass that is entered takes the time back by
+`images/harness/topics/tests.md`. A pass that is entered takes the time back by
 itself, a failure leaves it. Nothing here changes a result.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change

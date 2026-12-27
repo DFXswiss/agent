@@ -1725,7 +1725,7 @@ def test_the_texts_name_a_carried_review() -> None:
     assert f"0. Review 1 of head {OTHER[:12]} (comment 201) carries over to this head" in review2
     assert "0a." not in review2
     reported = texts.text(_order("review_2", run=2, comments=(201,), carried=(OTHER, None), report=True), REPO, 7)
-    assert "0b. Run the full suite of this head" in reported  # the report step stays with a carried Review 1
+    assert f"0b. {texts.NO_SUITE}" in reported  # the report step stays with a carried Review 1
     assert "0a." not in reported
     order = _order("closing", comments=(201, 102), carried=(OTHER, None))
     comment = texts.closing_comment(order, REPO, 7)

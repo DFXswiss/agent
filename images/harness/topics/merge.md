@@ -1,0 +1,69 @@
+<!-- when: a pull request is finished: Ready, who merges, how to hold it back, why it waits -->
+<!-- for: !hosted !analysis -->
+# Ready and merge
+
+The hub merges, by itself or because a session asked; no session merges by hand.
+Finished means, on exactly the current head: the reviews hold (topic `reviews`), all checks are green, and there is no
+conflict.
+The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the merge need; it wins.
+
+<!-- switch: hub_self_merge -->
+## Into `develop` of a core repository
+
+- When a task of an admin of the organization created the pull request, the hub takes it out of draft and merges it as
+  soon as it is finished, also while your session still works.
+  So push every commit of the change before the last review; request no `github.merge` and ask nobody to merge it.
+- Every other pull request waits with the reason `not_admin`, and a person merges it.
+  Take it out of draft yourself once its reviews hold, unless an instruction says draft only, and name the merge as a
+  point for a person.
+- No auto-merge class is needed.
+  A class in the text (`Auto-merge class: …`) is information; when you declare one, it must be true.
+<!-- switch end -->
+<!-- switch: !hub_self_merge -->
+## Into `develop` of a core repository
+
+- The hub merges by itself only a head in an auto-merge class, or one that a person's merge order covers.
+  The classes: tests only, or one line in the text, inside `<details>`, that both reviews confirm:
+  `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
+- Take a finished draft out of draft yourself.
+  When it then waits with the reason `not_eligible`, ask for the merge with `github.merge`.
+<!-- switch end -->
+
+## What stays with a person
+
+- A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
+  the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
+- Holding a finished pull request open: a draft alone does not hold it.
+  Ask for it early, with the reason `missing_access`:
+  `agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`.
+<!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
+- In a repository the organization does not list, Ready and the merge: the platform refuses both to you.
+  Once both reviews of the head hold, name both as points for a person.
+<!-- switch end -->
+<!-- switch: pull_records pull_records_all_repositories pull_records_outside_hub -->
+
+## In a repository the organization does not list
+
+- Once both review records hold and the checks are green, request `draft` false: the hub marks it ready or names what
+  is missing.
+  After `guard_sets_ready` ask no more; after `not_coordinated`, `no_checks` or `draft_hold` a person marks it ready.
+- Request no merge.
+  Name it as a point for a person when the base is a release base, or when the pull request is still open an hour
+  after it was ready.
+<!-- switch end -->
+
+## Ask for a merge yourself
+
+This is for a finished pull request of your own task that neither the hub merges by itself nor a rule of this topic
+leaves to a person.
+Request `github.merge` only when the task's instructions ask for the merge, or when the pull request waits with the
+reason `not_eligible`.
+"Draft only", "no merge" and "Ready only" ask for none.
+`no_grant` is settled by a merge manager, so name it for a person.
+
+## When a finished pull request still waits
+
+A notice tells you when it merged or why GitHub refused it.
+The reason stands on the task's page and in `list_audit` with the `task_id` and `action` `pr.auto_merge`.
+When only a person can give what it waits for, name that as a remaining point.
+<!-- for end -->

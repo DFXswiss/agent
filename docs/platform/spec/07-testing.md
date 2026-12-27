@@ -936,7 +936,7 @@ Every other spec runs in `ci` only.
 - Command: `make platform-test-affected [SINCE=<rev>]` (agent)
   - Where: any work device
   - Content: the tests the change since `SINCE` (default `HEAD^1`, the branch before a merge commit) touches, plus the top-level tests (`scripts/affected_tests.py`), and `make platform-web-check` (`npm run build:check`: the release checks of the web build with the first-load budget) when `web/` differs from `SINCE` or from where the branch left `WEB_BASE` (default `origin/develop`;
-    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) (HOT-43)
+    a revision git cannot resolve runs it as well); which of them run, and how, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) (HOT-43)
 - Command: `make platform-ci-linux` (agent)
   - Where: runner device
   - Content: Linux-only guest tests inside the `guest-ci` VM, coverage copied back and combined; the web build of the runner device (macOS) compared with the one of the VM below another directory: equal build hash or red (06-web.md §10.3, HOT-18)
@@ -1145,7 +1145,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The job `e2e static` also runs the check of the launcher (`make launcher-check`) and right after it the guard of its build (`python3 -I scripts/light_consistency.py launcher`), which no automatic job runs since the amendment on runners of their own to ADR-1998; the row of its run `web/static checks of the end-to-end tests` in `docs/platform/test-results.csv` documents the last result.
 - Workflow: `platform-web-e2e.yml`
   - Trigger: manual on any branch (ADR-854, ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
-  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures)
+  - Jobs: `vitest`, one `shard` per shard of `web/e2e/shards/plan.ts`, and `merge`; `merge` has no row in the result file ([ADR-2663](../adr/2663-one-row-per-heavy-test-run.md)), and what the releases need says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md)
     - `cancelled` (2 minutes): needs `merge`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
       It has no row in the result file, since it tests nothing.
     - Why shards: in one job every lane, the hubs, PostgreSQL and the instrumented build shared four cores; run 50335808712 ended at its 90 minutes with 78 failures and 502 passed, run 50316507542 with 179 failures.

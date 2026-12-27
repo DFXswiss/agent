@@ -38,7 +38,7 @@ of no route goes, named on standard error. The routes are those of the hub call 
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most
 `IGNORE_DAYS` days ahead at every moment a check reads it (`ignored`). When it may be used says
-`images/harness/RULES.md`, "What a pull request tests and measures". A measurement of at most `BOUND_MS` that is entered
+`images/harness/topics/tests.md`. A measurement of at most `BOUND_MS` that is entered
 takes the time back by itself, a slower one leaves it. Nothing here changes a duration or its time.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change

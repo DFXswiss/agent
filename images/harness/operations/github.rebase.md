@@ -10,6 +10,5 @@
   Use it only
   where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
   merge commit (`github.merge_base`), never with a rebase.
-  A stacked branch whose lower pull request was merged is brought over with `github.merge_base` too, never with
-  `github.rebase`, also on a fork (section "A task that changes a repository"):
+  A stacked branch whose lower pull request was merged is brought over with `github.merge_base` too, also on a fork:
   `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
