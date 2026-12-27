@@ -19,7 +19,7 @@ A request without the new parameters gets exactly the answer of before.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters.
-- An older hub refuses nothing and ignores the parameters; the web client ships with its hub.
+- An older hub refuses the parameters with `400 request_invalid`; the web client ships with its hub.
 
 ## Fixtures
 - `workgroup-pr-involvement.request`: `valid/page.json`, `invalid/limit-over.json`; `me-pr-involvement.request`: `valid/page.json`, `invalid/limit-zero.json`.
