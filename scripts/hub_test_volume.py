@@ -1076,36 +1076,8 @@ class Seeder:
                     ("session.file", {"path": "repo/big.txt", "op": "write", "sha256": "2" * 64, "size": BIG}),
                 )
             )
-            # one operation that answered with a full page of issues: the list page of its result
-            listed = str(uuid7())
+            listed = self.listed_issues(org, device, task, session, device_events)
             operations.append((listed, per_kind))
-            issues = [
-                {
-                    "number": n,
-                    "title": f"Issue {n} of the volume repository",
-                    "state": "open",
-                    "author": f"author-{n % 7}",
-                    "labels": [f"label-{n % 5}"],
-                    "comments": n % 9,
-                    "created_at": format_time(now()),
-                    "updated_at": format_time(now()),
-                    "url": f"https://github.com/volume-org/repository-00000/issues/{n}",
-                }
-                for n in range(ISSUES, 0, -1)
-            ]
-            asked = {"repo": "volume-org/repository-00000", "per_page": ISSUES}
-            for kind, body in (
-                ("operation.params", {"operation_id": listed, "type": "github.list_issues", "params": asked}),
-                (
-                    "operation.result",
-                    {
-                        "operation_id": listed,
-                        "status": "succeeded",
-                        "result": {"issues": issues, "page": 1, "per_page": ISSUES, "next_page": 2},
-                    },
-                ),
-            ):
-                device_events.append(org.seal(device, kind, body, task=task, session=session, ref=listed))
             largest = str(uuid7())
             operations.append((largest, per_kind + 1))
             repositories = [
@@ -1139,6 +1111,33 @@ class Seeder:
             "operation": largest or operations[-1][0],
             "listed": listed or operations[-1][0],
         }
+
+    @staticmethod
+    def listed_issues(org: Org, device: Actor, task: str, session: str, events: list[Json]) -> str:
+        """One more operation, that answered with a full page of issues: the list page of its result."""
+        operation = str(uuid7())
+        issues = [
+            {
+                "number": n,
+                "title": f"Issue {n} of the volume repository",
+                "state": "open",
+                "author": f"author-{n % 7}",
+                "labels": [f"label-{n % 5}"],
+                "comments": n % 9,
+                "created_at": format_time(now()),
+                "updated_at": format_time(now()),
+                "url": f"https://github.com/volume-org/repository-00000/issues/{n}",
+            }
+            for n in range(ISSUES, 0, -1)
+        ]
+        asked = {"repo": "volume-org/repository-00000", "per_page": ISSUES}
+        answer = {"issues": issues, "page": 1, "per_page": ISSUES, "next_page": 2}
+        bodies = (
+            ("operation.params", {"operation_id": operation, "type": "github.list_issues", "params": asked}),
+            ("operation.result", {"operation_id": operation, "status": "succeeded", "result": answer}),
+        )
+        events.extend(org.seal(device, kind, body, task=task, session=session, ref=operation) for kind, body in bodies)
+        return operation
 
     @staticmethod
     def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:

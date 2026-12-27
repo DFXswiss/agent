@@ -392,12 +392,7 @@ export function MilestonesScreen() {
                 data-testid="milestones.open.more"
               >
                 {showAll && (
-                  <Link
-                    className={MORE_LINK}
-                    to={every()}
-                    data-testid="milestones.open.show-all"
-                    data-total={total}
-                  >
+                  <Link className={MORE_LINK} to={every()} data-testid="milestones.open.show-all" data-total={total}>
                     {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
                   </Link>
                 )}

@@ -28,8 +28,16 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
   ['src/ui/screens/subscriptions/SubscriptionsScreen.tsx', "title={t('subscriptions.list.title')}", 'searched'],
   ['src/ui/screens/session/SessionGraph.tsx', 'testId="session.graph"', 'the link names the number of the hub'],
   ['src/ui/task-tabs/sessions/SessionsTab.tsx', 'testId="sessions"', 'the link names the number of the hub'],
-  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', "title={t('consumption.machines-breakdown')}", 'the test runs are sealed'],
-  ['src/ui/task-tabs/participants/PeopleTab.tsx', "title={t('task.tab.people')}", 'the link names the number of the hub'],
+  [
+    'src/ui/task-tabs/consumption/ConsumptionTab.tsx',
+    "title={t('consumption.machines-breakdown')}",
+    'the test runs are sealed',
+  ],
+  [
+    'src/ui/task-tabs/participants/PeopleTab.tsx',
+    "title={t('task.tab.people')}",
+    'the link names the number of the hub',
+  ],
   ['src/ui/screens/milestones/MilestonesScreen.tsx', 'testId="milestones.open"', 'narrowed by the tile and search'],
 ];
 

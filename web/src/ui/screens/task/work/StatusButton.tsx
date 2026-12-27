@@ -12,7 +12,7 @@
 // nothing), the hub's refusal in words beside the button with "Dismiss" (`Refusal`), its focus rule (the button keeps
 // the focus through every step) and its live region, which says each event once (`Announcer`). The resolution is the
 // step the place asks before such a move (`asks`).
-import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { orgSealed, loadResolutionNames, selectMoveNames, type WorkNames } from '../../../../core/work/names';
 import { statusLabel, type WorkRow } from '../../../../core/work/naming';
@@ -105,15 +105,12 @@ interface ResolutionChoice {
   readonly group: string;
   readonly checked: boolean;
   readonly onChoose: (id: string) => void;
-  /** The first one: it takes the focus once the resolutions are read. */
-  readonly first: RefObject<HTMLInputElement> | undefined;
 }
 
 function ResolutionRow({ item }: RowProps<ResolutionChoice>) {
   return (
     <label className="flex min-h-11 items-center gap-2 text-sm text-theme-text">
       <input
-        ref={item.first}
         type="radio"
         name={item.group}
         value={item.id}
@@ -148,7 +145,6 @@ function ResolutionStep({
   const [chosen, setChosen] = useState<string | null>(null);
   const names = useStore(selectMoveNames(row.org_id), app.store);
   const sealed = useStore(orgSealed(row.org_id), app.store);
-  const first = useRef<HTMLInputElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const group = useRef<HTMLFieldSetElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
@@ -170,7 +166,8 @@ function ResolutionStep({
   // the step (or lost to the body), never taken from where the person moved it
   const status = read.status;
   useEffect(() => {
-    const target = status === 'ready' ? first.current : status === 'error' ? retry.current : null;
+    const first = group.current?.querySelector<HTMLInputElement>('input[type="radio"]') ?? null;
+    const target = status === 'ready' ? first : status === 'error' ? retry.current : null;
     focusBack(target, form.current);
   }, [status]);
   return (
@@ -236,7 +233,6 @@ function ResolutionStep({
               group: `${id}-resolution`,
               checked: chosen === resolution,
               onChoose: setChosen,
-              first: index === 0 ? first : undefined,
             }))}
             getKey={(item) => item.id}
             text={(item) => item.name}

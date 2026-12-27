@@ -29,11 +29,7 @@ function useBack(row: TaskRow) {
 }
 
 /** What stands instead of the list: its failed first read with "Read again", else that it loads or is empty. */
-function Nothing<T>(props: {
-  readonly list: PagedList<T>;
-  readonly again: () => void;
-  readonly testId: string;
-}) {
+function Nothing<T>(props: { readonly list: PagedList<T>; readonly again: () => void; readonly testId: string }) {
   const { list, testId } = props;
   const { t } = useI18n();
   if (list.rows === null && list.code !== null)

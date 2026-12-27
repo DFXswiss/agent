@@ -5,12 +5,7 @@ import { expect } from '@playwright/test';
 import { test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = [
-  'route:/community',
-  'list:community.messages',
-  'route:/community/mutes',
-  'list:community.mutes',
-];
+export const COVERS = ['route:/community', 'list:community.messages', 'route:/community/mutes', 'list:community.mutes'];
 
 test('route:/community', async ({ volume }, info) => {
   await volume.open('/community');

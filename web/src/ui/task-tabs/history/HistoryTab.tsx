@@ -146,9 +146,7 @@ export function useTaskHistory(orgId: string, taskId: string, limit: number): Ta
   );
   const list = usePagedList(read, recordKey, version, version !== null);
   const { answered } = list;
-  useEffect(() => {
-    if (wg !== '' && (version === null || answered === version)) setVersion(change);
-  }, [wg, version, answered, change]);
+  if (wg !== '' && version !== change && (version === null || answered === version)) setVersion(change);
   // the events of the pages as the store holds them now: a key that arrives later opens one shown as locked
   const scope = useStore((store) => store.events[wg], app.store);
   const { rows } = list;

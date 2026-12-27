@@ -155,6 +155,7 @@
     "milestone.error.request_invalid": "error",
     "milestone.figures": "state",
     "milestone.hidden": "state",
+    "milestone.items.empty.missing": "empty",
     "milestone.link-pr.choose": "action",
     "milestone.link-pr.invalid": "error",
     "milestone.missing.pr.missing": "error",

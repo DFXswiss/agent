@@ -591,7 +591,7 @@ describe('the organization card of the start page', () => {
     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
   });
 
-  it('shows ten of the tasks under a tile and leads to all of them, with the hub\'s number and the same filter', async () => {
+  it("shows ten of the tasks under a tile and leads to all of them, with the hub's number and the same filter", async () => {
     const t = await world();
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
       by_status: { todo: 12, inProgress: 0, completed: 1200 },

@@ -97,12 +97,14 @@ const ofEvent = (scopeSeq: number, previous: number | null = null) => ({
   previous: previous === null ? null : stored(previous),
 });
 /** The hub's answers over `entries`, the newest first: pages by `before` and `limit`, with the number of all. */
-const answer = (entries: readonly unknown[], total: number = entries.length) => (_body: unknown, target: string) => {
-  const query = new URLSearchParams(target.split('?')[1]);
-  const from = Number(query.get('before') ?? 0);
-  const next = from + Number(query.get('limit'));
-  return { entries: entries.slice(from, next), next_before: next < entries.length ? String(next) : null, total };
-};
+const answer =
+  (entries: readonly unknown[], total: number = entries.length) =>
+  (_body: unknown, target: string) => {
+    const query = new URLSearchParams(target.split('?')[1]);
+    const from = Number(query.get('before') ?? 0);
+    const next = from + Number(query.get('limit'));
+    return { entries: entries.slice(from, next), next_before: next < entries.length ? String(next) : null, total };
+  };
 
 async function world() {
   const { t } = await ticketWorld();

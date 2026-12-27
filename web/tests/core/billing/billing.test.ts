@@ -211,7 +211,12 @@ describe('loaders', () => {
   it('names no number the hub did not count to its end', async () => {
     const t = await credWorld();
     const answer = { sessions: [], total_micro_usd: 1, next_before: null };
-    for (const [total, named] of [[10_000, 10_000], [10_001, null], [-1, null], ['7', null]]) {
+    for (const [total, named] of [
+      [10_000, 10_000],
+      [10_001, null],
+      [-1, null],
+      ['7', null],
+    ]) {
       t.client.on('GET /v1/tasks/t1/charges', () => ({ ...answer, total, people_total: total }));
       expect(await loadTaskChargesPage(t.context, 't1', null)).toMatchObject({ total: named, peopleTotal: named });
     }

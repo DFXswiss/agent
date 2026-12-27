@@ -169,9 +169,7 @@ describe('the answer', () => {
     t.client.on(`${path}/workvms`, () => ({ workvms, next_before: null, total: 1 }));
     const page = await loadConsumptionWorkvms(t.context, TASK, 'c1');
     expect(page.rows.map((row) => row.workvmId)).toEqual(['wvm-0a1b2c3d']);
-    expect(t.client.of(`${path}/workvms`)[0]!.target).toBe(
-      `/v1/tasks/${TASK}/consumption/workvms?before=c1&limit=100`,
-    );
+    expect(t.client.of(`${path}/workvms`)[0]!.target).toBe(`/v1/tasks/${TASK}/consumption/workvms?before=c1&limit=100`);
     workvms = [{ workvm_id: 1 }];
     await expect(loadConsumptionWorkvms(t.context, TASK, null)).rejects.toEqual(new HubError('unavailable', 200));
   });

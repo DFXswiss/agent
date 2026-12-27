@@ -65,9 +65,7 @@ export function RecordRow({ item: entry }: RowProps<RecordEntry>) {
   const seconds = useSeconds();
   const action = entry.action;
   if (action === null) {
-    return (
-      <p className="text-sm text-gray-500">{t('browser.record.unreadable', { code: entry.code! })}</p>
-    );
+    return <p className="text-sm text-gray-500">{t('browser.record.unreadable', { code: entry.code! })}</p>;
   }
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm">

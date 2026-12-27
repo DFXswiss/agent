@@ -256,7 +256,11 @@ export const PromptQueue = memo(function PromptQueue({
         </h3>
       )}
       <QueueContext.Provider value={actions}>
-        <ul className={claude ? 'flex flex-col' : 'flex flex-col gap-1'} data-calm-list="" data-testid="chat.queue.list">
+        <ul
+          className={claude ? 'flex flex-col' : 'flex flex-col gap-1'}
+          data-calm-list=""
+          data-testid="chat.queue.list"
+        >
           {queue.prompts.slice(0, QUEUE_FIRST).map((prompt) => (
             <li key={promptKey(prompt)} data-calm-item="" {...(claude ? claudeAttributes : promptAttributes)(prompt)}>
               <Row item={prompt} />

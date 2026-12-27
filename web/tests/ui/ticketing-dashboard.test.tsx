@@ -184,7 +184,9 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('table.columns'));
     fireEvent.change(screen.getByTestId('table.columns.picker.search'), { target: { value: 'ID' } });
-    expect(screen.queryAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(false);
+    expect(screen.queryAllByTestId('table.columns.item').some((item) => item.textContent?.startsWith('ID'))).toBe(
+      false,
+    );
     // the topic filter offers its fields; a hub order of the table goes into the list key
     fireEvent.change(screen.getByTestId('tickets.filter.topic'), { target: { value: TOPIC } });
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));

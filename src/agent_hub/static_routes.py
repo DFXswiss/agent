@@ -57,6 +57,24 @@ SPA_ROUTES = (
     "/o/{org}/w/{wg}/all",
     "/o/{org}/t/{task}",
     "/o/{org}/t/{task}/pulls",
+    # the list pages of a task: every entry of a list its page shows ten of (06-web.md section 12.3c C3)
+    "/o/{org}/t/{task}/links",
+    "/o/{org}/t/{task}/fields",
+    "/o/{org}/t/{task}/labels",
+    "/o/{org}/t/{task}/queue",
+    "/o/{org}/t/{task}/operations",
+    "/o/{org}/t/{task}/sessions",
+    "/o/{org}/t/{task}/sessions/{session}/record",
+    "/o/{org}/t/{task}/charges",
+    "/o/{org}/t/{task}/charges/people",
+    "/o/{org}/t/{task}/consumption/sessions",
+    "/o/{org}/t/{task}/consumption/machines",
+    "/o/{org}/t/{task}/sessions/{session}/files",
+    "/o/{org}/t/{task}/operations/{operation}/result",
+    "/o/{org}/t/{task}/people",
+    "/o/{org}/t/{task}/history",
+    "/o/{org}/t/{task}/whiteboard",
+    "/o/{org}/t/{task}/whiteboard/{entry}/history",
     "/o/{org}/t/{task}/children",
     # the full lists of a task's watchers and work logs (WM-17, #1838); the web client hides them while the feature is
     # off
@@ -110,6 +128,9 @@ SPA_ROUTES = (
     "/o/{org}/s/{session}",
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
+    # every version of one whiteboard entry
+    "/o/{org}/whiteboard/{entry}/history",
+    "/o/{org}/w/{wg}/whiteboard/{entry}/history",
     "/o/{org}/members",
     "/o/{org}/messages",
     "/o/{org}/messages/all",
@@ -180,6 +201,8 @@ SPA_ROUTES = (
     "/notifications",
     "/orchestrator",
     "/community",
+    # every muted user, for a moderator
+    "/community/mutes",
     "/support",
     "/support/{org}/{wg}",
     "/support/{org}/{wg}/{task}",

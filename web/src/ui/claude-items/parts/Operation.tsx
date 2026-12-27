@@ -123,10 +123,12 @@ function IssueLines({ issue, all }: { readonly issue: IssueContent; readonly all
     issue.stateReason === null ? null : t(`operations.value.${issue.stateReason}`),
     issue.pullRequest ? t('operations.issue.pull-request') : null,
   ].filter((part): part is string => part !== null);
-  const comments = issue.comments.slice(0, OVERVIEW_LIMIT).flatMap((comment) => [
-    `${comment.author ?? '?'}${comment.createdAt === null ? '' : ` ${comment.createdAt.slice(0, 10)}`}`,
-    ...comment.body.split('\n'),
-  ]);
+  const comments = issue.comments
+    .slice(0, OVERVIEW_LIMIT)
+    .flatMap((comment) => [
+      `${comment.author ?? '?'}${comment.createdAt === null ? '' : ` ${comment.createdAt.slice(0, 10)}`}`,
+      ...comment.body.split('\n'),
+    ]);
   return (
     <div data-testid="operation.issue" data-number={issue.number}>
       <Branch first={false}>

@@ -139,9 +139,7 @@ describe('runtime and reachability', () => {
         0,
       ),
     );
-    const child = sessionSheet(
-      screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === 'old')!,
-    );
+    const child = sessionSheet(screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === 'old')!);
     expect(within(child).queryByTestId('session.runtime')).toBeNull(); // no runtime from the hub (an older hub)
     expect(within(child).queryByTestId('session.device.reachable')).toBeNull();
   });

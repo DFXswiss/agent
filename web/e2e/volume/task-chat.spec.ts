@@ -3,7 +3,7 @@
 // states, test runs, browser sessions) plus items at the event bound and very long lines; the scaling check against a
 // task with 1 000 items per kind.
 import { expect, orgPath, test } from './fixtures.ts';
-import { BUDGET, isShown, type Measurement, record } from './budget.ts';
+import { BUDGET, type Measurement, record } from './budget.ts';
 import { knownGap, UNSEEDABLE } from './gaps.ts';
 import { measureHere, openView } from './views.ts';
 

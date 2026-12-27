@@ -2198,6 +2198,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts, work-navigation, boards
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
+- Route: `GET /v1/tasks/{task}/charges/people`
+  - Actions: consumption-per-person
+- Route: `GET /v1/tasks/{task}/history`
+  - Actions: task-history
+- Route: `GET /v1/tasks/{task}/people`
+  - Actions: task-view
 - Route: `GET /v1/tasks/{task}/consumption`
   - Actions: task-consumption, task-details
 - Route: `GET /v1/tasks/{task}/glance`

@@ -115,11 +115,7 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
       {load?.status === 'error' && (
         <div role="alert" className="flex items-center gap-2 text-sm text-red-800" data-testid="whiteboard.error">
           <span>{error(load.code!).title}</span>
-          <button
-            type="button"
-            className="min-h-11 min-w-11 underline"
-            onClick={reload}
-          >
+          <button type="button" className="min-h-11 min-w-11 underline" onClick={reload}>
             {t('whiteboard.reload')}
           </button>
         </div>

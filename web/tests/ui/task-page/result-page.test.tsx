@@ -44,16 +44,28 @@ async function world(type: string, result: unknown) {
   const answered = () =>
     act(() =>
       putEvents(t.store, t.wg, [
-        entry(t, t.wg, 20, { kind: 'operation.params', task: TASK, ref: 'op-1' }, {
-          operation_id: 'op-1',
-          type,
-          params: { repo: 'dfx/agent' },
-        }),
-        entry(t, t.wg, 21, { kind: 'operation.result', task: TASK, ref: 'op-1' }, {
-          operation_id: 'op-1',
-          status: 'succeeded',
-          result,
-        }),
+        entry(
+          t,
+          t.wg,
+          20,
+          { kind: 'operation.params', task: TASK, ref: 'op-1' },
+          {
+            operation_id: 'op-1',
+            type,
+            params: { repo: 'dfx/agent' },
+          },
+        ),
+        entry(
+          t,
+          t.wg,
+          21,
+          { kind: 'operation.result', task: TASK, ref: 'op-1' },
+          {
+            operation_id: 'op-1',
+            status: 'succeeded',
+            result,
+          },
+        ),
       ]),
     );
   const show = () =>

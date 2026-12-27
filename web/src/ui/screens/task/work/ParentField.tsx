@@ -9,7 +9,16 @@
 //
 // Focus: opening the picker gives the focus to its search field; Escape, "Cancel" and a choice close it and give the
 // focus back to "Change the parent", which keeps it while the write waits and after the hub's answer.
-import { type KeyboardEvent, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { OrgTypes } from '../../../../core/store/slices/work';

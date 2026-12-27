@@ -107,11 +107,9 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
         tableHead={<Head />}
         // the search covers what the row says: the session's name, its state and its ID
         text={(item) =>
-          [
-            sessionName(t, item.node, item.handle),
-            t(`task.state.${item.node.entry.row.state}`),
-            sessionKey(item),
-          ].join(' ')
+          [sessionName(t, item.node, item.handle), t(`task.state.${item.node.entry.row.state}`), sessionKey(item)].join(
+            ' ',
+          )
         }
         ready={list.rows !== null}
         hasMore={list.more}

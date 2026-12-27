@@ -23,9 +23,7 @@ async function world(people: (query: URLSearchParams, t: TaskWorld) => unknown):
   putTasks(t.store, [task]);
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
-  t.client.on(`GET /v1/tasks/${TASK}/people`, (_body, target) =>
-    people(new URLSearchParams(target.split('?')[1]), t),
-  );
+  t.client.on(`GET /v1/tasks/${TASK}/people`, (_body, target) => people(new URLSearchParams(target.split('?')[1]), t));
   return t;
 }
 

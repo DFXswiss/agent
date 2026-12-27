@@ -82,9 +82,10 @@ describe('the frontend shows what the database holds', () => {
 
   it('lets the hub decide the state, the figures and the order of milestones (ADR-1049 section 3)', () => {
     const api = readFileSync(join(ROOT, 'core/milestones/api.ts'), 'utf8');
-    // the list's query names only what the person chose: open or ended, a workgroup, a task, the page
+    // the list's query names only what the person chose: open or ended, at risk or overdue, a workgroup, a task, the page
     expect([...api.matchAll(/params\.set\('(\w+)'/g)].map((match) => match[1])).toEqual([
       'state',
+      'status',
       'wg',
       'task',
       'limit',

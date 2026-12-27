@@ -150,7 +150,7 @@ describe('operations slice', () => {
 });
 
 describe('loading', () => {
-  it('loads a page of the task with the hub's cursor and number and drops foreign rows', async () => {
+  it("loads a page of the task with the hub's cursor and number and drops foreign rows", async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/tasks/${TASK}/operations`, (_body, target) => ({
       operations: [row(t), row(t, { operation_id: 'x', task_id: 'other' })],

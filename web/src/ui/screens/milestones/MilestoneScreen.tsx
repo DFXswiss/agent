@@ -383,13 +383,7 @@ export function heldElsewhere(
  * cannot compare repository and number, only this browser can. So it reads the milestone's pull requests for the
  * comparison when one is about to be added, never for the page.
  */
-function LinkPrForm({
-  context,
-  workgroups,
-}: {
-  readonly context: Context;
-  readonly workgroups: readonly string[];
-}) {
+function LinkPrForm({ context, workgroups }: { readonly context: Context; readonly workgroups: readonly string[] }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const id = useId();

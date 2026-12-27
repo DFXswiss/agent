@@ -180,7 +180,18 @@ const DONE_TODAY = 'done_today';
  *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
  *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
 const QUERY = QUERY_TEXT_KEY;
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, DONE_TODAY, QUERY];
+const KEYS: readonly string[] = [
+  ...VIEW_KEYS,
+  SITUATION,
+  OPEN,
+  CAPTURE,
+  VIEW,
+  GROUP,
+  KEPT,
+  WORK_STATE,
+  DONE_TODAY,
+  QUERY,
+];
 /** A button among the tools of the page's head (the design's quiet button). */
 const HEAD_BUTTON =
   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
@@ -548,7 +559,13 @@ export function OverviewScreen() {
     table.notUnique ||
     ticketFiltered(activeTickets);
   const filtered =
-    others || mine || doneToday || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
+    others ||
+    mine ||
+    doneToday ||
+    workState !== null ||
+    situation !== null ||
+    search.trim() !== '' ||
+    queryText.trim() !== '';
   // "Reset" of the filter card clears every filter in one change of the address - the search, the situation, the task
   // state, "My tasks", the order and every other filter - and the ones of the page's state
   const resetChanges = {

@@ -55,10 +55,7 @@ describe('the full list of the charges of a task per session', () => {
     showSessions(t);
     expect(await screen.findByText(/Session s0000000/)).toBeVisible();
     expect(screen.getByTestId('task.charges.page.title')).toHaveTextContent('Charges per session of #7 Own task');
-    expect(screen.getByTestId('task.charges.page.back')).toHaveAttribute(
-      'href',
-      `/o/${t.org}/t/${TASK}?tab=charges`,
-    );
+    expect(screen.getByTestId('task.charges.page.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=charges`);
     toEnd('task.charges.page.rows');
     readOn('task.charges.page.rows');
     const failed = await screen.findByTestId('task.charges.page.more-failed');

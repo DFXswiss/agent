@@ -23,7 +23,6 @@ import { random } from '../../../src/core/crypto/subtle';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson } from '../../../src/core/encoding/json';
-import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { frames, putMessages } from '../../../src/core/store/slices/community';
 import { putEvents } from '../../../src/core/store/slices/events';

@@ -61,7 +61,11 @@ export type ShowAnswer = Pick<Awaited<ReturnType<typeof showAnswer>>, 'milestone
   readonly prs: readonly unknown[];
   readonly tasks: readonly unknown[];
   readonly items: readonly unknown[];
+  readonly missing?: unknown;
   readonly missing_items?: readonly unknown[];
+  readonly hidden?: unknown;
+  readonly totals?: unknown;
+  readonly profiles?: unknown;
   readonly item_texts?: unknown;
 };
 

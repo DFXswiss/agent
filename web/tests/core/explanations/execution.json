@@ -401,6 +401,7 @@
     "offers.unavailable": "error",
     "operations.empty": "empty",
     "operations.issue.pull-request": "label",
+    "operations.result.empty": "empty",
     "operations.truncated": "state",
     "pushview.denied": "error",
     "pushview.device.disabled": "state",
