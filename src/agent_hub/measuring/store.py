@@ -54,12 +54,24 @@ class Planned:
 
 @dataclass(frozen=True)
 class Report:
-    """One finished row: the line the repository's own script printed, and whether it is in order."""
+    """One finished row: the line the repository's own script printed, whether it is in order, and an endpoint's
+    duration."""
 
     list: str
     entry: str
     line: str
     verdict: str
+    milliseconds: float | None = None
+
+
+@dataclass(frozen=True)
+class Change:
+    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`)."""
+
+    list: str
+    entry: str
+    was: str
+    becomes: str
 
 
 @dataclass(frozen=True)
@@ -199,11 +211,10 @@ def open_rows(connection: Connection, job_id: UUID) -> list[tuple[str, str]]:
     return [(row[0], row[1]) for row in rows]
 
 
-def results(connection: Connection, run_id: UUID) -> list[tuple[str, str]]:
-    """The reports `(list, line)` of a run: what the VM that enters them gives to the repository's scripts."""
+def results(connection: Connection, job_id: UUID) -> list[tuple[str, str]]:
+    """The reports `(list, line)` a job enters: what its VM gives to the repository's scripts."""
     rows = connection.execute(
-        "SELECT list, report FROM hub.measuring_row WHERE run_id = %s AND report IS NOT NULL ORDER BY list, entry",
-        (run_id,),
+        "SELECT list, report FROM hub.measuring_row WHERE enter_job_id = %s ORDER BY list, entry", (job_id,)
     ).fetchall()
     return [(row[0], row[1]) for row in rows]
 
@@ -226,13 +237,20 @@ def claim(connection: Connection, placement: Placement, ident: UUID, now: dateti
     return None
 
 
-def finished(connection: Connection, placement: Placement, rows: Sequence[Report], now: datetime) -> bool:
-    """The VM of a job did its work, whatever its results are: keep them and end the job. False for a report that does
-    not fit, also for a job its device has not started: it has no VM."""
+def finished(
+    connection: Connection,
+    placement: Placement,
+    rows: Sequence[Report],
+    now: datetime,
+    changes: Sequence[Change] = (),
+) -> bool:
+    """The VM of a job did its work, whatever its results are: keep them and the lines it changed, and end the job.
+    False for a report that does not fit, also for a job its device has not started: it has no VM."""
     held = _held(connection, placement)
     if held is None or held.claim is None:
         return False
     _keep(connection, placement.job_id, rows, now)
+    _change(connection, placement.job_id, changes)
     _end(connection, placement.job_id, rules.DONE, None, now)
     return True
 
@@ -360,8 +378,9 @@ def _keep(connection: Connection, job_id: UUID, rows: Sequence[Report], now: dat
         return
     kept = list(first.values())
     connection.execute(
-        "UPDATE hub.measuring_row AS r SET report = n.report, verdict = n.verdict, at = %s"
-        " FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[]) AS n(list, entry, report, verdict)"
+        "UPDATE hub.measuring_row AS r SET report = n.report, verdict = n.verdict, at = %s,"
+        " milliseconds = n.milliseconds FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[], %s::float8[])"
+        " AS n(list, entry, report, verdict, milliseconds)"
         " WHERE r.job_id = %s AND r.list = n.list AND r.entry = n.entry AND r.report IS NULL",
         (
             now,
@@ -369,9 +388,29 @@ def _keep(connection: Connection, job_id: UUID, rows: Sequence[Report], now: dat
             [row.entry for row in kept],
             [row.line for row in kept],
             [row.verdict for row in kept],
+            [rules.duration(row.milliseconds) for row in kept],
             job_id,
         ),
     )
+
+
+def _change(connection: Connection, job_id: UUID, changes: Sequence[Change]) -> None:
+    """Keep the lines the VM of a job changed, of the rows that job enters. A row without one was left as it was by the
+    repository's script."""
+    kept = [one for one in changes if storable(one.entry) and rules.replaces(one.was, one.becomes)]
+    if kept:
+        connection.execute(
+            "UPDATE hub.measuring_row AS r SET was = n.was, becomes = n.becomes"
+            " FROM unnest(%s::text[], %s::text[], %s::text[], %s::text[]) AS n(list, entry, was, becomes)"
+            " WHERE r.enter_job_id = %s AND r.list = n.list AND r.entry = n.entry AND r.was IS NULL",
+            (
+                [one.list for one in kept],
+                [one.entry for one in kept],
+                [one.was for one in kept],
+                [one.becomes for one in kept],
+                job_id,
+            ),
+        )
 
 
 def _lose(connection: Connection, placement: Placement, losses: int, reason: str, now: datetime) -> None:
@@ -436,7 +475,7 @@ def _insert_jobs(connection: Connection, org_id: UUID, run_id: UUID, jobs: Seque
 
 
 def _advance(connection: Connection, run: Run, now: datetime) -> None:
-    """Move a run on whose jobs have all ended (`rules.following`); `entering` gets its job here."""
+    """Move a run on whose jobs have all ended (`rules.following`); `entering` gets its jobs here."""
     run_id, org_id, state = run
     jobs = connection.execute("SELECT kind, state FROM hub.measuring_job WHERE run_id = %s", (run_id,)).fetchall()
     measured = connection.execute(
@@ -446,4 +485,25 @@ def _advance(connection: Connection, run: Run, now: datetime) -> None:
     following, reason = rules.following(state, jobs, measured=measured[0])
     _set(connection, run_id, following, reason, now)
     if following == rules.ENTERING:
-        _insert_jobs(connection, org_id, run_id, [Planned(rules.ENTER, SMALL_CORES, 0, ())], now)
+        _enter(connection, org_id, run_id, now)
+
+
+def _enter(connection: Connection, org_id: UUID, run_id: UUID, now: datetime) -> None:
+    """The VMs that enter the results of a run, each at most `rules.MAX_ROWS` of them (ADR-1191): the lines of a list do
+    not depend on each other, so each VM enters its own into the list of the measured commit."""
+    rows = connection.execute(
+        "SELECT list, entry FROM hub.measuring_row WHERE run_id = %s AND report IS NOT NULL ORDER BY list, entry",
+        (run_id,),
+    ).fetchall()
+    for some in batched(rows, rules.MAX_ROWS):
+        ident = uuid7()
+        connection.execute(
+            "INSERT INTO hub.measuring_job (id, org_id, run_id, kind, state, cores, seconds, waits_since)"
+            " VALUES (%s, %s, %s, %s, 'waiting', %s, 0, %s)",
+            (ident, org_id, run_id, rules.ENTER, SMALL_CORES, now),
+        )
+        connection.execute(
+            "UPDATE hub.measuring_row AS r SET enter_job_id = %s FROM unnest(%s::text[], %s::text[]) AS n(list, entry)"
+            " WHERE r.run_id = %s AND r.list = n.list AND r.entry = n.entry",
+            (ident, [row[0] for row in some], [row[1] for row in some], run_id),
+        )

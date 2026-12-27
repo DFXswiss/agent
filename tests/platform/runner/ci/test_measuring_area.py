@@ -14,7 +14,7 @@ import pytest
 from agent_runner.ci import area as ci_area
 from agent_runner.ci.area import MEASURING_COMMAND, MEASURING_DIR, MEASURING_PROGRAM, SECONDS_ENV, Area, Check, owner_of
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 
 from ..workvm.kit import FakeHelper, World
@@ -94,6 +94,18 @@ def test_the_program_and_its_order_go_in_and_the_report_comes_out(world: World) 
 @pytest.mark.parametrize("answer", [ShellResult(1, b"", False), ShellResult(0, REPORT, True)])
 def test_a_report_that_is_missing_or_too_large_is_none(world: World, answer: ShellResult) -> None:
     found = _measure(world, Vm(world, answer))
+    assert found is not None
+    assert (found.state, found.report) == ("passed", None)
+
+
+def test_a_vm_that_does_not_give_its_report_has_none(world: World) -> None:
+    class Silent(Vm):
+        async def __call__(self, vm: Any, argv: Sequence[str], **kwargs: Any) -> ShellResult:
+            if argv[-1].endswith("/report.json"):
+                raise WorkVmError("workvm_unresponsive")
+            return await super().__call__(vm, argv, **kwargs)
+
+    found = _measure(world, Silent(world, ShellResult(0, REPORT, False)))
     assert found is not None
     assert (found.state, found.report) == ("passed", None)
 
