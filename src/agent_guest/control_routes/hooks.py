@@ -9,17 +9,11 @@ made here:
   reason?, path?}``. ``tool_input`` carries only the keys the policy reads (``file_path``, ``path``, ``pattern``,
   ``glob``). The runner turns a deny into the audit item ``hook.denied {tool, rule}`` (never the path).
   With ``answer_by`` (HOT-51 stage 2, ``control_routes/prompts.answer_by``) a decision taken after that time is the
-  closed deny the API process already gave Claude Code (rule 4, ``input_invalid``): journaled as such, no question.
-  Rule 1a (KOR-39, ADR-076 section 3): for ``AskUserQuestion`` the API process adds ``question`` (built by
-  ``policy.question_text``, 1-4000 characters). For a main session (depth 0 by the session's stored identity,
-  ``session_depth``) the operation ``human.question {question}`` is requested for the session through the same
-  pending path an MCP ``request_operation`` takes (``operation.request`` with a new ``operation_id``,
-  ``local_check:"passed"``; the runner checks, seals and registers it as usual, nobody waits for its answer), then
-  the call is denied with ``question_passed`` and journaled as rule 1 (no ``hook.denied`` audit: the operation is the
-  record). A subagent's call is denied by rule 2 as before. A main session whose current start held the hub's question
-  rule (``refuses_ask``, ``agent_guest.questions``, ADR-2194) asks nobody: ``AskUserQuestion`` carries no reason, so the
-  call is denied by rule 2 with ``question_needs_reason`` (audited as ``hook.denied``, counted with the session's hook
-  denies) and no operation is requested.
+  closed deny the API process already gave Claude Code (rule 4, ``input_invalid``): journaled as such.
+  ``AskUserQuestion`` of a main session (depth 0 by the session's stored identity, ``session_depth``) is denied by rule
+  2 with ``question_needs_reason`` (audited as ``hook.denied``, counted with the session's hook denies) and no
+  operation is requested: a session asks no question (``agent_guest.questions``, ADR-2911). A subagent's call is
+  denied by rule 2 with ``tool_forbidden``.
   Rule 1b (13-work-vm.md section 13.7): ``WebSearch`` is allowed when the model access of the session's current start
   (``session_access``, recorded in the session's meta file) is in ``WEB_SEARCH_ACCESS`` and the rights profile of that
   start (``session_profile``) does not withhold it (``profiles.disallowed_tools``: the profile ``analysis``, ADR-097
@@ -50,8 +44,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from agent_guest import profiles, questions, sessions
-from agent_guest.clock import iso_ms, uuid7
+from agent_guest import profiles, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.prompts import answer_by
 from agent_guest.journal import JournalError
@@ -59,7 +52,6 @@ from agent_guest.policy import (
     ASK_TOOL,
     PATH_KEYS,
     PATTERN_KEYS,
-    QUESTION_MAX,
     TOOL_NAME_RE,
     WEB_SEARCH_ACCESS,
     WEB_SEARCH_TOOL,
@@ -75,7 +67,6 @@ from agent_guest.state import INACTIVE_STATES, Session, StateError
 MAX_HINTS = 1024
 MAX_JOURNAL_PATH = 4096
 POLICY_KEYS = frozenset(PATH_KEYS) | frozenset(PATTERN_KEYS.values())
-QUESTION_TYPE = "human.question"
 MONOTONIC: Callable[[], float] = time.monotonic
 """The clock of ``answer_by`` (system-wide, the API process uses the same)."""
 
@@ -139,44 +130,11 @@ def session_profile(context: ControlContext, session_id: str) -> dict[str, Any] 
     return sessions.manager(context).profile(session_id)
 
 
-def refuses_ask(context: ControlContext, session_id: str) -> bool:
-    """Rule 1a does not pass ``AskUserQuestion`` on: the session's current start held the hub's question rule
-    (``agent_guest.questions``, ADR-2194)."""
-    return questions.refuses_ask(sessions.manager(context).meta_of(session_id))
-
-
 def _web_search(context: ControlContext, session_id: str) -> bool:
     """Rule 1b: the access offers ``WebSearch`` and the profile does not withhold it."""
     return session_access(context, session_id) in WEB_SEARCH_ACCESS and WEB_SEARCH_TOOL not in (
         profiles.disallowed_tools(session_profile(context, session_id))
     )
-
-
-def _question(args: dict[str, Any], tool_name: object) -> str | None:
-    if "question" not in args:
-        return None
-    question = args["question"]
-    if tool_name != ASK_TOOL or not isinstance(question, str) or not 1 <= len(question) <= QUESTION_MAX:
-        raise StateError("request_invalid")
-    return question
-
-
-def _ask(context: ControlContext, session_id: str, question: str) -> None:
-    """Request ``human.question`` for the session like ``request_operation`` does (without waiting)."""
-    now = context.journal.clock.now()
-    body = {
-        "operation_id": uuid7(now),
-        "type": QUESTION_TYPE,
-        "params": {"question": question},
-        "requested_at": iso_ms(now),
-        "local_check": "passed",
-    }
-    try:
-        context.pending.create(session_id, "operation", body)
-    except JournalError as error:
-        if error.code == "unavailable":
-            raise
-        raise JournalError("request_invalid", error.detail) from None
 
 
 def _late(deadline: float | None) -> bool:
@@ -201,41 +159,31 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
     if (
         not {"session_id", "tool_name", "tool_input"}
         <= set(args)
-        <= {"session_id", "tool_name", "tool_input", "question", "answer_by"}
+        <= {"session_id", "tool_name", "tool_input", "answer_by"}
         or not isinstance(tool_name, str)
         or not isinstance(tool_input, dict)
         or not set(tool_input) <= POLICY_KEYS
     ):
         raise StateError("request_invalid")
-    question = _question(args, tool_name)
     session = _session(context, args["session_id"])
     deadline = answer_by(args)
     profile = session_profile(context, session.id)
     own_sentence = tool_name in WRITE_TOOLS and profiles.hosted(profile)
     if not own_sentence and tool_name in profiles.disallowed_tools(profile):
         # withheld by the profile (ADR-320 section 3): denied here as well, not only left out of the offer; rule 2
-        ask, decision = False, Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
-    elif question is not None and session_depth(context, session.id) == 0 and refuses_ask(context, session.id):
-        # ADR-2194: the start held the hub's question rule; AskUserQuestion carries no reason, so it is refused (rule 2,
-        # audited as `hook.denied`) and nobody is asked
-        ask, decision = False, Decision("deny", 2, deny_reason(questions.CODE))
+        decision = Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
     else:
-        ask = question is not None and session_depth(context, session.id) == 0
+        main = tool_name == ASK_TOOL and session_depth(context, session.id) == 0
         web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)
         writes = tool_name not in WRITE_TOOLS or profiles.writes_files(profile)
         decision = Policy(session.workspace, harness_path(session.id), writes=writes).evaluate(
-            tool_name, tool_input, ask=ask, web_search=web_search
+            tool_name, tool_input, main=main, web_search=web_search
         )
-    asked = ask and not _late(deadline)
-    if asked:
-        assert question is not None
-        _ask(context, session.id, question)
     try:
         with context.journal.transaction() as db:
-            if not asked and _late(deadline):
+            if _late(deadline):
                 # checked under the journal's lock: the API process already answered Claude Code with the closed
-                # `deny` (HOT-51 stage 2), so that deny is the decision - recorded as Claude Code got it. A question
-                # already asked keeps its own deny (`question_passed`): both deny the call, and the person was asked
+                # `deny` (HOT-51 stage 2), so that deny is the decision - recorded as Claude Code got it
                 decision = Decision("deny", 4, deny_reason("input_invalid"))
             context.journal.insert(db, "session.hook", _record(tool_name, decision), session.id)
     except JournalError as error:

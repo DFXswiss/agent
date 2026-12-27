@@ -942,6 +942,48 @@ describe('AppSession', () => {
     expect(store.getState().session.theme).toBe('dark');
   });
 
+  it.each(['locale', 'theme'])('keeps a unique name read while the %s is being saved (ADR-2813)', async (setting) => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    const { prepared } = await onboarded(context);
+    const saved = { model_access: 'auto', model_id: null, locale: 'de', theme: 'dark' };
+    hub.override.set('PUT /v1/me/settings', async () => {
+      hub.orgNames.set(prepared.org, { unique_name: 'dfx', former_names: [] });
+      await app.loadMe();
+      return saved;
+    });
+    await (setting === 'locale' ? app.saveLocale('de') : app.saveTheme('dark', 'de'));
+    const { profile } = store.getState().me;
+    expect(profile!.orgs).toMatchObject([{ org_id: prepared.org, unique_name: 'dfx' }]);
+    expect(profile!.settings).toEqual(saved);
+  });
+
+  it.each(['locale', 'theme'])('keeps the %s saved while an older profile arrives (ADR-2813)', async (setting) => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    const { registration, prepared } = await onboarded(context);
+    const user = hub.users.get(registration.userId)!;
+    user.settings = { model_access: 'auto', model_id: null, locale: 'en', theme: 'light' };
+    await app.loadMe();
+    const profile = store.getState().me.profile!;
+    const older = { ...profile, orgs: [{ ...(profile.orgs as object[])[0], unique_name: 'dfx', former_names: [] }] };
+    // the read the `org` frame starts answers only after the save, with the settings of before it
+    hub.override.set('GET /v1/me', async () => {
+      await (setting === 'locale' ? app.saveLocale('de') : app.saveTheme('dark', 'en'));
+      return older;
+    });
+    await app.loadMe();
+    const shown = setting === 'locale' ? { locale: 'de', theme: 'light' } : { locale: 'en', theme: 'dark' };
+    expect(store.getState().session).toMatchObject(shown);
+    expect(store.getState().me.profile!.settings).toMatchObject({ locale: shown.locale });
+    expect(store.getState().me.profile!.orgs).toMatchObject([{ org_id: prepared.org, unique_name: 'dfx' }]);
+    // the next read shows the hub's settings again, also when two reads overlap
+    hub.override.delete('GET /v1/me');
+    user.settings = { model_access: 'auto', model_id: null, locale: 'en', theme: 'system' };
+    await Promise.all([app.loadMe(), app.loadMe()]);
+    expect(store.getState().session).toMatchObject({ locale: 'en', theme: 'system' });
+  });
+
   it('writes nothing of a GET /v1/me answer that arrives after a sign-out', async () => {
     const context = await setup();
     const { app, hub, store } = context;

@@ -2,7 +2,7 @@
 
 The hub answers a work start `placed` (`POST /v1/device/work-start`, state `placed` with its placement): the VM runs on
 the target the hub chose, and the session's calls use it like one of its own device (rule E-92); only a stop differs
-("End" below). The record of the VM, its jobs, its events and the workspace stay here; only the calls go to the target,
+("End" below). The record of the VM, its jobs and the workspace stay here; only the calls go to the target,
 as the sealed records of `agent_runner.workvm.remote` over the stream of `agent_runner.workvm.calls`. The device decides
 nothing (rule E-76): it records what the hub answers, ends a placement when its own session gives the VM up, and ends
 its VM when the hub says that the placement ended.
@@ -246,8 +246,6 @@ class PlacedSource:
         self.log(
             f"runner.workvm created workvm_id={running.id} slot=none cpus={running.cpus} scope={running.scope} pooled=0"
         )
-        if running.scope not in OWNED_SCOPES:
-            await vms._emit_state(running, "created")
         return running
 
     async def _record(self, vms: WorkVms, waiter: Waiter, placement: str, target: str) -> None:
@@ -284,7 +282,6 @@ class PlacedSource:
             try:
                 await records.insert(self.db, placed, remote_key=sealed)
             except RunnerError:
-                vms.requested.pop(workvm_id, None)
                 raise OperationFailed(
                     "timeout", retryable=True, message="Another work VM of the scope started; try again."
                 ) from None
@@ -295,13 +292,11 @@ class PlacedSource:
     async def moved_here(self, vms: WorkVms, waiter: Waiter) -> None:
         """The hub granted the start to this device after it gave its placement up: the record of the VM that never
         started goes with what the manager remembered of it, and the grant makes its own. An implicit start keeps its
-        ID, so the time of its call stays (`WorkVms.requested`)."""
+        ID."""
         workvm_id = str(waiter.workvm_id)
         await records.forget_placed(self.db, workvm_id)
         self.known.discard(workvm_id)
         vms.allocated.pop(workvm_id, None)
-        if all(start.vm.id != workvm_id for start in vms.starting.values()):
-            vms.requested.pop(workvm_id, None)
         waiter.placement = waiter.workvm_id = None
 
     async def abandon(self, vms: WorkVms, waiter: Waiter) -> None:
@@ -314,7 +309,6 @@ class PlacedSource:
                 await self._cancel(str(waiter.placement), "stopped")  # its record was never written
             elif row.state == "starting":
                 await vms._remove(row, reason="failed")
-                vms.requested.pop(row.id, None)  # it never was `created`: no `deleted` follows
                 vms.allocated.pop(row.id, None)
 
     # -- the end -----------------------------------------------------------------------------------------------
@@ -424,11 +418,7 @@ class PlacedSource:
             if current is None or current.state != "deleting":
                 return False
             reason = await records.delete_reason(self.db, workvm_id) or "failed"
-            if not await vms._remove(current, reason=reason):
-                return False
-            if current.scope not in OWNED_SCOPES:
-                await vms._emit_state(current, "deleted", reason=reason)
-        return True
+            return await vms._remove(current, reason=reason)
 
     async def _idle(self, vms: WorkVms, vm: WorkVm) -> bool:
         """The idle end of a session's or task's VM, by the rule of this device's own (`WorkVms.idle_pass`): no call
