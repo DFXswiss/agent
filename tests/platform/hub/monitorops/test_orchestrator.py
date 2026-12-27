@@ -10,7 +10,9 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.failover import outdated
 from agent_hub.monitorops import messages, orchestrator
+from agent_hub.orchestration import passes
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.monitor.test_monitor import _now, _on, _sweep
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
@@ -94,6 +96,27 @@ def test_no_placement_without_waiting_notices_after_a_person_s_stop_or_for_a_clo
         owner = uuid.UUID(ops.scene.writer.id)
         assert orchestrator.place(connection, owner, uuid.UUID(task), now, online_seconds=60, effects=Effects()) is None
     assert ops.desk.rows("SELECT delivered_at FROM hub.monitor_notice WHERE id = %s", notice) == [(None,)]
+
+
+def test_an_open_pass_places_an_ended_orchestrator_again(ops: Ops) -> None:
+    """A pass of the hosted orchestrator (`agent_hub.orchestration.passes`) waits like a notice: its ended session is
+    placed again within the same bounds, and the pass counts as work of the task for the runner's update."""
+    now = _now(ops)
+    session = _orchestrator(ops)
+    task, owner = _task_of(ops, session), uuid.UUID(ops.scene.writer.id)
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    _sweep(ops, now)
+    assert len(_main_sessions(ops, task)) == 1  # no pass is open
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert outdated.monitor_work(connection, [uuid.UUID(task)], now) == set()
+        assert passes.step(connection, owner, now) is None  # ordered, and no session to fetch it
+        assert passes.view(connection, owner, now)["reason"] == passes.SESSION_ENDED
+        assert outdated.monitor_work(connection, [uuid.UUID(task)], now) == {uuid.UUID(task)}
+    _sweep(ops, now)
+    [_old, (_placed, state, reason)] = _main_sessions(ops, task)
+    assert (state, reason) == ("requested", orchestrator.REASON)
+    _sweep(ops, now + timedelta(seconds=15))
+    assert len(_main_sessions(ops, task)) == 2  # it has not ended: no second one
 
 
 def test_the_test_message_places_an_ended_orchestrator_at_once(ops: Ops) -> None:

@@ -156,10 +156,11 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - The hub merges by itself, and takes out of draft for that, only a pull request that a task of an admin of the organization created (the owner's decision of 2026-12-26, ADR-695, addendum of that day); every other one waits `not_admin` for a person.
 - While the hub's switch `hub_self_merge` is on, no head waits `not_eligible`: the class is information only, and the hub takes an admin's finished draft out of draft itself (`docs/pull-request-lifecycle.md`, "The hub merges by itself").
   An admin's finished draft that stays a draft then has `off`, a person's draft hold or another reason its page names; a session still at work holds nothing.
-  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
+  Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough while no review has recorded a merge blocker at the head: Review 2 follows the merge (ADR-1153, amendments of 2026-12-24 and 2026-12-27).
+  A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
-  Where Review 2 follows the merge, a missing Review 2 holds no head back in this report, and its merge blockers are counted apart as `review2_blockers`, without the exit code 1.
+  Where Review 2 follows the merge, a missing Review 2 holds no head back in this report, and merge blockers it recorded after the merge are counted apart as `review2_blockers`, without the exit code 1; one recorded before the merge of its head is an `open_blockers`.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## Merge orders of a person (ADR-1433)
@@ -288,21 +289,24 @@ every pull request a person set `off`.
   - Remedy: allow a squash or a merge commit in the base's ruleset
 - Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
   organization (`not_ready` with `ready_writer_unavailable`)
-  - Meaning: three hub Ready intents of the head ended without the write, or no pull request lifecycle writer of the
-    coordinator role is registered for the organization (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759
-    section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
-  - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
-    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself;
-    while the switch `pull_records_outside_hub` is on, the hub's start registers a Ready-only writer for the
-    organization of its installation itself (`prflow.ready_writer`, docs/platform/pull-request-records.md, "The hub
-    acts outside the core repositories")
+  - Meaning: three hub Ready intents of the head ended without the write, those that never left the hub not counted, or
+    no pull request lifecycle writer of the coordinator role is available for the organization
+    (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759 section 7; the merge executor's `merge` token never writes
+    Ready, ADR-1939 section 2)
+  - Remedy: a person marks the draft ready (or pushes a new head); with a writer the hub writes the Ready of a head
+    still a draft by itself
+  - The writer: the hub's start registers it for the organization `core_repos_org` when `dfx_app` is configured
+    (`prflow.ready_writer.register`): the full writer while the switches `hub_pr_orchestration` and `hub_pr_live` are on
+    (ADR-1661, addendum of #2801), else the Ready-only writer while `hub_self_merge` or `pull_records_outside_hub` is on
+    (docs/platform/pull-request-records.md, "The hub acts outside the core repositories"); an operator checks these two
+    settings and that the installation reaches the repository, since no other step registers a writer
 - Audited, not told: `not_ready` with `ready_writer_unavailable` for a watching runner below version 7 or of an unknown
   version
   - Meaning: such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no
     `ready` order (ADR-1932, amendment of 2026-12-22 point 3), and the hub has no writer for the organization; the
     runner's sessions get `runner_outdated` for every `github.update_pull_request`, while their VM work goes on
   - Remedy: update the device to a runner of version 7 or later; meanwhile a person marks the draft ready, or the hub
-    writes it once the organization's coordinator-role writer is registered
+    writes it once the organization has a writer (above)
 - Told: the hub set a newer head back to draft (`not_ready` with `ready_reverted`)
   - Meaning: a push reached the pull request while the hub wrote the Ready of the older head, so GitHub marked the
     unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)
@@ -315,7 +319,8 @@ every pull request a person set `off`.
 - Told: the hub's own Ready of the head did not happen (`not_ready` with `merge_outdated` or `upstream_error`), only
   through a runner of WP-29b
   - Meaning: the hub's job `prflow.ready` ended without the write; the hub asks for it again, at most three times per
-    head
+    head; an attempt that never left the hub (a rate limit, no token, no connection) counts as none of them, and the
+    next one waits 1 minute after it, then twice as long each time, at most 30 minutes
   - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
 - Audited, not told: `readied` with `merge_outdated` or `upstream_error`
   - Meaning: the hub's own pass asked for the Ready of the head again after an attempt that ended without the write with

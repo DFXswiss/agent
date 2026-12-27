@@ -52,12 +52,14 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import RUN_PLACED
 from agent_hub.errors import HubError
 
@@ -87,10 +89,12 @@ whole lease after that (`lapsed`), so a time in which the hub was away - restart
 target's attempt; the target reports again within its interval once the hub is back (E-78: a started run goes on
 while the hub is away). None until the first such request of this hub app."""
 _SERVED_AT: float | None = None
-"""The monotonic time of the last request of placed runs (`served`)."""
+"""The monotonic time of the last sign of a device (`served`)."""
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
+NO_LEASE = datetime.min.replace(tzinfo=UTC)
+"""A time before the end of every lease (`lease_floor`)."""
 LIVE = ("placed", "accepted", "running")
 ENDED = ("ended", "refused", "lost", "cancelled")
 OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
@@ -132,9 +136,9 @@ def started() -> None:
 
 def served(now: datetime, *, tick: float | None = None) -> datetime:
     """Record a sign of a device at `now` (a heartbeat or a frame on its socket, a source's poll, a target's report, a
-    stream end's check) and answer `SERVING_SINCE`: the first sign of the app, or the first after a silence of more
-    than `SERVING_GAP` real seconds, begins a new time of serving. Real time decides the silence, the hub's clock the
-    times; in memory, no statement."""
+    stream end's check, a central executor's device state or push of grants) and answer `SERVING_SINCE`: the first sign
+    of the app, or the first after a silence of more than `SERVING_GAP` real seconds, begins a new time of serving. Real
+    time decides the silence, the hub's clock the times; in memory, no statement."""
     global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
     tick = time.monotonic() if tick is None else tick
     if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP:
@@ -145,10 +149,18 @@ def served(now: datetime, *, tick: float | None = None) -> datetime:
 
 def lapsed(expires_at: datetime, now: datetime) -> bool:
     """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
-    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Called only
-    while serving a request of placed runs, which it records (`served`)."""
-    since = served(now)
-    return expires_at <= now and now >= since + ATTEMPT_LEASE
+    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Every call
+    counts as a sign of a device (`lease_floor`), so call it only while one is served."""
+    return expires_at <= lease_floor(now)
+
+
+def lease_floor(now: datetime) -> datetime:
+    """The time after which a lease has to end to count as held at `now`: `now` itself, and before every lease while the
+    hub has not served one whole lease without a gap yet (`lapsed`). A statement that reads many attempts compares
+    their `expires_at` with it: the device state of a central executor and its push of grants
+    (`agent_hub.central.runs`), whose requests are no requests of placed runs but record a sign of a device like one
+    (`served`)."""
+    return now if now >= served(now) + ATTEMPT_LEASE else NO_LEASE
 
 
 def new_id() -> UUID:
@@ -215,14 +227,17 @@ def check_operation(
     device: UUID,
     cpus: int,
     key: tuple[Any, ...],
+    ask: Ask | None,
 ) -> Ask | None:
     """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
     authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
     (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
     it: a ticket of the same operation with other cores, or of another session, is `409 id_conflict`. The hub cannot
     read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
-    the size every later ticket must repeat. Answers the model access bound to the operation the same way (ADR-2970,
-    `agent_hub.runplace.relay.bind`), None while there is none. Two statements over primary and partial indexes."""
+    the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
+    `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
+    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none.
+    Answers what is bound, None while nothing is. Two statements over primary and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -244,7 +259,10 @@ def check_operation(
     ).fetchone()
     if other is not None and (other[0] != cpus or other[1] != session_id):
         raise HubError("id_conflict")
-    return None if row[5] is None else (tuple(row[5]), int(row[6]))
+    bound = None if row[5] is None else (tuple(row[5]), int(row[6]))
+    if ask != bound and (bound is not None or other is not None):
+        raise HubError("id_conflict")
+    return bound
 
 
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:
@@ -714,19 +732,24 @@ def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: st
     return {"state": found.state, "target": str(found.target)}
 
 
+def orders_read(device: UUID) -> Read:
+    """The read of `announced_orders`."""
+    return Read(
+        "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
+        " p.expires_at FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
+        " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
+        " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id",
+        (device, RUN_PLACED),
+    )
+
+
 def announced_orders(connection: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`run_placements` of the device's desired state, None for a device that did not announce `run.placed`: its live
     attempts with what it needs to carry one out - the source to fetch from and seal to, the session and task the VM is
     billed to, the cores; never the command, the workspace or a credential (those come sealed from the source). One
     statement: the device by its primary key, its live attempts by `run_placement_target`
     (`agent_hub.runplace.device_state`)."""
-    rows = connection.execute(
-        "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
-        " p.expires_at FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
-        " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
-        " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id",
-        (device, RUN_PLACED),
-    ).fetchall()
+    rows = kept.rows(connection, orders_read(device))
     if not rows:
         return None
     return [_order(row) for row in rows if row[0] is not None]

@@ -643,8 +643,11 @@ agent-platform task overview --overview stalled    # idle tasks whose agent anno
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
 tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
-Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
-findings and decisions about the content of a pull request.
+Read the answer here; never use GitHub comments to reach a person.
+What a session found about a pull request is a note on that pull request's page of the platform (the operation
+`pull.note`, [ADR-2925](../../docs/platform/adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), not a comment
+on GitHub; `agent-platform api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` reads the clear facts of the notes,
+and `task prompt` tells the pull request's task what your user's own agent found.
 
 ```sh
 agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -
@@ -1224,7 +1227,9 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
 one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
-pull request furthest from its merge: `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
+time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
+`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
@@ -1251,7 +1256,7 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
-What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
@@ -1920,6 +1925,34 @@ A choice or default refused
 with `hub_error: peer_outdated` names the execution `devices` that need a newer runner first; tell your user.
 `task operations` names the account each operation acted with (`github_account`; an App by its bot login) and who
 triggered it (`triggered_by`).
+
+**The shared mission of the orchestrators**
+
+```sh
+agent-platform mission show                                      # all four documents, or --doc mission|repositories|instructions|state
+agent-platform mission set --doc state --file state.md --base-version 3 --base-record <record>
+agent-platform mission repositories add --repo example-org/example-repo
+agent-platform mission repositories remove --repo example-org/example-repo
+agent-platform mission instructions add --text "Ask one question at a time." --date 2026-12-26
+agent-platform mission history --doc state                       # who wrote which version when, never the content
+```
+
+Every orchestrator of your user - a local one and the hosted one - works from the same four documents, sealed under your user's credential key.
+The hub never reads them.
+`mission` is the mission text (at most 20000 characters), `repositories` the repositories to look after (at most 200), `instructions` the user's standing instructions in the user's own words with their dates (at most 100 of 4000 characters), and `state` what the next pass needs (at most 40000 characters).
+A document also fits one record of 65520 bytes.
+While your user has stored no mission, `mission show` prints a general one with `status` `default` and `version` 0.
+`mission set` replaces a whole document: read it first and name the `version` and the `record` you read with `--base-version` and `--base-record`; only a document nobody has stored needs none.
+When another orchestrator wrote meanwhile, or deleted the document and created it again, the call is refused (`mission_base_stale`) with the present `version` and `record`, and nothing is changed.
+A write answers its `version` and `record`, the base of your next one.
+A change of a list that changes nothing answers `stored` false with the present ones; while nothing is stored they are 0 and null, and the next `mission set` needs no base.
+`--text -` reads the content from stdin; `repositories` takes one `owner/name` per line, `instructions` the JSON list `mission show` prints.
+`add` and `remove` need no version: they change the stored list, and an entry that is there already, or gone already, changes nothing.
+`mission history` lists the writes; a rotation of the credential key raises the version too and is not listed.
+It lists no version from before a deletion: a document created again is a new record.
+A document with `status` `unverifiable` has a `code` and no content; `header_invalid` means the hub answered with a record of another kind, and nothing is written on it.
+`agent-platform credentials delete --kind orchestrator_state` removes a document (`orchestrator_mission`, `orchestrator_repositories` and `orchestrator_instructions` likewise).
+The session of a task reads and writes none of them (`orchestrator_only`).
 
 **Personal rules**
 
@@ -3078,6 +3111,21 @@ agent-platform mission watch remove --task <task_id>
 agent-platform mission watch list
 ```
 
+The platform starts the passes of the hosted orchestrator by itself: every 10 minutes while a watched task works, else every 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+It starts none before your user watches at least one task (`mission watch add`).
+Each pass begins with `mission show`, which reads the four documents every orchestrator of your user works from; while your user has stored no mission, the general one it prints holds.
+While you hold the claim it starts none; after your release, a handover to `hosted` or the expiry the hosted orchestrator goes on.
+
+```sh
+agent-platform mission passes show      # state, reason and its end, the last and the next pass
+agent-platform mission passes pause     # no more passes until they are resumed; one that runs goes on
+agent-platform mission passes resume
+```
+
+`state` is `scheduled` (see `next_at`), `ordered`, `running`, `waiting` (the session starts, moves or connects), `held` (another orchestrator holds the claim, `until`), `paused`, `stopped` or `none` (no hosted orchestrator).
+`stopped` names the `reason`: no watched task (`no_watched_task`; `mission watch add` ends it), a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
+Tell your user the reason and the next time; pause and resume only on your user's word.
+
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
@@ -3265,8 +3313,9 @@ An open step is a task assigned to that person; its title names the action, and 
 `task show --task <task_id>` prints the description.
 A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
 When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
-When your user approves an action the session then carries out, or does not want it, write exactly that on its whiteboard first (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts, and a closed step alone is no approval.
-Write it as an entry of its own and never edit it: every writer of the workgroup may edit an entry, so an edited one approves nothing.
+When your user approves an action the session then carries out, your user writes exactly that themselves on the step's whiteboard in the web client, as an entry of its own that nobody edits: an entry you write approves nothing, an edited one neither, and a closed step alone is no approval.
+Ask them to do it and give them the link to the task; close the step only after their entry is there.
+When your user does not want the action, write that on the whiteboard (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts.
 Never close a step your user did not decide, and never carry out a step for them that only they may do.
 Tell your user about a step of the urgency `high` or `urgent` at once.
 

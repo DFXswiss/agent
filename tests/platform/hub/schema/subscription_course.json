@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["step", "integer"],
+    ["owner_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["at", "ARRAY"],
+    ["general", "ARRAY"],
+    ["fable", "ARRAY"]
+  ],
+  "primary_key": ["credential_id", "step", "owner_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the figure of a record's newest sample of an owner before the end of each step of one length, one element per",
+      "step from since on (20261226203500_subscription_course)"
+    ],
+    "primary_key": [
+      "migration 20261226203500_subscription_course"
+    ],
+    "writer": [
+      "derived, written by the sample-insert transaction, the expired steps removed (20261226203500_subscription_course)"
+    ]
+  }
+}

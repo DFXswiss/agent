@@ -5,8 +5,5 @@
   VM.
   In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` makes a clean working tree of
   `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
-  workspace would write into a clone below it.
-  A local CI report is only ever the unchanged output of `agent a38 run`, which is a whole suite and which no session
-  runs without a person's order (section "What a pull request tests and measures"); never write or edit one yourself; a public
-  repository needs none (section "The checks of a public repository's pull request run on GitHub Actions"):
+  workspace would write into a clone below it:
   `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`

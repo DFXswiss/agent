@@ -1,5 +1,5 @@
 """The kept figures of each session (V54, ADR-1191; migrations `20261226123000_session_figures` and
-`20261226190500_session_figure_identity`).
+`20261226190500_session_figure_identity`, `20261227042814_session_figure_waiting`).
 
 `hub.session_figure` holds one row per session with its usage counters, its charged amount, its runtime once it ended
 and its operation counts; `hub.session_figure_delta` the changes the triggers of `hub.session`, `hub.usage_counter`,
@@ -130,8 +130,8 @@ def fold(connection: Connection) -> int:
 
 
 def run_fold(context: Any) -> int:
-    """One pass of the job `analysis.session_figures`: steps until no delta row waits (at most `FOLD_STEPS`); the number
-    of folded rows, 0 when another fold held the lock."""
+    """One pass of the job `analysis.session_figures`: steps until no delta row of a session with a row
+    waits (at most `FOLD_STEPS`); the number of folded rows, 0 when another fold held the lock."""
     folded = 0
     with context.pool.connection() as connection:
         for _ in range(FOLD_STEPS):

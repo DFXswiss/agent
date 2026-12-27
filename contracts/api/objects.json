@@ -13193,6 +13193,39 @@
                       "type": "null"
                     }
                   ]
+                },
+                "carried": {
+                  "description": "of a review the hub carried over to a head that only takes the base branch in: the record of the review, the head that was reviewed and what proved it (ADR-2930); null for a review of the head itself, absent from a hub before it",
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "record_id": {
+                          "$ref": "../common.json#/$defs/uuid"
+                        },
+                        "head_sha": {
+                          "type": "string",
+                          "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "proof": {
+                          "type": "string",
+                          "enum": [
+                            "patch",
+                            "lists"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "record_id",
+                        "head_sha",
+                        "proof"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -13735,6 +13768,173 @@
         "since",
         "until",
         "way"
+      ],
+      "additionalProperties": false
+    },
+    "orchestration_passes": {
+      "type": "object",
+      "description": "ADR-2807: the passes the platform starts for the user's hosted orchestrator: where they stand, the reason and its end if known, the earliest next pass (null while only a person, credit, a resume or a watched task brings one), who holds the claim, the time between two passes, the open events of the watched tasks (counted up to 500), the pass that waits for the session and the last one it took",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "none",
+            "paused",
+            "held",
+            "stopped",
+            "waiting",
+            "running",
+            "ordered",
+            "scheduled"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/orchestrator_holder"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paused_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "interval_seconds": {
+          "type": "integer",
+          "enum": [
+            600,
+            1500
+          ]
+        },
+        "events": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "open": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pass_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "schedule",
+                    "event"
+                  ]
+                },
+                "ordered_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "events": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100
+                }
+              },
+              "required": [
+                "pass_id",
+                "cause",
+                "ordered_at",
+                "events"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "pass_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "schedule",
+                    "event"
+                  ]
+                },
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "session_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "pass_id",
+                "cause",
+                "at",
+                "session_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason",
+        "until",
+        "next_at",
+        "holder",
+        "paused_at",
+        "interval_seconds",
+        "events",
+        "open",
+        "last"
       ],
       "additionalProperties": false
     }

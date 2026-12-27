@@ -44,6 +44,16 @@ IS_RUNNING = "release_review_running"
 WORDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "task.todo"})
 """The kinds of events by which a person puts words before the sessions of a task."""
 
+DECIDES = (
+    "state IN ('passed', 'failed')"
+    " ORDER BY (CASE WHEN state = 'failed' THEN updated_at ELSE created_at END) DESC, state, task_id DESC LIMIT 1"
+)
+"""The end of a query of the reviews of one repository, commit and type: the finished one that decides for the commit,
+whichever pull request it was started from (`release_review_run_head`). Reviews of two pull requests can overlap: a
+failed one counts from its result (`updated_at`, which nothing changes after `finish`), a passed one from its start, and
+of two at one time the failed one. So a pass decides only when no review of the commit failed after it was started. The
+status on GitHub (`agent_hub.release.record_status`) and the page (`agent_hub.release.review_page`) both ask with it."""
+
 _ANY_RUNNING = (
     "SELECT 1 FROM hub.release_review_run WHERE task_id = ANY(%s::uuid[]) AND (state = 'running' OR closing) LIMIT 1"
 )

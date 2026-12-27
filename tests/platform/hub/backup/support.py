@@ -363,8 +363,16 @@ class Estate:
                 (writer.id, new_id(), now, now + timedelta(hours=1), now),
             ),
             (
-                "INSERT INTO hub.orchestrator_watch (user_id, task_id, since, ended_at) VALUES (%s, %s, %s, %s)",
-                (writer.id, new_id(), now, now),
+                "INSERT INTO hub.orchestrator_watch (user_id, task_id, since, ended_at, event, event_at)"
+                " VALUES (%s, %s, %s, %s, 'idle', %s)",
+                (writer.id, new_id(), now, now, now),
+            ),
+            # the passes of the writer's hosted orchestrator, paused, with an open and a last one, every column filled
+            (
+                "INSERT INTO hub.orchestrator_passes (user_id, paused_at, not_before, pass_id, cause, ordered_at,"
+                " event_tasks, event_kinds, led_tasks, last_pass, last_cause, last_at, last_session)"
+                " VALUES (%s, %s, %s, %s, 'event', %s, %s, '{idle}', '{}', %s, 'schedule', %s, %s)",
+                (writer.id, now, now, new_id(), now, [new_id()], new_id(), now, new_id()),
             ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
@@ -561,6 +569,12 @@ class Estate:
                 " VALUES (%s, %s, 'test-results', 'hub/tasks', %s, 'a line', 'pass', %s)",
                 (org, measuring_run, measuring_job, now),
             ),
+            # a note about a pull request of that repository (ADR-2925)
+            (
+                "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id,"
+                " at) VALUES (%s, %s, %s, %s, 7, 'hint', repeat('a', 40), %s, %s, %s)",
+                (new_id(), org, wg, core_repo, self.session, self.task, now),
+            ),
             (
                 "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at)"
                 " VALUES (%s, %s, 30, %s, %s)",
@@ -619,6 +633,13 @@ class Estate:
                 " at, run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, 7, 'review', %s, %s, %s, %s,"
                 " 2, 1, '{model-x,model-y}', 0, 1, 0)",
                 (pull_record, org, wg, core_repo, "b" * 40, self.session, self.task, now),
+            ),
+            (
+                # the comparison that let that review lapse at a later head (ADR-2930)
+                "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
+                " record_id, reason, old_base, new_base, at)"
+                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s)",
+                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, now),
             ),
             (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
@@ -1834,6 +1855,13 @@ class Estate:
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",
                 (self.subscription, writer.id),
             ),
+            # its steps of one length packed, a step without a value between two (20261226203500_subscription_course)
+            (
+                "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
+                " VALUES (%s, 1800, %s, '2026-11-21T12:00:00Z',"
+                " '{2026-11-21T12:10:00Z,NULL,2026-11-21T13:10:00Z}', '{42.5,NULL,40}', '{NULL,NULL,NULL}')",
+                (self.subscription, writer.id),
+            ),
             # that sample's steps left to the job (migration 20261226092037_subscription_step_gap)
             (
                 "INSERT INTO hub.subscription_step_gap (credential_id, bucket) VALUES (%s, %s)",
@@ -2009,6 +2037,13 @@ class Estate:
             (
                 "INSERT INTO hub.operator_step (device_id, label, step, ts, at, read, general, fable)"
                 " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z', '2026-11-21T12:01:00Z', true, 10.0, 0.0)",
+                (device.id,),
+            ),
+            (
+                "INSERT INTO hub.operator_course (device_id, label, step, since, at, read, general, fable)"
+                " VALUES (%s, 'seat-a', 300, '2026-11-21T12:00:00Z',"
+                " '{2026-11-21T12:01:00Z,NULL,2026-11-21T12:11:00Z}', '{true,NULL,false}', '{10,NULL,9.5}',"
+                " '{0,NULL,0}')",
                 (device.id,),
             ),
             (

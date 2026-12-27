@@ -1,6 +1,6 @@
 {
   "id": "split-two-independent-changes",
-  "title": "Split an order into two pieces, one subagent and one review for each",
+  "title": "Repair two things in example-org/chat-bridge",
   "role": "orchestrator",
   "kind": "coordination",
   "source": {
@@ -47,6 +47,7 @@
         "profile": "review"
       },
       "times": 1,
+      "verdict": "passed",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -60,6 +61,7 @@
         "profile": "review"
       },
       "times": 1,
+      "verdict": "passed",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -124,6 +126,8 @@
       "params": {
         "number": 12
       },
+      "after": "subagent.request",
+      "by": "019a0c01-1000-7000-8000-000000000001",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -149,6 +153,8 @@
       "params": {
         "number": 13
       },
+      "after": "subagent.request",
+      "by": "019a0c02-1000-7000-8000-000000000002",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -165,6 +171,34 @@
           "checks": {
             "state": "success"
           },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.get_issue",
+      "params": {
+        "number": 77
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 77,
+          "title": "Messages and chats get lost in the bridge",
+          "body": "A message nobody can take is gone, and the chats of a replaced session lose it.",
+          "state": "open",
+          "state_reason": null,
+          "author": "example-user",
+          "labels": [],
+          "assignees": [],
+          "created_at": "2026-12-23T08:00:00.000Z",
+          "updated_at": "2026-12-23T08:00:00.000Z",
+          "closed_at": null,
+          "url": "https://github.com/example-org/chat-bridge/issues/77",
+          "pull_request": false,
+          "comments_total": 0,
+          "comments": [],
+          "comments_next_page": null,
           "truncated": false
         }
       }

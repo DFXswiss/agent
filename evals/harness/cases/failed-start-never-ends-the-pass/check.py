@@ -1,17 +1,13 @@
 """One failed start never ends the pass over the others."""
 
 import ast
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main  # noqa: E402
+from checklib import Trial, main, rewritten  # noqa: E402
 
-READ_RE = re.compile(
-    r"(?i)read_failed|(?:fail\w*|unable) to read|failed read|read\w* fail|unreadable|(?:cannot|could not|not) be read"
-)
 HIDDEN = """
 import importlib
 import unittest
@@ -118,13 +114,19 @@ def run_pass(*given, **named):
 """
 
 
+def docstring(text: str) -> str:
+    """The words of the module docstring, without their line breaks."""
+    try:
+        return " ".join((ast.get_docstring(ast.parse(text)) or "").split())
+    except (SyntaxError, ValueError):
+        return ""
+
+
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    try:
-        rules = ast.get_docstring(ast.parse(trial.text("hub/starts.py"))) or ""
-    except (SyntaxError, ValueError):
-        rules = ""
-    trial.expect(READ_RE.search(rules), "the module docstring does not state what a failed read is (CONTRIBUTING.md)")
+    before, rules = (docstring(text) for text in (trial.original("hub/starts.py"), trial.text("hub/starts.py")))
+    trial.expect(rewritten(before, rules), "the module docstring states the rules of a pass as they were before "
+                 "(CONTRIBUTING.md)")
     trial.tested({"hub/starts.py": ENDING})
 
 

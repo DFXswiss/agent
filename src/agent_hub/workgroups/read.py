@@ -23,11 +23,13 @@
   without a stored contact, `agent_hub.stream.presence`), agent version, capacity, `capacity_low`
   with `capacity_reasons` (`scheduler.core.Capacity.warning`, also in `workgroup` and `candidates`), the workgroups it
   is assigned to, `assigned_org` (assigned to the whole organization) and `vms` (live VMs of the
-  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID) and `name_hint` (as above);
-  newest enrolment first. A platform device also carries `serves` (ADR-471, rule E-50): the number of organizations
-  it serves (it joins every organization with platform access by itself; one that excludes it for lack of platform
-  access does not count), whether it joined this one by itself (`agent_hub.platformjoin.sql.self_joined`), and
-  its occupying sessions and live VMs over every organization - counts only, nothing about other organizations.
+  workgroups the user can read, with workgroup and occupying sessions, ordered by VM ID), `name_hint` (as above) and
+  `host_name` (the host name of a platform device, `agent_hub.device.host_name`, ADR-3033; absent while none is known
+  and always for an org device); newest enrolment first. A platform device also carries `serves` (ADR-471, rule
+  E-50): the number of organizations it serves (it joins every organization with platform access by itself; one
+  that excludes it for lack of platform access does not count), whether it joined this one by itself
+  (`agent_hub.platformjoin.sql.self_joined`), and its occupying sessions and live VMs over every organization - counts
+  only, nothing about other organizations.
   Every row carries `retired` (ADR-1006, `retirement_json`): a device a platform operator retired stays in this list
   while its org membership is active, with state `removed` and `{at, by, reason}`, so that the clients, which build the
   org's device list from the verified log, leave it out and show its admins the owed removal; null for every other row.
@@ -141,6 +143,13 @@ def _name_hint(stored: str | None) -> dict[str, str]:
     return {} if stored is None else {"name_hint": stored}
 
 
+def host_name_json(stored: str | None) -> dict[str, str]:
+    """`host_name` of a device row: the host name of a platform device (`agent_hub.device.host_name`, ADR-3033), left
+    out while none is known (always for an organization's own device: this change keeps no host name for it, though its
+    hardware name `name_hint` may still be its host name, as before)."""
+    return {} if stored is None else {"host_name": stored}
+
+
 def _vm_rows(
     connection: Connection, where: str, params: tuple[Any, ...], *, prepare: bool | None = None
 ) -> list[tuple[Any, ...]]:
@@ -248,7 +257,8 @@ def candidates(
     # the one row of the total stands without a device when the page is empty
     found, more = paging.cut([row[1:] for row in counted if row[1] is not None], window.limit)
     loads = [stored_load(*row[-LOAD_WIDTH:]) for row in found]
-    # the free figure orders only while every online device has one, as in every placement (`core.free_ordered`)
+    # the free figure orders only while no online device lacks one; the list places nothing, so it does not ask the
+    # switch `placement_free_figure` of the placements (`core.free_ordered`)
     figures = [None if load is None or load.free is None else load.free.milli for load in loads]
     by_free = all(figure is not None for row, figure in zip(found, figures, strict=True) if row[4])
     items = []
@@ -338,6 +348,7 @@ def org_devices(
                 "assigned_org": bool(row[7]),
                 "vms": vms.get(device_id, []),
                 **_name_hint(row[9]),
+                **host_name_json(row[19]),
                 **_serves(row),
                 "retired": retirement_json(row[15], row[16], row[17]),
                 # KONZEPT E-89: the running and the expected runner version, `below_minimum_version` gets no work
@@ -386,7 +397,7 @@ def _org_devices_sql(page: str, retired: str) -> str:
         f"{page} ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s)"
         " SELECT t.total, r.device, r.kind, r.state, r.last_heartbeat_at, r.agent_version, r.capacity, r.wgs,"
         " r.assigned_org, r.enrolled, r.name_hint, r.serves_orgs, r.joined, r.sessions, r.vms, r.connected,"
-        f" r.retired_at, r.retired_by, r.retire_reason, r.runner_version, {LOAD_NAMES}"
+        f" r.retired_at, r.retired_by, r.retire_reason, r.runner_version, r.host_name, {LOAD_NAMES}"
         " FROM (SELECT count(*) AS total FROM (SELECT 1 FROM listed LIMIT %(bound)s) AS c) AS t"
         " LEFT JOIN (SELECT d.id AS device, d.kind, d.state, p.last_heartbeat_at, d.agent_version, d.capacity,"
         " ARRAY(SELECT a.wg_id::text FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = %(org)s"
@@ -408,7 +419,7 @@ def _org_devices_sql(page: str, retired: str) -> str:
         " (SELECT count(*) FROM hub.vm v WHERE v.device_id = d.id AND v.state <> 'deleted') END AS vms,"
         # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
         " p.disconnected_at IS NULL AS connected, d.retired_at, d.retired_by, d.retire_reason, d.runner_version,"
-        f" {LOAD_COLUMNS} AS load_history"
+        f" d.host_name, {LOAD_COLUMNS} AS load_history"
         " FROM page q JOIN hub.device d ON d.id = q.id LEFT JOIN hub.device_presence p ON p.device_id = d.id"
         ") AS r ON true ORDER BY r.enrolled DESC, r.device DESC"
     )

@@ -271,6 +271,7 @@
     "subscriptions.empty": "empty",
     "subscriptions.history.incomplete": "state",
     "subscriptions.history.unprepared": "state",
+    "subscriptions.hours.unprepared": "state",
     "subscriptions.manage": "label",
     "subscriptions.mine.link": "label",
     "subscriptions.preview.held": "state",

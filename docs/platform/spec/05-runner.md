@@ -708,6 +708,9 @@ Steps (each idempotent):
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known), `03-api.md` §6.2.
   It is the proposal
   for the device's label; the hub sees it in plaintext like `os` and `arch` (`04-crypto.md` §7).
+- Host name (`agent_runner.hardware.this_host_name`, ADR-3033, read again on every connect so a renamed computer shows its new name): the first label of the host name, without the domain, never `localhost` and never empty.
+  It goes with every upgrade request as the header `Agent-Host-Name` (percent-encoded UTF-8; left out when no host name is known or it cannot be read), `03-api.md` §6.2.
+  The runner decides nothing by it (E-76): it is the device's display name only, and devices stay interchangeable (E-78).
 - Every hub response is verified against the pinned hub key (`agent-response-v1`); verification failure =
   transport error (retry), never acted upon.
 
@@ -2468,6 +2471,11 @@ A `typed` row of a `resuming` session is the one its resume has just handed over
 once; such a session stays `resuming` until the guest accepts the prompt, so once the row is `TYPED_RETRY_S` old (the
 database clock, its `updated_at`) it goes back to `registered`, and the runner resumes the session and hands the
 prompt over again with the same prompt ID, which the guest takes only once.
+When that prompt falls away instead (refused, withdrawn or routed to another session), the session is `idle` once its
+agent is ready, or `suspended` again when no request went to a guest, after 30 s without anything to deliver
+(`prompts.resume.Resumer.rest`, [ADR-1495](../adr/1495-monitor-self-heal-deadman.md) section 7, addendum of 2026-12-27); a subagent whose
+instruction the guest refused leaves `resuming` the same way.
+When the guest took a subagent's instruction and refuses it later (`prompt_refused` `delivery_failed`), the instruction ends without a turn: the parent is told, its result says that the subagent did not take it (empty for a parent on another device), and the next instruction is handed over.
 A held `typed` row of an `idle` session is sent again only after the session has been `idle` for `TYPED_RETRY_S`, not
 at every turn end.
 Subagent sessions are
@@ -3175,6 +3183,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
     The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
+  - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
+    The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, and `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
+    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no text gives a subagent an open step to record.
   - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
@@ -3617,8 +3629,8 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   It
   issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
   it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
-  carries no list, checks the grant of every request, resolves the credential of the session's current access order,
-  injects it per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  carries no list, resolves the credential of each session's current access order in every pass (after each desired
+  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
   windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
   observation.
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
@@ -3627,14 +3639,27 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
 
 **Placed test runs at the relay** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`).
 The central executor also serves the test runs of `central.relay.runs`: it issues one grant per attempt (`runner.run_grant`), posts it to `POST /v1/device/run-relay-grants` and matches a request's token against both kinds of grants.
-For a run it checks every request before it resolves a credential, with a refusal of its own that is no observation of the access:
+Its credential is resolved in every pass like a session's.
+Each request of a run is checked against what the last pass resolved, with a refusal of its own that is no observation of the access:
 
-- an unknown or ended grant is `401`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- an unknown or ended grant is `401`, a run without an access it can use `503`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- the grant and the access are looked up again after the body arrived and once more when the provider is connected, before the first byte is sent; the credential that holds then is the one sent;
 - the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
 
-The tokens of an answer - input, output and both kinds of cache tokens - count against the limit; an answer that does not say them uses up the rest.
+At the start of a pass a run the hub no longer lists, or lists with another key, leaves the relay, and one whose access changed is answered `503` until the new access is resolved.
+Nothing that fails later in the pass brings either back, and the executor does this before it asks the hub for its secrets; a desired state that arrives while it waits for them is applied with the next round.
+Right after that, and also before that request, it ends in its store every grant whose attempt the list does not name with its key, so a run that is listed again after a failed pass or a restart gets no access back.
+When the store takes no write it keeps the withdrawal in memory and tries again; only an executor that ends before the store took it forgets it.
+The tokens of an answer - input, output and both kinds of cache tokens - count against the limit.
+A request that was sent counts in every case, and one whose usage stays unknown uses up the rest: no answer, one that broke off or cannot be read, a counter that is no count or too large, or a successful one that does not name its input tokens, or not its output tokens at its end.
+The counters of the cache may be missing or null.
+For a stream the end is its last `message_delta`, and its `message_stop` has to follow.
+An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
-Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage` in one transaction with the count of the grant.
+Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
+When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
+After a crash, or for a request that still ran, the limit stays used up (`403`).
 A failure of this part leaves the sessions of the relay as they are.
 
 ### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
@@ -5768,8 +5793,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
-  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also inside an ask under way
-  (`timeout`, retryable; `hub_unreachable`, retryable, when the hub answered no further ask); an
+  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also
+  inside an ask under way, as `timeout` when the hub answered at least one of the further asks and as
+  `hub_unreachable` when it answered none of them, both retryable; an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.
@@ -6622,6 +6648,14 @@ of any other session is answered `refused` and logged (`relay_refused`).
   - Request → Response: `{pairing_id, files}` → `{}`; writes the state into this VM's state directory (`agent-orch`, `0700`/`0600`; created when a fresh VM has none, through opened descriptors that follow no link), serves the tool and reloads the agent once between turns;
     only for a running main session (unknown or ended `not_found`, else `state_conflict`), never over another running orchestrator (`state_conflict`), a path outside the directory `request_invalid`, the same orchestrator again `{}` unchanged
   - Running here, also for keys, handover and the Telegram routes: `working`, `idle`, or a main session whose agent resumed its conversation and waits in its terminal without a prompt (`prompt_delivering` after a wake without input - `terminal_wake`, `telegram_wake`, `platform_wake` -, which the runner reports `idle`; ADR-320 §4); a true start waiting for its first prompt is not running
+  - Change `ORCHESTRATOR-RESTORE-GATE` (ADR-320 §4, 2026-12-26): the import is also taken by a main session that resumed with a new conversation and waits without a prompt.
+    After every import the guest types no prompt until the relaunched agent asked `/mcp-orchestrator` for `tools/list`, at most the time the guest gives the tools (`tools_unavailable` is then reported as `guest.error`).
+    This wait has an end from the import on, and only the worker of the reload moves it while a turn runs, so a worker that fails keeps no prompt.
+    A worker that cannot start answers the import `unavailable` and takes the claim back, so the hub orders the restore again; a reload that fails is tried again.
+    The worker of the second program holds a prompt the same way before its turn; the session stays `idle` meanwhile, so the reload, an interrupt and a stop act as in every idle session.
+    The reload runs the second program again on its thread; a thread that has had no turn has no rollout, which the program refuses to resume, so the reload then starts a new thread, whose ID replaces the old one.
+    It does so only when the search for the rollout says for certain that there is none; after any read error the thread is resumed as before.
+    Every prompt handed over before or during the reload goes to the new run in its order, the first with the reload's sentence.
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/telegram`
   - Request → Response: `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`);
     the tool's refusals as in §17.8 item 3 (ADR-706)
@@ -6787,6 +6821,17 @@ the runner opens the kept state and the guest of the session's VM takes it (`...
 reloads the session's agent with it between turns, so the orchestrator's tools are back), then reports `claimed` with
 the outcome `restored`.
 The hosted orchestrator's status is `connecting`, not `running`, while the claim is `missing`.
+
+No prompt reaches the hosted orchestrator before its tools are back (`orchestrator.gate`, ADR-320 §4, change of 2026-12-26).
+The hub names the rule in the device state, `orchestrator_gate` `{hold_s, since}` on the main session (03-api §4.5), and the runner applies it with its own measurement.
+`runner.orchestrator.confirmed_vm_id` is the VM in which this device last found or put the claim (`moves.measure`, `save`, `restore_ordered`, `adopt`; migration `20261226101959_orchestrator_gate`).
+While the session's present VM is another one, or its claim is `missing`, every prompt is refused with `orchestrator_restoring` before it goes to the guest, and its sender tries again with the same prompt ID.
+All senders go through `prompts.speaker.register`, and the one other hand-over (`github.autofix`) asks the same gate.
+A resume for such a prompt goes without it, with the reason `platform_wake`, so the session becomes `idle` and is measured and restored while the prompt waits.
+After `hold_s` seconds since the first prompt held in this VM (`held_vm_id`, `held_since`; a resume from `suspended` starts them anew), and at once with `hold_s` 0, the prompt goes out with a sentence in its sender line that names since when the tools are missing.
+The runner logs `orchestrator_gate held` and `orchestrator_gate without_tools`.
+A session whose guest lacks the change `ORCHESTRATOR-RESTORE-GATE` is not held, since such a guest takes no import before the first prompt.
+
 No state of the pairing here (`state_missing`), one that does not open (`state_invalid`) or one sealed under a
 credential key epoch this device does not hold (`cred_key_missing`: it cannot be opened here either) is reported
 `missing` with nothing kept (`moves.UNKEPT`): the hub calls the claim `lost` and revokes the agent (`session_ended`), so
@@ -7184,6 +7229,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well.
+   Only the fixed answer of a pass that found nothing (`mirror.NOTHING_NEW`, ADR-2807) goes to no chat.
    A chat
    gets the messages written from its `linked_at` on.
    The mirror sends only with the cached record whose version

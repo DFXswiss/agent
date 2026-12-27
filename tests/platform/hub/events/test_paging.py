@@ -29,6 +29,8 @@ def test_a_cursor_round_trips() -> None:
         b64u_encode(b'{"at":1,"id":2}'),
         b64u_encode(b'{"at":"1","id":"a"}'),
         b64u_encode(b'{"at":1000000000000000000000000000000,"id":"a"}'),
+        b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"a"}'),
+        b64u_encode(b'{"at":' + b"9" * 5000 + b',"id":"a"}'),
         b64u_encode(b'{"id":"a","at":1}'),
     ],
 )
@@ -55,5 +57,17 @@ def test_windows_and_their_extra_fields() -> None:
     assert later == paging.Window(paged=True, limit=paging.LIST_DEFAULT, before=(AT, "a"))
     with pytest.raises(HubError):
         paging.window(None, "201", 7)
+    # a list that is always paged
+    assert paging.page(None, None) == paging.Window(paged=True, limit=paging.LIST_DEFAULT)
+    key = UUID("0193000a-0000-7000-8000-00000000000a")
+    assert paging.page(paging.encode_cursor(AT, str(key)), "2", UUID) == paging.Window(True, 2, (AT, key))
+    for before, limit in (("x", None), (None, "0"), (None, "201"), (None, "9" * 5000)):
+        with pytest.raises(HubError):
+            paging.page(before, limit)
+    # longer than the contract allows, the second one nested too deep to read: refused before it is decoded
+    for before in ("A" * (paging.CURSOR_MAX + 1), b64u_encode(b"[" * 12_000)):
+        with pytest.raises(HubError) as caught:
+            paging.page(before, None)
+        assert (caught.value.code, caught.value.detail) == ("request_invalid", {"pointers": ["/before"]})
     assert paging.cut([1, 2, 3], 2) == ([1, 2], True)
     assert paging.cut([1, 2], 2) == ([1, 2], False)
