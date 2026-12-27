@@ -388,7 +388,8 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 `runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
-V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+V7, V23, V66 of docs/platform/hub-call-inventory.md) are no condition for `stg` or `prd` since the amendment of
+2026-12-27 of ADR-1776."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
 """A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
