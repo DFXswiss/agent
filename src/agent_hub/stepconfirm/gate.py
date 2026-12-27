@@ -20,6 +20,10 @@ before the route runs (`agent_hub.http.pipeline`):
   (`POST /v1/me/step-confirmations/{id}/confirm`, a passkey assertion, `routes`) or declines it, and the agent repeats
   the identical request within the expiry.
 
+A request the hub cannot decide yet, as a membership log of the user is still to be verified after a start
+(`agent_hub.orgs.logs.LaterLogs`), is refused `503 unavailable` with `Retry-After: 1` before a confirmation is stored
+or consumed, so none is spent on a request the route would then refuse.
+
 An account without an active passkey has no person's authenticator: the gate keeps the behaviour without the feature
 (`Outcome.NO_PASSKEY`; the pipeline then admits a local agent and refuses an agent paired to a session, as before).
 The hosted orchestrator exists only for an account with a passkey (its pairing is confirmed by the person's browser
@@ -53,6 +57,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.orgs.logs import LATER
 
 Connection = psycopg.Connection[Any]
 TTL = timedelta(minutes=5)
@@ -219,6 +224,7 @@ def admit(context: HubContext, user: UUID, agent: UUID, step: Step) -> Outcome:
     with transaction(context.pool) as connection:
         if not has_passkey(connection, user):
             return Outcome.NO_PASSKEY
+        LATER.require_known(connection, user)
         request = (user, agent, step.method, step.target, step.request_sha256)
         used = connection.execute(_CONSUME, (now, *request, now)).fetchone()
         if used is not None:

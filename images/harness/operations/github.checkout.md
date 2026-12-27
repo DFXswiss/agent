@@ -4,6 +4,5 @@
   The checkout is a file tree without `.git`; it keeps the commit's execute bits, and `github.commit` takes the mode
   each file has in the workspace (set or remove the execute bit with `chmod` in your work VM, then bring the file
   back with `workvm_sync` direction `from_vm`).
-  Where you need real Git - a clean
-  checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
+  Where you need real Git, for example a clean checkout of a pull request's head with its base commit, use
   `github.bundle` instead.
