@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T05:48:20Z,203.799,8,pass,
+hub/crypto and db,2026-12-27T06:42:48Z,142.138,4,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
@@ -129,7 +129,7 @@ hub/merging,2026-12-26T19:56:23Z,410.790,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
-hub/messages,2026-12-27T04:41:40Z,82.064,4,pass,
+hub/messages,2026-12-27T06:53:04Z,76.423,4,pass,
 
 hub/milestones and modes,2026-12-27T07:01:23Z,236.113,2,fail,2027-01-10T00:00:00Z
 
@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-27T05:27:27Z,202.010,2,fail,2027-01-10T00:00:00Z
+hub/operations,2026-12-27T06:50:20Z,230.579,4,pass,
 
 hub/operations: central,2026-12-27T03:42:41Z,125.406,4,pass,
 
