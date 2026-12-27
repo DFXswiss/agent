@@ -8,6 +8,7 @@
     ["links", "jsonb"],
     ["fetched_at", "timestamp with time zone"]
   ],
+  "primary_key": ["job_id", "placement"],
   "indexes": [
     "(asked_at) WHERE wanted",
     "(fetched_at) WHERE (links IS NOT NULL)"
@@ -16,6 +17,9 @@
   "notes": {
     "columns": [
       "ADR-2852, migration 20261227073000_measuring_sources: the short-lived download links of a VM of a measuring run"
+    ],
+    "primary_key": [
+      "one per placement of a VM that asked for its source (ADR-2852)"
     ],
     "writer": [
       "the job empties the links after some minutes; a row is never deleted (E-66)"

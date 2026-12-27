@@ -68,7 +68,7 @@ COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its Review 1 comment (as the CI controller)."""
 HUB_API = 2
 """`limits.api` of a hub that takes `label_ci` in a registration."""
-PERSON_API = 18
+PERSON_API = 19
 """`limits.api` of a hub that takes `person` in `label_ci`."""
 
 TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"})

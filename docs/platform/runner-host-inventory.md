@@ -327,7 +327,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Since 2026-12-24: the second part of ML-06 (#2885, `develop` 7d69364), the fourth and fifth parts of ML-18 (#2804, `develop` e5e2957; #2802, `develop` 1c0f509), #2806 (`develop` 5f8ed9c) and the follow-ups of ML-15 and ML-16 (#2651, `develop` 7a85da7).
   - On 2026-12-27: step 1 of the second part of ML-05 (#3200, `develop` 564d32f) and the follow-up of ML-06 (#3176, `develop` 84a4ebb).
   - Later on 2026-12-27 (read at `develop` 2ed0221, so the line "Merged" above is short of them): steps 2 and 3 of the second part of ML-05 with their follow-ups (#3292, `develop` 1cbbd9c, and #3342, `develop` 0ae6144; #3348, `develop` 17e2d3b, and #3376, `develop` 37cefb8) and point (a) of ML-17 (#2965, `develop` 457deb2); see their packages.
-- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn`, the places of a device socket for calls (#3341), the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
+- Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn` (#3456), the places of a device socket for calls (#3341), the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
 - In work, an open draft of the task of ADR-2020: #3292, step 2 of the second part of ML-05 (the image executor on the archive channel); merged since (`develop` 1cbbd9c, see above).
 - Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
   - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
@@ -335,7 +335,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: steps 4 and 5 of the second part of ML-05 (step 3 merged since, see above) and ML-07 to ML-13.
   - The rest of ML-06 after its second part and #3176 has no merged code, and no open pull request builds it (the open pull requests read on 2026-12-27 at `develop` 90ac40e).
-    - What touches it since #3176 is #3355 (`develop` 7aee267), a repair of the runner tests that expect both forms of a VM's ID in the guest link answers; it builds no part of ML-06.
+    - What touches it since #3176 is #3355 (`develop` 7aee267): its runner code releases the error of a failed VM start (`agent_runner/vm/lima.py`, HOT-63), and its tests expect both forms of a VM's ID in the guest link answers; it builds no part of ML-06.
 - Closed without code of its own: defect a of ML-15, by ADR-2928 (#2928), read on 2026-12-27 at `develop` 17e2d3b (see its package).
   - Still open of ML-15: one to-do of the reviews of #2232 that #2651 named and left open, and the review to-dos of #2232 and #2651 not judged here (see its package).
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
@@ -542,7 +542,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
-      - left is the target's wiring (`placed_target` calls `Calls.add` without `spawn`) and the source's (`PlacedShell` has no `spawn`)
+      - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))
     - the places of a device socket for placed VMs: done with #3341, 16 ends of the phase `calls` beside the 4 of placed runs, each with its own lane (`agent_hub.runplace.stream`, "Lanes" and "Places")
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
@@ -701,10 +701,12 @@ The dependencies of the packages, read on 2026-12-23 in their inventories and on
 - P11b: not built (the CI job queue on the hub, WP-20); no open pull request builds it.
 - ADR-538 P4: built in parts on develop (among them #1371, #1384, #1412, #1418, #1462 and #1846, and the container mode of the logins #1860); no open pull request is titled for its rest.
   - It is the package that takes the GitHub operations, the checkouts among them, off the runner devices (ADR-538 section 7 step 5); read on 2026-12-27 at `develop` 90ac40e.
-  - The central executor is active on the hub host since the owner's approval of 2026-12-21 (#1962, `develop` 58ac228, [central-executor.md](runbooks/central-executor.md) §2 and §13).
+  - The owner approved the activation of the central executor on the hub host on 2026-12-21 (#1962, `develop` 58ac228, [central-executor.md](runbooks/central-executor.md) §2), and §13 of that runbook is the order of the activation in production.
+    - That is the authorization; whether the executor is enrolled, certified and acting in production today was read from these texts only, not checked against production.
   - Still no operation type runs there: the executor ends every operation handed to it as not executed (`agent_runner/central/execution.py:24`, `NOT_EXECUTED` at line 87).
   - The session device's side is not wired: nothing calls it (`agent_runner/central/session.py:43`), and no runner announces `central.handover` (`agent_runner/sync/ws.py`, `CENTRAL_FEATURES`), so every GitHub operation still runs in the session device's runner.
-  - Left, as ADR-538 section 4b point 8 names it: the task owner from a source the executor trusts, the `operation.params` event, the wiring of the hand-over into the pipeline, and the archive channel of sessions for the workspace types.
+  - Left, as ADR-538 section 4b point 8 names it: the task owner from a source the executor trusts, the `operation.params` event, and the archive channel of sessions for the workspace types.
+  - Left, as `agent_runner/central/session.py:43` names it: the wiring of the hand-over into the pipeline of 05-runner.md section 12.
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
 - The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened:

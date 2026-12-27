@@ -179,6 +179,8 @@ describe('parseFleet', () => {
       active_sessions: null,
       test_vms: null,
       active_test_vms: null,
+      // ADR-3035: and no devices per state, which an older hub does not send
+      states: null,
     });
     // malformed values read as not known, the device stays
     for (const active of [null, {}, { sessions: -1, vms: 0 }, { sessions: 1, vms: 1.5 }, 'x']) {
@@ -311,6 +313,8 @@ describe('parseFleet', () => {
       active_sessions: 2,
       test_vms: { ci: 0, test_run: 0 },
       active_test_vms: { ci: 0, test_run: 0 },
+      // ADR-3035: the fixture predates the devices per state, which a hub without them leaves out
+      states: null,
     });
     // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
     // are inventory only

@@ -35,6 +35,9 @@
   device (`agent-platform device retire`, `deviceretire.py`, ADR-1006) is not in it. It carries the time the hub built
   the answer for (`built_at`) and whether it is `outdated`; while it is outdated, or not stored yet (`503 unavailable`
   with `Retry-After`), the tool reads again after a second, at most five times.
+- `platform fleet-series --range [--device]`: the platform's load and work per step of a range, or one runner device's
+  CPU, memory and disk use and load figure, as `GET /v1/platform/fleet/series` and
+  `GET /v1/platform/fleet/{device}/series` send them to a platform admin (ADR-3035).
 - `security`: what the security page shows: the hash of the delivered `build-manifest.json`, its version and commit,
   whether its root key fingerprint is the pinned platform root key's, and the pinned hub key.
 """
@@ -45,6 +48,7 @@ import base64
 import hashlib
 import json
 import time
+import uuid
 from typing import Any
 
 import httpx
@@ -407,6 +411,29 @@ def platform_fleet(account: Account) -> dict[str, Any]:
     return found
 
 
+FLEET_RANGES = ("1h", "5h", "24h", "7d", "30d", "90d")
+"""The ranges of the fleet's charts (`agent_hub.monitoring.capacity.RANGES`)."""
+
+
+def platform_fleet_series(account: Account, range_id: str, device: str | None = None) -> dict[str, Any]:
+    """The platform's load and work per step of a range (`GET /v1/platform/fleet/series`), or with `device` one runner
+    device's CPU, memory and disk use and load figure (`GET /v1/platform/fleet/{device}/series`), as the hub stores
+    them (ADR-3035); the hub answers platform admins only (`forbidden`)."""
+    if range_id not in FLEET_RANGES:
+        raise PlatformError("invalid_argument")
+    path = "/v1/platform/fleet/series"
+    if device is not None:
+        try:
+            device = str(uuid.UUID(device))
+        except ValueError as error:
+            raise PlatformError("invalid_argument") from error
+        path = f"/v1/platform/fleet/{segment(device)}/series"
+    answer = account.call("GET", f"{path}?range={range_id}")
+    if not isinstance(answer.get("points"), list):
+        raise unverified("response_invalid")
+    return answer
+
+
 # --- security page ---
 
 
@@ -495,6 +522,10 @@ def _platform_settings(account: Account, args: Any, context: Context) -> dict[st
 
 def _platform_fleet(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return platform_fleet(account)
+
+
+def _platform_fleet_series(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return platform_fleet_series(account, args.range, args.device)
 
 
 def _security(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -684,6 +715,16 @@ def register(tree: Tree) -> None:
         words="geräte vms übersicht plattform admin auslastung speicher arbeitsspeicher devices fleet dashboard",
         trim="first",
     )
+    sub = tree.command(
+        group,
+        "fleet-series",
+        _platform_fleet_series,
+        "the platform's load and work per step of a range, or one device's (platform admins)",
+        example="agent-platform platform fleet-series --range 24h [--device <id>]",
+        words="auslastung verlauf diagramm plattform last gerät zeitreihe load chart history series",
+    )
+    sub.add_argument("--range", required=True, choices=FLEET_RANGES)
+    sub.add_argument("--device")
     tree.command(
         tree.commands,
         "security",

@@ -1060,7 +1060,7 @@ def test_a_web_request_that_writes_such_a_label_is_named(params: dict[str, Any],
     assert label_ci.web_facts(params).person is person
 
 
-@pytest.mark.parametrize(("api", "sent"), [(18, True), (17, False)])
+@pytest.mark.parametrize(("api", "sent"), [(19, True), (18, False)])
 def test_through_the_pipeline_the_label_of_3240_is_refused(
     store_dsn: str, github: Double, api: int, sent: bool
 ) -> None:

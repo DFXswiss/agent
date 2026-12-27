@@ -56,8 +56,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
         # auto-merge class a review confirms in `review_record` (14); the notes about a pull request (15); the query
         # `follows` of the core reviews (16); what a read of
-        # the GitHub mirror is registered for (17); `person` of the label facts (18)
-        "api": 18,
+        # the GitHub mirror is registered for (17); the query `base` of the core reviews (18); `person` of the label
+        # facts (19)
+        "api": 19,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -181,7 +182,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     finally:
         app_state.hub = original
     assert answer["limits"] == {
-        "api": 18,
+        "api": 19,
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 100,

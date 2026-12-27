@@ -438,6 +438,7 @@ The start of the light checks was refused before any request, counted as carried
 - The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
 - `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
   Both jobs read the time once more right before the claim is written, since the checks before it can take long.
+  The claim is recorded at that time, so the planner's wait for a run begins with it.
 - This is no retry of CI: no run of the head was ever asked for.
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.

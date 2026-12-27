@@ -90,7 +90,7 @@ def test_a_close_with_its_notice_is_kept_as_the_session_s_record(ops: Ops) -> No
 
 @stored
 def test_no_session_records_a_wait_for_a_person(ops: Ops) -> None:
-    """A runner before `limits.api` 18 still names the login of its label: the hub refuses and stores nothing."""
+    """A runner before `limits.api` 19 still names the login of its label: the hub refuses and stores nothing."""
     task, session = ops.session()
     seed(ops, task)
     body = update(ops, session, WAIT, closes=False, waits_for="owner-login")
