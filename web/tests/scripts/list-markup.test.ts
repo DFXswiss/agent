@@ -785,6 +785,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the folds of the earlier rollout steps, ten steps each (at most 9: MAX_N = 99 steps, ADR-1821 section 11)',
   },
+  'src/ui/release/ReleaseReviews.tsx': {
+    count: 1,
+    reason:
+      'the organisations of the user that follow the repository of one release pull request (a handful); the reviews ' +
+      'of each are an OverviewList',
+  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:
