@@ -119,16 +119,22 @@ the listed repositories (`c`, each repository by its own range of that index: gr
 planner may sort every open pull request in a file first, 100 ms at 50,000, ADR-1191) and once over those the caller
 ignores (`x`, from the caller's few rows by `core_pull_ignore_user`, each pull request by its key) and answers the
 difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
-READY: LiteralString = "p.counted AND " + review_source.ready(("h.review1_hidden", "h.review2_hidden"))
-"""Whether the summary counts `p` as `merge_ready`, over the tests of `READY_JOIN`. They read the review columns, which
-no index holds, so the summary counts these in a read of their own (`m`) over the classes `READY_CLASSES` alone: beside
-the other counts they made the summary read all 50,000 rows of the table instead of the index (ADR-1191)."""
-READY_JOIN: LiteralString = review_source.join_once(None)
-"""The tests `READY` reads; the summary lists coordinated repositories only."""
 READY_CLASSES = ("merge_ready", "superseded")
 """The classes of a counted pull request whose stored `merge_ready` can be true (`agent_hub.pulls.derive.derive` writes
 both together: `superseded` and `release` come before `merge_ready`, every class between them excludes it, and a
 release pull request is not counted)."""
+READY: LiteralString = (
+    "p.counted AND p.class IN ('"
+    + "', '".join(READY_CLASSES)
+    + "') AND "
+    + review_source.ready(("h.review1_hidden", "h.review2_hidden"))
+)
+"""Whether the summary counts `p` as `merge_ready`, over the tests of `READY_JOIN`. They read the review columns, which
+no index holds, so the summary counts these in a read of their own (`m`) over the classes `READY_CLASSES` alone: beside
+the other counts they made the summary read all 50,000 rows of the table instead of the index (ADR-1191). The ignored
+ones (`x`) are counted by the same condition, so the difference never counts a pull request on one side only."""
+READY_JOIN: LiteralString = review_source.join_once(None)
+"""The tests `READY` reads; the summary lists coordinated repositories only."""
 
 SUMMARY: LiteralString = (
     "WITH listed AS MATERIALIZED (SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch,"
@@ -153,9 +159,7 @@ SUMMARY: LiteralString = (
     " WHERE p.repo_id = r.id AND p.state = 'open') c"
     " CROSS JOIN LATERAL (SELECT count(*) AS merge_ready FROM hub.core_pull p"
     + READY_JOIN
-    + " WHERE p.repo_id = r.id AND p.state = 'open' AND p.class IN ('"
-    + "', '".join(READY_CLASSES)
-    + "') AND "
+    + " WHERE p.repo_id = r.id AND p.state = 'open' AND "
     + READY
     + ") m"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"

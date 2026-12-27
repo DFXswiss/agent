@@ -64,11 +64,6 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
 """The columns of each list; a file or a row from before the last one is read as well (ADR-2777 point 1)."""
 MAX_ROWS = 5000
 """The rows of a file the hub takes; a longer file is refused as `too_large`."""
-MAX_BYTES = 512_000
-"""The bytes of a list the hub takes, its entries merged into it (`texts`); a longer one is refused as `too_large`.
-GitHub answers no more of a single file's text (`isTruncated`, which the reader refuses the same way), so the bound
-refuses no file without entries the reader took before. It holds what one list makes the database write, and with it how
-long a statement can wait for the write-ahead log (ADR-1191)."""
 MAX_FILES = 3000
 """The entries of a list the hub takes; more are refused as `too_large`. Whoever writes one removes the oldest ones no
 row needs, so there are about as many as rows."""
@@ -231,8 +226,6 @@ def _row(name: str, fields: Sequence[str]) -> Row:
 
 def parse(name: str, text: str) -> tuple[Row, ...]:
     """The rows of the file `text` of the list `name`, in its order (module docstring)."""
-    if len(text.encode()) > MAX_BYTES:
-        raise ListUnreadable("too_large")
     header = HEADERS[name]
     found: dict[str, Row] = {}
     count = 0

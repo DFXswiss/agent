@@ -130,7 +130,7 @@ def ready(gone: tuple[str, str]) -> str:
 
 def _shown() -> dict[str, str]:
     """The expressions a page reads in place of the review columns of `p`, the stored `merge_ready` and the class, by
-    the columns' names, over the tests of `join` (module docstring)."""
+    the columns' names, over the tests of `join` or `join_once` (module docstring)."""
     found: dict[str, str] = {}
     for run in (1, 2):
         gone = f"h.review{run}_hidden"
@@ -145,7 +145,7 @@ def _shown() -> dict[str, str]:
 
 
 SHOWN = _shown()
-"""The expressions of `_shown` by the columns' names; a statement that reads them joins `join`."""
+"""The expressions of `_shown` by the columns' names; a statement that reads them joins `join` or `join_once`."""
 
 
 def params(records: bool) -> dict[str, Any]:
