@@ -81,11 +81,12 @@ def _silent(scene: Moves, session: str, since: timedelta) -> None:
     )
 
 
-def test_the_job_is_registered_once() -> None:
-    (job,) = jobs.JOBS
-    assert isinstance(job, Job)
-    assert (job.name, job.interval_seconds) == ("workplace.switched_off", jobs.INTERVAL_SECONDS)
-    assert job.run is jobs.switched_off
+def test_each_job_is_registered_once() -> None:
+    assert all(isinstance(job, Job) for job in jobs.JOBS)
+    assert [(job.name, job.interval_seconds, job.run) for job in jobs.JOBS] == [
+        ("workplace.switched_off", jobs.INTERVAL_SECONDS, jobs.switched_off),
+        ("workplace.kept", jobs.INTERVAL_SECONDS, jobs.kept),
+    ]
 
 
 def test_the_job_runs_no_statement_while_the_switch_is_on() -> None:
