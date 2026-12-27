@@ -234,7 +234,7 @@ workgroup → task, [Grundprinzip](KONZEPT.md#k-gp)).
   - Delivered by: granting batch or catch-up
 - Trigger (log entry or action): `role` → admin
   - Receives: new admin: every epoch of every workgroup it reads by inheritance and every epoch of the organization's credential key (KM-35; never `CK` of others)
-  - Delivered by: appointing batch, then catch-up of all epochs
+  - Delivered by: appointing batch, then catch-up of all epochs; the organization's credential key by catch-up alone
 - Trigger (log entry or action): `wg_create`
   - Receives: creator, every admin, granted members: `WK_1`
   - Delivered by: the creating batch (refused without these wraps)

@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T01:21:58Z,281.952,4,pass,
+hub/crypto and db,2026-12-27T01:22:28Z,104.663,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
@@ -235,7 +235,7 @@ hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
 hub/work items,2026-12-26T20:30:22Z,90.666,4,pass,
 
-hub/workflows,2026-12-27T00:53:35Z,216.875,4,pass,
+hub/workflows,2026-12-27T01:23:56Z,166.146,4,pass,
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
@@ -305,7 +305,7 @@ runner/contexts,2026-12-26T21:32:24Z,171.506,4,pass,
 
 runner/credentials,2026-12-26T23:50:22Z,76.262,2,pass,
 
-runner/crypto,2026-12-26T19:40:51Z,24.293,4,pass,
+runner/crypto,2026-12-27T01:25:49Z,20.984,4,pass,
 
 runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
 
@@ -415,7 +415,7 @@ web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
 web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
 
-web core/agents and chat,2026-12-26T22:24:18Z,8.767,4,pass,
+web core/agents and chat,2026-12-27T01:27:24Z,6.088,4,pass,
 
 web core/basics,2026-12-27T01:42:46Z,3.966,4,pass,
 
