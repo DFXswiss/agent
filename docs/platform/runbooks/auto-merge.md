@@ -160,6 +160,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
   An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
+  For `main` the setting only adds a condition: with `--base main --merge-after release_gate` the hub merges a release only once the status `release gate` passed on its head, from the next build of its facts on, and `both` takes that back (ADR-1153, amendment of 2026-12-27).
   The check run `agent/approval` a device wrote on a head before the change is judged again on that pull request's next event or within an hour.
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
@@ -335,8 +336,8 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: no task of an admin of the organization created the pull request, or the hub knows no task that created it, so the hub neither merges it nor takes it out of draft by itself (ADR-695, addendum of 2026-12-26)
   - Remedy: a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing
 - Shown: `waits_for`
-  - Meaning: the pull request carries a label `waits-for:<login>`, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
-  - Remedy: the person the label names gives what it waits for and removes the label; the hold ends with the reader's next read
+  - Meaning: the hub keeps that the pull request waits for a person, so it neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
+  - Remedy: a person with the right to it sets the pull request's auto-merge to `on` or `inherit` (its page, or `agent-platform pr auto-merge`), which ends the wait at once
 - Shown: `earlier_open`
   - Meaning: the line `Merge order` of the text names an earlier pull request (`#N first`, `after #N`) that is still open
   - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line, also of two pull requests that name each other, is corrected in the text

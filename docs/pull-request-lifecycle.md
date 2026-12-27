@@ -387,6 +387,7 @@ While it is off, the rules above hold as written.
   Without a rule the hub merges after both reviews.
   A rule lets it merge after Review 1 with Review 2 following, for every pull request or only for those whose creating task belongs to an admin of the organization.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
+  A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
   The values of 2026-12-26 are Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
 - **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge (ADR-1153, amendment of 2026-12-27).
@@ -394,8 +395,8 @@ While it is off, the rules above hold as written.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
-- **A label or an earlier pull request holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
-  A label `waits-for:<login>` holds until it is gone.
+- **A wait for a person the hub keeps, or an earlier pull request, holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.
+  The wait holds until a person ends it on agent.dfx.swiss; a label on GitHub holds nothing.
   A line `Merge order` that names an earlier pull request (`#N first` or `after #N`) holds until that pull request is no longer open; one closed without a merge holds nothing.
 - **No merge ends in silence.**
   A refused or failed merge is told to the pull request's task with its reason, and the hub tries again on the next change that can fulfil the condition.

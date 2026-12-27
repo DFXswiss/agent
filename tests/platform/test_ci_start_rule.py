@@ -144,7 +144,7 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
 RELEASE_GATE_FILE = "platform-release-gate.yml"
 """Stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the light runs, the
 results of the heavy tests (ADR-2559) and the records of the head through the API and posts the one commit status
-`release gate`, which main's ruleset requires, with every item in its run's job summary (a former
+`release gate`, which the hub's merge waits for, with every item in its run's job summary (a former
 `release gate / <item>` status already on a head is kept up to date)."""
 HEAVY_CHECK_FILE = "platform-heavy-results-check.yml"
 """ADR-2559: the heavy results check of the release pull request develop -> staging once more. A person starts it; it
@@ -170,7 +170,7 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "c4ff91e3555463d9f721cff351f93f0d8410f60d9ab5fbc1271522754cce6a27",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "4c3e77eb3189b9f5fd192bb600bc8806f8712f733d479fa8e839eedebb2c3ab4",
-    "scripts/list_entries.py": "6a7c6f6054768892c6da056fcb20f0875eafc1be1afed6a0f98c256a8d10874d",
+    "scripts/list_entries.py": "650bf6ee46875b0be730dfb999bbd0104a0eadab024891816891392dee5520ee",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
     "scripts/response_times.py": "2e85460fcae9de3700383f860926955c1b7b25c5f6937f57f9a25482c33b7d82",
     "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",

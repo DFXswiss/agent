@@ -7,6 +7,7 @@
 // an older device (`no_device_available`). Without a device that can run the login the flow says so and names a
 // missing login program (`loginDevices`, `login_cli_missing`; 2026-12-07). ADR-1892: with `org` the login of that
 // organization's subscription by an active admin, on a device that holds the organization's key (`orgLoginDevices`).
+// ADR-106: a finished login whose screen was taken over stays shown until the person closes it (`loginTakenOver`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type LoginInput,
@@ -16,6 +17,7 @@ import {
   startSubscriptionLogin,
 } from '../../core/credentials/subscriptions';
 import type { PreparedRequest } from '../../core/requests/client';
+import { loginTakenOver } from '../browser/TakeOver';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
@@ -34,6 +36,7 @@ export function SubscriptionLogin({
   org,
   onDone,
   onClose,
+  onLeft,
 }: {
   readonly input: LoginInput;
   /** The organization that owns the subscription (ADR-1892): the login of an active admin goes to a device of the
@@ -41,6 +44,10 @@ export function SubscriptionLogin({
   readonly org?: string;
   readonly onDone: () => void;
   readonly onClose: () => void;
+  /** Reads the caller's list again and nothing more: for a caller whose page offers other actions beside a finished
+   *  login that stays shown. It is called once when that login goes away, by "Close" or by another action, in place of
+   *  `onDone`, which would also close what the other action opened. */
+  readonly onLeft?: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -78,7 +85,21 @@ export function SubscriptionLogin({
       closed = true;
     };
   }, [app, phase]);
-  const done = useCallback(() => onDone(), [onDone]);
+  // whoever took the screen over still has to read why the connection ended: "Close" then reports the login as done
+  const [kept, setKept] = useState(false);
+  const prepared = phase.kind === 'request' ? phase.prepared : null;
+  const done = useCallback(() => {
+    if (prepared !== null && loginTakenOver(app.store, prepared)) setKept(true);
+    else onDone();
+  }, [app, prepared, onDone]);
+  const left = useRef(onLeft);
+  useEffect(() => {
+    left.current = onLeft;
+  }, [onLeft]);
+  useEffect(() => {
+    if (!kept) return;
+    return () => left.current?.();
+  }, [kept]);
   const retry = () => setPhase({ kind: 'starting' });
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="sublogin.flow">
@@ -105,7 +126,12 @@ export function SubscriptionLogin({
         </>
       )}
       {phase.kind === 'request' && <LoginRequest prepared={phase.prepared} onDone={done} onRetry={retry} />}
-      <button type="button" className={BUTTON} onClick={onClose} data-testid="sublogin.close">
+      <button
+        type="button"
+        className={BUTTON}
+        onClick={kept && onLeft === undefined ? onDone : onClose}
+        data-testid="sublogin.close"
+      >
         {t('subscription-login.close')}
       </button>
     </section>

@@ -85,7 +85,20 @@ _GUARD = re.compile(rb"[ \t}]*(?:if|elif|else|case|switch|catch|except)\b")
 _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 """A line that ends what a line of the same indent above it began, as the last one of a condition over several lines."""
 _STRING = rb"(?:\\.)++|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"'
-_SCRIPT_ASIDE = re.compile(_STRING + rb"|//[^\n]*+|(?<!\S)/\*[^*]*+(?:\*(?!/)[^*]*+)*+(?:\*/)?", re.DOTALL)
+_COMMENT = rb"|(?<!\S)(?P<comment>/\*[^*]*+(?:\*(?!/)[^*]*+)*+)(?P<comment_end>\*/)?"
+_REGEX = (
+    rb"|(?P<regex>(?:[(,=:\[!&|?{;]|=>|\breturn\b)\s*+/(?![/*])"
+    rb"(?:[^/\\\[\n]++|\\[^\n]|\[[^\]\\\n]*+(?:\\[^\n][^\]\\\n]*+)*+\])*+)(?P<regex_end>/)?"
+)
+"""A regular expression where a value begins; a `/` in its brackets does not close it."""
+_SCRIPT_ASIDE = {
+    (comment, regex): re.compile(
+        _STRING + rb"|//[^\n]*+" + (_COMMENT if comment else b"") + (_REGEX if regex else rb"|\n"), re.DOTALL
+    )
+    for comment in (True, False)
+    for regex in (True, False)
+}
+"""By whether a `/*` and a regular expression may still begin (`_script`)."""
 _PYTHON_ASIDE = re.compile(
     rb"'''[^'\\]*+(?:(?:\\.|'(?!''))[^'\\]*+)*+(?:''')?|"
     + rb'"""[^"\\]*+(?:(?:\\.|"(?!""))[^"\\]*+)*+(?:""")?|'
@@ -94,20 +107,16 @@ _PYTHON_ASIDE = re.compile(
     re.DOTALL,
 )
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
-comment. A quote its line does not close opens nothing, such as an apostrophe in a text or a regular expression. A `/*`
-nothing closes is no comment either (`_blank`). A template literal is not matched, because no line says whether a
-backtick opens or ends one: a `/*` in it that a later `*/` closes is taken for a comment.
+comment. A quote its line does not close opens nothing, such as an apostrophe in a text, and neither does a `/*` or a
+regular expression nothing closes. A template literal is not matched, because no line says whether a backtick opens or
+ends one: a `/*` in it that a later `*/` closes is taken for a comment.
 
 A search holds every other thread of the hub (E-87), so these patterns never go back (`*+`): a line is read at most once
-more for each kind of quote, because an escaped quote opens nothing. `_PYTHON` has no such bound: its time grows with
-the square of a run of blanks after `pytestmark =`."""
+more for each kind of quote, because an escaped quote opens nothing. What is open to its end is looked for no further, a
+comment in the file and a regular expression in its line. `_PYTHON` has no such bound: its time grows with the square of
+a run of blanks after `pytestmark =`."""
 _BLANK, _CONTINUED = (bytes(byte if byte == 10 else fill for byte in range(256)) for fill in (32, 0))
 """Every byte but a line's end as a space, or as NUL."""
-_LANGUAGES: Mapping[str, tuple[re.Pattern[bytes], re.Pattern[bytes]]] = {
-    **dict.fromkeys(("cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"), (_SCRIPT, _SCRIPT_ASIDE)),
-    "py": (_PYTHON, _PYTHON_ASIDE),
-}
-"""The markers of the test files by their ending, and what is no code there."""
 _KIND = {b"todo": TODO, b"fixme": FIXME, b"failing": FAILING, b"fails": FAILING, b"xfail": FAILING}
 
 Markers = dict[tuple[str, int], str]
@@ -142,19 +151,47 @@ def _indent(line: bytes) -> int:
     return len(line) - len(line.lstrip(b" \t"))
 
 
-def _blank(match: re.Match[bytes]) -> bytes:
-    token = match[0]
-    if token[:2] == b"/*" and not token.endswith(b"*/"):
-        return token
-    if token[:1] in b"/#":
-        return token.translate(_BLANK)
-    return token.translate(_CONTINUED) if token[:3] in (b"'''", b'"""') else token
+def _script(text: bytes) -> bytes:
+    """JavaScript with its comments as spaces."""
+    parts: list[bytes] = []
+    done = at = 0
+    comment = regex = True
+    while (match := _SCRIPT_ASIDE[comment, regex].search(text, at)) is not None:
+        token, at = match[0], match.end()
+        regex = regex or b"\n" in token
+        if match.lastgroup in ("comment", "regex"):  # nothing closes it, so the text behind its first byte is code
+            comment, regex = comment and match.lastgroup != "comment", regex and match.lastgroup != "regex"
+            at = match.start() + 1
+        elif token[:1] == b"/":
+            parts += [text[done : match.start()], token.translate(_BLANK)]
+            done = at
+    return b"".join((*parts, text[done:]))
+
+
+def _python(text: bytes) -> bytes:
+    """Python with its comments as spaces and its strings over several lines as NUL."""
+
+    def blank(match: re.Match[bytes]) -> bytes:
+        token = match[0]
+        if token[:1] == b"#":
+            return token.translate(_BLANK)
+        return token.translate(_CONTINUED) if token[:3] in (b"'''", b'"""') else token
+
+    return _PYTHON_ASIDE.sub(blank, text)
+
+
+Language = tuple[re.Pattern[bytes], Callable[[bytes], bytes]]
+_LANGUAGES: Mapping[str, Language] = {
+    **dict.fromkeys(("cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"), (_SCRIPT, _script)),
+    "py": (_PYTHON, _python),
+}
+"""The markers of the test files by their ending, and what leaves only the code there."""
 
 
 def _guarded(text: bytes, start: int) -> bool:
     """Whether the statement at `start` stands in a branch of a condition, at any depth: one of the lines above it that
-    enclose it by their indent opens one. `text` is the code as `_blank` leaves it; a line that begins with NUL
-    continues a string."""
+    enclose it by their indent opens one. `text` is the code as its language leaves it (`_LANGUAGES`); a line that
+    begins with NUL continues a string."""
     end = text.find(b"\n", start)
     own = _indent(text[start : len(text) if end < 0 else end])
     while own and start > 0:
@@ -168,7 +205,7 @@ def _guarded(text: bytes, start: int) -> bool:
     return False
 
 
-def _language(path: str) -> tuple[re.Pattern[bytes], re.Pattern[bytes]] | None:
+def _language(path: str) -> Language | None:
     """The row of `_LANGUAGES` of a test file; None for every other file."""
     found = _LANGUAGES.get(path.rpartition(".")[2])
     return None if found is None or _TEST_PATH.search(path) is None or _FOREIGN.search(path) else found
@@ -179,10 +216,10 @@ def markers(path: str, text: bytes) -> Iterator[tuple[int, str]]:
     language = _language(path)
     if language is None:
         return
-    marker, aside = language
+    marker, code_of = language
     code = b""
     for match in marker.finditer(text):
-        code = code or aside.sub(_blank, text)  # only here: most files hold no marker
+        code = code or code_of(text)  # only here: most files hold no marker
         at = match.start() + _indent(match[0])
         if code[at] != text[at] or _guarded(code, match.start()):
             continue

@@ -6,15 +6,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from agent_hub.platform import fleet_store
 
 CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "api" / "platform-fleet.response.json"
+REFERENCE = "$ref"
 TEXTS = frozenset({"description", "$comment", "title", "examples"})
-FORMS = {1: "e3b80ed96fcde8c8068037c002d1c4bda2f19c429e2dab71326a9911db16cb5d"}
-"""The form -> the digest of the contract's fields without its texts."""
+FORMS = {1: "e57c2a1678aab01824513f225e06b6641b22fb0966a00dff962fb7c5eab2b393"}
+"""The form -> the digest of the contract's fields and of every definition they name, without the texts."""
 
 
 def fields(schema: Any, *, names: bool = False) -> Any:
@@ -27,10 +29,49 @@ def fields(schema: Any, *, names: bool = False) -> Any:
     return schema
 
 
+def references(schema: Any) -> Iterator[str]:
+    """Every `$ref` below `schema`."""
+    if isinstance(schema, dict):
+        for key, value in schema.items():
+            if key == REFERENCE and isinstance(value, str):
+                yield value
+            else:
+                yield from references(value)
+    elif isinstance(schema, list):
+        for item in schema:
+            yield from references(item)
+
+
+def with_definitions(path: Path) -> dict[str, Any]:
+    """The fields of the contract at `path` and, by file and name, of every definition of another contract they name,
+    directly or through another definition."""
+    found = {path.name: fields(json.loads(path.read_text(encoding="utf-8")))}
+    open_ = [(path, reference) for reference in references(found[path.name])]
+    while open_:
+        source, reference = open_.pop()
+        name, _, pointer = reference.partition("#")
+        target = (source.parent / name).resolve() if name else source
+        key = f"{target.name}#{pointer}"
+        if target == path or key in found:
+            continue
+        definition: Any = json.loads(target.read_text(encoding="utf-8"))
+        for part in pointer.strip("/").split("/") if pointer else ():
+            definition = definition[part]
+        found[key] = fields(definition)
+        open_ += [(target, further) for further in references(found[key])]
+    return found
+
+
 def test_a_change_of_the_fleet_contract_decides_about_the_form_of_the_stored_answer() -> None:
-    found = json.dumps(fields(json.loads(CONTRACT.read_text(encoding="utf-8"))), sort_keys=True).encode("utf-8")
+    found = json.dumps(with_definitions(CONTRACT), sort_keys=True).encode("utf-8")
     digest = hashlib.sha256(found).hexdigest()
     assert FORMS.get(fleet_store.FORM) == digest, (
         "the fields of the fleet answer changed: raise fleet_store.FORM when an answer stored before no longer fits the"
         f" contract, and enter {fleet_store.FORM} or the new number here with {digest}"
     )
+
+
+def test_the_digest_covers_the_definitions_of_the_other_contracts() -> None:
+    found = with_definitions(CONTRACT)
+    assert {"common.json#/$defs/capacity_served", "common.json#/$defs/device_feature_difference"} <= found.keys()
+    assert "objects.json#/$defs/memory_use" in found

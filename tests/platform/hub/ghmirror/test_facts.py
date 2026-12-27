@@ -91,7 +91,7 @@ def test_a_merged_pull_request_names_its_merge() -> None:
 @pytest.mark.parametrize(
     ("action", "extra", "detail"),
     [
-        ("labeled", {"label": {"id": 5, "name": "waits-for:someone"}}, "waits-for:someone"),
+        ("labeled", {"label": {"id": 5, "name": "needs:tests"}}, "needs:tests"),
         ("unlabeled", {"label": {"id": 5, "name": "ci"}}, "ci"),
         ("review_requested", {"requested_reviewer": {"login": "rev-one"}}, "rev-one"),
         ("review_request_removed", {"requested_team": {"slug": "core-team"}}, "core-team"),

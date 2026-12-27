@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -38,12 +39,14 @@ def kept_facts(scene: Scene) -> dict[str, Any]:
 
 @pytest.fixture
 def stub_inputs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """`with_inputs` answers `KEPT` and records the repository it was asked for."""
+    """`with_inputs` answers `KEPT`, with a missing gate where the setting names one, and records the repository it was
+    asked for."""
     asked: list[str] = []
 
-    async def with_inputs(_read: Any, repo: str, found: hubfacts.Built) -> hubfacts.Built:
+    async def with_inputs(_read: Any, repo: str, found: hubfacts.Built, *, gated: Any = ()) -> hubfacts.Built:
         asked.append(repo)
-        return replace(found, facts={**found.facts, merge_inputs.KEY: KEPT})
+        gate = {"release_gate": "missing"} if gated else {}
+        return replace(found, facts={**found.facts, merge_inputs.KEY: {**KEPT, **gate}})
 
     monkeypatch.setattr(merge_inputs, "with_inputs", with_inputs)
     return asked
@@ -56,6 +59,20 @@ def test_with_the_executor_on_a_build_keeps_the_inputs_beside_the_facts(scene: S
     assert kept_facts(scene)[merge_inputs.KEY] == KEPT
     found = scene.decided()  # auto-merge decides on its own facts as before
     assert (found["state"], found["reason"]) == ("waiting", "executor_unavailable"), found
+
+
+def test_a_build_takes_the_release_gate_of_the_setting_along(scene: Scene, stub_inputs: list[str]) -> None:
+    """The rule `release_gate` of `hub.core_merge_rule` (ADR-1153, amendment of 2026-12-27) reaches the build, and is
+    one of the inputs whose change builds again in place of a renewal (`hubfacts._inputs`)."""
+    scene.context.config = type(scene.context.config)(features=Switches("dev", frozenset({MERGE_EXECUTOR})))
+    support.merge_rule(scene.desk, "invented-org/invented-core", "release_gate", base="main")
+    scene.run(built())
+    assert stub_inputs == ["invented-org/invented-core"]
+    assert kept_facts(scene)[merge_inputs.KEY]["release_gate"] == "missing"
+    pull: Any = SimpleNamespace(coordinated=True, conflicted=False)
+    job = hubfacts._Job(pull, scene.desk.org, False, (), scene.desk.hub.clock())  # type: ignore[arg-type]
+    without, ruled = (hubfacts._inputs(scene.context, item) for item in (job, replace(job, gated=("main",))))
+    assert without != ruled
 
 
 def test_the_engine_assesses_the_requested_head_on_the_kept_facts(scene: Scene, stub_inputs: list[str]) -> None:
