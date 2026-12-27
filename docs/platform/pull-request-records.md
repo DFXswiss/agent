@@ -1014,6 +1014,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row held for an earlier pull request (`held:earlier_open`) is built again for its age only once that pull request is no longer open.
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
+  A name a member gave a link by hand (`agent-platform pr name`) alone does not prove it either: at least one of these rows must be named by a device.
   A row the installation no longer reaches, or one the organization lists, is kept `out_of_scope` without a call to GitHub and spends none of the hour's builds.
   The assessment: `assess.assess` judges the kept build as for a core pull request, with Review 1 and Review 2 from the review records of the row's head and the merge blockers of those records.
   The records stand in for the A38 guard only in a repository without it: where the hub's read finds no trusted `.github/pr-guard.json` on the default branch, a head without a guard status counts the gate's approval (`guard_source` `approval`), and a repository with the file, or whose file does not read, waits for its guard's status (#2598).

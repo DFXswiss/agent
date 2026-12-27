@@ -110,6 +110,20 @@ describe('task tab CI', () => {
       ),
     );
     expect(rows()).toEqual(states.map((state, index) => [`c${index}`, state, String(index > 3)]));
+    // each state with its ring, and the run with the one of its own state
+    const ring = (state: HTMLElement) => state.querySelector<SVGElement>('[data-ring]')!.dataset.ring;
+    expect(screen.getAllByTestId('ci.check.state').map(ring)).toEqual([
+      'idle',
+      'idle',
+      'work',
+      'ok',
+      'bad',
+      'bad',
+      'cancel',
+      'bad',
+      'cancel',
+    ]);
+    expect(ring(screen.getByTestId('ci.run.state'))).toBe('bad');
     const [held, , running, , failed, , , error, superseded] = screen.getAllByTestId('ci.check');
     expect(within(held!).getByTestId('ci.check.state')).toHaveTextContent('Waiting for Review 1');
     expect(within(held!).getByTestId('ci.check.started')).toHaveTextContent('–');
