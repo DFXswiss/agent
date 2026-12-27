@@ -286,7 +286,7 @@ def test_a_device_that_reads_no_refusal_loses_its_socket() -> None:
         async def refuse(*_args: Any) -> bool:
             return False
 
-        net.admit = refuse  # type: ignore[method-assign]
+        net.admit = refuse  # type: ignore[assignment,method-assign]
         device, _wire = net.device(1)
         for number in range(ws.REFUSAL_BUFFER):
             await net.send(device, "run.open", number, "source")
