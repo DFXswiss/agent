@@ -358,7 +358,9 @@ def test_a_restore_tells_its_note_and_every_fact_once(
     facts = current(manager, restore_request())
     assert f"- Session ID: `{SESSION}`" in facts
     expected = notice([NOTE], facts, None, NO_SKILLS) + WITH_RULES
-    assert api_client.call("session.notice", {"session_id": SESSION}) == {"notice": expected}
+    answer = api_client.call("session.notice", {"session_id": SESSION})
+    assert answer == {"notice": expected, "mark": answer["mark"]}
+    api_client.call("session.notice_told", {"session_id": SESSION, "mark": answer["mark"]})
     assert expected.startswith(f"{harness.NOTICE_PREFIX}{NOTE}\n\n{harness.FACTS_HEADING}\n")
     assert api_client.call("session.notice", {"session_id": SESSION}) == {"notice": None}
     assert manager._meta(SESSION)["facts"] == facts

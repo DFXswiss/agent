@@ -106,7 +106,7 @@ conversation knows (``skills``), and a start whose set differs puts what changed
 the new and changed skills with their descriptions and the removed ones by name, or the whole set when what the
 conversation knows is unknown. The session reads the skills themselves with ``read_skill``. A conversation that began
 under other session rules gets the current ones the same way, in parts (``rules_notice.py``, ADR-3132).
-``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
+``hand_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
 decorated hook answer after the start - and what does not fit one answer (``harness.NOTICE_CHARS``) with the next
 ones. One rule holds for all of it: the meta file says what the conversation was last told, renewed with every text
 handed out. So a resume goes on with what is still untold (``notice.pieces``: the pieces told of a long line), and a
@@ -129,8 +129,8 @@ Extension points (modules of ``control_routes/``, ADR-027 section 4, discovered 
 A guest decision ends a live session with ``SessionManager.fail_running`` (``hook_unavailable``, ADR-064).
 
 Interface: ``SessionManager``, ``manager(context)``, ``install(context, manager)``, ``credential_provisioned``,
-``stop_session``, ``restart_session``, ``reload_session``, ``deferred_prompt``, ``take_notice``, ``notice_keys``,
-``free_uid``, ``disk_space``, ``Paths``, ``System``, ``LinuxSystem``.
+``stop_session``, ``restart_session``, ``reload_session``, ``deferred_prompt``, ``hand_notice``, ``notice_told``,
+``notice_keys``, ``free_uid``, ``disk_space``, ``Paths``, ``System``, ``LinuxSystem``.
 """
 
 from __future__ import annotations
@@ -1749,18 +1749,33 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str, room: int | None = None) -> str | None:
+        """The next text of the pending session notice for a reader that gets it for certain (``hand_notice``)."""
+        text, mark = self.hand_notice(session_id, room)
+        if mark is not None:
+            self.notice_told(session_id, mark)
+        return text
+
+    def hand_notice(self, session_id: str, room: int | None = None) -> tuple[str | None, str | None]:
         """The next text of the pending session notice, each handed out once: the facts and skills (``_take_facts``),
         then the rules that changed (``rules_notice.take``), part by part. For a prompt with ``room`` bytes left it is
-        all of the facts and, when they fit, all of the rules."""
+        all of the facts and, when they fit, all of the rules. With it the mark for ``notice_told`` when rules are in
+        it: they go out again unless their delivery is confirmed."""
         with self._lock:
             meta = self._meta(session_id)
             told = _take_facts(meta)
             while room is not None and (more := _take_facts(meta)) is not None:
                 told = f"{told}\n\n{more}"
-            text = told if isinstance(meta.get("notice"), dict) else rules_notice.take(meta, told, room)
+            text, mark = (told, None) if isinstance(meta.get("notice"), dict) else rules_notice.take(meta, told, room)
             if text is not None:
                 self._write_meta(session_id, meta)
-            return text
+            return text, mark
+
+    def notice_told(self, session_id: str, mark: str) -> None:
+        """The answer with the rules of ``mark`` went out (``rules_notice.told``)."""
+        with self._lock:
+            meta = self._meta(session_id)
+            if rules_notice.told(meta, mark):
+                self._write_meta(session_id, meta)
 
     def compacted(self, session_id: str) -> None:
         """The session's conversation was compacted (hook ``PostCompact``): one that runs on an old system prompt gets
@@ -2766,5 +2781,9 @@ def deferred_prompt(context: ControlContext, session_id: str) -> tuple[str, str]
     return manager(context).deferred_prompt(session_id)
 
 
-def take_notice(context: ControlContext, session_id: str) -> str | None:
-    return manager(context).take_notice(session_id)
+def hand_notice(context: ControlContext, session_id: str) -> tuple[str | None, str | None]:
+    return manager(context).hand_notice(session_id)
+
+
+def notice_told(context: ControlContext, session_id: str, mark: str) -> None:
+    manager(context).notice_told(session_id, mark)

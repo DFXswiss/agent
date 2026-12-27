@@ -18,7 +18,8 @@ Status: Accepted (2026-12-27).
 ## Decision
 
 1. **What a conversation knows.**
-   The session's meta file keeps the rules of the system prompt and the rules told last, each as one digest per section.
+   The session's meta file keeps the rules of the system prompt and the rules told last, each as one digest per section and one of the whole order.
+   So a section that only moved, also below another heading, is a change.
    The rules are `RULES.md` as the session reads it, without the generated context, the skills and the personal rules.
    A fresh start knows the current rules.
    A restore, a resume into a new sandbox and a meta file from before this change know none.
@@ -31,7 +32,12 @@ Status: Accepted (2026-12-27).
    Parts end where a section ends; only a section longer than a part is split, by its lines.
    Each part names its number and the count, and the first says that the rest follows.
    The facts and skills go first, over several answers when they are long, and the first part joins their last notice only when both fit.
-   The rules are known only once the last part was handed out, so a pause in between goes on with the next part.
+   The rules are known only once the last part went out, so a pause in between goes on with the next part.
+   One part is out at a time: the hook confirms it (`session.notice_told`) once its answer goes to Claude Code, and parallel hooks get none meanwhile, so the order holds.
+   A part nobody confirmed within the 15 seconds of a hook goes out again, so an answer that came too late or a restart of the guest's API loses none.
+   The confirmation holds the answer up by at most 40 ms; when it gets lost, the conversation reads that part twice, which does no harm.
+   When other rules cut a hand-over short, the conversation holds a piece that says it replaces its rules.
+   So it gets the current rules whole, also when they are the ones it knew before.
 4. **A limit for the text.**
    Rules above 24 000 bytes (`rules_notice.CORE_BYTES`) are never handed over.
    The notice then says that the rules of the instructions may be out of date, and names the sections that differ when they are known and fit the notice.

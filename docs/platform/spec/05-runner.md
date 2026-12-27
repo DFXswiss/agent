@@ -2250,7 +2250,8 @@ A row without it gets no line.
 - Pings: see §9; the `additionalContext` text is exactly the one of `03-api.md` §8.2.
 - Session notice (KOR-33, addon `hook_addons/notice.py`): after a resume or restore the first `PreToolUse`,
   `PostToolUse` or accepted `UserPromptSubmit` answer (normally the resumed prompt itself) carries the pending
-  notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
+  notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`; session rules that
+  changed follow in the next of these answers, ADR-3132), before a ping
   notice (joined by a blank line); what is over its 5 000 characters goes with the next such answers.
   Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
@@ -3255,11 +3256,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
 - Rules that changed since the conversation began ([ADR-3132](../adr/3132-a-resumed-conversation-gets-the-current-session-rules.md), `agent_guest.rules_notice`) reach it through the same notice, once per change.
   The rules are `RULES.md` as the session reads it, without the generated context, the skills and the personal rules.
-  - The meta file keeps one digest per section of the rules in the system prompt and of the rules told last.
+  - The meta file keeps one digest per section, and one of their order, of the rules in the system prompt and of the rules told last.
     A fresh start knows the current rules; a restore, a resume into a new sandbox and an old meta file know none.
   - The whole text goes out in parts of at most 5 000 characters with their head, one per decorated hook answer, whole sections where they fit.
     They wait for the last notice of the facts; the first part joins it when both fit 5 000 characters, else it comes with the next answer.
-    The rules are known only once the last part was handed out.
+    The rules are known only once the last part went out: the hook confirms each part (`session.notice_told`), one is out at a time, and a part without a confirmation goes out again after 15 seconds.
+    A hand-over that other rules cut short makes the conversation get the current ones whole, also when it knew them before.
   - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
   - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
   - The second agent program gets all of them in front of the first prompt after which they fit its limit of 64 KiB.
