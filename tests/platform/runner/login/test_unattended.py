@@ -24,6 +24,7 @@ from agent_runner.login.pages import parse
 from agent_runner.login.pty import PtyProcess
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession
 from agent_runner.login.sandbox import SandboxError
+from agent_runner.quota import after_login
 
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, Env, model_env, store_record
@@ -162,9 +163,13 @@ def record(hub: SubscriptionHub, **extra: Any) -> Subscription:
 def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    read: list[str] = []
+    monkeypatch.setattr(after_login, "soon", lambda _context, owner: read.append(owner))
+
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
         item = record(hub, mailbox=MAILBOX, note="night shifts")
         assert await unattended.login(env.context, item) == unattended.RENEWED
+        assert read == [ALICE]  # the login brings the first reading with it
         stored = hub.opened(item.id)
         assert stored["token"] == NEW_TOKEN
         assert stored["kind"] == "oauth_login"
@@ -193,12 +198,15 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
 def test_a_login_the_program_reports_for_another_account_is_not_stored(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    read: list[str] = []
+    monkeypatch.setattr(after_login, "soon", lambda _context, owner: read.append(owner))
+
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
         item = record(hub, mailbox=MAILBOX)
         world.reported = "other@example.test"
         assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
         assert world.signed_in == "team@example.test"
-        assert hub.puts == []  # the record stays as it was
+        assert (hub.puts, read) == ([], [])  # the record stays as it was
         assert f"runner.unattended failed id={item.id} reason=token_invalid" in env.log()
         assert world.closed == 1
 
