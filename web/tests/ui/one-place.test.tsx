@@ -120,6 +120,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
+  UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
@@ -373,6 +375,15 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'hub switch `start_net_free` chooses) and at the head of ' +
       'the lists "Needs a decision" and "Waiting for me" (as `SubscriptionRequests` leads the first) - the beginning ' +
       'of the one full list `/o/:org/deploys`, never a second form of it',
+  },
+  // the open steps of the reader across every organization (ADR-2911, `screens/home/OpenSteps.tsx`)
+  OpenStepList: {
+    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/NetFreeScreen.tsx'],
+    reason:
+      'what only the reader can do, the first ten on Home in either form the hub switch chooses (`start_net_free`) - ' +
+      'one component with the same read, never both at once; the full list is `/o/:org/situation?show=steps`. A step ' +
+      'whose task the reader owns may also stand in "Waiting for you", the task list of one organization by activity, ' +
+      'as every own waiting task stands in "My tasks"',
   },
   // the organization card of Home in the DFX Work design (`screens/home/OrgCard.tsx`)
   OrgCard: {
@@ -696,6 +707,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
+  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
+  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
@@ -729,10 +743,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org?show=': ['src/ui/subscriptions/UrgencyHolds.tsx'],
   // the situations and every task of one of them (their one place, rule E-61): "Situations" of Home in either form
   // (`HomeScreen.tsx`, `NetFreeScreen.tsx`) and Home's redirect of an address of before (`?show=`), and the other
-  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation
+  // organizations of their overview (`Overview.tsx`); the landing page of the tasks links no situation. The open steps
+  // of the reader have their full list there as well (`OpenSteps.tsx`, ADR-2911)
   '/o/:org/situation': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/home/OpenSteps.tsx',
     'src/ui/screens/home/Overview.tsx',
   ],
   // every person with open main agents: "By person" of the situations and Home's redirect of `?by=person`
@@ -754,9 +770,10 @@ const SHOWN = '/o/:org?show=';
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
- *  `own` names why the page keeps a presentation of its own. */
+ *  `own` names why the page keeps a presentation of its own. `view` names the module of a second full list at the same
+ *  address, chosen by the query and rendered by `module`, in the shared shell as well. */
 const SUB_PAGES: Readonly<
-  Record<string, { readonly landing: string; readonly module: string; readonly own?: string }>
+  Record<string, { readonly landing: string; readonly module: string; readonly own?: string; readonly view?: string }>
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
@@ -945,8 +962,10 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org',
     // every task of one situation of the start page: the attention list with its window, searched and ordered. While
     // the start page of net free is on (ADR-1189) its landing page links it from the number of the situation and its
-    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it)
+    // way back leads there as well (decided in `HomeSituationScreen`; `LINKS` names every place that links it). With
+    // `?show=steps` it is the full list of the reader's open steps (ADR-2911)
     module: 'src/ui/screens/home/HomeScreen.tsx',
+    view: 'src/ui/screens/home/OpenSteps.tsx',
   },
   '/o/:org/deploys': {
     landing: '/o/:org',
@@ -1164,7 +1183,7 @@ describe('the navigation tree', () => {
     );
     const modules = Object.values(SUB_PAGES)
       .filter((page) => page.own === undefined)
-      .map((page) => page.module);
+      .flatMap((page) => (page.view === undefined ? [page.module] : [page.module, page.view]));
     expect(shells.sort()).toEqual([...new Set(modules)].sort());
   });
 

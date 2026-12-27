@@ -6,7 +6,7 @@
 // reads its page with the browser of the VM and shows the VM's status; a work VM of 4 cores is offered nowhere (owner
 // decision of 2026-12-22, KONZEPT E-97, ADR-2054: a work VM has exactly 1 core), so the guest rejects it with
 // `vm_size_invalid` and the rule's sentence. The warm pool holds 4-core entries only, which no work VM request takes
-// any more: the VM is cloned on demand. The chat shows every run; closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of
+// any more: the VM is cloned on demand. No event names the VM or its runs (ADR-3022); closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of
 // the session came first; KOR-43). The measured
 // times (assignment, cold start of a pool entry) go to the iteration's artefacts (`e2e-48/work-vm.json`). T1 only.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -142,26 +142,13 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   expect(refused.map((body) => body.error.code)).toEqual(['vm_size_invalid']);
   expect(refused[0]!.error.message).toContain('A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk');
 
-  // Every run is recorded (command, final state, exit code) and shown in the chat; one VM was created.
-  const runs = (await taskBodies(page, orchestrator, onboarded, task, 'workvm.run')).filter(
-    (body) => body.state !== 'running',
-  );
-  expect(runs.map((body) => [body.kind, body.state, body.exit_code])).toEqual([
-    ['exec', 'exited', 1],
-    ['exec', 'exited', 0],
-    ['exec', 'exited', 0],
-    ['browse', 'exited', 0],
-  ]);
-  // the hub stores no output (owner decision of 2026-12-12): only its size; the session read it from the VM
-  expect(runs.map((body) => body.output)).toEqual([undefined, undefined, undefined, undefined]);
-  expect(Number(runs[2]!.output_bytes)).toBeGreaterThan(0);
-  await expect(page.getByTestId('chat.workvm.run')).toHaveCount(4, { timeout: 30_000 });
-  const created = (await taskBodies(page, orchestrator, onboarded, task, 'workvm.state')).filter(
-    (body) => body.state === 'created',
-  );
-  expect(created.length).toBe(1);
-  expect(created[0]!.workvm_id).toBe(runs[0]!.workvm_id);
-  expect(new Set(runs.map((body) => body.workvm_id)).size).toBe(1);
+  // One VM served the task, by the runner's own record.
+  expect(
+    await runnerStore<{ n: number }>(
+      orchestrator,
+      `SELECT count(*)::int AS n FROM runner.workvm WHERE task_id = '${uuid(task)}'`,
+    ),
+  ).toEqual([{ n: 1 }]);
 
   // 3. Closing the task ends the session; the VM goes with it.
   await page.getByTestId('task.close').click();
@@ -178,19 +165,9 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
       { timeout: 180_000, intervals: [2_000] },
     )
     .toEqual([{ state: 'deleted', delete_reason: 'closed', cpus: 1 }]);
-  await expect
-    .poll(
-      async () =>
-        (await taskBodies(page, orchestrator, onboarded, task, 'workvm.state')).map((body) => [
-          body.state,
-          CLOSED.has(String(body.reason)) ? 'closed' : body.reason,
-        ]),
-      { timeout: 60_000 },
-    )
-    .toEqual([
-      ['created', null],
-      ['deleted', 'closed'],
-    ]);
+  // A work VM is not logged (ADR-3022): neither its runs nor its life left an event.
+  expect(await taskBodies(page, orchestrator, onboarded, task, 'workvm.run')).toEqual([]);
+  expect(await taskBodies(page, orchestrator, onboarded, task, 'workvm.state')).toEqual([]);
 
   const dir = join(e2e.iterationDir, 'e2e-48');
   mkdirSync(dir, { recursive: true });

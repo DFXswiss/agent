@@ -878,6 +878,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.open_steps",
+      "group": "read"
+    },
+    {
       "action": "read.me.tasks.counts",
       "group": "read"
     },
@@ -2191,6 +2195,10 @@
     },
     {
       "action": "org.pull_overview",
+      "group": "org"
+    },
+    {
+      "action": "org.unique_name",
       "group": "org"
     },
     {

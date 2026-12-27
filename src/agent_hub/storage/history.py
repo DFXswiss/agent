@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_task_handling": (Kept(ORG, ("org_id",)),),
         # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
+        # the org's current unique name, overwritten by an admin's change (ADR-2813)
+        "org_current_name": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -1156,6 +1158,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts and removed at 0; every session is in hub.session"
             " (20261222182519_session_active_order)",
         ),
+        "audit_count": (
+            "3c",
+            "the number of audit rows per workgroup, organization, ten minutes and UTC day, action and result with"
+            " their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts)",
+        ),
+        "audit_prefix_count": (
+            "3c",
+            "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and UTC day with"
+            " their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts)",
+        ),
         "session_figure": (
             "3c",
             "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
@@ -1396,6 +1410,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
             " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
+        ),
+        "audit_count_cursor": (
+            "cursor",
+            "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
+            " by its steps (V54, 20261226113000_audit_counts); not exported, so a restored hub counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",
