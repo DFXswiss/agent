@@ -349,6 +349,8 @@ CONTRIBUTING_TEXTS: list[str | None] = [
     "No rule here.",
     (ROOT / "CONTRIBUTING.md").read_text("utf-8"),
     "Visible summary: at most one sentence of English, labeled `EN:` / `DE:` on their own lines.\n",
+    "Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:`"
+    " on their own lines.\nRequired summary: both `EN:` and `DE:`, in every pull request.\n",
 ]
 
 
@@ -381,6 +383,9 @@ PULLS: list[dict[str, Any]] = [
     {"title": "no prefix", "body": GOOD, "changed_files": 3},
     {"title": TITLE, "body": "EN:\nOnly a summary.", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nDocs.\n\nProduction impact: none - docs only", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nReview 1: no defects.\n\nDE:\nEins.\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nReview 1: no defects.\n\nDE:\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\n\nDE:\nEins.\n", "changed_files": 1},
     {"title": 5, "body": None, "changed_files": 600},
     {
         "title": "Release",

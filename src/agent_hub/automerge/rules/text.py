@@ -1389,7 +1389,9 @@ def pull_request(
     shaped = pull_shape(title) + pull_shape(body)
     found = title_of(title, rule)
     if shaped:
-        found = _once(shaped)
+        # the text's content is judged alone, but a missing or empty summary block holds Ready beside it
+        blocks = summary(body, rule, pull=True, page_line=page_line) if rule.both else []
+        found = _once([*shaped, *(item for item in blocks if not item.holds)])
     elif not body.strip():
         found = _once([*found, MISSING, *([_no_block(rule)] if rule.both else [])])
     else:

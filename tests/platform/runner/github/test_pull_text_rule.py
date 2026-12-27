@@ -94,6 +94,11 @@ def test_a_text_without_the_german_block_is_refused_but_holds_no_merge(markdown_
         assert [(item.code, item.holds) for item in judged(body + rest)] == [("summary_missing", False)], body
     # an empty text holds the merge as before, and names the missing block beside it
     assert [item.holds for item in judged("")] == [True, False]
+    # a text that reports review results is held for that, and names a missing or empty block beside it
+    reports = "EN:\nReview 1: no defects.\n\n"
+    for body, named in ((reports, 1), (reports + "DE:\n\n", 1), (reports + "DE:\nEins.\n\n", 0)):
+        expected = [("review_unmarked", True), *[("summary_missing", False)] * named]
+        assert [(item.code, item.holds) for item in judged(body + rest)] == expected, body
 
 
 @pytest.mark.parametrize(
