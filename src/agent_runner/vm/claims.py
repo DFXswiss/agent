@@ -37,6 +37,9 @@ class Work:
     """Its golden; None: not known before the work ended."""
     shared: bool = True
     """Any session of the workgroup may use the VM afterwards (False: made for one task, ADR-112, or it goes)."""
+    program: str | None = None
+    """The agent program of the session the VM is made or restarted for, None without one: only a session of the same
+    program shares the VM afterwards (ADR-3028)."""
     done: asyncio.Event = field(default_factory=asyncio.Event)
 
 

@@ -36,3 +36,6 @@ shard-times.json
 
 # `test-results/` above means reports of Playwright; the entries of the list of the test runs are committed (ADR-3245)
 !docs/platform/test-results/
+# an entry before it is whole (`scripts/list_entries.py`)
+docs/platform/test-results/*.new
+docs/platform/measurements/response-times/*.new

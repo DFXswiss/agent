@@ -201,6 +201,8 @@ FEATURES = (
     "mac.refusal",
     "loki.pending",
     "program.sessions",
+    "start.confirmed",
+    "subagent.beside",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -284,6 +286,11 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
 contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
+(`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
+first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
+its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
+back to its parent's device only when it announced it;
 `program.sessions` - it runs every session type on the second agent program as on the first one: it starts a session
 whose entry names `guest_change` only in a VM whose guest holds that change (`sessions.start`), a window of the second
 program needs its terminal (ADR-544), and it opens the record of the second program of an organization of its owner for
