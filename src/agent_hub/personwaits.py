@@ -50,6 +50,9 @@ def waits(connection: Any, pull_id: UUID) -> bool:
 def end(connection: Any, *, wg: UUID, epoch: int, tag: str, user: UUID, now: datetime) -> bool:
     """End the wait of the pull request of a link by the person `user`; whether there was one. The pull request is the
     one the link's setting row keeps (`hub.pr_link_auto_merge`, written before) or its naming row (`hub.pr_link_pull`);
-    every table is read by a unique key from them, so the statement reads at most three pull requests."""
+    every table is read by a unique key from them, so the statement reads at most three pull requests.
+
+    The wait belongs to the pull request and not to a link. So a link of any workgroup of the organization that names
+    the pull request ends it, on purpose: the caller has checked that the person may write in the link's workgroup."""
     found = connection.execute(_END, {"wg": wg, "epoch": epoch, "tag": tag, "user": user, "now": now})
     return bool(found.rowcount)

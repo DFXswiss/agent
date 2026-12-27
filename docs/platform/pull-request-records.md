@@ -970,7 +970,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
   A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
   While the checks of the head are pending and the row is not busy, the next read is five minutes away, so green checks are seen within five minutes.
-  A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `waits_for`, `earlier_open`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
+  A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `earlier_open`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
   The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
   That budget is kept in the memory of each hub process, so it bounds the one reader of one process and starts empty after a restart.
   The read takes the reader's own client role and shares the reader's one rate guard of the installation, so a hold of either holds both and the reader's state names it (#2549).

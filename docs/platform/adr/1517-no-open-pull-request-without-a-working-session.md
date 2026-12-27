@@ -122,7 +122,7 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - Every reader reads that row: this guard, the holds of Ready and the merge ([ADR-695](695-auto-merge-per-task-and-pull-request.md)), the coordinator, auto-fix and the situations of a task.
   A label `waits-for:<login>` that somebody sets on GitHub holds nothing.
 - A person ends a wait with the pull request's auto-merge setting `on` or `inherit`, and holds a pull request with the setting `off`.
-- No session starts a wait, since a session waits for no person ([ADR-2911](2911-a-session-does-not-interrupt-its-work-with-questions.md)).
+- No session starts a wait, since a session waits for no person ([ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 - The hub refuses every operation of a session whose labels name `waits-for:<login>` with `label_forbidden` (`agent_hub.operations.labels`, check H3a), whether it adds the label or keeps it.
   Its runner names the fact, since the labels are sealed for the hub; the answer tells the session to leave the label out and to do the work.
   A runner before `limits.api` 18 does not name the fact, so such a label can still appear until its device is updated; it holds nothing.

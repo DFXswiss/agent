@@ -8,11 +8,14 @@ from pathlib import Path
 import pytest
 
 import agent_hub.db
+from agent_hub.automerge import store
+from agent_hub.crypto.ids import uuid7
 from tests.platform.hub import person_waits
 from tests.platform.hub.automerge.support import NUMBER
-from tests.platform.hub.automerge.test_decision import facts, setting
+from tests.platform.hub.automerge.test_decision import TAG, facts, setting
 from tests.platform.hub.automerge.test_selfmerge import switched
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.tasks.support import audit_rows
 
 MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261227120033_pull_person_wait.sql"
 
@@ -59,3 +62,59 @@ def test_only_a_person_who_lets_it_merge_ends_the_wait(checkpoints: Checkpoints,
     assert setting(checkpoints, value)[0] == 200
     [(ended, by)] = desk.rows("SELECT ended_at IS NOT NULL, ended_by IS NOT NULL FROM hub.pull_person_wait")
     assert (ended, by) == (ends, ends)
+
+
+def named(checkpoints: Checkpoints, table: str) -> None:
+    """The link names its pull request by its naming row alone (`hub.pr_link_pull`): one of a core repository, or one
+    outside them that the hub keeps in `hub.pull_record_pull`."""
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link_auto_merge SET repo_id = NULL, number = NULL")
+    if table == "core_pull":
+        [(repo,)] = desk.rows(
+            "SELECT r.full_name FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.number = %s",
+            NUMBER,
+        )
+    else:
+        repo = "example-org/outside"
+        desk.execute(
+            "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+            " updated_at) SELECT %s, %s, l.wg_id, %s, %s, %s, l.task_id, now(), now(), now() FROM hub.pr_link l"
+            " WHERE l.tag = %s",
+            uuid7(),
+            desk.org,
+            repo,
+            NUMBER,
+            "a" * 40,
+            TAG,
+        )
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " VALUES (%s, 1, %s, %s, %s, %s, 'device', now()) ON CONFLICT (wg_id, epoch, tag)"
+        " DO UPDATE SET repo = EXCLUDED.repo, number = EXCLUDED.number",
+        desk.wg,
+        TAG,
+        desk.org,
+        repo,
+        NUMBER,
+    )
+
+
+@pytest.mark.parametrize("table", ["core_pull", "pull_record_pull"])
+def test_an_unchanged_setting_ends_the_wait_of_the_pull_request_the_link_names(
+    checkpoints: Checkpoints, table: str
+) -> None:
+    switched(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    assert setting(checkpoints, "on")[0] == 200
+    named(checkpoints, table)
+    assert setting(checkpoints, "on")[0] == 200
+    audited = len(audit_rows(desk, store.AUDIT_SETTING))
+    # without a wait the same setting is no write
+    assert setting(checkpoints, "on")[0] == 200
+    assert len(audit_rows(desk, store.AUDIT_SETTING)) == audited
+    person_waits.wait(desk, table=table, number=NUMBER)
+    assert setting(checkpoints, "on")[0] == 200
+    assert desk.rows("SELECT ended_at IS NOT NULL, ended_by IS NOT NULL FROM hub.pull_person_wait") == [(True, True)]
+    rows = audit_rows(desk, store.AUDIT_SETTING)
+    assert len(rows) == audited + 1
+    assert rows[-1][3]["setting"] == "on"
