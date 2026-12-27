@@ -224,7 +224,8 @@ describe('the address stored for the owner', () => {
     // the hub holds none: missing; one that does not open here, or an answer that does not say, is not
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [] }));
     expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: true });
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [{ ...entry, epoch: 9 }] }));
+    const unopened = { ...entry, address: { ...entry.address, epoch: 9 } };
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [unopened] }));
     expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });

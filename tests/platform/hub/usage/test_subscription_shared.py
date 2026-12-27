@@ -472,7 +472,7 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
     assert line["values"][1:] == [70.0, 100.0, 100.0]
     assert [mark["at"] is not None for mark in line["milestones"]] == [True, True, True]
     # only its owner can log it in: the owner's own list asks for that login, and the owner's tile counts it; the
-    # caller, who may only use it, is asked nothing (the rows of `shared` carry no need)
+    # caller, who may only use it, sees the same need in `shared` and is asked nothing (ADR-1892 section 6f)
     for actor, requests in ((reader, 1), (writer, 0)):
         listed = actor.browser.get("/v1/me/subscriptions")
         assert listed.status_code == 200, listed.text
@@ -482,8 +482,7 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
         assert attention.json()["subscription_requests"] == requests
         if actor is writer:
             assert refused not in needs
-            assert all("need" not in item for item in listed.json()["shared"])
-            continue
+            needs = {item["id"]: item["need"] for item in listed.json()["shared"]}
         since = format_time(clock - timedelta(minutes=5))
         assert needs[refused] == {"cause": "provider_refused", "blocker": "manual", "since": since}
         assert needs[usable] is None

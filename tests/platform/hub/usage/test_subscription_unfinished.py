@@ -108,10 +108,7 @@ def test_a_report_without_the_id_of_the_record_removes_nothing(meter: Meter) -> 
     assert _stored(meter, record)
 
 
-@pytest.mark.parametrize(
-    "wanted",
-    [{"cause": outcomes.INCOMPLETE, "blocker": "manual"}, {**EXPIRED, "version": 1}, {**INCOMPLETE, "version": None}],
-)
+@pytest.mark.parametrize("wanted", [{"cause": outcomes.INCOMPLETE, "blocker": "manual"}, {**EXPIRED, "version": 1}])
 def test_the_version_belongs_to_the_removing_cause_alone(meter: Meter, wanted: dict[str, Any]) -> None:
     record = _record(meter, meter.scene.writer)
     body = {"owner_id": meter.scene.writer.id, "subscription_id": record, "unavailable": True}

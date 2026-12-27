@@ -196,7 +196,7 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     states = _states(writer)
     assert states[used_up] == {"usable": False, "binding": "five_hour", "release": format_time(soon)}
     assert states[free] == {"usable": True, "binding": "seven_day", "release": None}
-    assert states[unread] == {"usable": True, "binding": None, "release": None}
+    assert states[unread] == {"usable": False, "binding": None, "release": None}  # refused (ADR-1892 section 6f)
     assert states[primary] == {"usable": False, "binding": "seven_day", "release": format_time(later)}
 
 

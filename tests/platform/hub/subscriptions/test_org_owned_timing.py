@@ -31,6 +31,7 @@ from tests.platform.hub.credentials.login_timing import slowest as job_slowest
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE, HubTime
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
 from tests.platform.hub.subscriptions.outcome_support import FAILED
 from tests.platform.hub.subscriptions.test_org_owned import (
     KIND,
@@ -58,8 +59,10 @@ def _seed(studio: Studio) -> tuple[str, list[str]]:
             )
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
-                (rid, studio.org, KIND, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
+                " owner_kind, created_at, is_primary, address, address_epoch)"
+                " VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false, %s, 1)",
+                (rid, studio.org, KIND, _header_text(record), _raw(record["ct"]), _raw(record["sig"]))
+                + (now, now, SEALED),
             )
             ids.append(rid)
         for rid in ids:

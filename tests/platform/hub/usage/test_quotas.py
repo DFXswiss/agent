@@ -51,7 +51,11 @@ def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
     # the admin may use both devices as well, but has no subscription
     assert _expected_owners(meter, meter.low.id, [scene.admin.id]) == [scene.admin.id]
     # an API-key credential is no subscription
-    meter.execute("UPDATE hub.credential SET kind = 'anthropic_api_key' WHERE owner_id = %s", scene.reader.id)
+    meter.execute(
+        "UPDATE hub.credential SET kind = 'anthropic_api_key', address = NULL, address_epoch = NULL"
+        " WHERE owner_id = %s",
+        scene.reader.id,
+    )
     assert meter.poll_owners(meter.low) == [scene.writer.id]
 
 

@@ -29,6 +29,7 @@ from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.tool.conftest import make_tool
 
 from .support import STEP_CONFIRMATION_OFF, Person, RealHub, pair, person, run_ok
@@ -83,7 +84,7 @@ def further_subscription(account: Account, note: str) -> str:
     return record_id
 
 
-def write_records(who: Person) -> dict[str, str]:
+def write_records(real: RealHub, who: Person) -> dict[str, str]:
     """What the person's current agent writes: a further subscription ("measure only"), a primary and a further
     mailbox and a primary and a further GitHub account; the IDs of the further ones."""
     account = account_of(who)
@@ -95,6 +96,7 @@ def write_records(who: Person) -> dict[str, str]:
         identity = github_identity(account, "example-further")
     finally:
         account.close()
+    seen(real.harness)  # no device measures the subscription here, and only a record with an outcome is listed
     return {"subscription": sub, "mailbox": mailbox, "github": identity}
 
 
@@ -110,7 +112,7 @@ def test_a_new_pairing_on_the_same_computer_orphans_nothing(real: RealHub) -> No
     carol = person(real, "Carol")
     pair(real, carol)
     first = carol.agent_id
-    ids = write_records(carol)
+    ids = write_records(real, carol)
     # the second `pair` on this computer is refused: nothing reaches the hub, the agent stays
     refused = carol.tool.run("pair", "--hub", real.origin, "--name", "Claude Code")[1]
     assert (refused["error"], refused["agent_id"]) == ("already_paired", first)
@@ -150,7 +152,7 @@ def test_a_replacement_from_another_computer_orphans_nothing_either(real: RealHu
     gus = person(real, "Gus")
     pair(real, gus)
     first = gus.agent_id
-    ids = write_records(gus)
+    ids = write_records(real, gus)
     moved = dataclasses.replace(gus, tool=make_tool(real.root / "gus-second"))
     pair(real, moved)  # nothing is paired on the second computer: no --replace needed
     agents = {row["agent_id"]: row["state"] for row in run_ok(moved.tool, "agents", "list")["agents"]}
@@ -175,7 +177,7 @@ def test_further_records_of_a_revoked_agent_are_never_re_signed(real: RealHub) -
     erin = person(real, "Erin")
     pair(real, erin)
     revoked = erin.agent_id
-    ids = write_records(erin)
+    ids = write_records(real, erin)
     # the agent leaves every log itself
     assert run_ok(erin.tool, "agents", "revoke", "--id", revoked)["this_agent_revoked"] is True
     pair(real, erin)  # nothing is paired here any more: no --replace needed
