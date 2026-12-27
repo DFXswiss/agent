@@ -54,7 +54,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.orchestration import events, store
 from agent_hub.orchestration.holder import HOSTED
-from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 BUSY, QUIET = timedelta(minutes=10), timedelta(minutes=25)
@@ -298,12 +297,11 @@ def cancel(connection: Connection, user: UUID, row: Row, reason: str, now: datet
 def _order(connection: Connection, user: UUID, facts: Facts, now: datetime) -> bool:
     """Order the next pass with the open events; whether there is one."""
     found = events.opened(connection, user, now)
-    readable = rights.readable_wgs(connection, user, [event.wg for event in found if event.wg is not None])
-    named = [event for event in found if event.wg in readable]
+    named = [event for event in found if event.readable]
     own = [event for event in named if not event.led]
     last = facts.row.last_at
     if not own and last is not None and now < last + interval(facts):
-        # what woke the sweep were events of tasks the user reads no more: they go, and those led by another wait
+        # what woke the sweep is gone: events of tasks the user reads no more go too, and those led by another wait
         events.take(connection, user, [event.task for event in found if event not in named])
         return False
     events.take(connection, user, [event.task for event in found])
@@ -334,13 +332,28 @@ def _lost(facts: Facts, found: Standing) -> str | None:
 
 
 def _renews(facts: Facts, found: Standing, now: datetime) -> bool:
-    """Whether the working session renews its claim: less than half of it is left."""
-    return found.state == RUNNING and facts.claim is not None and facts.claim.expires_at - now < CLAIM / 2
+    """Whether the working session renews its claim: less than half of it is left. After a pause it does so too, until
+    it ends the pass it works on."""
+    works = found.state == RUNNING or (found.state == PAUSED and facts.session_state == "working")
+    if not works or facts.claim is None or facts.claim.holder != HOSTED:
+        return False
+    return facts.claim.expires_at - now < CLAIM / 2
+
+
+def _frees(facts: Facts, found: Standing) -> bool:
+    """Whether the hosted orchestrator's claim ends: the passes are paused and its session works no more."""
+    held = facts.claim is not None and facts.claim.holder == HOSTED
+    return found.state == PAUSED and held and facts.session_state != "working"
 
 
 def _acts(facts: Facts, found: Standing, now: datetime) -> bool:
     due = found.state == SCHEDULED and cast(datetime, found.next_at) <= now
-    return due or _lost(facts, found) is not None or _renews(facts, found, now)
+    return due or _lost(facts, found) is not None or _frees(facts, found) or _renews(facts, found, now)
+
+
+def _free(connection: Connection, user: UUID, now: datetime) -> None:
+    store.release_claim(connection, user, HOSTED, now)
+    audit(connection, user, now, "release", action=CLAIM_AUDIT, holder=HOSTED.name, holder_agent=None)
 
 
 def step(connection: Connection, user: UUID, now: datetime) -> UUID | None:
@@ -357,6 +370,9 @@ def step(connection: Connection, user: UUID, now: datetime) -> UUID | None:
         if lost is not None:
             cancel(connection, user, facts.row, lost, now)
             return None
+        if _frees(facts, found):
+            _free(connection, user, now)
+            return None
         if _renews(facts, found, now):
             store.renew_claim(connection, user, HOSTED, now + CLAIM, now)
         elif not _acts(facts, found, now) or not _order(connection, user, facts, now):
@@ -368,17 +384,17 @@ def step(connection: Connection, user: UUID, now: datetime) -> UUID | None:
 
 def pause(connection: Connection, user: UUID, now: datetime) -> bool:
     """The user pauses the passes: the open one is cancelled and the claim is free; whether that changed anything. A
-    pass the session already works on goes on. The caller holds the audit lock."""
+    pass the session already works on goes on, so the claim of a working session stays until it rests (`_frees`): no
+    other orchestrator runs passes next to it. The caller holds the audit lock."""
     row = read_row(connection, user, lock=True)
     if row.paused_at is not None:
         return False
     if row.pass_id is not None:
         cancel(connection, user, row, PAUSED, now)
     connection.execute("UPDATE hub.orchestrator_passes SET paused_at = %s WHERE user_id = %s", (now, user))
-    claim = store.claim(connection, user, now)
-    if claim is not None and claim.holder == HOSTED:
-        store.release_claim(connection, user, HOSTED, now)
-        audit(connection, user, now, "release", action=CLAIM_AUDIT, holder=HOSTED.name, holder_agent=None)
+    facts = read(connection, user, now)
+    if _frees(facts, standing(facts, now)):
+        _free(connection, user, now)
     audit(connection, user, now, PAUSED, ("user", user))
     return True
 
@@ -395,13 +411,15 @@ def resume(connection: Connection, user: UUID, now: datetime) -> bool:
 # --- who is looked at, and what the user sees -------------------------------------------------------------------------
 
 _CANDIDATES = (
-    "SELECT h.user_id, p.pass_id IS NOT NULL OR (p.paused_at IS NULL"
+    "SELECT h.user_id, p.pass_id IS NOT NULL OR (p.paused_at IS NOT NULL AND EXISTS (SELECT 1"
+    " FROM hub.orchestrator_claim f WHERE f.user_id = h.user_id AND f.ended_at IS NULL AND f.expires_at > %(now)s"
+    " AND f.holder_name = 'hosted')) OR (p.paused_at IS NULL"
     " AND (p.not_before IS NULL OR p.not_before <= %(now)s)"
-    f" AND {events.watching('h.user_id')}"
+    f" AND {events.may_watch('h.user_id')}"
     " AND NOT EXISTS (SELECT 1 FROM hub.orchestrator_claim c WHERE c.user_id = h.user_id AND c.ended_at IS NULL"
     " AND c.expires_at > %(now)s AND c.holder_name <> 'hosted')"
     " AND (p.last_at IS NULL OR p.last_at <= %(quiet)s"
-    f" OR (p.last_at <= %(busy)s AND {events.among_working('h.user_id')}) OR {events.waking('h.user_id')}))"
+    f" OR (p.last_at <= %(busy)s AND {events.among_working('h.user_id')}) OR {events.may_wake('h.user_id')}))"
     f" FROM (SELECT DISTINCT o.user_id FROM {ROWS} o WHERE o.user_id > %(after)s ORDER BY o.user_id LIMIT %(limit)s) h"
     " LEFT JOIN hub.orchestrator_passes p ON p.user_id = h.user_id ORDER BY h.user_id"
 )

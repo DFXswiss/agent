@@ -279,6 +279,24 @@ def test_an_event_of_a_task_the_user_reads_no_more_wakes_nobody(hosted: Hosted) 
     assert (hosted.seen()["events"], hosted.row().pass_id) == (0, None)
 
 
+def test_nothing_tells_of_a_task_whose_workgroup_the_user_reads_no_more(crew: Crew) -> None:
+    """Neither the events, the interval nor the state: the watch outlives the access."""
+    hosted = Hosted(crew, watching=False)
+    task = hosted.watched()
+    wg = hosted.apart(task)
+    hosted.steer("pause")
+    hosted.turn(task, "idle")
+    assert hosted.seen()["events"] == 1
+    hosted.turn(task, "working")
+    assert hosted.seen()["interval_seconds"] == 600
+    hosted.revoke(wg)
+    seen = hosted.seen()
+    assert (seen["events"], seen["interval_seconds"]) == (0, 1500)
+    hosted.turn(task, "failed")
+    assert hosted.seen()["events"] == 0
+    assert (hosted.steer("resume")["reason"], hosted.sweep(60), hosted.steps()[-1]) == ("no_watched_task", 0, "resumed")
+
+
 # --- the leads ---
 
 
@@ -310,6 +328,33 @@ def test_older_events_of_led_tasks_do_not_delay_an_own_one(hosted: Hosted, monke
     text = hosted.passed()["text"]
     assert (f"- task {own}: idle" in text, sum(task in text for task in led)) == (True, 1)
     assert hosted.seen()["events"] == 2  # they wait for the next pass
+
+
+def test_an_event_behind_more_events_of_led_tasks_than_a_look_reads_wakes(hosted: Hosted) -> None:
+    """A look reads the newest events, so the one that just came is always among them."""
+    hosted.sweep()
+    hosted.passed()
+    now = hosted.hub.clock()
+    hosted.desk.execute(
+        "INSERT INTO hub.orchestrator_watch (user_id, task_id, since, event, event_at)"
+        " SELECT %s, gen_random_uuid(), %s, 'idle', %s FROM generate_series(1, %s)",
+        hosted.user,
+        now,
+        now,
+        events.SCAN_MAX,
+    )
+    hosted.desk.execute(
+        "INSERT INTO hub.orchestrator_lead (user_id, target, task_id, holder_agent, holder_name, since, until, way)"
+        " SELECT user_id, task_id::text, task_id, user_id, 'release-lead', since, %s, 'set'"
+        " FROM hub.orchestrator_watch WHERE user_id = %s AND event_at IS NOT NULL",
+        now + timedelta(days=7),
+        hosted.user,
+    )
+    own = hosted.watched()
+    hosted.hub.clock.advance(1)
+    hosted.turn(own, "idle")
+    assert hosted.sweep() == 1
+    assert f"- task {own}: idle" in hosted.passed()["text"]
 
 
 def test_a_led_task_wakes_again_after_the_expiry_or_the_handover(hosted: Hosted) -> None:
@@ -465,6 +510,21 @@ def test_the_user_pauses_and_resumes_the_passes(hosted: Hosted) -> None:
     assert hosted.sweep() == 1
     assert task in hosted.passed()["text"]
     assert hosted.steps() == ["ordered", "cancelled", "paused", "resumed", "ordered", "delivered"]
+
+
+def test_a_pause_keeps_the_claim_until_the_running_pass_ends(hosted: Hosted) -> None:
+    """The session works on, so another orchestrator that took the claim would run passes next to it."""
+    hosted.sweep()
+    hosted.passed()
+    hosted.state("working")
+    assert hosted.steer("pause")["holder"] == hosted.crew.hosted.holder
+    assert refusal(hosted.crew.main.claim("take"))[1] == "claim_held"
+    assert hosted.sweep(40) == 0
+    assert hosted.crew.main.read()["claim"]["expires_at"] == hosted.crew.later(minutes=45)
+    hosted.rest()
+    assert hosted.sweep() == 0
+    assert (hosted.seen()["state"], hosted.seen()["holder"]) == ("paused", None)
+    assert hosted.crew.main.claim("take")[0] == 200
 
 
 def test_every_orchestrator_of_the_user_steers_them_and_a_session_is_refused(hosted: Hosted) -> None:

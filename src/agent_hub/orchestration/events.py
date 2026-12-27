@@ -6,6 +6,10 @@ is missed. A row keeps the newest event no pass has named yet: several of one ta
 a pass is open or runs stays for the next (`passes`). Only the kind is kept, never a title, a text or a reason.
 
 An event is recorded only for a user with a hosted orchestrator, and never for that orchestrator's own task.
+
+A watch outlives the user's access to the workgroup of its task, so whatever tells the user or the orchestrator
+something about a watched task asks for the access again (`in_reach`): a task the user reads no more counts, wakes and
+is named nowhere, also in a pass that was ordered before. Only the user's own access counts, not a support release.
 """
 
 from __future__ import annotations
@@ -38,7 +42,8 @@ started has none."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
-"""The open events one look at a user reads at most."""
+"""The open events one look at a user reads at most, the newest ones: an event that just came is always among them, so
+older ones of tasks another orchestrator leads never keep it from waking."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
@@ -69,17 +74,51 @@ def led_by_other(task: str, user: str) -> str:
     )
 
 
+def workgroups(user: str) -> str:
+    """The SQL of the workgroups the user (`user`: SQL) reads by an access of their own, as an array the statement
+    computes once (the rule of `agent_hub.attention.read.READABLE`, over every organization)."""
+    return (
+        "ARRAY(SELECT x.wg_id FROM hub.wg_access x JOIN hub.wg g ON g.id = x.wg_id JOIN hub.org_member m"
+        " ON m.org_id = g.org_id AND m.principal_id = x.user_id AND m.removed_seq IS NULL"
+        f" WHERE x.user_id = {user} AND x.revoked_seq IS NULL)"
+    )
+
+
+def in_reach(task: str, user: str) -> str:
+    """The SQL whether the user (`user`: SQL) reads the task (`task`: SQL) now. `OFFSET 0` as in `led_by_other`."""
+    return f"EXISTS (SELECT 1 FROM hub.task r WHERE r.id = {task} AND r.wg_id = ANY({workgroups(user)}) OFFSET 0)"
+
+
+_WATCH = "SELECT 1 FROM hub.orchestrator_watch w WHERE w.user_id = {user} AND w.ended_at IS NULL"
+
+
 def watching(user: str) -> str:
-    """The SQL whether the user (`user`: SQL) watches a task: without one there is no pass at all."""
-    return f"EXISTS (SELECT 1 FROM hub.orchestrator_watch w WHERE w.user_id = {user} AND w.ended_at IS NULL)"
+    """The SQL whether the user (`user`: SQL) watches a task they read: without one there is no pass at all."""
+    return f"EXISTS ({_WATCH.format(user=user)} AND {in_reach('w.task_id', user)})"
+
+
+def may_watch(user: str) -> str:
+    """The same without the access, for each of a page of users: whether a closer look may find one."""
+    return f"EXISTS ({_WATCH.format(user=user)})"
+
+
+def may_wake(user: str) -> str:
+    """The SQL whether the user (`user`: SQL) has an open event of a task no other orchestrator leads, for each of a
+    page of users: without the access, which the closer look at one user asks for (`waking`)."""
+    return f"EXISTS (SELECT 1 FROM ({_newest(user)}) e WHERE NOT {led_by_other('e.task_id', user)})"
 
 
 def waking(user: str) -> str:
-    """The SQL whether the user (`user`: SQL) has an open event of a task no other orchestrator leads."""
+    """The SQL whether the user (`user`: SQL) has an open event of a task they read and no other orchestrator leads."""
+    return f"{may_wake(user)[:-1]} AND {in_reach('e.task_id', user)})"
+
+
+def _newest(user: str) -> str:
+    """The SQL of the user's newest open events, by the index `orchestrator_watch_event`."""
     return (
-        "EXISTS (SELECT 1 FROM (SELECT w.task_id FROM hub.orchestrator_watch w"
+        "SELECT w.task_id, w.event, w.event_at FROM hub.orchestrator_watch w"
         f" WHERE w.user_id = {user} AND w.ended_at IS NULL AND w.event_at IS NOT NULL"
-        f" ORDER BY w.event_at, w.task_id LIMIT {SCAN_MAX}) e WHERE NOT {led_by_other('e.task_id', user)})"
+        f" ORDER BY w.event_at DESC, w.task_id DESC LIMIT {SCAN_MAX}"
     )
 
 
@@ -87,17 +126,18 @@ _WORKS = "t.state IN ('scheduling', 'starting', 'working')"
 
 
 def working(user: str) -> str:
-    """The SQL whether one of the user's watched tasks works or is about to, for one user."""
+    """The SQL whether one of the user's watched tasks works or is about to, for one user and the tasks they read."""
     return (
         "EXISTS (SELECT 1 FROM hub.task t JOIN hub.orchestrator_watch w ON w.task_id = t.id"
-        f" WHERE w.ended_at IS NULL AND {_WORKS} AND w.user_id = {user})"
+        f" WHERE w.ended_at IS NULL AND {_WORKS} AND w.user_id = {user} AND t.wg_id = ANY({workgroups(user)}))"
     )
 
 
 def among_working(user: str) -> str:
-    """The same for each of a page of users. It reads the tasks that work (index `task_working`) once per statement and
-    looks up who watches each (`OFFSET 0` keeps that a lookup by the index `orchestrator_watch_task`): as a join the
-    planner read every watched task of every user, and to read those of the page took 66 ms with all in memory."""
+    """The same for each of a page of users, without the access. It reads the tasks that work (index `task_working`)
+    once per statement and looks up who watches each (`OFFSET 0` keeps that a lookup by the index
+    `orchestrator_watch_task`): as a join the planner read every watched task of every user, and to read those of the
+    page took 66 ms with all in memory."""
     return (
         f"{user} IN (SELECT w.user_id FROM hub.task t CROSS JOIN LATERAL (SELECT o.user_id FROM hub.orchestrator_watch"
         f" o WHERE o.task_id = t.id AND o.ended_at IS NULL OFFSET 0) w WHERE {_WORKS})"
@@ -111,22 +151,19 @@ class Event:
     task: UUID
     kind: str
     at: datetime
-    wg: UUID | None
+    readable: bool
+    """The user reads the task now."""
     led: bool
     """Another orchestrator leads the task: the pass only reports it."""
 
 
 _OPEN = (
-    "SELECT w.task_id, w.event, w.event_at, t.wg_id, w.led FROM (SELECT e.task_id, e.event, e.event_at,"
-    f" {led_by_other('e.task_id', '%(user)s')} AS led FROM (SELECT task_id, event, event_at FROM hub.orchestrator_watch"
-    " WHERE user_id = %(user)s AND ended_at IS NULL AND event_at IS NOT NULL ORDER BY event_at, task_id"
-    f" LIMIT {SCAN_MAX}) e ORDER BY led, e.event_at, e.task_id LIMIT %(limit)s) w"
-    " LEFT JOIN hub.task t ON t.id = w.task_id ORDER BY w.event_at, w.task_id"
+    "SELECT w.task_id, w.event, w.event_at, w.readable, w.led FROM (SELECT e.task_id, e.event, e.event_at,"
+    f" {in_reach('e.task_id', '%(user)s')} AS readable, {led_by_other('e.task_id', '%(user)s')} AS led"
+    f" FROM ({_newest('%(user)s')}) e ORDER BY readable DESC, led, e.event_at, e.task_id LIMIT %(limit)s) w"
+    " ORDER BY w.event_at, w.task_id"
 )
-_COUNT = (
-    "SELECT count(*) FROM (SELECT 1 FROM hub.orchestrator_watch WHERE user_id = %s AND ended_at IS NULL"
-    " AND event_at IS NOT NULL ORDER BY event_at, task_id LIMIT %s) e"
-)
+_COUNT = f"SELECT count(*) FROM ({_newest('%(user)s')}) e WHERE {in_reach('e.task_id', '%(user)s')}"
 _TAKE = (
     "UPDATE hub.orchestrator_watch SET event = NULL, event_at = NULL"
     " WHERE user_id = %s AND task_id = ANY(%b::uuid[]) AND event_at IS NOT NULL"
@@ -139,19 +176,19 @@ _RESTORE = (
 
 
 def opened(connection: Connection, user: UUID, now: datetime) -> list[Event]:
-    """The user's open events, the oldest first, at most `EVENTS_MAX`; when there are more, those of tasks another
-    orchestrator leads are left for later, so they never delay the event that wakes (`waking` reads the same ones)."""
+    """The user's open events, the oldest first, at most `EVENTS_MAX`; when there are more, those of tasks the user
+    reads no more or another orchestrator leads are left for later, so they never delay the event that wakes."""
     rows = connection.execute(_OPEN, {"user": user, "now": now, "limit": EVENTS_MAX}).fetchall()
     return [Event(*row) for row in rows]
 
 
 def count(connection: Connection, user: UUID) -> int:
-    """How many open events the user has, counted up to `SCAN_MAX`."""
-    return int(cast(tuple[Any, ...], connection.execute(_COUNT, (user, SCAN_MAX)).fetchone())[0])
+    """How many open events of tasks they read the user has, among the newest `SCAN_MAX`."""
+    return int(cast(tuple[Any, ...], connection.execute(_COUNT, {"user": user}).fetchone())[0])
 
 
 def take(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> None:
-    """The events of these tasks go with a pass, or name a task the user reads no more."""
+    """The events of these tasks go with a pass, or are of a task the user reads no more."""
     if tasks:
         connection.execute(_TAKE, (user, list(tasks)))
 

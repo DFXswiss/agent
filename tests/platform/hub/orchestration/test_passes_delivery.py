@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.attention.derive import CREDIT_EMPTY, URGENCY_HOLD
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitorops import messages
 from agent_hub.notices.routes import NOTICE_HINT
@@ -19,7 +20,7 @@ from agent_runner.telegram import mirror
 from tests.platform.hub.orchestration.hosted_support import Hosted
 from tests.platform.hub.orchestration.support import Crew
 
-OWN, LED = UUID(int=1), UUID(int=2)
+OWN, LED, GONE = UUID(int=1), UUID(int=2), UUID(int=3)
 
 
 @pytest.fixture
@@ -29,8 +30,8 @@ def hosted(crew: Crew) -> Hosted:
 
 def test_the_prompt_names_ids_and_kinds_only() -> None:
     fixed = f"{delivery.DUTIES}\n{delivery.RULE}"
-    assert delivery.text("schedule", [], [], []) == f"{delivery.CAUSES['schedule']}\n{fixed}"
-    assert delivery.text("event", [OWN, LED], ["idle", "failed"], [LED]) == (
+    assert delivery.text("schedule", [], [], [], []) == f"{delivery.CAUSES['schedule']}\n{fixed}"
+    assert delivery.text("event", [OWN, LED, GONE], ["idle", "failed", "idle"], [LED], [OWN, LED]) == (
         f"{delivery.CAUSES['event']}\n"
         f"Watched tasks with an event since the last pass:\n- task {OWN}: idle\n"
         f"Led by another orchestrator, only to be reported:\n- task {LED}: failed\n{fixed}"
@@ -40,7 +41,11 @@ def test_the_prompt_names_ids_and_kinds_only() -> None:
 def test_the_prompt_names_only_commands_of_the_agent_tool() -> None:
     parser = cli.build_parser()
     named = [json.loads(found) for found in re.findall(r"`(\[[^`]*\])`", delivery.DUTIES)]
-    assert named == [["mission", "lead", "list"], ["mission", "watch", "list"]]
+    assert named == [
+        ["mission", "lead", "list"],
+        ["mission", "watch", "list"],
+        ["mission", "watch", "remove", "--task", "<task_id>"],
+    ]
     for command in named:
         parser.parse_args(command)
 
@@ -71,7 +76,7 @@ def test_a_pass_is_handed_over_once(hosted: Hosted, published: MemoryPublisher) 
         "kind": "monitor",
         "session_id": hosted.session,
         "prompt_id": str(messages.stable_id(delivery.PROMPT_KIND, UUID(key))),
-        "text": delivery.text("event", [UUID(task)], ["idle"], []),
+        "text": delivery.text("event", [UUID(task)], ["idle"], [], [UUID(task)]),
         "line": delivery.LINE,
         "covers": [key],
     }
@@ -129,6 +134,31 @@ def test_an_open_pass_goes_to_the_session_that_replaced_the_ended_one(hosted: Ho
     [again] = hosted.listed()
     assert (again["id"], again["session_id"]) == (found["id"], hosted.session)
     assert hosted.report(again["id"]) == (200, {"state": "delivered"})
+
+
+def test_a_pass_ordered_before_the_access_ended_names_the_task_no_more(hosted: Hosted) -> None:
+    kept, lost = hosted.watched(), hosted.watched()
+    wg = hosted.apart(lost)
+    for task in (kept, lost):
+        hosted.turn(task, "idle")
+    hosted.sweep()
+    assert lost in hosted.listed()[0]["text"]
+    hosted.revoke(wg)
+    [found] = hosted.listed()
+    assert (kept in found["text"], lost in found["text"]) == (True, False)
+
+
+def test_a_pass_ordered_before_a_hold_waits_for_its_end(hosted: Hosted) -> None:
+    """As the state the user sees (`passes`): the urgency rule and a quota wait without a known end."""
+    hosted.sweep()
+    hosted.refresh(hosted.task)
+    record = "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s"
+    [before] = hosted.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", hosted.task)
+    for held in (URGENCY_HOLD, CREDIT_EMPTY):
+        hosted.desk.execute(record, *held, hosted.task)
+        assert (hosted.listed(), hosted.seen()["state"]) == ([], "stopped")
+        hosted.desk.execute(record, *before, hosted.task)
+        assert len(hosted.listed()) == 1
 
 
 def test_a_paused_pass_is_handed_over_no_more(hosted: Hosted) -> None:

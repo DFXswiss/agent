@@ -8,17 +8,22 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - At once when a watched task goes idle, asks, fails or stops: `hub.orchestrator_watch` keeps the newest event of each task, written with the task's attention record.
 - Events of the time between two looks (15 seconds) and events during a pass go into one next pass; none is lost.
 - An event of a task another orchestrator leads starts no pass; the next pass names it as one to report only.
+- A task whose workgroup the user reads no more counts, wakes and is named nowhere, also in a pass ordered before; only the user's own access counts, not a support release.
+- One look reads the user's newest 500 open events, and a pass names at most 100, those of the user's own work first.
 - The schedule lies in `hub.orchestrator_passes`, one row per user, and in no session.
 
 ## Who
 - Every user with a hosted orchestrator who watches at least one task (`mission watch add`), until the user pauses the passes.
 - Without a watched task neither the schedule nor an event starts a pass, and an open one is cancelled (`no_watched_task`): an orchestrator that was only created, as by opening its page, costs nothing.
 - Only the holder of the claim: an ordered pass takes or renews the claim for `hosted` for 45 minutes, a working session renews it, and nothing is ordered while another orchestrator holds it.
+- After a pause a session that still works on a pass keeps and renews the claim until it rests, so no other orchestrator runs passes next to it.
 - An open pass is cancelled when its claim expires or another one holds it; its events are open again.
 
 ## The prompt
 - A notice of the kind `monitor` (`GET /v1/device/notices`), so every runner hands it; it has its own `prompt_id` and covers its own `pass_id`.
 - Fixed text of the platform with task IDs and event kinds only; no title, no text of a task, of GitHub or of a log.
+- What keeps the session from a turn (used-up credit, the model quota, the urgency rule) keeps an ordered pass back too.
+- The events of a pass may be named twice, when its delivery report is lost and the pass is cancelled before the session rests; none is lost.
 - A session that ended is placed again for it as for a monitor notice (`monitor.orchestrator`), at most 3 times an hour, never after a person stopped it.
 
 ## Routes (`user`)

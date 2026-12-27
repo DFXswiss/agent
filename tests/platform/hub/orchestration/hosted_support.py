@@ -165,6 +165,22 @@ class Hosted:
         self.desk.execute("UPDATE hub.task SET state = %s WHERE id = %s", state, task)
         self.refresh(task)
 
+    def apart(self, task: str) -> str:
+        """The task lies in a workgroup of its own, which the user reads."""
+        wg = uuid7()
+        self.desk.execute(
+            "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", wg, self.desk.org
+        )
+        self.desk.execute(
+            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)", wg, self.user
+        )
+        self.desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", wg, task)
+        return wg
+
+    def revoke(self, wg: str) -> None:
+        """The user reads the workgroup no more."""
+        self.desk.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", wg, self.user)
+
     def lead(self, task: str, **delta: float) -> None:
         """Another orchestrator of the user leads the task."""
         assert self.crew.release.lead("set", {"task_id": task}, until=self.crew.later(**delta))[0] == 200
