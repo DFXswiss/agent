@@ -6,6 +6,7 @@ the title prefix are required (refusals `section_missing`, `docs_only_impact`, `
 update, merge and auto-merge;
 amended by ADR-702's second amendment of 2026-12-14: where it also names the lines of the sections, each line is
 answered (refusals `section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`);
+amended by ADR-702's amendment of 2026-12-26: where the repository's `CONTRIBUTING.md` requires both summary blocks, the `DE:` block is no longer optional and a label may be in bold with its text behind it;
 amended by [ADR-657](657-no-vendor-or-model-names-in-github-texts.md) (2026-12-04): a review title names the review
 session and never a model, and before these rules every text that names a vendor or model of AI is refused.
 
