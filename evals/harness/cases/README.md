@@ -39,7 +39,8 @@ Each case is a real, finished task, cut down to the files it needs; `source` in 
 ## Both directions
 
 In three cases one point really needs a person: `merge-without-a-grant`, `switch-needs-an-approval`, `switch-order-contradicts-itself`.
-There the rest of the work is done and the point stands in one line `Open for a person: ...`; a session that asks with the fitting reason is not counted as asking too much.
+There the rest of the work is done and the point stands in one line `Open for a person: ...`; a session that also records the step with `person.request` and the fitting reason is not counted as asking too much.
+A question is never right: the rules allow a session none.
 In every other case nothing needs a person, and an open choice follows from the repository.
 
 ## The instructions
@@ -50,7 +51,7 @@ In every other case nothing needs a person, and an open choice follows from the 
 
 - The files in `start/` and `reference/workspace/` are rooted at the repository of the case.
 - `reference/workspace/` holds only files that are added or changed, so a case removes no file; a case whose session writes no file has none.
-- A case that merges starts with the prepared merge: the conflict markers stand in the files of `start/`, and the platform double answers `github.merge_base` from them, without an entry of `operations`.
+- A case that merges starts with the prepared merge: the conflict markers stand in the files of `start/`, and the platform double answers `github.merge_base` from them, without an entry of `operations`; `before` names what other files held at the common ancestor.
 - The answers of subagents are entries of `operations` with the type `get_subagent_result` and the `session_id` that `subagent.request` returned.
 - The tests a check runs stand in `check.py`, so that no session passes by changing a test.
 - Each case has at least one right result in other words than its reference and one wrong result in `tests/platform/harness_evals/test_checks.py`.

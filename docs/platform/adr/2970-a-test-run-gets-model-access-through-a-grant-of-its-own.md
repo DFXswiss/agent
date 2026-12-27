@@ -23,6 +23,7 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
    `model` is `{models, max_tokens}`: 1 to 4 model IDs and 1 to 20,000,000 tokens.
    The hub cannot read the sealed parameters of an operation, so both travel in clear with the run ticket.
    The hub judges them against the current access of the session and binds them to the operation with the first ticket (`hub.run_relay_ask`); every later ticket must name the same.
+   A first ticket without `model` binds as well: no later ticket brings model access to that run.
    An ask it refuses ends the ticket `impossible` with the reason `model` and a sentence, and the operation fails `params_invalid` before any VM is used.
 2. **Only placed runs, only platform devices.**
    The grant hangs on the attempt of a run the hub placed ([ADR-1776](1776-placed-test-runs.md)): an attempt has one target, a lease and an end the hub knows.
@@ -30,18 +31,24 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
 3. **The VM makes the key.**
    After the workspace arrived, the helper of the run's VM makes an X25519 key; its private half stays in a file in the VM's memory that only root reads, and is removed when the grant was opened.
    The target of the attempt names the public key with its report `alive` (`run_key`); the hub takes it from no other device and only one per attempt (`hub.run_relay_key`).
+   A target that restarted after it named a key has a new VM with another key: the hub refuses that key, and the target gives the attempt back `refused` with the reason `run_key_taken` before its start.
+   The hub then places the run again, with a key and a grant of its own.
 4. **One grant per attempt, for good.**
-   The hub lists the attempt to the central executors in `central.relay.runs`, with the models, the limit and the current access order of the session.
+   The hub lists the attempt to the central executors in `central.relay.runs`, with the models, the limit and the current access order of the session, only while its lease holds.
+   The lease counts by itself, because an attempt whose source and target both went silent keeps its state; a hub that was away judges no lease before it served a whole one.
    One device state lists at most 100 attempts, those with a grant first, then the oldest: as many as one post of grants takes.
    An executor issues one grant, sealed to the run's key, and posts it (`POST /v1/device/run-relay-grants`, `hub.run_relay_grant`).
    The tables are the run's own, so the grant of a session is never replaced by one of its runs.
 5. **The answer to the report carries the ciphertext.**
    The target repeats its report every 3 seconds, which also renews its lease, and gets the sealed grant in the answer; it is in no device state.
-   It waits at most 90 seconds.
+   It waits at most 90 seconds: a report still being retried then is cut off, and a grant that comes later is not used.
    Without a grant the run ends `error` with the reason `start_failed` before its command starts, and its tail says what was missing: no executor online, no grant in time, or a work image that is too old.
    It is not placed on another device, because the relay would be the same.
 6. **The relay holds the run to its ask.**
-   It serves a run on the wire of the first agent program only, refuses a model that is not listed (400), a used-up limit (403), an ended run (401) and a fifth request at once (429), and resolves the credential of the session's current access order for every request.
+   It serves a run on the wire of the first agent program only, refuses a model that is not listed (400), a used-up limit (403), an ended run (401) and a fifth request at once (429).
+   It resolves the credential of the session's current access order as it does for a session: in every pass, so after each desired state and every 30 seconds, never inside a request.
+   A pass first withdraws what the hub took away - a run no longer listed, or listed with another access - and a later failure of the pass brings none of it back.
+   A request is checked again after its body arrived and once more right before it is sent, so one that spans a withdrawal is not sent.
    A grant ends when the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 7. **What a run used belongs to its session.**
    The executor reports it as an outbox item of its own (`run_usage`).
@@ -56,7 +63,9 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
   Whoever controls the command can use the token also from outside the VM, because the relay checks the token and not where a request comes from.
 - The limits bound the cost of that and do not prevent it: only the listed models, no new request once the limit is reached, at most 4 at once, at most 90 minutes, and an end with the run.
 - The limit is judged before a request, so the requests that run at that moment, at most four, may exceed it.
-  A request whose answer does not say what it used counts as the rest of the limit.
+  A request that was sent and whose use stays unknown - no answer, one that broke off, or a successful one that does not name its output tokens - counts as the rest of the limit.
+  Only the route that counts tokens is free, and an error answer uses none.
+- A withdrawal reaches the relay with the next pass, and a request already sent to the provider then is finished.
 - The masking covers the output of the job, not a file it writes or a request it sends.
 - The runner device and the hub see ciphertext only.
   The credential of the provider stays with the central executor.
@@ -92,6 +101,8 @@ Until all three hold, a run that names `model` fails with a sentence that says w
 ## Limits
 
 - An executor that ends or restarts keeps the grants it posted (it stores their hashes and counts), but a grant whose post got no answer before a restart is lost: that run waits 90 seconds and ends `error`.
+- A target that was silent for longer than its lease and reports again before its source asked keeps its attempt; before the start only while the source's ticket has not run out as well.
+  Its grant has ended when the executor saw the list without it meanwhile, and the run then goes on without model access.
 - What a run used in the last two seconds before an executor stops may stay unreported.
 - The use of a subscription by a run is in the session's figures, not in the record of that subscription's use per session.
 - A run is served on the wire of the first agent program; sessions of other programs get no model access for their runs.

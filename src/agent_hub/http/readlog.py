@@ -293,6 +293,20 @@ class ReadLog:
             mine.waiting = waiting
         mine.stored.set()
 
+    def repeated(self, row: AuditRow, query: str = "") -> bool:
+        """Count a read whose key has an open window with its first row stored, from memory alone: the event loop calls
+        it, so the many polls of a device take no worker thread for it (ADR-1191). False, with nothing counted, for
+        every other read: `admit` records it."""
+        validate_row(row)
+        key = read_key(row, query)
+        now = self._monotonic()
+        with self._lock:
+            found = self._open.get(key)
+            if found is None or not _recorded(found) or now - found.opened >= self.window:
+                return False
+            found.repeats += 1
+            return True
+
     def _store_first(self, row: AuditRow) -> tuple[AuditRow, int | None, int | None]:
         """Store the first row of a key in a transaction of its own, committed before the read's answer leaves: a read
         (`read.*`) is appended to the chain at once when the audit lock is free, else stored to wait for its place
