@@ -400,6 +400,17 @@ def test_writers_never_wait_for_each_others_figures_or_the_fold(reads: Reads, mi
     _assert_equal(reads)
 
 
+def test_a_step_commits_without_waiting_for_the_disk_and_only_itself(reads: Reads) -> None:
+    """The step's transaction has `synchronous_commit` off; the connection has it on again after the step."""
+    session = reads.session(reads.task(reads.ago(hours=3)), reads.ago(hours=3))
+    reads.operation(session, reads.ago(hours=2))
+    with reads.hub.pool.connection() as connection:
+        with connection.transaction():
+            assert figures.fold(connection) > 0
+            assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
+
+
 def test_a_pass_folds_in_bounded_steps_and_gives_way_to_another(
     reads: Reads, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:

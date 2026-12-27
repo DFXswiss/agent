@@ -120,6 +120,15 @@ def of_tasks(
     return {row[0]: (int(row[1]), tuple(int(value) for value in row[2:])) for row in rows}
 
 
+_FOLD = (
+    "SELECT hub.session_figure_fold(%s)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+)
+"""One step, and in the same statement `synchronous_commit` off for its transaction only (as `agent_hub.audit.counts`):
+the changes and the figures change in that one transaction, so a crash of the database before the next flush of the
+write-ahead log forgets the step as a whole, and the job takes the same changes again (ADR-1191)."""
+
+
 def fold(connection: Connection) -> int:
     """One step of at most `FOLD_ROWS` delta rows into the rows of their sessions (`hub.session_figure_fold`) in its own
     transaction; the number of folded rows, -1 when another fold held the lock. It leaves the changes of a session
@@ -127,7 +136,7 @@ def fold(connection: Connection) -> int:
     of sessions with a row only: changes behind so many of held sessions wait for a later pass. The changes of sessions
     without a row are passed over without being counted, so many of them in front make a step longer."""
     with connection.transaction():
-        row = connection.execute("SELECT hub.session_figure_fold(%s)", (FOLD_ROWS,)).fetchone()
+        row = connection.execute(_FOLD, (FOLD_ROWS,)).fetchone()
     # a function call always answers one row
     assert row is not None
     return int(row[0])

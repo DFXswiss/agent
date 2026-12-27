@@ -389,6 +389,7 @@ Size limits from `04-crypto.md` E8.
   - Partial index `operation_count_empty` (`wg_id`) WHERE `operations` = 0: the rows a fold removes.
   - The number of an hour is its row plus the rows of `operation_count_delta` of that hour; a day and seven days are the sums of their hours.
   - Written only by `hub.operation_count_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.operation_counts` calls every 10 s in steps of at most 1000 delta rows: it deletes the rows, adds their sums here and removes a number that reaches 0.
+    A step commits without waiting for the disk (`synchronous_commit` off for its transaction only): a crash forgets it as a whole, and it is done again.
   - Writer gets `SELECT` only; derived from `operation`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`); a restore fills it before it commits.
   - Notes: `GET /v1/device/workgroups/{wg}/operations?group_by=type` counts a period from the seven days, days, hours and deltas and reads only the parts of an hour at both ends from `operation` (`agent_hub.analysis.counts`).
 - Table: `operation_count_delta` (V54, #2841, hub migration `20261226160742_operation_counts`)
@@ -403,6 +404,7 @@ Size limits from `04-crypto.md` E8.
   - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - A session that is deleted or takes another ID waits for a running step of the fold, by the fold's advisory lock (hub migration `20261227042814_session_figure_waiting`); no other write does, and the hub makes neither.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
+    A step commits without waiting for the disk, as a step of `operation_count`.
     It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until a later pass, so it waits for no writer.
     A step looks at the first 20,000 waiting changes of sessions with a row (20 times its number of changes) and takes up to 1000 of sessions no other transaction holds (`20261227073010_session_figure_locked`).
     So when changes of held sessions fill these 20,000, or nearly, the changes behind them wait for a later pass, at the latest one after that transaction ended; every read adds the waiting changes, so the figures are right meanwhile.

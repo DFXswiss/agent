@@ -188,6 +188,17 @@ def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_d
     assert _fold(reads) == 1
 
 
+def test_a_step_commits_without_waiting_for_the_disk_and_only_itself(reads: Reads) -> None:
+    """The step's transaction has `synchronous_commit` off; the connection has it on again after the step."""
+    session = reads.session(reads.task(reads.ago(hours=3)), reads.ago(hours=3))
+    reads.operation(session, reads.ago(hours=2))
+    with reads.hub.pool.connection() as connection:
+        with connection.transaction():
+            assert counts.fold(connection) == 1
+            assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
+        assert connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
+
+
 def test_a_pass_folds_every_delta_row_in_bounded_steps(reads: Reads, monkeypatch: pytest.MonkeyPatch) -> None:
     session = reads.session(reads.task(reads.ago(hours=3)), reads.ago(hours=3))
     for _ in range(9):
