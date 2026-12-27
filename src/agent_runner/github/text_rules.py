@@ -480,7 +480,8 @@ def _sub_tags(pattern: re.Pattern[str], replace: str, text: str) -> str:
 
 
 def _escaped(span: str) -> str:
-    return span.replace("<", CODE_LT)
+    """The text of code in which nothing is markup: no `<` starts a tag and no `](` makes a link (`_TARGET`)."""
+    return span.replace("<", CODE_LT).replace("](", "] (")
 
 
 def _code(span: str) -> str:
@@ -833,9 +834,17 @@ def _worded(line: str) -> bool:
     """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
     inline code, the address of a link or an image, the marks the line starts with (`_MARKERS`) and an answer that is
     no answer (`_PLACEHOLDER`)."""
-    text = _TARGET.sub(r"\1", _TARGET.sub(r"\1", _answer_text(line)))  # twice: an image may be the text of a link
+    text = _answer_text(_ANGLED.sub(_bare, line))  # the addresses in `<...>` first: they are no tags
+    text = _TARGET.sub(r"\1\2", _TARGET.sub(r"\1\2", text))  # twice: an image may be the text of a link
     text = _REFERENCE.sub(" ", text).replace("`", "").strip()
     return _PLACEHOLDER.match(_MARKERS.sub("", text)) is None
+
+
+def _bare(found: re.Match[str]) -> str:
+    """The start of a link's parentheses `found` (`_ANGLED`) with an address that reads the same with a link around it
+    and without: a dash, and behind it the address of an autolink, which a person reads when there is no link."""
+    link = _AUTOLINK.fullmatch(found.group(1))
+    return "](-" + (_ADDRESS_MARKS.sub("", link.group(1)) if link else "")
 
 
 def _above_unclosed(body: str) -> str:
@@ -1330,10 +1339,29 @@ punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctua
 a long run in every way before they failed (quadratic time)."""
 _REFERENCE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 """An HTML character reference (`&nbsp;`, `&#160;`): alone it is no word (`_worded`)."""
-_TARGET = re.compile(r"!?\[([^\[\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)")
-"""A link or an image with its address, which nobody sees; its text is group 1 (`_worded`)."""
-_MARKERS = re.compile(r"^(?:(?:[-+>]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?:\s+|$))+")
-"""The marks a line starts with: list items, block quotes, headings and check boxes, also nested (`_worded`)."""
+_PLAIN = r"(?:[^ \t()\\]|\\[()\\]?)*+"
+"""The characters of an address without a bare parenthesis; possessive, so a long one is read once."""
+_NESTED = 32
+"""How deep the parentheses of an address may nest, the bound of GitHub's own Markdown."""
+_ADDRESS = rf"{_PLAIN}(?:\(" * _NESTED + _PLAIN + rf"\){_PLAIN})*+" * _NESTED
+"""An address with balanced parentheses and without a space (a no-break space is none), as Markdown reads it."""
+_LINK_TEXT = r"((?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*+\])*+)"
+"""The text of a link or an image, also with a pair of brackets in it; a backslash takes the next character with it."""
+_LINK_TITLE = r"""(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|\((?:[^()\\]|\\.)*+\))"""
+"""The title of a link or an image, with escaped quotes in it."""
+_LINK_END = rf"(?:\s++{_LINK_TITLE})?\s*+\)"
+"""What follows the address of a link or an image."""
+_ANGLED = re.compile(rf"\]\(\s*+(<(?:[^<>\\]|\\.)*+>)(?={_LINK_END})")
+"""The start of a link's parentheses with an address in `<...>`, which may hold spaces and is no tag (`_worded`)."""
+_ADDRESS_MARKS = re.compile(r"[()\\]")
+"""The characters an address without `<...>` holds only in pairs or escaped (`_bare`)."""
+_TARGET = re.compile(rf"(\\.)|!?\[{_LINK_TEXT}\]\(\s*+{_ADDRESS}{_LINK_END}")
+"""A link or an image with its address and title, which nobody sees; its text is group 2 (`_worded`). Group 1 is an
+escaped character, which stays: an escaped bracket starts no link, and no search starts again at each of many
+(quadratic time). Other words in the parentheses (`[](Two words.)`) make no link, so a person reads them."""
+_MARKERS = re.compile(r"^(?:(?:>|(?:[-+]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?=\s|$))\s*)+")
+"""The marks a line starts with: list items, block quotes (also without a space, `>Text`), headings and check boxes,
+also nested (`_worded`)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,
