@@ -9,10 +9,11 @@ kind (of `hub.token_usage`), per subscription and organization, per person, subs
 `hub.subscription_usage`).
 
 **Who writes them.** The job `subscriptions.sum_usage_days` alone (`step`), one finished UTC hour per transaction, of
-the past `BACK_HOURS` at once, so no push waits for another one's sum. One row per source (`hub.usage_day_fill`) names
-the summed hours: every slot from `folded_from` to `folded_to`. The job moves `folded_to` forward as hours end and
-`folded_from` backward to the oldest stored slot (`fill_to`), the latter once. Before a hub serves a request, the job
-sums what is not summed yet, for a bounded time (`agent_hub.subscriptions.jobs.start_usage_days`).
+the past before the hub serves `BACK_HOURS` at once, so no push waits for another one's sum. One row per source
+(`hub.usage_day_fill`) names the summed hours: every slot from `folded_from` to `folded_to`. The job moves
+`folded_to` forward as hours end and `folded_from` backward to the oldest stored slot (`fill_to`), the latter once.
+Before a hub serves a request, the job sums what is not summed yet, for a bounded time
+(`agent_hub.subscriptions.jobs.start_usage_days`).
 
 **A late row.** A write of a slot that is summed already adds only its difference as a row of `hub.token_usage_late` or
 `hub.subscription_usage_late` (a trigger, for every writer; an insert, so it waits for no other push). The job moves
@@ -44,8 +45,11 @@ DAY_HOURS = 24
 LATE_ROWS = 500
 """The late rows one step moves into the day rows."""
 BACK_HOURS = 6
-"""The hours of the past one step sums: a step writes each of its day rows once, not once per hour, and its
-slowest statement took 50 ms at 1.27 million five-minute rows (ADR-2880)."""
+"""The hours of the past one step sums before the hub serves: a step writes each of its day rows once, not once per
+hour (ADR-2880)."""
+BESIDE_HOURS = 1
+"""The hours of the past one step sums beside requests: a step of `BACK_HOURS` keeps a processor for so long that a
+request beside it took more than 100 ms (ADR-2880)."""
 COLUMNS = tuple(f"h{hour}" for hour in range(DAY_HOURS))
 TOKENS = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
 """The tokens of a five-minute row of either source: the sum of its four token counts."""
@@ -233,9 +237,9 @@ def _hours(connection: Connection, source: Source, hour: datetime, end: datetime
     return True
 
 
-def step(connection: Connection, source: Source, now: datetime) -> bool | None:
-    """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next
-    `BACK_HOURS` of the past; true when it moved one of them, false when nothing is left. It waits for nobody: None when
+def step(connection: Connection, source: Source, now: datetime, back: int = BACK_HOURS) -> bool | None:
+    """One step of the job, in its own transaction: the late rows, else the next hour that ended, else the next `back`
+    hours of the past; true when it moved one of them, false when nothing is left. It waits for nobody: None when
     something is left that is not free now, as a writer holds an hour, a request one of its subscriptions or another hub
     process the mark - the caller tries again, soon (`agent_hub.subscriptions.jobs`)."""
     connection.execute(NO_DISK_WAIT)
@@ -253,7 +257,7 @@ def step(connection: Connection, source: Source, now: datetime) -> bool | None:
             return True
         held = True
     if folded_from > goal:
-        if _hours(connection, source, max(goal, folded_from - BACK_HOURS * HOUR), folded_from, BACKWARD):
+        if _hours(connection, source, max(goal, folded_from - back * HOUR), folded_from, BACKWARD):
             return True
         held = True
     return None if held else False

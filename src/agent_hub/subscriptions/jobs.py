@@ -182,14 +182,15 @@ def fill_usage_hours(context: Any) -> int:
 def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of the sums per day beside the requests (module docstring): for each source its mark when it is missing,
     then one step after the other until none is left, what is left is not free now (the next pass, `DAY_SECONDS` later,
-    tries it again) or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps."""
+    tries it again) or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps. A step takes one hour
+    of the past (`usagedays.BESIDE_HOURS`), so no request waits long for the processor."""
     done = 0
     for source in usagedays.SOURCES:
         with transaction(context.pool) as connection:
             usagedays.enter(connection, source, context.clock())
         for _ in range(DAY_STEPS):
             with transaction(context.pool) as connection:
-                moved = usagedays.step(connection, source, context.clock())
+                moved = usagedays.step(connection, source, context.clock(), usagedays.BESIDE_HOURS)
             if not moved:
                 break
             done += 1

@@ -561,12 +561,16 @@ def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use
     for slot in (NOW - 6 * HOUR, NOW - HOUR):
         meter.execute(TOKEN_WRITE, *use.token_row(slot))
         meter.execute(USAGE_WRITE, *use.usage_row(slot))
+    _enter(meter)
     with meter.hub.pool.connection() as writer, writer.transaction():
         writer.execute(TOKEN_WRITE, use.token_row(NOW - 3 * HOUR))  # neither the first nor the last hour of the step
         writer.execute(USAGE_WRITE, use.usage_row(NOW - 3 * HOUR))
-        assert _all(meter) == 0
+        assert [_step(meter, source) for source in usagedays.SOURCES] == [None, None]
         assert use.equal()
-    assert _all(meter) == 2
+        # a pass beside the requests takes the past hour by hour, up to the held one
+        assert _all(meter) == 2 * 2
+        assert use.equal()
+    assert _all(meter) == 2 * 4
     assert [_total(meter, table) for table in DAY_TABLES] == [39] * 4
     assert use.equal()
 
@@ -649,7 +653,7 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
                     me_states.append(_me_reference(connection, use.caller, query, use.listed, gone))
                 if folded_from == goal:
                     break
-                folded_from = max(goal, folded_from - usagedays.BACK_HOURS * HOUR)
+                folded_from = max(goal, folded_from - usagedays.BESIDE_HOURS * HOUR)
     [job], failed = _beside(lambda: _all(meter, pause=0.03))
     seen: list[tuple[int, int]] = []
     while job.is_alive():

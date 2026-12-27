@@ -304,6 +304,16 @@ def cut(bench: Bench) -> None:
     say(f"a first pass cut off: {time.perf_counter() - begun:.1f} s, {steps} steps; not summed: {left}")
 
 
+def spread(word: str, found: list[tuple[float, float]]) -> None:
+    """The slowest requests and statements of many, and how many of them were over the bound."""
+    over = sum(max(pair) > 100 for pair in found)
+    most, longest = (sorted((pair[place] for pair in found), reverse=True)[:5] for place in range(2))
+    say(
+        f"  {word}: {len(found)} requests, {over} over 100 ms; slowest requests {', '.join(f'{ms:.1f}' for ms in most)}"
+        f" ms, slowest statements {', '.join(f'{ms:.1f}' for ms in longest)} ms"
+    )
+
+
 def cut_off(bench: Bench) -> None:
     """Requests while the past is only partly summed, and how long that lasts: beside the passes of the hub, and with
     the hub's next start."""
@@ -317,18 +327,15 @@ def cut_off(bench: Bench) -> None:
 
     thread = threading.Thread(target=job)
     thread.start()
-    over, slowest = 0.0, 0.0
+    found: list[tuple[float, float]] = []
     while thread.is_alive():
-        for route in ROUTES:
-            request, statement, _count = bench.read(route, "90 d", 1, 1)
-            slowest = max(slowest, request, statement)
-            if max(request, statement) > 100:
-                over = time.perf_counter() - begun
+        found += [bench.read(route, "90 d", 1, 1)[:2] for route in ROUTES]
     thread.join()
-    say(
-        f"beside the requests: summed after {time.perf_counter() - begun:.1f} s; 90 days with one reader at most"
-        f" {slowest:.1f} ms, the last one over 100 ms after {over:.1f} s"
-    )
+    say(f"beside the requests: summed after {time.perf_counter() - begun:.1f} s")
+    spread("90 days with one reader beside the job", found)
+    # as many again with nothing beside them: what the machine alone does to the slowest of so many
+    count = len(found) // len(ROUTES)
+    spread("as many at rest", [bench.read(route, "90 d", 1, 1)[:2] for _ in range(count) for route in ROUTES])
     cut(bench)
     begun = time.perf_counter()
     steps = jobs.start_usage_days(hub)
@@ -631,7 +638,10 @@ def main() -> None:
         )
         say(f"== {sessions} sessions at a time: {rows[0]} rows, seeded in {time.perf_counter() - begun:.0f} s")
         sys.setswitchinterval(SWITCH_INTERVAL_S)
+        # the helper waits only seconds for a start: the first pass is measured on its own (`fill`), not in this one
+        whole, jobs.DAY_START_SECONDS = jobs.DAY_START_SECONDS, 0.0
         with live_hub(fixtures.get("hub"), free_port(0)) as live:
+            jobs.DAY_START_SECONDS = whole
             bench, only = Bench(fixtures, live), sys.argv[3] if sys.argv[3:] else ""
             quiet(bench.database, *OLD)
             if only != "requests":
@@ -649,6 +659,8 @@ def main() -> None:
             say("| phase | route | span | readers | requests | slowest request ms | slowest statement ms |")
             for route in ROUTES:  # the warm-up of the hub, not measured
                 bench.read(route, "24 h", 6, 5)
+            with bench.database.admin() as admin:  # the start of the served hub left marks and rows
+                admin.execute(f"TRUNCATE {', '.join((*NEW, MARK))}")
             bench.cases("no day rows", 30, 10)
             cut_off(bench)
             fill(bench)
