@@ -139,7 +139,7 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
 - A workflow that is not on the allowlist is refused (`params_invalid`) with the sentence that names the contract; a person adds an entry with a reviewed contract change, and the sessions' rules say the same.
 - No deploy, release or production workflow and no run on a release branch can be started through the platform, also not by an allowlist entry added by mistake.
   Amended on 2026-12-26 (#2810): no run on a release branch holds for this operation, that is for sessions.
-  The hub starts and re-runs the workflows of its own reviewed list also on develop, staging and main, for a user's local agent and hosted orchestrator alike ([WORKFLOW-RUNS](../../../contracts/changes/WORKFLOW-RUNS.md)).
+  The hub starts and re-runs the workflows of its own reviewed list also on develop, staging and main, for a user's local agent and hosted orchestrator alike (`contracts/changes/WORKFLOW-RUNS.md`).
   The deny of deploy, release and production workflows holds there as well, as an assertion of its own.
   On the branch of a pull request the hub does not compare the workflow file with the default branch as section 3 does for a session.
   It requires the clean Review 1 of exactly the head it keeps instead, for every workflow, for a start and a re-run, at the request and again right before the call.

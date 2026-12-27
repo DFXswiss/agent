@@ -538,6 +538,11 @@
   "src/agent_hub/audit/readwait.py": {
    "STATUS_LIMIT": "page"
   },
+  "src/agent_hub/auth/approval_passkeys.py": {
+   "CREDENTIAL_MAX": "size",
+   "CURSOR_MAX": "size",
+   "PAGE_MAX": "page"
+  },
   "src/agent_hub/auth/ceremonies.py": {
    "MAX_AUDIT_REFERENCE": "size"
   },
@@ -3424,6 +3429,9 @@
   },
   "src/agent_hub/subscriptions/steps.py": {
    "LIMIT 2": "integer"
+  },
+  "src/agent_hub/workflowruns/slots.py": {
+   "LIMIT 2": "integer"
   }
  },
  "contracts": {
@@ -3961,7 +3969,8 @@
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/api/approval-passkeys-list.response.json": {
-   "/properties/approval_passkeys/maxItems": "open"
+   "/properties/approval_passkeys/maxItems": "page",
+   "/properties/sign_in_passkeys/maxItems": "page"
   },
   "contracts/api/approval-passkeys-register-begin.response.json": {
    "/properties/options/properties/excludeCredentials/maxItems": "answer",
@@ -4805,6 +4814,7 @@
    "/$defs/error/properties/detail/properties/pointers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/readers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/reasons/maxItems": "answer",
+   "/$defs/error/properties/detail/properties/run_id/maximum": "integer",
    "/$defs/free_share/maximum": "integer",
    "/$defs/load_pct/maximum": "integer",
    "/$defs/log_manifest/properties/bytes/maximum": "integer",
