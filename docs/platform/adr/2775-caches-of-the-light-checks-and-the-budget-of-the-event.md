@@ -91,6 +91,7 @@ It amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) (the part `
   - The rule that a shorter measurement never lowers a figure holds for runs of the same job; a job that does other work since a decision starts with the measurements of that work.
 - A push to `develop` 426 s, to `staging` 443 s and to `main` 273 s, each an estimate of a cold run, since no push has run yet: 265 s, 250 s and 151 s measured for `platform tests` and 109 s for `static` before this decision, less the setup of 31 s the static checks no longer make, plus 20 s for saving both caches; `static` 5 s.
   A push writes mypy's cache of its head on every run.
+  Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): a push to `develop` also judges the two lists of the release gate, about 10 s, so 436 s.
 
 ## Measurement
 
