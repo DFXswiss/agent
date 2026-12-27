@@ -759,7 +759,7 @@ GET /v1/me/quotas,3.4,2026-12-26T10:59:10.492Z,
 
 POST /v1/me/recovery/begin,2.9,2026-12-26T10:58:50.544Z,
 
-DELETE /v1/me/registration,13.7,2026-12-25T05:58:56.046Z,
+DELETE /v1/me/registration,9.5,2026-12-27T05:17:59.106Z,
 
 PUT /v1/me/settings,9.1,2026-12-26T11:00:00.018Z,
 
