@@ -145,6 +145,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
     DFXswiss/agent leaves retries to a person under its default CI budget (ADR-1467 section 2).
 - Job: `conflict`
   - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
+    Changed by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (amendment of 2026-12-27): it merges itself at once, pushes before any test and runs the targeted tests after the push.
 - Job: `closing`
   - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head (the owner's addition above).
     Ready follows the repository's own rules, as today: where the trusted `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`, as in DFXswiss/agent), the session requests nothing; elsewhere it requests `github.update_pull_request` with `draft: false`, which the platform grants only under ADR-1298.
