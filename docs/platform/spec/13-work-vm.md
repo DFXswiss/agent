@@ -156,7 +156,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The device monitoring (`GET /v1/platform/fleet`, `work_starts`) counts the live waiting tickets of each device with the age of the oldest and their reasons.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
   A remote choice requires a safe session release (ADR-631).
-  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364); this holds for the first open grant of the device, a further one needs its room as above.
+  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free RAM, because the runner can free room at the start (idle VMs give way, ADR-364); this holds for the first open grant of the device, a further one needs its room as above.
   A grant permits one immediate physical check, and a refusal returns the request to the hub.
   Cancellation and boot completion close the ticket.
   A lost runner leaves a bounded lease.

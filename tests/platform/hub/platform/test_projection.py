@@ -3,10 +3,12 @@ invitation rows, the decertification effects (state, `rotation_pending`, hint, s
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
 import psycopg
+import pytest
 
 from agent_hub import signals
 from agent_hub.platform import projection
@@ -15,7 +17,7 @@ from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
 from agent_hub.stream import publish as publish_module
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.conftest import HubHarness, uuid7
-from tests.platform.hub.platform.conftest import CAPACITY, Platform, new_org, new_user
+from tests.platform.hub.platform.conftest import CAPACITY, FORMER_CAPACITY, Platform, new_org, new_user
 
 
 def assign(hub: HubHarness, org: str, device: str, *, wgs: int = 1, member: bool = True) -> list[str]:
@@ -88,12 +90,17 @@ def test_certification_activates_the_enrolled_device(plat: Platform, hub: HubHar
     assert plat.query("SELECT used_at, used_by FROM hub.invite") == [(hub.clock(), uuid.UUID(enrolled.device_id))]
 
 
-def test_certification_without_a_stored_enrollment_creates_the_device(plat: Platform, hub: HubHarness) -> None:
-    enrolled = plat.enroll(store=False)
+@pytest.mark.parametrize("signed", [CAPACITY, FORMER_CAPACITY])
+def test_certification_without_a_stored_enrollment_creates_the_device(plat: Platform, signed: dict[str, int]) -> None:
+    """The device keeps the same capacity from either signed form (contracts/changes/VM-SLOTS.md); the entry stays as
+    it was signed."""
+    enrolled = plat.enroll(store=False, capacity=signed)
     seq = plat.certify(enrolled)
     row = plat.query("SELECT state, certified_seq, agent_version, os, arch, capacity, owner_org FROM hub.device")
     assert row == [("active", seq, "0.1.0", "macos", "arm64", CAPACITY, None)]
     assert plat.query("SELECT kind FROM hub.principal WHERE id = %s", (enrolled.device_id,)) == [("device",)]
+    text = plat.query("SELECT entry_text FROM hub.platform_entry WHERE seq = %s", (seq,))[0][0]
+    assert json.loads(text)["body"]["capacity"] == signed
 
 
 def test_decertification_refuses_the_device_and_marks_rotation(
