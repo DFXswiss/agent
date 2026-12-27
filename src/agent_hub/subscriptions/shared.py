@@ -31,7 +31,7 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   owner; `workspace()` (ADR-896): the caller's organizations whose sessions may use it, named or through the pool.
   `owner_shown()` (ADR-754): the owner's ID while one of those organizations makes it usable - the caller reads the
   owner's member name in that organization anyway -, none when only the pool does (the operator's pool stays without
-  owner). `Shared.family` names the program of a subscription of the second one.
+  owner). `Shared.kind` names the program of each.
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 - `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
   private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, read
@@ -294,12 +294,13 @@ class Shared:
 
     id: UUID
     owner: UUID
+    kind: str
+    """The subscription kind of its record, named for every one: each reader derives the provider from it
+    (`agent_hub.subscriptions.store.provider_of`) and none fills one in."""
     pool: bool
     orgs: tuple[str, ...]
     pooled: tuple[str, ...] = ()
     """The caller's organizations the operator's pool reaches through it (`Release.pooled`)."""
-    family: str | None = None
-    """The family of the further program this is a login of (`Release.family`); None for the first program."""
     opened: bool = True
     """False for a login of a further program (not an organization's primary one) while no device of the organizations
     it is released for runs sessions on it (`unopened`, ADR-1882): the lists show it, because it exists, as not usable
@@ -307,6 +308,11 @@ class Shared:
     primary: bool = False
     """A login of a further program that is the organization's primary one: the hub keeps the marks of the family's key
     of the organization (`agent_hub.models.limits.own_key` with the family) for it as well."""
+
+    @classmethod
+    def of(cls, release: Release) -> Shared:
+        """The released subscription (`released_in`) as every reader gets it."""
+        return cls(release.id, release.owner, release.kind, bool(release.pooled), release.named, release.pooled)
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -342,16 +348,11 @@ def usable_by(
 
 def shown(connection: Connection, releases: Sequence[Release]) -> list[Shared]:
     """The releases as the lists show them (`usable_by`, `agent_hub.subscriptions.summary.org_rows`), in their order:
-    each with its family and whether a device opens it."""
+    each with its kind and whether a device opens it."""
     without = unopened(connection, releases)
     return [
-        Shared(
-            release.id,
-            release.owner,
-            bool(release.pooled),
-            release.named,
-            release.pooled,
-            family=release.family(),
+        replace(
+            Shared.of(release),
             opened=release.id not in without,
             primary=release.primary and release.family() is not None,
         )

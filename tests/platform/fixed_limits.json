@@ -2790,6 +2790,7 @@
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",
    "MAX_STEPS": "rate",
+   "MAX_TEXT_BYTES": "size",
    "OUTSIDE_MAX": "page"
   },
   "src/agent_hub/pulls/store.py": {

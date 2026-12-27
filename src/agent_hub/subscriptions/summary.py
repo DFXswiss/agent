@@ -125,6 +125,7 @@ from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import coursepages, history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import (
+    FIRST_PROGRAM,
     KINDS,
     Shared,
     admin_orgs_of,
@@ -139,6 +140,7 @@ from agent_hub.subscriptions.store import (
     family_records,
     need_of,
     owner_records,
+    provider_of,
     readings_of,
     rows_for,
 )
@@ -1239,17 +1241,14 @@ def shared_rows(
     (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
     the caller read them already in its transaction - the access decision needs them besides the rows
     (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here. The
-    organization's subscription login of a further program's family (`Shared.family`, ADR-1882 as amended on
-    2026-12-23) is such a row with that family as its provider, verified by the rule of both programs' subscription
-    kinds (`verdict_rule.KINDS`); a further one no device of the organization runs sessions on is not usable
+    organization's subscription login of a further program's family (`Shared.kind`, ADR-1882 as amended on
+    2026-12-23) is such a row; every row names the provider of its record's kind and is verified as a record of
+    that kind; a further one no device of the organization runs sessions on is not usable
     (`Shared.opened`, `quotas.unopened`)."""
     if held is None:
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
     pairs = [(shared.id, shared.owner) for shared in usable]
-    if any(shared.family is not None for shared in usable):
-        verdicts = verdict_rule.of_records(connection, pairs, platform, kinds=verdict_rule.KINDS)
-    else:
-        verdicts = verdict_rule.of_records(connection, pairs, platform)
+    verdicts = verdict_rule.of_records(connection, pairs, platform, kinds={shared.kind for shared in usable})
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
@@ -1283,7 +1282,7 @@ def shared_row(
         name=None,
         entry=None,
         blocked=_blocked(limit),
-        provider=shared.family or PROVIDER,
+        provider=provider_of(shared.kind),
     )
 
 
@@ -1601,14 +1600,14 @@ def org_rows(
 
         opened = eligible_owners_of(connection, devices, {str(item.owner) for item in usable})
         # a further record of a further program needs a device that keeps those records by ID as well (ADR-1882)
-        by_id = {item.id for item in usable if item.family is not None and not item.primary}
+        by_id = {item.id for item in usable if item.kind not in FIRST_PROGRAM and not item.primary}
         holders = {str(item.owner) for item in usable if item.id in by_id}
         keeping = eligible_owners_of(connection, records_devices(connection, devices), holders) if holders else set()
         usable = [item for item in usable if UUID(str(item.owner)) in (keeping if item.id in by_id else opened)]
     keys = {str(item.id): [str(item.id)] for item in usable}
     for item in usable:
-        if item.primary and item.family is not None:
-            keys[str(item.id)].append(limits.own_key(item.owner, item.family))
+        if item.primary:
+            keys[str(item.id)].append(limits.own_key(item.owner, provider_of(item.kind)))
     granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
     return [*files, *shared_rows(connection, usable, now, platform, held=limits.states_of(connection, keys, now))]

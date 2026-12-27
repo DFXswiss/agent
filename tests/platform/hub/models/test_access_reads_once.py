@@ -86,7 +86,7 @@ def test_the_rows_with_the_reads_of_the_decision_are_the_rows_read_by_themselves
     _limit(keys, found[1], limits.BLOCKED, _session(keys), at=now)  # a block of the record's current version
     with keys.hub.pool.connection() as connection:
         releases = released_in(connection, [keys.org], None, kinds=FIRST_PROGRAM)
-        usable = [Shared(release.id, release.owner, False, release.named) for release in releases]
+        usable = [Shared.of(release) for release in releases]
         ids = [release.id for release in releases]
         held = limits.states(connection, [str(record) for record in ids], now)
         readings = readings_of(connection, ids)

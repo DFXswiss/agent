@@ -659,7 +659,8 @@ def test_a_member_sees_every_record_of_the_organization(keys: Keys) -> None:
     primary, further = _org_record(keys), _further(keys)
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
-    assert {str(item.id): item.opened for item in found if item.family == "openai"} == {primary: True, further: False}
+    opened = {str(item.id): item.opened for item in found if item.kind == KIND}
+    assert opened == {primary: True, further: False}
 
 
 def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -710,16 +711,16 @@ def test_a_persons_released_login_is_listed_and_opened_by_a_device_that_checks_i
     def listed(user: str) -> dict[str, tuple[str | None, bool]]:
         with keys.hub.pool.connection() as connection:
             found = shared.usable_by(connection, UUID(user), None)
-        return {str(item.id): (item.family, item.opened) for item in found if item.family is not None}
+        return {str(item.id): (item.kind, item.opened) for item in found if item.kind == KIND}
 
-    expected = {record: ("openai", False)} if named else {}
+    expected = {record: (KIND, False)} if named else {}
     assert (listed(reader), listed(writer)) == (expected, {})
     _announce(keys, keys.device)  # keeping the organization's records by ID opens no person's
     assert listed(reader) == expected
     keys.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.device.id
     )
-    assert listed(reader) == ({record: ("openai", True)} if named else {})
+    assert listed(reader) == ({record: (KIND, True)} if named else {})
 
 
 def test_a_record_whose_use_was_taken_back_serves_nobody(keys: Keys) -> None:
@@ -735,7 +736,7 @@ def test_a_record_whose_use_was_taken_back_serves_nobody(keys: Keys) -> None:
     assert _current(keys, session)[3] not in (primary, further)
     with keys.hub.pool.connection() as connection:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
-        assert [item for item in found if item.family is not None] == []
+        assert [item for item in found if item.kind == KIND] == []
         assert shared.org_further(connection, org, KIND) == ()
         assert access.org_record(connection, UUID(org), KIND) is None
     assert not _program_offered(keys, org)
