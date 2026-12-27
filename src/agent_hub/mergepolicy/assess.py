@@ -23,8 +23,8 @@ The rules of a stage, in their order:
   does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
   GitHub's merge commit, and every check the trusted lifecycle requires), `release_gate` (on the head, the release
   gate the hub declares for the base, such as `release gate` of `main` (`inputs.DECLARED_GATES`), or the organization's
-  setting names (`agent_hub.automerge.mergerules`), and every check its rulesets require: `Inputs.release_gate`, kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6
-  closed by ADR-1688), `migrations`,
+  setting names (`agent_hub.automerge.mergerules`), and every check its rulesets require: `Inputs.release_gate`,
+  kept by the hub's reader, `agent_hub.mergepolicy.inputs`; ADR-1658 D-6 closed by ADR-1688), `migrations`,
   `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the hub merges
   no release pull request by itself, it carries out a merge request under a release grant (ADR-1660). An agent merges
   the one into `staging` that way for its person, and only a person the one into `main` (CONTRIBUTING.md, "Release
@@ -330,8 +330,8 @@ UNREAD_GATE = "The hub did not read the release gate of the base or the checks i
 
 def _release_gate(inputs: Inputs) -> Rule:
     """The release gate of the base and the checks its rulesets require (`RELEASE_GATE_STATES`): `none` (no gate
-    declared or named by the organization's setting, none required) asks nothing, `success` passes, a state the hub did not read or does not know is
-    `unknown`, every other one fails."""
+    declared or named by the organization's setting, none required) asks nothing, `success` passes, a state the
+    hub did not read or does not know is `unknown`, every other one fails."""
     state = inputs.release_gate
     if state == "none":
         return _rule("release_gate", "not_applicable")
