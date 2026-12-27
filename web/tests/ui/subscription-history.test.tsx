@@ -201,20 +201,19 @@ afterEach(() => {
 });
 
 describe('the course of "net free"', () => {
-  it('stands open above the list with a line per category and provider, the values of the hub, and "Fable"', async () => {
+  it('stands open below the figures with a line per category and provider, the values of the hub, and "Fable"', async () => {
     const t = await world();
     page(t);
     const section_ = await screen.findByTestId('subscriptions.history');
     expect(await within(section_).findByTestId('uplot')).toHaveTextContent(
       'Net free over time: DFX Workspace · Claude',
     );
-    // below the figures, above the closed list of the page, in the open section of the charts
+    // below the figures and the link to the list, in the open section of the charts; the list itself is on its page
     const figures = screen.getByTestId('subscriptions.overview.figures');
     expect(figures.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const card = screen.getByTestId('subscriptions.list.card');
-    expect(section_.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the card table "Subscriptions" below, open as the prototype's
-    expect(card).toBeVisible();
+    const all = screen.getByTestId('subscriptions.all.link');
+    expect(all.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByTestId('subscriptions.account')).toBeNull();
     expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours

@@ -630,6 +630,57 @@ def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
     assert "not renewed, ignored until" in judged(develop)[1]
 
 
+def test_a_file_that_is_not_named_as_an_entry_holds_the_branch_only_until_it_is_removed(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Also when the commit that removes it ignores a row, which is compared with the list before that commit."""
+    folder = RESULTS.removesuffix(".csv")
+    repository.write(f"{folder}/README.md", "What these files are.\n")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-b", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.write(f"{folder}/results.csv", "")
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 2
+    (repository.root / folder / "results.csv").unlink()
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)
+    repository.commit()
+    capfd.readouterr()
+    call(repository, "check", "--base", develop, now=NOW)
+    assert f"- {UNITS}: not renewed, ignored until 2026-12-25T00:00:00Z ({PAGE})" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["in one commit", "in two commits"])
+def test_a_failure_the_branch_ignored_stays_its_result_after_a_newer_pass_of_develop(
+    repository: Repository, capfd: pytest.CaptureFixture[str], apart: bool
+) -> None:
+    """The pass takes the ignored time back, and the entry is judged by the list it was made in."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    base = repository.commit()
+
+    def ran(at: str, result: str) -> None:
+        run = due.results.Run(at, "1.000", "4", result)
+        due.results.save(file, due.results.held(file) | {UNITS: run}, NOW)
+
+    ran("2026-12-24T11:00:00Z", "pass")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-b", "topic", base)
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    ran("2026-12-24T09:00:00Z", "pass")
+    repository.commit()
+    ran("2026-12-24T10:00:00Z", "fail")
+    if apart:
+        repository.commit()
+    due.results.ignore(file, UNITS, "2026-12-25T00:00:00Z", NOW)
+    repository.commit()
+    repository.git("merge", "--quiet", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].result == "pass"
+    capfd.readouterr()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+
+
 def test_a_row_that_cannot_be_compared_is_not_taken_as_renewed(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
