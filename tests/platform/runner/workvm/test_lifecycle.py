@@ -29,7 +29,7 @@ from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import Lima, LimaError, drain
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import POOL_PROBE_ID, START_KEPT, CallFailed, WorkVms
+from agent_runner.workvm.manager import NO_BOUNDARY_STOPPED, POOL_PROBE_ID, START_KEPT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, FakeLima, World, session
@@ -959,6 +959,156 @@ def test_a_start_that_hangs_is_ended_before_it_gives_its_lock_free(world: World)
         return *ended, rows(world)[0]["state"]
 
     assert world.run(body) == ("Stopped", True, False, "stopped")
+
+
+@pytest.mark.parametrize("silent", [False, True])
+def test_a_vm_in_the_middle_of_its_stop_writes_its_page_cache_before_its_end(world: World, silent: bool) -> None:
+    """Review 1 of #3189: the guard ended a VM whose stop still looked through it at once, and what the guest had
+    written in the last seconds never reached its disk. One that does not answer is not asked."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], str]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        looking, go = asyncio.Event(), asyncio.Event()
+        steps: list[str] = []
+
+        async def held(_vm: Any) -> str:
+            looking.set()
+            await go.wait()
+            return "changed_files"
+
+        async def shell(argv: Any, **_named: Any) -> ShellResult:
+            steps.append(f"{argv[-1]} {world.instances[vm.lima_name]}")
+            return ShellResult(0, b"", False)
+
+        vms._unsaved = held  # type: ignore[method-assign]
+        vms.deps.shell_for = lambda _vm: shell
+        stopping = asyncio.create_task(vms.stop(vm, reason="session_paused"))
+        await looking.wait()
+        assert (rows(world)[0]["state"], vms._lock(vm.id).locked()) == ("stopping", True)
+        if silent:
+            vms.silent[vm.id] = vms.deps.now()
+        world.boundary = False
+        guard = asyncio.create_task(vms.guard_pass())
+        for _ in range(300):
+            if world.instances[vm.lima_name] == "Stopped":
+                break
+            await asyncio.sleep(0.02)
+        assert (world.instances[vm.lima_name], stopping.done()) == ("Stopped", False)
+        go.set()
+        await stopping
+        await guard
+        return steps, rows(world)[0]["state"]
+
+    assert world.run(body) == ([] if silent else ["sync Running"], "stopped")
+
+
+@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize("during", ["start", "looks"])
+def test_a_start_the_guard_ends_is_no_failed_start(world: World, saved: bool, during: str) -> None:
+    """Reviews 1 and 2 of #3189: a VM with nothing unsaved was deleted, and any other refused as one that does not
+    start, although the guard had ended it."""
+
+    async def body(vms: WorkVms) -> tuple[str | None, str, str]:
+        vm = await stopped_vm(vms)
+        if saved:
+            vms.nothing_unsaved.add(vm.id)
+        else:
+            vms.nothing_unsaved.discard(vm.id)
+        looks = vms._resume_held
+
+        async def guarded() -> None:
+            world.boundary = False
+            guard = asyncio.create_task(vms.guard_pass())
+            while world.instances[vm.lima_name] != "Stopped":
+                await asyncio.sleep(0.01)
+            if during == "looks":
+                await guard
+            world.boundary = True
+
+        async def unready(_vm: Any) -> None:
+            if during == "start":
+                await guarded()
+            raise WorkVmError("workvm_not_ready")
+
+        async def looked(*args: Any, **named: Any) -> str | None:
+            if during == "looks":
+                await guarded()
+            return await looks(*args, **named)
+
+        vms._wait_ready = unready  # type: ignore[method-assign,assignment]
+        vms._resume_held = looked  # type: ignore[method-assign]
+        with pytest.raises(OperationFailed) as refused:
+            await vms._resume(vm)
+        await drain()
+        return refused.value.message, rows(world)[0]["state"], world.instances[vm.lima_name]
+
+    assert world.run(body) == (NO_BOUNDARY_STOPPED, "stopped", "Stopped")
+    assert any("resume_kept" in line and "cause=boundary" in line for line in world.logs)
+
+
+@pytest.mark.parametrize("since", ["before", "while-it-waits"])
+def test_the_guard_waits_for_no_start_asked_for_since_it_began(world: World, since: str) -> None:
+    """Review 1 of #3189: the guard waited for the lock such a start holds, up to half an hour, and no further round
+    looked at the boundary meanwhile."""
+
+    async def body(vms: WorkVms) -> bool:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        vms.started_since = {vm.lima_name} if since == "before" else set()
+        async with vms._lock(vm.id):
+            ending = asyncio.create_task(vms._cut(vm, {}))
+            if since == "while-it-waits":
+                while world.instances[vm.lima_name] != "Stopped":
+                    await asyncio.sleep(0.01)
+                vms.started_since.add(vm.lima_name)
+                world.instances[vm.lima_name] = "Running"
+            assert await asyncio.wait_for(ending, 10) is False
+        return world.instances[vm.lima_name] == "Running" and rows(world)[0]["state"] == "running"
+
+    assert world.run(body)
+
+
+def test_an_ending_cut_off_leaves_a_vm_started_since_alone(world: World) -> None:
+    """Review 1 of #3189: the stop of the daemon handed over the end of a VM that had started again."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], bool]:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        left: dict[str, Any] = {vm.lima_name: vm}
+        vms.started_since = {vm.lima_name}
+        vms._cut_off(left, vm.lima_name)
+        await drain()
+        return list(world.instances.values()), bool(left)
+
+    assert world.run(body) == (["Running"], False)
+
+
+def test_the_guard_ends_a_vm_whose_deletion_failed_meanwhile(world: World) -> None:
+    """Review 1 of #3189: it was named among the live VMs, so Lima's list skipped it, and its row was live no more."""
+
+    async def body(vms: WorkVms) -> tuple[bool, list[str]]:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        await records.update(vms.deps.db, vm.id, state="deleting")
+        return await vms._cut(vm, {}), list(world.instances.values())
+
+    assert world.run(body) == (False, ["Stopped"])
+    assert rows(world)[0]["state"] == "deleting"
+
+
+def test_an_old_listing_never_settles_a_vm_that_runs_again(world: World) -> None:
+    """Review 2 of #3189: the VM stopped and started between the listing and the lock, and its row became `stopped`
+    while it ran."""
+
+    async def body(vms: WorkVms) -> bool:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        return await vms._settle_not_running(vm, "Stopped")
+
+    assert world.run(body) is False
+    assert rows(world)[0]["state"] == "running"
 
 
 @pytest.mark.parametrize("cause", ["guard", "broken"])

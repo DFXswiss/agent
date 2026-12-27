@@ -954,10 +954,12 @@ refused address-independently; private ranges are in the table.
 - What the guard does with a VM, all of them side by side:
   - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
     A start or stop in progress does not hold this up: the VM is ended by force first and settled once that step is over.
+    A VM in the middle of its stop gets the same 5 seconds before that, a VM that is only starting none.
     It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
     Its running jobs and processes end (`lost`).
     One that Lima cannot end stays `stopping`, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold.
-    The next request or call of its session asks for that end once more; while it is not confirmed the answer is `workvm_unavailable` and the files stay;
+    The next request or call of its session asks for that end once more; while it is not confirmed the answer is `workvm_unavailable` and the files stay.
+    A start of a stopped VM that the guard ends is no failed start: the VM stays stopped with its files, also one with nothing unsaved in it, and the answer names the boundary (log `resume_kept … cause=boundary`);
   - a pool entry, a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
   - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
