@@ -221,8 +221,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_sample": (
             "retention",
-            "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
-            " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
+            "the readings of the token files of earlier, 90 days (subscriptions.prune_history), written no more since"
+            " 20261227165119_no_token_files; pruned readings are kept in row_history",
         ),
         "subscription_step": (
             "retention",
@@ -233,8 +233,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step": (
             "retention",
-            "one row per device, token file, step length and step, kept as subscription_step"
-            " (20261224091001_subscription_step)",
+            "empty since 20261227165119_no_token_files and used by no code of this release (a token file is no"
+            " subscription); written only by the previous hub code after a rollback",
         ),
         "subscription_course": (
             "retention",
@@ -245,8 +245,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_course": (
             "retention",
-            "one row per device, token file and step length, kept as subscription_course"
-            " (20261226203500_subscription_course)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "subscription_step_gap": (
             "retention",
@@ -256,7 +255,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step_gap": (
             "retention",
-            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "subscription_newest": (
             "entity",
@@ -266,8 +265,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_newest": (
             "entity",
-            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
-            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "ceremony": (
             "retention",
@@ -477,7 +475,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),
-        "operator_quota": ("latest", "the newest operator quota per device"),
+        "operator_quota": (
+            "latest",
+            "empty since 20261227165119_no_token_files, its last rows kept in row_history: a token file is no"
+            " subscription; written only by the previous hub code after a rollback, one row per device",
+        ),
         "subscription_quota": ("latest", "the newest reading per subscription"),
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),

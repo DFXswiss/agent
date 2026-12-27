@@ -13,9 +13,9 @@ kind (`access_of`):
   agent program (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
   `devices` false, ADR-1907 section 5) - in this
   order, the rule by which `subscription_usage` keeps a row;
-- else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files, which
-  `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the session's access kind
-  (`subscription`: `own_subscription`, else `own_key`);
+- else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files of before
+  2026-12-27, which `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the
+  session's access kind (`subscription`: `own_subscription`, else `own_key`);
 - else (an older runner) the session's reported access kind (`api_key`: `own_key`, `subscription`:
   `own_subscription`, `platform`: `platform`), a provider's cost without one counts as `platform` (the rule of
   `agent_hub.usage.outbox.platform_work`), anything else `unknown`.

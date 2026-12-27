@@ -34,9 +34,7 @@ The placement now asks the same facts the access decision reads, per candidate d
   again and a refusal that expired would bring the next session back to it (Review 1 of #1992) -, or refused the
   record itself when it fetched it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential`,
   `_REJECTED`; on 2026-12-22 the device's runner refused every subscription of the organization with
-  `wrap_unauthorized` thousands of times before any order, without any order). A platform device that reports token
-  files of the operator (`hub.operator_quota`) counts as one that opens a subscription: the access decision may serve
-  it from them, and from the operator's pool, which this check does not judge.
+  `wrap_unauthorized` thousands of times before any order, without any order).
 
 **An admin's private organization** (ADR-1907, #2397; `admin_subscriptions`). The access decision of a session of an
 admin's private organization takes the subscriptions of the organizations its owner is an admin of only on a device
@@ -58,7 +56,7 @@ the private organization's own accesses). Each device then opens what the decisi
 - for a task pinned to the second program's subscription (`Walk.further`) - which the placement does not judge for any
   other organization -, the private organization's own record of the pinned kind, the record of each organization
   served on that device (`shared.admin_records`, bound and fail closed) and the owner's own record
-  (`agent_hub.models.access._program_order`), without the operator's token files; on a device whose runner opens
+  (`agent_hub.models.access._program_order`); on a device whose runner opens
   further records (`model.program_records`, ADR-1882) also the further records of the private organization and of each
   organization served there (`shared.org_further`, `shared.admin_further`), as the decision walks them there.
 
@@ -179,12 +177,6 @@ it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credent
 read with `LIMIT 1`, which stops at the first refusal and which the planner cannot turn into a join over every refusal
 (a join of the refusals with the devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS`
 115 ms at the volume of `test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
-_FILES = (
-    "SELECT q.device_id::text FROM hub.operator_quota q"
-    " WHERE q.device_id = ANY(%s::uuid[]) AND jsonb_array_length(q.snapshot) > 0"
-)
-"""The devices that report token files of the operator (`hub.operator_quota`, a snapshot that is always an array; only
-a platform device reports one)."""
 
 
 @dataclass(frozen=True)
@@ -268,9 +260,6 @@ class Subscriptions:
     (`agent_hub.models.limits.own_key`)."""
     own_kind: str = OWN_SUBSCRIPTION
     """The credential kind of the owner's own record (`own`)."""
-    files: bool = True
-    """The operator's token files serve the session (`_FILES`): only the first program's; False for a session of the
-    second program."""
 
     def owners(self) -> set[str]:
         found = {owner for _record, owner in self.released}
@@ -380,8 +369,7 @@ def _further_admin(
     the decision walks (`agent_hub.models.access._program_order`) - the private organization's own record on every
     device, the record of each organization served on a device there (`shared.admin_records`, which holds the volume
     bound again in its own statement and fails closed), and the owner's own record - each released by the rule of
-    `lacking` (the device holds its owner's key: an organization's credential key, the owner's `CK`). The operator's
-    token files serve no such session (`Subscriptions.files`).
+    `lacking` (the device holds its owner's key: an organization's credential key, the owner's `CK`).
 
     On a device whose runner opens further records of the second program (`model.program_records`, ADR-1882; the
     decision's `Facts.takes_further`), the decision also walks the further records of the private organization and of
@@ -421,7 +409,6 @@ def _further_admin(
         alone=alone,
         family=program.family,
         own_kind=kind,
-        files=False,
     )
 
 
@@ -444,7 +431,6 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
     if not wanted or (not found.released and not own):
         return set()
     opens = owners_by_device(connection, wanted, found.owners())
-    files = {str(row[0]) for row in connection.execute(_FILES, (wanted,)).fetchall()} if found.files else set()
     records = [record for record, _owner in found.released]
     since = now - timedelta(seconds=REJECTED_SECONDS)
     refused: set[tuple[str, str]] = set()
@@ -467,8 +453,6 @@ def lacking(connection: Connection, devices: Collection[str], found: Subscriptio
         return owner in opens.get(device, set())
 
     def reaches(device: str) -> bool:
-        if device in files:
-            return True
         if any(
             found.counts(device, record) and opened(device, owner) and (device, record) not in refused
             for record, owner in found.released

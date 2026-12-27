@@ -10,8 +10,7 @@
   rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions concerning the user's live sessions
   the hub makes right after the answers of the changes are still open, when the oldest one's change was made and how
   many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4); for a user
-  with a platform role also `platform`, the same of the decisions after the readings of the platform's token files,
-  which concern no single person.
+  with a platform role also `platform`, the same of the decisions that concern no single person.
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces

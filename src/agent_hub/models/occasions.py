@@ -266,11 +266,9 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
     by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
     the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
-    (`released_in`, as `_waiting_for`); for a token file
-    (`operator:<label>`) the sessions of the organizations the verified platform log grants the operator's
-    subscriptions. An order without an access is no placement and names no access key (`access.applies`), so no
-    reading of an access leads to its session by that key. The platform log is verified only when a session without
-    an access exists and a key needs it."""
+    (`released_in`, as `_waiting_for`). An order without an access is no placement and names no access key
+    (`access.applies`), so no reading of an access leads to its session by that key. The platform log is verified only
+    when a session without an access exists and a key needs it."""
     orgs = [str(row[0]) for row in connection.execute(_WITHOUT_ORGS).fetchall()]
     if not orgs:
         return []
@@ -278,14 +276,11 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     owners = sorted({limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)})
     found = set(_sessions(connection, _WITHOUT_OF, owners))
     records = {key for key in keys if limits.RECORD_RE.fullmatch(key)}
-    files = any(key.startswith(limits.OPERATOR) for key in keys)
-    if records or files:
+    if records:
         platform = platform_state(connection, config.platform_root_key)
         asked = _asked(connection, orgs, config)
         released = released_in(connection, asked, platform)
         served = {org for release in released if str(release.id) in records for org in release.orgs()}
-        if files and platform is not None:
-            served.update(org for org in asked if platform.operator_subscribed(org))
         found.update(_sessions(connection, _WITHOUT_IN, _with_private(connection, served, config)))
     return sorted(found)
 
@@ -296,7 +291,7 @@ def serving(
     """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
     the block of one (trigger `observation`): the live sessions without an access they may serve (`unserved`) whose
     order would change, to decide again. A reading can end what left such a session without an access - the block of
-    a token file or of a record, a subscription used up without a known release -, and nothing else would tell: its
+    a record, a subscription used up without a known release -, and nothing else would tell: its
     order names no access. Each session is looked at without any lock first (`access.changes`, with the pass
     `verified` of the caller: the platform state, each organization's figure and the open holds are read once):
     readings arrive all the time, and a session whose order stays takes no lock."""

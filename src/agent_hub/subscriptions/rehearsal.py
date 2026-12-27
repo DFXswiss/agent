@@ -11,8 +11,8 @@ own statements, each a transaction of its own and as small as a request's:
 2. per person with a live browser session, `PEOPLE` of them at most: the keys of the sessions, the nonces of each key,
    the verified platform state, the holds of the urgency rule and the rows of the summary (`summary.read` without a
    span);
-3. the prepared rows of the course of every subscription and every token file, in the four step lengths the tables keep
-   (`stepcourse.record_parts`, `stepcourse.file_parts`), `PAGE` of them per statement.
+3. the prepared rows of the course of every subscription, in the four step lengths the tables keep
+   (`stepcourse.record_parts`), `PAGE` of them per statement.
 
 It ends after `LIMIT_SECONDS` at the latest, so a hub never waits longer for it; what it did not reach, the requests
 read. It changes nothing and keeps nothing."""
@@ -62,10 +62,6 @@ READ_WAIT = "SELECT max(id) FROM hub.audit_read_wait WHERE chained_seq IS NULL"
 RECORDS = (
     "SELECT n.credential_id FROM hub.subscription_newest n WHERE n.credential_id > %s"
     " GROUP BY n.credential_id ORDER BY n.credential_id LIMIT %s"
-)
-FILES = (
-    "SELECT n.device_id, n.label FROM hub.operator_newest n WHERE (n.device_id, n.label) > (%s, %s)"
-    " GROUP BY n.device_id, n.label ORDER BY n.device_id, n.label LIMIT %s"
 )
 
 
@@ -120,7 +116,7 @@ class Rehearsal:
             return
         if features.enabled(URGENCY_QUOTA_PAUSE):
             urgency.summary_holds(connection, user, now)
-        summary.read(connection, user, summary.Query({}, None), platform, now, programs=features.enabled(MULTI_AGENT))
+        summary.read(connection, user, summary.Query(None), platform, now, programs=features.enabled(MULTI_AGENT))
 
     def _course(self, connection: Connection, now: datetime, left: Callable[[], bool]) -> bool:
         spans = [
@@ -134,20 +130,8 @@ class Rehearsal:
             with connection.transaction():
                 ids = [row[0] for row in connection.execute(RECORDS, (record, PAGE))]
             if not ids:
-                break
+                return True
             for span, grid in zip(spans, grids, strict=True):
                 with connection.transaction():
                     stepcourse.record_parts(connection, span, grid, ids, [None] * len(ids))
             record = ids[-1]
-        file: tuple[UUID, str] = (steps.NIL, "")
-        while True:
-            if not left():
-                return False
-            with connection.transaction():
-                pairs = [(row[0], row[1]) for row in connection.execute(FILES, (*file, PAGE))]
-            if not pairs:
-                return True
-            for span, grid in zip(spans, grids, strict=True):
-                with connection.transaction():
-                    stepcourse.file_parts(connection, span, grid, pairs)
-            file = pairs[-1]
