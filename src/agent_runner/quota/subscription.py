@@ -9,8 +9,8 @@ owner that is due:
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
-- **when**: every 900 s per owner, a new record version (a new login) at once; after `429` not before `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts
-  as 24 h);
+- **when**: every 900 s per owner, a new record version (a new login) at once; after `429` not before
+  `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts as 24 h);
 - **how**: `GET` with `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept:
   application/json`, 8 s timeout, no redirects (a redirect is a failure); the token is decrypted for this request
   only (`credentials.cache.opened`) and never logged, stored or put into an error;

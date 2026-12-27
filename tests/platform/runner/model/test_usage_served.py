@@ -1,9 +1,9 @@
 """U-RUN-model (KOR-75, ADR-103 section 1): towards a hub whose device state has `subscriptions.api >= 2` a `usage`
 item names the subscription record that served the request (`model.served`): the owner's own primary record,
 the record of a shared pool entry `sub-<id>` - also after the renewal dropped the binding (the label and access key
-the last resolution stored, ADR-103 section 5) -, the record a session of the second program runs on, and nothing for a token file of the operator, for a session without
-a stored label that was provisioned from the pool once, or for any other access; an older hub gets no
-`subscription_id`."""
+the last resolution stored, ADR-103 section 5) -, the record a session of the second program runs
+on, and nothing for a token file of the operator, for a session without a stored label that was provisioned from the
+pool once, or for any other access; an older hub gets no `subscription_id`."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def test_the_record_a_carried_out_order_runs_the_session_on_is_kept(
                 )
         held = access.Stamp(**{"access": "subscription", "owner_id": ALICE, **stamp})
         for _again in range(2):  # the same order again changes nothing
-            await served.keep(SimpleNamespace(context=env.context), session.id, ALICE, given, held, program)
+            await served.keep(SimpleNamespace(context=env.context), session.id, ALICE, given, held, program=program)
         assert await env.rows("SELECT served_record FROM runner.session") == [(expected,)]
 
     run(store_dsn, body)

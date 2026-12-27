@@ -11,7 +11,8 @@ for the session (ADR-078 section 3, null without a choice); a task row's `model_
 (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on and
 `binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
 its first transition that reported a model access; the family of the session's own combination, else of its task's,
-ADR-1027: `bound_family` tells only the access kinds of the first program's family and DFX access apart); `combination_detail`, only while its reason is
+ADR-1027: `bound_family` tells only the access kinds of the first program's family and DFX access apart);
+`combination_detail`, only while its reason is
 `combination_unavailable`, names the missing part of its task's combination (ADR-1027 section 6, `SESSION_COLUMNS`);
 `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;

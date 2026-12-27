@@ -611,7 +611,8 @@ async def taken(
         await access.remember(env, session.id, label, key, program=program)
         _line(env, f"order_access session_id={session.id} seq={order.seq} access={label}")
     # two records of one access have the same label and key: the record its usage names is kept on its own
-    await served.keep(env, session.id, session.owner_id or "", order, stamp, getattr(wanted, "agent_program", None))
+    program = getattr(wanted, "agent_program", None)
+    await served.keep(env, session.id, session.owner_id or "", order, stamp, program=program)
     if stamp.access == session.model_access:
         return session
     async with env.transaction() as conn:

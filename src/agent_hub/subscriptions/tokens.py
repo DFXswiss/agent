@@ -83,9 +83,7 @@ _RECORD = (
 RECORD = _RECORD.format(named="u.orgs ? %(org)s", held="c.owner_id = %(org)s::text::uuid")
 """What decides the access kind of a named record: its use names the pool, it is an own record of the session's owner
 (`shared.OWN_RECORD`), its use names the session's organization or that organization holds it for a further program."""
-RECORD_SERVED = _RECORD.format(
-    named="u.orgs ?| %(orgs)s::text[]", held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])"
-)
+RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]", held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])")
 """`RECORD` for a session of an admin's private organization while the switch `admin_private_accesses` is on
 (ADR-1907): its use names one of `orgs`, the session's organization and the organizations of the rule alone
 (`agent_hub.subscriptions.shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and every

@@ -14,11 +14,11 @@ record ID, never a token or a name.
   record ID; a token file of the operator -> None (a file is no record);
 - not bound, but the last resolution of the session chose the pool (`runner.session.model_label` `operator`): the
   entry its access key names (`model_key` `operator:<entry>`, kept by every resolution and every move to another entry,
-  `model.access`, `model.operator.bind`) - `sub-<record ID>` -> that record ID, a token file -> None; the relay form keeps no
-  access key, there `served_record` names the record. The renewal drops
-  the binding of every session that is not live (`model.operator.prune`: suspended, stopped, failed), while the
-  journal can still hand over requests of the session; before 2026-12-04 such requests named no subscription (only
-  `runner.operator_origin` was left), so the hub kept no row of them (ADR-103 section 5, root cause);
+  `model.access`, `model.operator.bind`) - `sub-<record ID>` -> that record ID, a token file -> None; the relay form
+  keeps no access key, there `served_record` names the record. The renewal drops the binding of every session that is
+  not live (`model.operator.prune`: suspended, stopped, failed), while the journal can still hand over requests of the
+  session; before 2026-12-04 such requests named no subscription (only `runner.operator_origin` was left), so the hub
+  kept no row of them (ADR-103 section 5, root cause);
 - not bound, the last resolution chose the owner's own subscription (`subscription`) -> the owner's record (below); any
   other label -> None;
 - without a label (a session resolved before `model_label` existed): once provisioned from the pool
@@ -91,7 +91,7 @@ async def _own_record(conn: AsyncConnection[Any], owner: str | None, kind: str =
     return _record_id(header.get("id")) if isinstance(header, Mapping) else None
 
 
-async def keep(env: Any, session_id: str, owner: str, order: Order, stamp: Any, program: str | None) -> None:
+async def keep(env: Any, session_id: str, owner: str, order: Order, stamp: Any, *, program: str | None) -> None:
     """Keep the subscription record the carried out `order` runs the session on (`runner.session.served_record`): the
     one the order names, else the one its provisioning was opened from (`access.Stamp.record`, `opened`), else - the
     owner's own subscription in the relay form, where this device opens nothing - the owner's cached record of the

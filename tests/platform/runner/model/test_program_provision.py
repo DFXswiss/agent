@@ -496,8 +496,8 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
     remembered: list[tuple[Any, ...]] = []
     kept_records: list[tuple[Any, ...]] = []
 
-    async def keep(_env: Any, *args: Any) -> None:
-        kept_records.append(args)
+    async def keep(_env: Any, *args: Any, program: str | None) -> None:
+        kept_records.append((*args, program))
 
     async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
         remembered.append(args)

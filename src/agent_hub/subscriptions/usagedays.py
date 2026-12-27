@@ -121,7 +121,8 @@ SUBSCRIPTION_USAGE = Source(
     ),
     oldest=f"SELECT id FROM hub.subscription_usage_late ORDER BY id LIMIT {LATE_ROWS}",
     drop="DELETE FROM hub.subscription_usage_late WHERE id = ANY(%(ids)s)",
-    # only a subscription that serves sessions has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the primary key
+    # only a subscription that serves sessions has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the
+    # primary key
     first=(
         "SELECT min(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
         " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE " + SERVING_KIND

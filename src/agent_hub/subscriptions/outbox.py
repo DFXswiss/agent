@@ -57,13 +57,11 @@ _UPSERT = (
 )
 UPSERT = _UPSERT.format(held="c.owner_id = s.org_id", named="u.orgs ? s.org_id::text")
 """The row of every session's use: the session's organization holds the record, or the record's use names it."""
-UPSERT_SERVED = _UPSERT.format(
-    held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])", named="u.orgs ?| %(orgs)s::text[]"
-)
+UPSERT_SERVED = _UPSERT.format(held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])", named="u.orgs ?| %(orgs)s::text[]")
 """The row of the use of a session of an admin's private organization while the switch `admin_private_accesses` is on
-(ADR-1907): one of `orgs` holds the record or is named by its use: the session's organization and the organizations of the rule alone
-(`shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and every session while the
-switch is off, keeps `UPSERT`."""
+(ADR-1907): one of `orgs` holds the record or is named by its use: the session's organization and the
+organizations of the rule alone (`shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and
+every session while the switch is off, keeps `UPSERT`."""
 
 
 def slot_of(at: datetime) -> datetime:
