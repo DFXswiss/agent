@@ -239,6 +239,18 @@ def owned(writer: Connection, owner: str = OWNER) -> dict[str, list[str]]:
     return {table: [row[0] for row in writer.execute(query, (owner,)).fetchall()] for table, query in OWNED.items()}
 
 
+def test_a_workflow_run_keeps_the_event_that_started_it_outside_its_digest(writer: Connection) -> None:
+    """ADR-2915: the event decides no tie, so a row mirrored before it was kept is no other fact."""
+    flow = workflow_run(1, "completed", 2, conclusion="success")
+    rows = []
+    for event in ("workflow_dispatch", "pull_request", 7):
+        with writer.transaction(force_rollback=True):
+            deliver(writer, [Sent("workflow_run", {**flow, "workflow_run": {**flow["workflow_run"], "event": event}})])
+            rows.append(writer.execute("SELECT event, fact_digest FROM hub.gh_workflow_run").fetchone())
+    assert [row[0] for row in rows if row is not None] == ["workflow_dispatch", "pull_request", None]
+    assert len({bytes(row[1]) for row in rows if row is not None}) == 1
+
+
 def test_another_owner_s_hook_changes_no_check_of_the_owner(writer: Connection) -> None:
     """ADR-2032 S3b: the hook of another owner sends newer facts of the owner's check run, status and workflow run IDs,
     a new run and a new status on the owner's commit, a tie and a failed delivery naming that commit: each lands in a
@@ -572,6 +584,18 @@ def test_a_failing_or_pending_head_is_never_green(writer: Connection) -> None:
         deliver(writer, [Sent("check_run", run(2, "completed", 5, conclusion="success"))])  # a re-run of lint
         found = head(writer)
         assert (found.state, found.counts) == ("pending", {"success": 1, "pending": 1})
+
+
+def test_the_hub_s_entry_of_the_light_checks_never_counts(writer: Connection) -> None:
+    """ADR-2915: a head with only `agent/light-checks` has no check, and beside a run the run alone decides."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "failure", 9, context="agent/light-checks"))])
+        found = head(writer)
+        assert (found.state, found.reasons, found.as_of) == ("unknown", ("not_held",), None)
+        deliver(writer, [Sent("check_run", run(1, "completed", 3, conclusion="success"))])
+        found = head(writer)
+        assert (found.state, found.counts) == ("success", {"success": 1})
+        assert [item.context for item in found.statuses] == ["agent/light-checks"]
 
 
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])
