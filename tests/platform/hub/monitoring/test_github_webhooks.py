@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.deliveryledger import store as ledger_store
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.http import timing
 from agent_hub.http.limits import WEBHOOK_PER_MINUTE
@@ -274,13 +275,47 @@ def test_a_hook_speaks_only_for_its_own_owner(watch: Watch) -> None:
     forged = gh.push(repo("victim-org"), "refs/heads/main", "0" * 40, SHA, 1000)
     forged["repository"]["owner"]["login"] = "dfx-org"
     answer = send(watch, gh.deliver("push", forged, secret_of(hook)), checked=False)
-    assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
-    # a repository without a valid full name speaks for nobody
-    nameless = gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)
-    nameless["repository"]["full_name"] = "no slash"
-    assert send(watch, gh.deliver("push", nameless, secret_of(hook)), checked=False).status_code == 403
+    assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")
     assert stored(watch) == []
-    assert counts(watch) == {("refused", "owner"): 3}
+    assert counts(watch) == {("refused", "owner"): 1, ("refused", "owner_unread"): 1}
+
+
+def no_login(found: dict[str, Any]) -> None:
+    del found["owner"]["login"]
+
+
+def another_login(found: dict[str, Any]) -> None:
+    found["owner"]["login"] = "someone-else"
+
+
+def no_owner(found: dict[str, Any]) -> None:
+    found["owner"] = None
+
+
+def no_slash(found: dict[str, Any]) -> None:
+    found["full_name"] = "no slash"
+
+
+@pytest.mark.parametrize("spoil", [no_login, another_login, no_owner, no_slash])
+def test_a_malformed_delivery_of_the_hook_s_own_repository_is_no_other_owner_s(
+    watch: Watch, spoil: Callable[[dict[str, Any]], None]
+) -> None:
+    """Review 2 of #3406: a review of the own repository whose owner cannot be read is refused as malformed, so the
+    ledger keeps it as `request`, which every reader counts as lost, and never as `owner`."""
+    hook = create(admin(watch), "dfx-org")
+    review = {
+        "action": "submitted",
+        "review": {"id": 1, "state": "changes_requested"},
+        "pull_request": {"number": 7},
+        "repository": gh.push(repo(), "refs/heads/main", "0" * 40, SHA, 1000)["repository"],
+        "sender": {"login": "dfx-org", "id": 5},
+    }
+    spoil(review["repository"])
+    answer = send(watch, gh.deliver("pull_request_review", review, secret_of(hook)), checked=False)
+    assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")
+    assert ledger_store.reason_of(answer.status_code) == "request"
+    assert stored(watch) == []
+    assert counts(watch) == {("refused", "owner_unread"): 1}
 
 
 APP_ID = 6080269
@@ -395,7 +430,7 @@ def app_ping(app_id: int) -> dict[str, Any]:
 def test_the_app_webhook_s_own_ping_is_stored_for_the_app_it_names(watch: Watch) -> None:
     """Review 1 of #2092, finding 5: the App webhook's `ping` names no installation; it is accepted through the `app`
     hook when the App it names is the hook's, stored as the App's account's, and a ping that names another App is
-    refused and counted `installation`."""
+    refused: counted `installation` when it names an owner, else malformed."""
     hook = create_app(admin(watch))
     assert deliveries.owner_of(app_ping(APP_ID), "ping") is None
     answer = send(watch, gh.deliver("ping", app_ping(APP_ID), secret_of(hook)))
@@ -406,10 +441,11 @@ def test_the_app_webhook_s_own_ping_is_stored_for_the_app_it_names(watch: Watch)
     assert deliveries.owner_of(with_sender, "ping") == "some-user"
     assert send(watch, gh.deliver("ping", with_sender, secret_of(hook))).status_code == 200
     assert [row[4] for row in raw_rows(watch)] == [APP_ACCOUNT, APP_ACCOUNT]
-    other = send(watch, gh.deliver("ping", app_ping(APP_ID + 1), secret_of(hook)), checked=False)
+    foreign = {**app_ping(APP_ID + 1), "sender": {"login": "some-user", "id": 5}}
+    other = send(watch, gh.deliver("ping", foreign, secret_of(hook)), checked=False)
     assert (other.status_code, other.json()["error"]) == (403, "forbidden")
     nameless = send(watch, gh.deliver("ping", {"zen": "z", "hook": {"type": "App"}}, secret_of(hook)), checked=False)
-    assert nameless.status_code == 403
+    assert nameless.status_code == 400
     # Review 2 of #2092: only a `ping` takes the App's ping path - a push that names the hook's App and no installation
     # is refused `installation`
     pushed = {**app_push("o1", None), "hook": {"app_id": APP_ID}}
@@ -417,7 +453,8 @@ def test_the_app_webhook_s_own_ping_is_stored_for_the_app_it_names(watch: Watch)
     assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
     assert counts(watch) == {
         ("received", "ping"): 2,
-        ("refused", "installation"): 3,
+        ("refused", "installation"): 2,
+        ("refused", "owner_unread"): 1,
         ("handoff_skipped", "app_hook"): 2,
     }
 
@@ -434,8 +471,8 @@ def installation_event(event: str, installation: int, login: str | None, *, top_
 
 
 def test_an_app_hook_s_delivery_is_stored_only_with_the_owner_it_names(watch: Watch) -> None:
-    """Review 1 of #2092, finding 6: through an `app` hook a delivery that names no owner is refused `owner` even for a
-    bound installation; the installation events speak for their installation's account, never for their sender."""
+    """Review 1 of #2092, finding 6: through an `app` hook a delivery that names no owner is refused as malformed, also
+    for a bound installation; the installation events speak for their installation's account, never for their sender."""
     hook = create_app(admin(watch))
     bind(watch, BOUND)
     for event, top_level in (("installation", False), ("installation_repositories", False)):
@@ -454,8 +491,8 @@ def test_an_app_hook_s_delivery_is_stored_only_with_the_owner_it_names(watch: Wa
     forged["repository"]["owner"]["login"] = "other-org"
     for delivery in (accountless, gh.deliver("push", forged, secret_of(hook))):
         answer = send(watch, delivery, checked=False)
-        assert (answer.status_code, answer.json()["error"]) == (403, "forbidden")
-    assert counts(watch)[("refused", "owner")] == 2
+        assert (answer.status_code, answer.json()["error"]) == (400, "request_invalid")
+    assert counts(watch)[("refused", "owner_unread")] == 2
     # an `owner` hook reads an installation event as before: its sender's login
     assert deliveries.owner_of(installation_event("installation", BOUND, "Unhooked-Org")) == "a-user"
     # Review 2 of #2092: the installation's own account comes before a top-level account
@@ -659,7 +696,7 @@ def test_a_forged_delivery_is_refused_without_its_body_being_parsed(
     assert (answer.status_code, answer.json()["error"]) == (401, "signature_invalid")
     assert parsed == []
     signed = gh.deliver("ping", app_ping(APP_ID), secret_of(hook))
-    assert post(watch, signed, checked=False).status_code in (200, 403)
+    assert post(watch, signed, checked=False).status_code in (200, 400)
     assert parsed == [signed.body]
 
 
