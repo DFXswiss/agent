@@ -28,8 +28,8 @@ cluster with PostgreSQL's defaults (`fsync`, `synchronous_commit` and `full_page
 row at a time with `pgbench`; the probes rest meanwhile unless `--both` is given. `--load` writes beside it.
 
 Nothing is averaged away: the result holds the count, the median, the 99th and 99.9th percentile, the slowest value and
-every single value over `--bound-ms`. The exit code is 1 when there is one, 0 otherwise, and 2 when a probe, the load, the
-tracer or the database failed: then there is no result.
+every single value over `--bound-ms`. The exit code is 1 when there is one, 0 otherwise, and 2 when a probe, the load,
+the tracer or the database failed: then there is no result.
 """
 
 from __future__ import annotations
@@ -306,6 +306,15 @@ def steal() -> int:
     return int(Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0].split()[8])
 
 
+def finish(workers: dict[str, multiprocessing.Process]) -> None:
+    """Wait for all of them; one that failed measured nothing, or left the others without the load."""
+    for worker in workers.values():
+        worker.join()
+    failed = [f"{name} ended with {worker.exitcode}" for name, worker in workers.items() if worker.exitcode]
+    if failed:
+        raise Failed(", ".join(failed))
+
+
 def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str, Path], database: Path | None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob(f"{name}.*"):
@@ -329,11 +338,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
             worker.start()
         if cluster:
             commits = cluster.commits(seconds, options.rate)
-        for worker in workers.values():
-            worker.join()
-        failed = [f"{worker} ended with {process.exitcode}" for worker, process in workers.items() if process.exitcode]
-        if failed:
-            raise Failed(", ".join(failed))
+        finish(workers)
         stolen = steal() - stolen
     events, rest = traced(out / f"{name}.trace") if trace else ([], [])
     unexplained = "nothing over the trace's bound" if trace else "not traced, bpftrace is missing"
