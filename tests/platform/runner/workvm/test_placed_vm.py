@@ -10,9 +10,11 @@ second work start ticket: `start_request` of the kit fails every test that sends
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import sys
-from collections.abc import Callable, Mapping, Sequence
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,7 +34,7 @@ from agent_runner.workvm.shell import EXIT_REFUSED
 from agent_runner.workvm.work_cap import Cap
 
 from ..runplace.test_stream_wiring import context as device_context
-from .kit import TASK, WG, World, session
+from .kit import TASK, WG, FakeLima, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
 from .test_remote_processes import AGENT, ECHO
 
@@ -158,7 +160,7 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert await records.live(vms.deps.db) == []
     assert list(world.tmp.iterdir()) == []
     assert target.calls.placed == {}
-    assert (target.stops, target.owned, target.begun) == ({}, {}, set())
+    assert (target.stops, target.owned, target.begun, target.boots) == ({}, {}, set(), {})
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
     assert vm.id not in vms.placed_jobs
@@ -744,6 +746,108 @@ def test_a_process_whose_start_is_given_up_does_not_stay(world: World, monkeypat
             assert ended == ["process"]
         target.follow([])
         await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@contextlib.contextmanager
+def held_boot(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """`limactl start` says that it began (the first event) and holds until the second."""
+    start, begun, go = FakeLima.start, threading.Event(), threading.Event()
+
+    def held(self: FakeLima, name: str, **options: Any) -> None:
+        begun.set()
+        go.wait(20)
+        start(self, name, **options)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(FakeLima, "start", held)
+        try:
+            yield begun, go
+        finally:
+            go.set()
+
+
+async def given_up(
+    world: World, target: PlacedTarget, shell: remote.RemoteShell, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM idled and stopped, and its session gave up the start of a process that found it so."""
+    assert await version(shell) == jobs.HELPER_VERSION  # the stream is open: only the VM is waited for
+    world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+    assert len(await target.workvms.idle_pass()) == 1
+    with monkeypatch.context() as patched:
+        patched.setattr(remote, "START_SECONDS", 0.3)
+        with pytest.raises(remote.SpawnFailed, match="timeout"):
+            await shell.spawn(AGENT)
+    server = target.calls.server(PLACEMENT)
+    assert server is not None
+    await until(lambda: server.processes == 0)
+
+
+@pytest.mark.parametrize("ready", [False, True], ids=["while-it-starts", "once-it-runs"])
+def test_a_vm_that_starts_slower_than_a_process_is_waited_for_still_comes_up(
+    world: World, monkeypatch: pytest.MonkeyPatch, ready: bool
+) -> None:
+    """The process given up never starts, the VM's one start goes on, and the next process runs in that VM."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain, processes = vms.deps.shell_for, list[list[str]]()
+        vms.deps.shell_for = lambda found: Machine(plain(found), processes)
+        shell = source_shell(link)
+        starts, opened = world.calls.count(("start", vm.slot)), len(world.volumes)
+        with held_boot(monkeypatch) as (begun, go):
+            await given_up(world, target, shell, monkeypatch)
+            await until(begun.is_set)
+            assert [found.state for found in await records.live(vms.deps.db)] == ["starting"]
+            assert (processes, vms.calls[vm.id]) == ([], 1)  # its start alone uses the VM
+            if ready:
+                go.set()
+                await until(lambda: not target.boots)
+                assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
+                assert (processes, vm.id in vms.calls) == ([], False)
+            following = asyncio.ensure_future(shell.spawn(AGENT))
+            await asyncio.sleep(0.05)
+            go.set()
+            relay = await following
+        await echoed(relay)
+        assert processes == [AGENT]
+        assert world.calls.count(("start", vm.slot)) == starts + 1
+        assert world.volumes[opened:] == [world.volumes[0]]
+        assert not any("resume_cancelled" in line for line in world.logs)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_start_of_a_vm_nobody_waits_for_ends_with_its_placement(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM is deleted only after its start was cancelled and put back, so nothing starts it behind the deletion."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        with held_boot(monkeypatch) as (begun, go):
+            await given_up(world, target, shell, monkeypatch)
+            await until(begun.is_set)
+            boot = target.boots[vm.id]
+            target.follow([])
+            await until(lambda: boot.cancelling() > 0)
+            go.set()
+            await over(target)
+        await shell.close()
+        assert boot.cancelled()
+        assert reports.life()[-1] == ("ended", "withdrawn")
+        assert f"runner.workvm resume_cancelled workvm_id={vm.id}" in world.logs
         await nothing_left(world, target, vm)
 
     world.run(body)

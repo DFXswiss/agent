@@ -542,6 +542,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, the announcement of `work.placed`: pull request #3488, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-ANNOUNCED.md](../../contracts/changes/ML-18-ANNOUNCED.md))
     - `agent_runner/sync/ws.py` names the feature, with the raise files `runner_raises/PR-3488.json` of the kind `rule` (E-89)
     - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)
+    - a stopped VM goes on starting when its session gives up the process it starts for after 30 s, so a VM that takes longer still comes up (`PlacedTarget._running`)
     - the end-to-end test of the production runners on the hub over the device sockets: `tests/platform/hub/stream/test_work_placed_end_to_end.py`
   - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
@@ -558,10 +559,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
 - Package: ML-19
   - Title: Every test run starts on the least loaded eligible device, and its sealed workspace and result pass between the devices as frames on their device sockets with credit flow control, nothing kept at the hub (ADR-1774 V2, V3 for runs, V9)
   - Covered by: #1776 (merged, `develop` d9e9546, 2026-12-23; its follow-up #2165): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
-  - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory that are repaired before the switch is widened
+  - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory that are repaired before the switch is widened; V23 is not repaired any more (below)
   - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776), the condition of ADR-1776 for switching it on
   - Left, V66: `POST /v1/device/run-placements/cancel` and `report` over 100 ms; #2167 was closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable, and V66 stays open until the measurement of the hub in operation
-  - Left, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms; #2160 was closed unmerged on 2026-12-24 by the same decision, and V23 stays open until the measurement of the hub in operation
+  - Not repaired, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms; #2160 was closed unmerged on 2026-12-24 by the same decision, and by the owner's instruction of 2026-12-27 such an overrun is entered with its real value and not repaired, so V23 waits for no measurement here ([V23](hub-call-inventory/V23.md) keeps the figures)
   - Left, V1: #1894 is merged (`develop` 0a5f080); V1 stays a violation of the hub call inventory until a run of CI measures it within the bound
   - Left, V7: the first `POST /v1/tasks` after a restart that #1776 found was worked on by #2161 (merged, `develop` 88075dd)
   - [V7](hub-call-inventory/V7.md) keeps that call open at priority 1 until a run on the release runners shows otherwise
@@ -712,7 +713,8 @@ The dependencies of the packages, read on 2026-12-23 in their inventories and on
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
 - The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened:
-  - V23 (#2160) and V66 (#2167): both closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable; both stay open until the measurement of the hub in operation.
+  - V23 (#2160): closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable, and not repaired by the owner's instruction of 2026-12-27.
+  - V66 (#2167): closed unmerged on 2026-12-24 by the same decision; it stays open until the measurement of the hub in operation.
   - V1 (#1894): merged (`develop` 0a5f080); the entry stays a violation until a run of CI measures it within the bound.
   - V7: its call `POST /v1/tasks` after a restart was worked on by #2161 (merged, `develop` 88075dd) and stays open at priority 1 until a run on the release runners.
   - V7's other finding, the access decision at 1,000 candidates: its repair option is #1963 (open draft).

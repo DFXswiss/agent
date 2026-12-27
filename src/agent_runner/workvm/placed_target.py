@@ -15,7 +15,8 @@ state - for sessions of other devices and of this one, by the same path -, and t
 3. **Its life**: the VM idles, stops, keeps its disk and goes like the device's own work VMs, by the time of the last
    call it served or of its last long-lived process (`_use`, `_hold`); a call to a stopped VM starts it again, and so
    does the start of a process. The holder is a session that has no row on this device, so no pass asks for one
-   (`agent_runner.workvm.manager.PLACED_SCOPE`).
+   (`agent_runner.workvm.manager.PLACED_SCOPE`). The start of a stopped VM goes on when the process it began for is
+   given up meanwhile (`_running`).
 4. **The end**: a placement the list no longer names, one a report finds ended, and a VM that went (its keep time, its
    closed task) end the same way: the calls and the stream end, the VM is deleted, its scratch directory removed, and
    `ended` reported with the reason. Nothing of it stays.
@@ -103,6 +104,8 @@ class PlacedTarget:
     over), then its VM."""
     begun: set[str] = field(default_factory=set)
     """The carried placements whose `started` was sent: they are never reported `refused` (module docstring)."""
+    boots: dict[str, asyncio.Task[WorkVm]] = field(default_factory=dict)
+    """Per VM its start, or the look that finds it running, while that goes on (`_running`)."""
     clearing: asyncio.Task[None] | None = None
     """The deletion of the VMs without an owner the last pass began (`_pass`), one at a time."""
 
@@ -313,8 +316,12 @@ class PlacedTarget:
 
     async def _leave(self, placement: str) -> None:
         """No call of the placement is served any more: its stream ends, then the calls and processes that still run in
-        the VM, and every kept answer goes."""
+        the VM, and every kept answer goes. A start of the VM that goes on without them ends last (`_running`)."""
         await self.calls.remove(placement)
+        boot = self.boots.pop(self.owned[placement], None)
+        if boot is not None:
+            boot.cancel()
+            await asyncio.wait({boot})
 
     # -- the VM's shell --------------------------------------------------------------------------------------------
 
@@ -328,7 +335,7 @@ class PlacedTarget:
         workvms.calls[vm.id] += 1
         try:
             async with turn:  # one resume at a time; the calls themselves run side by side
-                running = await self._ready(vm, holder)
+                running = await self._running(vm, holder)
             workvms.last_call[vm.id] = workvms.deps.now()
             try:
                 yield workvms.deps.shell_for(running)
@@ -379,6 +386,28 @@ class PlacedTarget:
                 raise
 
         return call, spawn
+
+    async def _running(self, vm: WorkVm, holder: LocalSession) -> WorkVm:
+        """The VM running (`_ready`), for the one that has the turn. The start of a stopped VM is a task of its own, so
+        it goes on when that one is given up: the source of a process waits only `remote.START_SECONDS` for it, and in
+        a VM that takes longer to start no process would ever run if each try began anew. Nothing is started in the VM
+        for the one given up; the next call or process waits for the rest of the same start. Only the end of the
+        placement ends it (`_leave`)."""
+        boot = self.boots.get(vm.id)
+        if boot is None:
+            boot = self.boots[vm.id] = asyncio.ensure_future(self._boot(vm, holder))
+            boot.add_done_callback(lambda ended: ended.cancelled() or ended.exception())  # nobody may wait for it
+        await asyncio.wait({boot})
+        return boot.result()
+
+    async def _boot(self, vm: WorkVm, holder: LocalSession) -> WorkVm:
+        """`_ready` as a use of the VM of its own, so no idle stop takes a VM that starts for nobody."""
+        self.workvms.calls[vm.id] += 1
+        try:
+            return await self._ready(vm, holder)
+        finally:
+            self.workvms.calls -= Counter({vm.id: 1})
+            self.boots.pop(vm.id, None)
 
     async def _ready(self, vm: WorkVm, holder: LocalSession) -> WorkVm:
         """The VM running with its task volume open. A stopped one starts again, never without the organization's

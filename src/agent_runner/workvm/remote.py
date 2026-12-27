@@ -166,7 +166,8 @@ OPEN_PROCESSES = 16
 `shell.LINGER_LIMIT`: the relays of one VM (`sshagent.MAX_PER_VM`, 8), its one screencast, the connections of a person
 to its screen, and those just ending."""
 START_SECONDS = 30.0
-"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`."""
+"""How long `RemoteShell.spawn` waits for the stream and the process's `call.started`. A stopped VM that takes longer to
+start goes on starting on its device (`placed_target.PlacedTarget._running`), so a later try finds it running."""
 END_SECONDS = 5.0
 """How long a killed process of the source waits for its `call.close` before it counts as ended here."""
 KILLED = -9
