@@ -109,6 +109,7 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    board.hub.clock.advance(1)  # the scene's calls opened the bucket at the real limit: it refills to the raised one
     seed(board, owner)
     quiet(migrated_db, *SEEDED)
     timer = Timer(board.hub.app.middleware_stack)

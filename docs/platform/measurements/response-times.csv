@@ -921,17 +921,17 @@ POST /v1/orgs/{org}/merge-managers,2.1,2026-12-26T09:30:44.971Z,
 
 POST /v1/orgs/{org}/merge-managers/{manager}/end,2.8,2026-12-26T09:30:39.424Z,
 
-GET /v1/orgs/{org}/milestones,4.4,2026-12-26T10:17:42.208Z,
+GET /v1/orgs/{org}/milestones,12.6,2026-12-27T03:12:17.607Z,
 
 POST /v1/orgs/{org}/milestones,7.2,2026-12-26T09:30:42.315Z,
 
-GET /v1/orgs/{org}/milestones/{milestone},4.2,2026-12-26T09:29:07.713Z,
+GET /v1/orgs/{org}/milestones/{milestone},36.6,2026-12-27T03:12:30.604Z,
 
 PUT /v1/orgs/{org}/milestones/{milestone},4.1,2026-12-26T10:17:42.622Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/cancel,3.9,2026-12-26T09:30:40.115Z,
 
-GET /v1/orgs/{org}/milestones/{milestone}/items,0,0,
+GET /v1/orgs/{org}/milestones/{milestone}/items,9.8,2026-12-27T03:12:40.637Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/items,4.1,2026-12-26T09:30:42.333Z,
 
@@ -939,13 +939,13 @@ PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done,3.5,2026-12-26T09:30
 
 POST /v1/orgs/{org}/milestones/{milestone}/items/{item}/end,3.6,2026-12-26T09:30:41.293Z,
 
-GET /v1/orgs/{org}/milestones/{milestone}/prs,0,0,
+GET /v1/orgs/{org}/milestones/{milestone}/prs,9.8,2026-12-27T03:12:49.775Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/prs,3.3,2026-12-26T09:30:42.321Z,
 
-POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end,3.8,2026-12-26T09:30:41.993Z,
+POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end,23.0,2026-12-27T03:12:58.772Z,
 
-GET /v1/orgs/{org}/milestones/{milestone}/tasks,0,0,
+GET /v1/orgs/{org}/milestones/{milestone}/tasks,9.3,2026-12-27T03:13:09.395Z,
 
 POST /v1/orgs/{org}/milestones/{milestone}/tasks,3.7,2026-12-26T10:17:43.055Z,
 
