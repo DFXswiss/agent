@@ -17,18 +17,19 @@ Two kinds of cost, never added together (ADR-1010 section 1):
 
 Every sum is SQL over the same base relations (`_base`): `cost` (the hour rows the request reads itself, with their
 amount and bucket), `paid` (the charges with their quantity, model and bucket), the sums of the computed costs per
-task, bucket and model (`ct`, `cb`, `cm`) and of the charges (`pg`), and `tf` (the sums of every task with its
-responsible person, `agent_hub.costs.attribution.responsible`); a person's answer restricts them to that person's tasks
-(`mine`). The hub computes every figure, share and order (CONTRIBUTING "The frontend shows what the database holds",
-E-58).
+bucket and model (`cb`, `cm`) and of the charges (`pg`), and `tf` (the sums of every task, computed and real, with its
+responsible person, `_summed_tasks`); a person's answer restricts them to that person's tasks (`mine`). The hub
+computes every figure, share and order (CONTRIBUTING "The frontend shows what the database holds", E-58).
 
 An answer reads all its figures in one statement (`gather`). Its time is what the statement does per row, not the
 reading of the rows (ADR-1191: 100 ms for every request and statement), therefore: the whole days of the span come from
-the kept sums; the hour rows and the charges are read once and summed in that one pass by every key the answer needs
-(`grouped`); the person is found once per task, after the sums; whole numbers are summed as such (`kept.SUM`); the
-exact `numeric` amount of a priced row is computed only where `double precision` could round otherwise (`kept.AMOUNT`);
-and every execution is planned with its own values (`prepare=False`): a generic plan guesses the length of the span's
-arrays, and the same request then took 590 instead of 50 ms.
+the kept sums; the hour rows are read once and summed in one pass by every key the answer needs (`grouped`); the
+computed and the real amounts of a task are summed in one pass over the rows of both, joined to the tasks before the
+sum, where the planner knows how many rows there are (`_summed_tasks`); the person is found once per task, after the
+sums; whole numbers are summed as such (`kept.SUM`); the exact `numeric` amount of a priced row is computed only where
+`double precision` could round otherwise (`kept.AMOUNT`); and every execution is planned with its own values
+(`prepare=False`): a generic plan guesses the length of the span's arrays, and the same request then took 590 instead of
+50 ms.
 
 `limit` shortens the lists of both answers; `page(...)` is one page of one list alone (`agent_hub.costs.pages`).
 
@@ -98,14 +99,9 @@ def grouped(relation: str, sets: Mapping[str, Sequence[str]], wanted: Sequence[s
 
 
 _COST_SETS = {"task": ("task_id",), "bucket": ("b", "source"), "model": ("model_id", "source")}
-_PAID_SETS = {
-    "task": ("task_id",),
-    "bucket": ("b", "kind", "without"),
-    "model": ("model", "kind"),
-    "version": ("price_version",),
-}
+_PAID_SETS = {"bucket": ("b", "kind", "without"), "model": ("model", "kind"), "version": ("price_version",)}
 """The keys the hour rows and the charges are summed by (`grouped`)."""
-_RELATIONS = {"task": "ct", "bucket": "cb", "model": "cm"}
+_RELATIONS = {"bucket": "cb", "model": "cm"}
 """The relations of the sums of the computed costs, by the key of `_COST_SETS` (`_sums`)."""
 _SPLIT = ", ".join([*(f"c_{t}" for t in COMPUTED), *(f"r_{t}" for t in REAL)])
 _COST_SUMS = (
@@ -119,42 +115,72 @@ _PAID_SUMS = f"{kept.SUM}(amount) AS real, {kept.SUM}(quantity) AS quantity, cou
     f"{kept.SUM}(amount) FILTER (WHERE kind = '{t}') AS r_{t}" for t in REAL
 )
 _BOOKED = "c.org_id = %(org)s AND c.at >= %(start)s AND c.at < %(end)s"
-_MINE = (
-    "who AS MATERIALIZED (SELECT w.task_id, w.number, w.wg_id, w.state, w.status,"
-    " CASE WHEN w.user_id = %(user)s THEN true ELSE false END AS own FROM "
-    + responsible(
-        "({tasks} UNION SELECT c.task_id FROM hub.charge c"
-        f" WHERE {_BOOKED} AND c.task_id IS NOT NULL) s LEFT JOIN hub.task t ON t.id = s.task_id",
-        "s.task_id, t.number, t.wg_id, t.state, t.status",
-    )
-    + " w),"
-    " mine AS (SELECT * FROM who w WHERE w.own),"
-    " side AS MATERIALIZED (SELECT 2 * count(*) FILTER (WHERE w.own) > count(*) AS most FROM who w),"
-    " part AS (SELECT w.task_id FROM who w CROSS JOIN side WHERE w.own <> side.most), "
-)
-"""The first relations of a person's answer: `who`, the tasks of the span with whether they are the person's (`user`),
-`mine`, the person's, and for `kept.per_bucket` whether these are more than half (`side.most`) and the fewer ones
-(`part`). The person is looked up for the tasks of the span alone (`OFFSET 0`). The planner takes an equality with a
-looked-up person for one row in 200 and then sorts and probes for a few rows, but half of the rows for a column: one
-person may be responsible for every task of an organization."""
-_OF_MINE = " JOIN mine m ON m.task_id = c.task_id"
-_BASE = (
-    "WITH {mine}cost AS ({rows}),"
-    " paid AS (SELECT c.task_id, c.task_id IS NULL AS without, c.kind, c.amount_micro_usd AS amount, c.price_version,"
+_PAID = (
+    "paid AS (SELECT c.task_id IS NULL AS without, c.kind, c.amount_micro_usd AS amount, c.price_version,"
     f" {_CHARGE_QUANTITY} AS quantity, coalesce(c.quantity ->> 'model', '') AS model,"
-    f" {_BUCKET.format(hour=_HOUR_OF_CHARGE)} FROM hub.charge c{{of_mine}} WHERE {_BOOKED}),"
-    "{sums}, pg AS ({paid}){tasks}"
+    f" {_BUCKET.format(hour=_HOUR_OF_CHARGE)} FROM hub.charge c{{of}} WHERE {_BOOKED})"
 )
-"""The base relations of every statement (module docstring, `_base`)."""
-_TASK_ROWS = (
-    "s.task_id, t.number, t.wg_id, t.state, t.status, coalesce(s.amount, 0)::bigint AS computed"
-    + "".join(f", coalesce(s.{name}, 0)::bigint AS {name}" for name in ("real", *_SPLIT.split(", "), "held", "tokens")),
-    "(SELECT * FROM ct c FULL JOIN (SELECT * FROM pg WHERE by = 'task' AND task_id IS NOT NULL) r USING (task_id)) s"
-    " JOIN {tasks} t ON t.{id} = s.task_id WHERE coalesce(s.amount, 0) + coalesce(s.real, 0) > 0",
+"""The relation `paid` of `_base`, `{of}` the join that restricts it to a person's tasks (`_OF_MINE`)."""
+_OF_MINE = " JOIN mine m ON m.task_id = c.task_id"
+_REAL_COLUMNS = ("real", *(f"r_{kind}" for kind in REAL))
+_CHARGED_ROWS = (
+    f"SELECT c.task_id, {', '.join('NULL::bigint' for _ in kept.TASK_COLUMNS)}, c.amount_micro_usd, "
+    + ", ".join(f"CASE WHEN c.kind = '{kind}' THEN c.amount_micro_usd END" for kind in REAL)
+    + f" FROM hub.charge c WHERE {_BOOKED} AND c.task_id IS NOT NULL"
 )
-"""The columns and the rows of the relation `tf` of `_base`: the tasks that have a cost in the span - a real or a
-computed amount above 0; a task with only held time or only quantities without a price has none and is neither counted
-nor listed (its quantities stay in the totals)."""
+"""The charges of the span as rows of `_summed_tasks`."""
+_COMPUTED_TASKS = f"SELECT task_id, {', '.join(kept.TASK_COLUMNS)} FROM cg WHERE by = 'task'"
+"""The sums of the hour rows per task (`_sums` of `kept.HOURS`), in the form of `kept.task_rows`."""
+
+
+def _summed_tasks(computed: str, *, every: bool) -> str:
+    """SQL, a subquery in parentheses: per task the sums of the rows `computed` (`kept.task_rows`) and of the charges,
+    with the task's columns and its responsible person (`user_id`). The tasks are those with a cost in the span - a real
+    or a computed amount above 0; a task with only held time or only quantities without a price has none and is neither
+    counted nor listed (its quantities stay in the totals). With `every` also those and the tasks without a row in
+    `hub.task`, whose person is null.
+
+    The rows are joined to the tasks before they are summed: the planner knows how many rows there are, but takes the
+    sums per task for 200 and then looked up 18,400 tasks one by one. Grouped by the task's own key, it also knows how
+    many tasks there are."""
+    sums = ", ".join(
+        f"{kept.SUM}(s.{name}) AS {'computed' if name == 'amount' else name}"
+        for name in (*kept.TASK_COLUMNS, *_REAL_COLUMNS)
+    )
+    rows = (
+        f"(SELECT k.*, {', '.join(f'NULL::bigint AS {name}' for name in _REAL_COLUMNS)} FROM ({computed}) k"
+        f" UNION ALL {_CHARGED_ROWS}) s"
+    )
+    task = "t.number, t.wg_id, t.state, t.status"
+    if every:
+        tasks = f"{rows} LEFT JOIN hub.task t ON t.id = s.task_id GROUP BY s.task_id, t.id"
+        return responsible(tasks, f"s.task_id, {task}, {sums}")
+    tasks = (
+        f"{rows} JOIN hub.task t ON t.id = s.task_id GROUP BY t.id"
+        f" HAVING {kept.SUM}(s.amount) + {kept.SUM}(s.real) > 0"
+    )
+    return responsible(tasks, f"t.id AS task_id, {task}, {sums}")
+
+
+def _of_person(source: str) -> list[str]:
+    """The first relations of a person's answer: `raw`, the rows of `cost` of every task; `who`, the tasks of the span
+    with their sums and whether they are the person's (`user`); `mine`, the person's; for `kept.per_bucket` whether these
+    are more than half (`side.most`) and the fewer ones (`part`); and `cost`. The planner takes an equality with a
+    looked-up person for one row in 200 and then sorts and probes for a few rows, but half of the rows for a column: one
+    person may be responsible for every task of an organization."""
+    return [
+        f"raw AS ({kept.ROWS[source].format(also='')})",
+        "who AS MATERIALIZED (SELECT w.*, CASE WHEN w.user_id = %(user)s THEN true ELSE false END AS own"
+        f" FROM {_summed_tasks(kept.task_rows(source, 'raw'), every=True)} w)",
+        "mine AS (SELECT w.task_id FROM who w WHERE w.own)",
+        "side AS MATERIALIZED (SELECT 2 * count(*) FILTER (WHERE w.own) > count(*) AS most FROM who w)",
+        "part AS (SELECT w.task_id FROM who w CROSS JOIN side WHERE w.own <> side.most)",
+        "cost AS (SELECT c.* FROM raw c JOIN mine m ON m.task_id = c.task_id)",
+    ]
+
+
+_OWN_TASKS = "(SELECT w.* FROM who w WHERE w.own AND w.computed + w.real > 0)"
+"""The relation `tf` of a person's answer, of the sums `who` holds already."""
 _TOTALS_COMPUTED = (
     " SELECT source, coalesce(sum(amount), 0), sum(quantity), coalesce(sum(unpriced), 0), coalesce(sum(spread), 0)"
     " FROM cb GROUP BY source"
@@ -312,46 +338,47 @@ def rates(source: str) -> dict[str, tuple[str, int]]:
     return {"bases": (BASES[source], 1), "versions": (_VERSIONS, 1)}
 
 
-def _sums(source: str, wanted: Sequence[str], of: str) -> str:
-    """The `wanted` relations of the sums of the computed costs (`_RELATIONS`) by where they are read from: of the hour
-    rows one pass by every key (`cg`), of the kept sums the table kept by that key with the rows of `cost`; the
-    join `of` restricts them to a person's tasks."""
+def _sums(source: str, wanted: Sequence[str], *, person: bool) -> list[str]:
+    """The relations of the sums of the computed costs by the `wanted` keys of `_COST_SETS` (`_RELATIONS`) by where they
+    are read from: of the hour rows one pass by every key (`cg`, whose rows per task `_COMPUTED_TASKS` reads), of the
+    kept sums the table kept by that key with the rows of `cost`; with `person` those of the person's tasks."""
+    if not wanted:
+        return []
     if source == kept.HOURS:
-        found = {name: f"(SELECT * FROM cg WHERE by = '{name}')" for name in wanted}
-        if "model" in found:
-            found["model"] = (
-                "(SELECT model_id, quantity AS tokens, amount AS value FROM cg"
-                " WHERE by = 'model' AND source = 'tokens')"
-            )
-        before = f" cg AS ({grouped('cost', _COST_SETS, wanted, _COST_SUMS)}),"
-    else:
-        kept_by = {
-            "task": kept.per_task(of),
-            "bucket": kept.per_bucket(person=bool(of)),
-            "model": kept.tokens_per_model("cost", person=bool(of)),
+        found = {
+            "bucket": "SELECT * FROM cg WHERE by = 'bucket'",
+            "model": (
+                "SELECT model_id, quantity AS tokens, amount AS value FROM cg WHERE by = 'model' AND source = 'tokens'"
+            ),
         }
-        found, before = {name: f"({kept_by[name]})" for name in wanted}, ""
-    return before + ",".join(f" {_RELATIONS[name]} AS {statement}" for name, statement in found.items())
+        before = [f"cg AS ({grouped('cost', _COST_SETS, wanted, _COST_SUMS)})"]
+    else:
+        found = {"bucket": kept.per_bucket(person=person), "model": kept.tokens_per_model("cost", person=person)}
+        before = []
+    return before + [f"{name} AS ({found[key]})" for key, name in _RELATIONS.items() if key in wanted]
 
 
 def _base(source: str, person: bool, part: str | None = None) -> str:
-    """The base relations of an answer (`_BASE`), the computed costs read from `source` (`kept.source`), restricted to
-    one person's tasks with `person`; summed by every key or, for one page of `part`, by that list's key alone."""
-    only = tuple(_RELATIONS) if part is None else ("model",) if part == pages.MODELS else ("task",)
-    of = _OF_MINE if person else ""
-    columns, rows = _TASK_ROWS
-    if person:
-        tasks = f"(SELECT {columns}, %(user)s::uuid AS user_id FROM {rows.format(tasks='mine', id='task_id')})"
-    else:
-        tasks = responsible(rows.format(tasks="hub.task", id="id"), columns)
-    return _BASE.format(
-        mine=_MINE.format(tasks=kept.TASKS[source]) if person else "",
-        rows=kept.ROWS[source].format(of=of, also=""),
-        of_mine=of,
-        tasks=f", tf AS {tasks}" if "task" in only else "",
-        sums=_sums(source, only, of),
-        paid=grouped("paid", _PAID_SETS, only if part else tuple(_PAID_SETS), _PAID_SUMS),
-    )
+    """The base relations of an answer (module docstring), the computed costs read from `source` (`kept.source`),
+    restricted to one person's tasks with `person`; summed by every key or, for one page of `part`, by that list's key
+    alone (the charges then in one sum per price list version, the whole of the shares of the people)."""
+    with_tasks = part != pages.MODELS
+    keys = tuple(_RELATIONS) if part is None else () if with_tasks else ("model",)
+    paid = tuple(_PAID_SETS) if part is None else keys or ("version",)
+    # of the hour rows alone the organization's sums per task come from the one pass of `_sums`
+    in_pass = with_tasks and not person and source == kept.HOURS
+    relations = [
+        *(_of_person(source) if person else [f"cost AS ({kept.ROWS[source].format(also='')})"]),
+        _PAID.format(of=_OF_MINE if person else ""),
+        *_sums(source, ("task", *keys) if in_pass else keys, person=person),
+        f"pg AS ({grouped('paid', _PAID_SETS, paid, _PAID_SUMS)})",
+    ]
+    if person and with_tasks:
+        relations.append(f"tf AS {_OWN_TASKS}")
+    elif with_tasks:
+        computed = _COMPUTED_TASKS if in_pass else kept.task_rows(source, "cost")
+        relations.append(f"tf AS {_summed_tasks(computed, every=False)}")
+    return f"WITH {', '.join(relations)}"
 
 
 def span_params(org: UUID, span: Span, user: UUID | None, *, buckets: bool = True) -> dict[str, Any]:
