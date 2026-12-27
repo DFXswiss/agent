@@ -24,6 +24,8 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - `close_all()` (shutdown): every stream gets `resync {hub_restart}` and ends, every device socket is closed with
   1012; new streams are refused with `503 unavailable` and new sockets with 1012 from then on. The command `agent-hub`
   calls it before uvicorn waits for open connections (`close_streams`), so the hub stops promptly with open streams.
+  The bus outlives the channels (`end_channels`, `end_bus`): the jobs still running store events until they are stopped,
+  and the other hub processes learn of those only through it.
 """
 
 from __future__ import annotations
@@ -173,7 +175,13 @@ class StreamService:
         self._renewer = asyncio.create_task(self._renew_loop(), context=timing.owned_context("task", LEASES_OWNER))
 
     async def stop(self) -> None:
-        """Close every stream and socket, end the renewals, delete the leases, detach and stop the bus."""
+        """`end_channels`, then `end_bus`; the hub stops its jobs in between."""
+        await self.end_channels()
+        await self.end_bus()
+
+    async def end_channels(self) -> None:
+        """Close every stream and socket, end the renewals and delete the leases. The bus still sends what is published
+        and stored in this process."""
         self.close_all()
         if self._renewer is not None:
             self._renewer.cancel()
@@ -183,6 +191,9 @@ class StreamService:
             await asyncio.to_thread(self._transaction, browser.release_instance, self.instance, self.context.clock())
         except Exception:
             LOG.error("live service: the watch leases could not be deleted (they end with their time)", exc_info=True)
+
+    async def end_bus(self) -> None:
+        """Detach from the publisher and stop the bus, once nothing in this process stores events any more."""
         LIVE.detach(self)
         pool = self.context.pool
         if isinstance(pool, HubPool) and pool.carrier == self.bus.send_events:
@@ -713,6 +724,9 @@ class StreamService:
         try:
             done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
+            # meanwhile would stay on a socket that sends nothing more
+            socket.close(INTERNAL)
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if receiver in done and receiver.exception() is None:
             with contextlib.suppress(Exception):
