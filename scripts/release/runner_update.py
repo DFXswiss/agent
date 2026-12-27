@@ -256,7 +256,7 @@ UPDATE_PYTHON_CHECK = (
     "pathlib, platform, plistlib, posixpath, pwd, re, shutil, signal, ssl, stat, struct, subprocess, sys, tarfile, "
     "tempfile, time, typing, urllib.parse, urllib.request, zlib; sys.exit(sys.version_info < (3, 11))"
 )
-"""What the service needs of its interpreter (`python_works`): Python 3.11, the lowest version of this package
+"""What the service needs of its interpreter (`python_fault`): Python 3.11, the lowest version of this package
 (`requires-python`), whose `workvm install` it runs as well, and these modules of the standard library, all that this
 script and `self_update.py` import (a test compares them); no other package."""
 UPDATE_EVERY_S = 60
@@ -2601,13 +2601,22 @@ def service_python(device: Device) -> str:
     return device.system.python() if device.exact else str(python_folder(device) / "bin/python3")
 
 
-def python_works(device: Device, python: str) -> bool:
-    """Whether root may start this Python (`foreign_python`, asked first) and it has what the service needs
-    (`UPDATE_PYTHON_CHECK`)."""
+def python_fault(device: Device, python: str) -> str | None:
+    """Why this Python is none for the service, None when it is one: root may start it (`not_trusted` otherwise,
+    `foreign_python`, asked first) and it has what the service needs (`UPDATE_PYTHON_CHECK`, `plan_cause`)."""
     home = Path(device.env["AGENT_RUNNER_HOME"])
     if not device.system.foreign_python(python, home, device.system.admin()):
-        return False
-    return device.system.run([python, "-I", "-c", UPDATE_PYTHON_CHECK]).returncode == 0
+        return "not_trusted"
+    done = device.system.run([python, "-I", "-c", UPDATE_PYTHON_CHECK])
+    return None if done.returncode == 0 else plan_cause(done)
+
+
+def prove_python(device: Device, python: str) -> None:
+    """Red `update_python` for a Python that is none for the service, after the line that says why."""
+    fault = python_fault(device, python)
+    if fault is not None:
+        device.system.out(f"release.host update_python_output {fault}")
+        raise Red("update_python", EXIT_IMAGES)
 
 
 def unpack(tarball: bytes, folder: Path) -> None:
@@ -2633,14 +2642,15 @@ def unpack(tarball: bytes, folder: Path) -> None:
                 os.utime(place, (member.mtime, member.mtime))  # the compiled files beside it name this time
 
 
-def install_python(device: Device) -> None:
+def install_python(device: Device) -> bool:
     """The service's own Python as root from its pinned build, refused unless its SHA-256 is the pin's
     (`update_python_digest`), there in one step and writable by root alone: the archive's owners and its modes for
     others are not taken over. Only below a directory nobody else can write (`update_python`). It is proven beside the
     one of the same build that is there, if any; that one is replaced only once the service is stopped, and comes back
-    when the replacement fails."""
+    when the replacement fails. Whether it stopped the service."""
     base, target = device.system.update_base, python_folder(device)
     if not device.system.foreign_path(str(base), Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()):
+        device.system.out("release.host update_python_output not_trusted")
         raise Red("update_python", EXIT_IMAGES)
     url, digest = device.system.update_python
     try:
@@ -2656,10 +2666,9 @@ def install_python(device: Device) -> None:
             fresh = Path(folder) / "python"
             for place, _folders, _files in os.walk(fresh):
                 os.chmod(place, 0o755)
-            if not python_works(device, str(fresh / "bin/python3")):
-                raise Red("update_python", EXIT_IMAGES)
-            former = Path(folder) / "former"
-            if os.path.lexists(target):
+            prove_python(device, str(fresh / "bin/python3"))
+            former, stopped = Path(folder) / "former", os.path.lexists(target)
+            if stopped:
                 unload_service(device)
                 target.rename(former)
             try:
@@ -2670,15 +2679,18 @@ def install_python(device: Device) -> None:
                 raise
     except (OSError, EOFError, tarfile.TarError, zlib.error):
         raise Red("update_install", EXIT_IMAGES) from None
+    return stopped
 
 
-def ready_python(device: Device) -> None:
+def ready_python(device: Device) -> bool:
     """The service's Python, installed first by a release command when it is not there, does not work or the service
-    cannot trust its own files (`update_damaged`); red `update_python` when it still does not work."""
-    if not device.exact and (update_damaged(device) or not python_works(device, service_python(device))):
-        install_python(device)
-    if not python_works(device, service_python(device)):
-        raise Red("update_python", EXIT_IMAGES)
+    cannot trust its own files (`update_damaged`); red `update_python` when it still does not work. Whether that stopped
+    the service (`install_python`)."""
+    stopped = False
+    if not device.exact and (update_damaged(device) or python_fault(device, service_python(device)) is not None):
+        stopped = install_python(device)
+    prove_python(device, service_python(device))
+    return stopped
 
 
 def update_loaded(device: Device) -> bool | None:
@@ -2774,7 +2786,7 @@ def update_wanted(device: Device, sha: str) -> bool:
         or update_damaged(device)
         or not same(base / "config.json", config)
         or not same(device.system.update_plist, update_plist(device))
-        or not python_works(device, service_python(device))
+        or python_fault(device, service_python(device)) is not None
         or update_loaded(device) is not True
     )
 
@@ -2853,9 +2865,9 @@ def update_service(device: Device, sha: str) -> str:
     named = release_git(device, "rev-parse", f"{sha}:{UPDATE_SCRIPT}")
     if named.returncode != 0 or named.stdout.strip() != blob_id(script):
         raise Red("update_checksum", EXIT_IMAGES)
-    ready_python(device)
+    stopped = ready_python(device)
     base, plist = device.system.update_base, device.system.update_plist
-    if not device.exact and (device.conf.approvers or not same(plist, update_plist(device))):
+    if not (device.exact or stopped) and (device.conf.approvers or not same(plist, update_plist(device))):
         unload_service(device)
     try:
         base.mkdir(mode=0o755, parents=True, exist_ok=True)

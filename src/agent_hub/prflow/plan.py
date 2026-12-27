@@ -94,6 +94,11 @@ GitHub (`store.AGAIN`); `prflow.live` repeats it only where that can do no harm.
   does not bound: `STATUS_LIMIT` bounds the statuses of a head, and a `draft_hold` follows another only once that one
   was shown or lost - an expired one after `LIVE_WINDOW` -, so a head never has two under way.
 
+A marked start (`hub_starts`) keeps its plain key, and only one that surely never left the hub - expired without a run,
+`stale` or unsent - gets another attempt, with the same waits and `TRIES`, whether or not `Done.live`: it was not
+carried out (`store.read_done`), so neither `ci_recover` nor the question of `ci_lost` follows it. What may have reached
+GitHub is spent as before.
+
 A GitHub write (`WRITES`) beyond the pass's `budget` is not planned but deferred (`Plan.deferred`), so a rate-limited
 pass never half-applies a transition: cancellation and holds come first, the status last.
 """
@@ -286,7 +291,8 @@ class Done:
     """The hub carries out the writes planned now (`live.WRITER`), so its statuses are bounded (`_status_wanted`)."""
     lost: frozenset[str] = frozenset()
     """The keys of the writes that get another attempt while the hub writes (`live`): expired without a run, `stale`,
-    provably not sent, or one of the few that failed for a reason that passes by itself (`store.read_done`)."""
+    provably not sent, or one of the few that failed for a reason that passes by itself (`store.read_done`). Those of
+    the marked starts (`hub_starts`) that never left the hub whether or not it writes."""
     unsent: frozenset[str] = frozenset()
     """The keys of `lost` that provably never left the hub; they use up no attempt (`standing_key`)."""
     waits: Mapping[tuple[str, str], datetime] = field(default_factory=dict)
@@ -326,22 +332,30 @@ def intent_key(repo: str, number: int, head_sha: str, kind: str, attempt: str = 
 
 
 def standing_key(
-    view: View, head: str, kind: IntentKind, attempt: str, done: Done, *, tries: int = TRIES
+    view: View, head: str, kind: IntentKind, attempt: str, done: Done, *, tries: int = TRIES, marked: bool = False
 ) -> str | None:
     """The key of a write as it stands: the plain one while the hub does not write (`Done.live`) or for a kind
     `prflow.live` does not carry out; else a key of the live writes alone, of the first attempt that was not lost, or
-    None once `tries` attempts were, those that never left the hub (`Done.unsent`) not counted."""
-    if not done.live or kind not in CARRIED:
+    None once `tries` attempts were, those that never left the hub (`Done.unsent`) not counted. `marked`: a start
+    `prflow.dispatch` carries out (`hub_starts`), whose first attempt keeps the plain key whether or not the hub
+    writes."""
+    if not marked and (not done.live or kind not in CARRIED):
         return intent_key(view.repo, view.number, head, kind, attempt)
+    start = "" if marked else "live:"
     number = used = 0
     while used < tries:
         again = f"try{number}" if number else ""
-        key = intent_key(view.repo, view.number, head, kind, f"live:{attempt}{again}")
+        key = intent_key(view.repo, view.number, head, kind, f"{start}{attempt}{again}")
         if key not in done.lost:
             return key
         number += 1
         used += key not in done.unsent
     return None
+
+
+def wait_name(kind: str, *, marked: bool) -> str:
+    """The name `Done.waits` keeps the wait of a kind under: that of a marked start (`hub_starts`) is its own."""
+    return f"{kind}:{RECORDS}" if marked else kind
 
 
 def unsent_wait(unsent: int) -> timedelta:
@@ -394,13 +408,9 @@ def plan(
     wanted: list[Intent] = []
 
     def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
-        # a marked start is `prflow.dispatch`'s, also without `hub_pr_live`: it keeps its one key
-        marked = detail.get(RECORDS) == "true"
-        plain = intent_key(view.repo, view.number, head, kind, attempt)
-        key = plain if marked else standing_key(view, head, kind, attempt, done)
-        waits = None if marked else done.waits.get((head, kind))
-        if key is not None and key not in done.keys and (waits is None or now >= waits):
-            wanted.append(Intent(kind, key, head, detail))
+        intent = _standing(view, done, now, kind, head, attempt=attempt, detail=detail)
+        if intent is not None:
+            wanted.append(intent)
 
     own_branch = not view.fork and not chain.is_long_lived(view.head_ref)
     cycle = cycle_attempt(view)
@@ -423,6 +433,19 @@ def plan(
     return _bounded(wanted, budget, explanation)
 
 
+def _standing(
+    view: View, done: Done, now: datetime, kind: IntentKind, head: str, *, attempt: str, detail: Mapping[str, str]
+) -> Intent | None:
+    """The intent of a write as it stands (`standing_key`); None while it is recorded, waits (`Done.waits`) or had its
+    tries. A marked start is `prflow.dispatch`'s, also without `hub_pr_live`: only a lost one gets another key."""
+    marked = kind in RECORDS_WRITES and detail.get(RECORDS) == "true"
+    key = standing_key(view, head, kind, attempt, done, marked=marked)
+    waits = done.waits.get((head, wait_name(kind, marked=marked)))
+    if key is None or key in done.keys or (waits is not None and now < waits):
+        return None
+    return Intent(kind, key, head, detail)
+
+
 def _status_wanted(explanation: str, done: Done) -> bool:
     """The head is to carry `explanation` (module docstring, `status`)."""
     if explanation == done.status and not done.status_unknown:
@@ -441,6 +464,7 @@ def record_dispatch(
     *,
     now: datetime,
     light_seen: bool,
+    done: Done | None = None,
 ) -> Intent | None:
     """The `ci_dispatch` a clean Review 1 record of `head_sha` starts (switch `records_decide`,
     docs/platform/pull-request-records.md, "What follows a record instead of a comment"): exactly the intent the
@@ -453,7 +477,8 @@ def record_dispatch(
     light check of the head was seen (`light_seen`: the light checks run already; a skipped run or one of another
     workflow, such as the canceller's, is none, `store.read_pull`); there is an assessment of exactly that head
     (without one the planner plans nothing either); and the planner's transitions want the dispatch - nothing while the
-    assessment holds the pull request or its light checks are anything but `missing`. Otherwise None."""
+    assessment holds the pull request or its light checks are anything but `missing`. Otherwise None. `done`, what the
+    hub recorded for the head, lets a pass plan the next start after a lost one (`Done.lost`); a record has none."""
     if view.tied or view.state != "open" or view.conflict or view.head_sha != head_sha or view.fork or light_seen:
         return None
     if view.fork is None or assessment is None or assessment.head_sha != head_sha:
@@ -464,11 +489,14 @@ def record_dispatch(
     found: list[Intent] = []
 
     def want(kind: IntentKind, head: str = view.head_sha, attempt: str = "", **detail: str) -> None:
-        found.append(Intent(kind, intent_key(view.repo, view.number, head, kind, attempt), head, detail))
+        intent = _standing(view, recorded, now, kind, head, attempt=attempt, detail=detail)
+        if intent is not None:
+            found.append(intent)
 
-    # the planner's transitions with the record's clean Review 1, before any dispatch of the head, as the records
-    # decide (`Done(records=True)`: the marked start the hub carries out, `hub_starts`)
-    _transitions(view, replace(assessment, review1="clean"), step, done=Done(records=True), now=now, want=want)
+    # the planner's transitions with the record's clean Review 1, as the records decide (`Done(records=True)`: the
+    # marked start the hub carries out, `hub_starts`)
+    recorded = Done(records=True) if done is None else done
+    _transitions(view, replace(assessment, review1="clean"), step, done=recorded, now=now, want=want)
     return next((intent for intent in found if intent.kind == "ci_dispatch"), None)
 
 
@@ -581,7 +609,10 @@ def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, wa
     if not (done.leads and done.records and assessment.light_timed_out) or light.platform_runs(view.repo):
         return False
     attempt = f"{cycle_attempt(view)}{RECORDS}{TIME_LIMIT}"
-    if intent_key(view.repo, view.number, view.head_sha, "ci_recover", attempt) not in done.keys:
+    key = standing_key(view, view.head_sha, "ci_recover", attempt, done, marked=True)
+    if key is None:
+        return False
+    if key not in done.keys:
         want("ci_recover", attempt=attempt, cycle=str(view.cycle), reason=TIME_LIMIT, **{RECORDS: "true"})
         return True
     return done.restarted_at is None or now - done.restarted_at < timedelta(seconds=RERUN_WAIT_SECONDS)

@@ -205,6 +205,7 @@ NEVER: dict[str, str] = {
     "checks_pending": "a wait of a pull request the machine drives",
     "checks_held": "a wait of a pull request the machine drives",
     "light_missing": "a wait of a pull request the machine drives",
+    "fork_head": "a wait of a pull request the machine drives, whose branch is in a fork (addendum of 2026-12-27)",
     "auto_fix": "a wait of a pull request the machine drives",
     "conflict_list": "a wait of a pull request the machine drives",
     "rerun_pending": "a wait of a pull request the machine drives",
@@ -572,6 +573,42 @@ def test_a_pull_request_handed_back_for_the_reader_stays_handed_back_once_it_is_
     assert _post(ops, job["id"], session).status_code == 200
     _read(ops, repo)
     _stays_handed_back(ops, task, repo, now + LATER + rules.DELIVERY_BOUND + timedelta(minutes=1))
+
+
+def _open_pull(ops: Ops, task: str) -> bool:
+    with transaction(ops.hub.pool) as connection:
+        return store.has_open_pull(connection, UUID(task))
+
+
+def test_a_pull_request_handed_back_or_driven_by_another_task_still_counts_as_open(ops: Ops, core_org: CoreOrg) -> None:
+    """`store.has_open_pull` names every open pull request of the task, also one `store.drives_open` leaves out
+    (ADR-1417 addendum "A session leaves the mode on")."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now + LATER)
+    _read(ops, repo)
+    assert _handed_back(ops, task, repo)
+    assert _open_pull(ops, task)
+    # two more tasks in the mode that its title names: the machine drives the pull request for one of them alone
+    other, third = (_on(ops)[0] for _ in range(2))
+    for item in (other, third):
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+            new_id(),
+            ops.desk.org,
+            repo,
+            NUMBER,
+            item,
+        )
+    assert sorted(_turns(ops, item) is not None for item in (other, third)) == [False, True]
+    assert all(_open_pull(ops, item) for item in (other, third))
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s", repo)
+    assert not any(_open_pull(ops, item) for item in (task, other, third))
 
 
 def test_a_pull_request_handed_back_as_not_tied_stays_handed_back_once_a_title_names_the_task(

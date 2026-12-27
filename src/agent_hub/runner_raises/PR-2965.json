@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may start a session the hub ended while it waited for its VM, and refuses a waiting subagent the hub places on its parent's own device"}

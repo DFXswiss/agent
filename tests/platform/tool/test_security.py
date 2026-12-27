@@ -6,12 +6,13 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 
 from agent_platform import security
+from agent_platform.errors import PlatformError
 from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto.bundle import RECOVERY_SLOT, open_bundle, seal_bundle
 from agent_runner.crypto.encoding import P, b64u_decode
@@ -234,6 +235,57 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
     # an answer without the hub's summary is refused
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, lists)
     assert tool.run("platform", "fleet")[1]["reason"] == "response_invalid"
+
+
+FLEET_DEVICE = "01930014-0000-7000-8000-000000000301"
+
+
+def test_platform_fleet_series(tool: Tool, hub: HubFake, account: User) -> None:
+    """`platform fleet-series` reads the platform's series of a range, or with `--device` one device's, and prints the
+    hub's answer as it came; the hub refuses others than platform admins, and an answer without `points` is invalid."""
+    asked: list[tuple[str, dict[str, str]]] = []
+
+    def answer(points: Any) -> Any:
+        def hook(body: Any, request: Any) -> tuple[int, Any]:
+            asked.append((request.path, dict(request.query)))
+            return 200, {"range": "24h", "step": 300, "points": points}
+
+        return hook
+
+    step = {"ts": "2026-12-27T10:00:00.000Z", "computed": True, "load_pct": 40}
+    hub.hooks[("GET", "/v1/platform/fleet/series")] = answer([step])
+    code, shown = tool.run("platform", "fleet-series", "--range", "24h")
+    assert (code, shown["points"]) == (0, [step]), shown
+    assert asked[-1] == ("/v1/platform/fleet/series", {"range": "24h"})
+    # the device path: its ID in the path, written as the hub's UUID
+    route = f"/v1/platform/fleet/{FLEET_DEVICE}/series"
+    hub.hooks[("GET", route)] = answer([])
+    code, shown = tool.run("platform", "fleet-series", "--range", "7d", "--device", FLEET_DEVICE.upper())
+    assert (code, shown["points"]) == (0, []), shown
+    assert asked[-1] == (route, {"range": "7d"})
+    # an answer without `points` (or with something else in its place) is invalid, never printed as a series
+    for broken in (None, {"ts": "x"}):
+        hub.hooks[("GET", route)] = answer(broken)
+        assert tool.run("platform", "fleet-series", "--range", "7d", "--device", FLEET_DEVICE)[1]["reason"] == (
+            "response_invalid"
+        )
+    hub.hooks[("GET", route)] = lambda body, request: (200, {"range": "7d"})
+    assert tool.run("platform", "fleet-series", "--range", "7d", "--device", FLEET_DEVICE)[1]["reason"] == (
+        "response_invalid"
+    )
+    # the hub answers platform admins only
+    hub.hooks[("GET", "/v1/platform/fleet/series")] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("platform", "fleet-series", "--range", "24h")[1]["hub_error"] == "forbidden"
+    reads = len(asked)
+    # a malformed device ID and a range the hub does not know are refused before any read
+    for bad in ("not-a-device", "../fleet", ""):
+        shown = tool.run("platform", "fleet-series", "--range", "24h", "--device", bad)[1]
+        assert shown["error"] == "invalid_argument", bad
+    with pytest.raises(PlatformError) as refused:
+        security.platform_fleet_series(cast(Any, None), "2d")
+    assert refused.value.code == "invalid_argument"
+    assert tool.run("platform", "fleet-series", "--range", "2d")[0] != 0
+    assert len(asked) == reads
 
 
 FLEET_ROUTE = ("GET", "/v1/platform/fleet")

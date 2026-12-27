@@ -37,8 +37,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
-import { OverviewList } from '../../calm/Overview';
-import { type RowAttributes, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
+import { WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
 import { TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
@@ -93,8 +92,10 @@ export const MAX_ROWS = 200;
  *  page budget of 6 000 (KOR-35). */
 export const LIST_MAX_ROWS = 2 * PAGE_SIZE;
 const NO_COLUMNS: readonly ColumnFilter[] = [];
+/** The card table with the preview beside it. */
+const WITH_PREVIEW = 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,400px)] items-start gap-6';
 
-export type TaskLayout = 'compact' | 'list' | 'board';
+export type TaskLayout = 'list' | 'board';
 export interface TaskTableProps {
   readonly org: string;
   /** The organizations of the rows (the task dashboard lists several, ADR-108; default `org` alone). */
@@ -123,14 +124,14 @@ export interface TaskTableProps {
   readonly group?: GroupProps | null;
   /** What an empty list says. */
   readonly empty: ReactNode;
-  /** Compact workgroup list, organization list, or organization board. */
-  readonly layout?: TaskLayout;
+  /** The card table of the design, or the board. */
+  readonly layout: TaskLayout;
   /** The board's number per column: the hub's `by_work_state` of the counters the page read for exactly the list's
    *  key and scope (`OverviewScreen`); absent where no hub figure counts exactly the board's rows - then the columns
    *  name no number (rule E-58: never the length of the loaded window). */
   readonly boardCounts?: Readonly<Record<WorkState, number>>;
-  /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
-   *  no window, no "Load more" and no search status; the full list is the sub-page's. */
+  /** A landing page (ADR-796 C3): only the first `limit` rows, in the card table, with no window, no "Load more" and no
+   *  search status; the full list is the sub-page's. */
   readonly limit?: number;
   /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
    *  caller (the tiles of Home). */
@@ -436,7 +437,7 @@ export function TaskTable({
   showWorkgroup = false,
   group = null,
   empty,
-  layout = 'compact',
+  layout,
   boardCounts,
   limit,
   card = true,
@@ -537,24 +538,10 @@ export function TaskTable({
           assignee: assignee === null ? null : personName(t, directory, assignee),
           topic: topic === null ? null : topicLabel(t, topicsBy.get(row.org_id)!, topic),
           figures,
-          overview: layout !== 'compact',
+          overview: true,
         };
       }),
-    [
-      rows,
-      info,
-      attention,
-      directories,
-      showWorkgroup,
-      spanning,
-      unnamed,
-      unnamedOrg,
-      now,
-      t,
-      topicsBy,
-      figures,
-      layout,
-    ],
+    [rows, info, attention, directories, showWorkgroup, spanning, unnamed, unnamedOrg, now, t, topicsBy, figures],
   );
   // the lists read on by themselves; while filtering, "Search further" loads the next pages instead
   const paging = !filtering;
@@ -572,7 +559,7 @@ export function TaskTable({
   const large = useLarge();
   const [chosen, setChosen] = useState<string | null>(null);
   const withPreview = preview && large && items.length > 0 && layout === 'list';
-  const current = items.find((item) => item.row.task_id === chosen) ?? items[0];
+  const current = withPreview ? (items.find((item) => item.row.task_id === chosen) ?? items[0]!) : null;
   // below 1100 px, and on the board at every width, choosing a task opens the preview as a dialog (the prototype's
   // `tasks-select`: `if (board || narrow) PROTO._openDialog = 'task-preview'`); nothing is preselected for it
   const [dialogTask, setDialogTask] = useState<string | null>(null);
@@ -619,17 +606,10 @@ export function TaskTable({
       {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
       {limit !== undefined ? (
         // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
-        // (the card table of the design where the list is one of the design's cards, `layout` 'list': Home's "My
-        // tasks"; the rows with every fact elsewhere: the landing page of a workgroup)
-        items.length > 0 &&
-        (layout === 'list' ? (
+        // (Home's "My tasks", the landing page of a workgroup)
+        items.length > 0 && (
           // with the preview (the landing page of a workgroup): beside the table from 1100 px, as its dialog below
-          <div
-            className={
-              withPreview ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,400px)] items-start gap-6' : ''
-            }
-            data-testid="tasks.list-layout"
-          >
+          <div className={current !== null ? WITH_PREVIEW : ''} data-testid="tasks.list-layout">
             <TaskCardTable
               items={items.slice(0, limit)}
               showWorkgroup={showWorkgroup}
@@ -638,22 +618,12 @@ export function TaskTable({
               since={since}
               taskKeys={taskKeys}
               testId="tasks.list"
-              {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
+              {...(current !== null && { selected: current.row.task_id, onSelect: setChosen })}
               {...(inDialog && { onSelect: setDialogTask })}
             />
-            {withPreview && current !== undefined && <TaskPreview item={current} />}
+            {current !== null && <TaskPreview item={current} />}
           </div>
-        ) : (
-          <OverviewList
-            items={items}
-            getKey={taskKey}
-            Row={TaskItem}
-            label={t('tasks.list.label')}
-            limit={limit}
-            rowAttributes={overviewRowAttributes}
-            testId="tasks.list"
-          />
-        ))
+        )
       ) : layout === 'board' ? (
         // without a task the screen's own words stand alone (`tasks.empty`)
         (items.length > 0 || hasMore) && (
@@ -689,13 +659,10 @@ export function TaskTable({
             )
           }
         />
-      ) : layout === 'list' ? (
+      ) : (
         // the card table of the DFX Work design over the rows of the shared window (`TaskCardTable`); with the preview
         // from 1100 px the chosen task's facts beside it (the first row until one is chosen)
-        <div
-          className={withPreview ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,400px)] items-start gap-6' : ''}
-          data-testid="tasks.list-layout"
-        >
+        <div className={current !== null ? WITH_PREVIEW : ''} data-testid="tasks.list-layout">
           <WindowedList
             listId={listId}
             items={items}
@@ -721,42 +688,18 @@ export function TaskTable({
                 capped
                 taskKeys={taskKeys}
                 testId="tasks.card-table"
-                {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
+                {...(current !== null && { selected: current.row.task_id, onSelect: setChosen })}
                 {...(inDialog && { onSelect: setDialogTask })}
               />
             )}
           />
-          {withPreview && current !== undefined && <TaskPreview item={current} />}
+          {current !== null && <TaskPreview item={current} />}
         </div>
-      ) : (
-        <WindowedList
-          listId={listId}
-          items={items}
-          getKey={taskKey}
-          Row={TaskItem}
-          same={sameTaskItem}
-          newest="start"
-          page={PAGE_SIZE}
-          maxRows={LIST_MAX_ROWS}
-          byHand={byHand}
-          testId="tasks.list"
-          rowAttributes={taskRowAttributes}
-          hasMore={hasMore}
-          loading={view.busy}
-          failed={view.code !== null}
-          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
-        />
       )}
       {inDialog && dialogItem !== undefined && <TaskPreviewDialog item={dialogItem} onClose={closeDialog} />}
     </div>
   );
 }
-
-/** The attributes of a row of the first rows on a landing page (the list building block draws the separators). */
-const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
-  'data-testid': 'tasks.row',
-  'data-task': item.row.task_id,
-});
 
 /**
  * The columns of the board: the five task states of the DFX Work design in their order (the prototype's board), each

@@ -10,8 +10,6 @@
       "capacity": {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "vm_slots_total": 59,
-        "vm_slots_free": 0,
         "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216
@@ -39,7 +37,6 @@
           "disk": null
         }
       },
-      "session_limit": null,
       "assigned_wgs": []
     },
     {
@@ -52,8 +49,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 61440,
-        "vm_slots_total": 8,
-        "vm_slots_free": 1,
         "pool_ready": 0,
         "cpus": 8,
         "memory_free_mib": 4096
@@ -83,7 +78,6 @@
           "disk": null
         }
       },
-      "session_limit": null,
       "assigned_wgs": []
     },
     {
@@ -96,8 +90,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 8192,
-        "vm_slots_total": 8,
-        "vm_slots_free": 6,
         "pool_ready": 1,
         "memory_free_mib": 30000
       },
@@ -124,7 +116,6 @@
           "disk": null
         }
       },
-      "session_limit": null,
       "assigned_wgs": []
     },
     {
@@ -137,24 +128,20 @@
       "capacity": {
         "vm_memory_budget_mib": 32768,
         "vm_memory_used_mib": 40000,
-        "vm_slots_total": 8,
-        "vm_slots_free": 0,
-        "pool_ready": 0,
-        "sessions_per_vm": 16
+        "pool_ready": 0
       },
       "capacity_low": true,
       "capacity_reasons": [
-        "slots"
+        "unreported"
       ],
       "memory_use": {
         "used_mib": 32768,
         "budget_mib": 32768,
         "share": 1.0,
-        "short": true,
+        "short": false,
         "low_below_mib": 3276.8
       },
       "load": null,
-      "session_limit": 16,
       "assigned_wgs": []
     }
   ]

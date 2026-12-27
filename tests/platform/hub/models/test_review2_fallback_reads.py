@@ -90,4 +90,4 @@ def test_each_placement_reads_what_it_must_see_under_its_lock(keys: Keys, monkey
     assert (found.count(scheduler), found.count(occupancy.COUNTS)) == (1, 2)
     assert found.index(scheduler) < found.index(occupancy.COUNTS)
     for index in (at for at, query in enumerate(found) if query == occupancy.COUNTS):
-        assert found[index - 1] == "SELECT pg_advisory_xact_lock(%s)"
+        assert found[index - 1] == occupancy._BOTH_LOCKS  # the audit lock, then the placement lock (#2805)

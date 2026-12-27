@@ -922,7 +922,7 @@ Until then key recipients stay as the verified logs say.
 
 Same entry structure with `P‖"platform-log\0"` as signature label; all entries signed by the platform root.
 Types: `root` (seq 0, `pub`), `device_invite` (`invite_id`, `pk_inv`, `expires`), `device_certify`
-(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3),
+(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3; `capacity` in one of two signed forms, the one of three counters only once every active device announced `log.capacity`, `contracts/changes/VM-SLOTS.md`),
 `device_decertify` (`device`), `role_grant` / `role_revoke` (`subject` user, `role` = `inviter` or – ADR-079 –
 `operator`), `user_invite`
 (`invite_id`, `pk_inv`, `expires`; `pk_inv` since ADR-043; platform user invitation created by the operator CLI `agent-hub platform invite-user`,
@@ -2336,6 +2336,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The two lists of a core repository, also of a private one, on `develop` and `staging` (ADR-2784, `hub.core_list`, `hub.core_list_row`): per file its fixed path, blob IDs, times and why it was refused;
   per row the name of the test run or endpoint, its time, duration, cores, result and until when it is ignored; never the file itself
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
+- Data: The tests a core repository skips in its code, also a private one (ADR-3234, `hub.core_skip_read`, `hub.core_skip`): the branch and commit read, the number of markers, the times and the code of a failed read;
+  per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
+  - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)

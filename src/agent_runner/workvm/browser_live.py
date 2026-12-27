@@ -69,10 +69,12 @@ class Link:
 
 async def spawn_process(shell: Any, argv: Sequence[str]) -> Any:
     """`argv` in the VM of a `VmShell` as a process with stdin and stdout pipes (stderr dropped), started through
-    `agent_runner.spawner` (`posix_spawn`): an `asyncio.subprocess.Process`. For the `remote.RemoteShell` of a VM on
-    another device it is a `remote.RemoteProcess`, started there and used the same way."""
-    if isinstance(shell, remote.RemoteShell):
-        return await shell.spawn(argv)
+    `agent_runner.spawner` (`posix_spawn`): an `asyncio.subprocess.Process`. The shell of a VM the hub placed on another
+    device starts its processes itself (`spawn` of `placed_source.PlacedShell` and `remote.RemoteShell`): a
+    `remote.RemoteProcess`, used the same way."""
+    start = getattr(shell, "spawn", None)
+    if start is not None:
+        return await start(argv)
     return await spawner.start(
         shell.argv(argv),
         stdin=asyncio.subprocess.PIPE,

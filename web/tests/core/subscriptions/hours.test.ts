@@ -89,9 +89,12 @@ describe('the answer of the hub', () => {
     ],
     // in the order of `hours` as the hub sends them
     lines: [
-      { category: 'workspace', provider: 'claude', tokens: [0, 1200, 30, 4] },
+      { category: 'workspace', provider: 'claude', tokens: [0, 1000, 30, 0] },
+      { category: 'workspace', provider: 'openai', tokens: [0, 200, 0, 4] },
       { category: 'view', provider: 'claude', tokens: [0, 0, 0, 0] },
-      { category: 'other', provider: 'claude', tokens: [0, 50, 7, 0] },
+      { category: 'view', provider: 'openai', tokens: [0, 0, 0, 0] },
+      { category: 'other', provider: 'claude', tokens: [0, 50, 0, 0] },
+      { category: 'other', provider: 'openai', tokens: [0, 0, 7, 0] },
     ],
   };
 
@@ -105,9 +108,12 @@ describe('the answer of the hub', () => {
     ]);
     // every line in the order of the hours, oldest first
     expect(found.lines).toEqual([
-      { category: 'workspace', provider: 'claude', tokens: [1200, 0, 30, 4] },
+      { category: 'workspace', provider: 'claude', tokens: [1000, 0, 30, 0] },
+      { category: 'workspace', provider: 'openai', tokens: [200, 0, 0, 4] },
       { category: 'view', provider: 'claude', tokens: [0, 0, 0, 0] },
-      { category: 'other', provider: 'claude', tokens: [50, 0, 7, 0] },
+      { category: 'view', provider: 'openai', tokens: [0, 0, 0, 0] },
+      { category: 'other', provider: 'claude', tokens: [50, 0, 0, 0] },
+      { category: 'other', provider: 'openai', tokens: [0, 0, 7, 0] },
     ]);
     const chart = hoursChart(found);
     // the hour without use is an empty slot of its own, not left out; a line without use keeps its series (the legend
@@ -115,9 +121,12 @@ describe('the answer of the hub', () => {
     expect(chart).toEqual({
       x: found.hours.map((hour) => hour.start / 1000),
       series: [
-        { metric: 'workspace:claude', values: [1200, 0, 30, 4] },
+        { metric: 'workspace:claude', values: [1000, 0, 30, 0] },
+        { metric: 'workspace:openai', values: [200, 0, 0, 4] },
         { metric: 'view:claude', values: [0, 0, 0, 0] },
-        { metric: 'other:claude', values: [50, 0, 7, 0] },
+        { metric: 'view:openai', values: [0, 0, 0, 0] },
+        { metric: 'other:claude', values: [50, 0, 0, 0] },
+        { metric: 'other:openai', values: [0, 0, 7, 0] },
       ],
     });
     // the series add up to the hub's hours: the browser sums nothing of its own
@@ -131,16 +140,20 @@ describe('the answer of the hub', () => {
     expect(hoursChart({ hours: [], lines: [] })).toEqual({ x: [], series: [] });
     // with the lines of the course: its lines first in its order – one the hours do not hold without use – so each
     // keeps the course's position and colour, the others after them
-    const course = ['view:claude', 'workspace:claude'];
-    expect(hoursChart({ ...found, lines: found.lines.slice(1) }, course).series).toEqual([
-      { metric: 'view:claude', values: [0, 0, 0, 0] },
+    const course = ['view:openai', 'workspace:claude'];
+    expect(hoursChart({ ...found, lines: found.lines.slice(4) }, course).series).toEqual([
+      { metric: 'view:openai', values: [0, 0, 0, 0] },
       { metric: 'workspace:claude', values: [0, 0, 0, 0] },
-      { metric: 'other:claude', values: [50, 0, 7, 0] },
+      { metric: 'other:claude', values: [50, 0, 0, 0] },
+      { metric: 'other:openai', values: [0, 0, 7, 0] },
     ]);
-    expect(hoursChart(found, ['workspace:claude']).series.map((series) => series.metric)).toEqual([
+    expect(hoursChart(found, ['workspace:openai']).series.map((series) => series.metric)).toEqual([
+      'workspace:openai',
       'workspace:claude',
       'view:claude',
+      'view:openai',
       'other:claude',
+      'other:openai',
     ]);
     // nothing used: no series, whatever the course
     expect(hoursChart(parseHours(unused), course).series).toEqual([]);

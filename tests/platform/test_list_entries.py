@@ -424,8 +424,7 @@ def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -
         assert rows["a"] == (good if list_file is base else bad[kind])
         assert rows == made.held() | {"a": rows["a"]}
     # what the line of the row that went says of the time is no run of the branch
-    added = {name: times.Added(content, ()) for name, content in texts.items()}
-    brought = [name for name, _values in times.runs_in(form, added, dict)]
+    brought = [name for name, _values in times.runs_in(form, texts, lambda _runs: set())]
     assert brought == ["a"]
     # but not without an entry that brought the row back
     first = dict([min(texts.items())])

@@ -578,8 +578,6 @@ def test_stuck_starts_reads_only_waiting_work_starts() -> None:
 FULL_MINI = {
     "vm_memory_budget_mib": 28672,
     "vm_memory_used_mib": 27000,
-    "vm_slots_total": 3,
-    "vm_slots_free": 0,
     "pool_ready": 0,
     "memory_free_mib": 1024,
     "memory_measured_free_mib": 1024,
@@ -676,7 +674,7 @@ def test_the_candidates_of_an_early_move() -> None:
     roomy = Candidate(device_id="b", online=True, capacity=Capacity.of(ROOM))
     no_ram = Capacity.of({**ROOM, "memory_free_mib": 0})
     assert stuck.full(no_ram)
-    assert not stuck.full(Capacity.of({**ROOM, "vm_slots_free": 0, "pool_ready": 0}))
+    assert not stuck.full(Capacity.of({**ROOM, "pool_ready": 0}))
     other_full = Candidate(device_id="c", online=True, capacity=no_ram)
     queued = Candidate(device_id="d", online=True, capacity=Capacity.of({**ROOM, "memory_queued_mib": 1024}))
     plan = room.Plan(
@@ -908,7 +906,7 @@ def test_the_wait_of_a_flag_without_its_held_row(moves: Moves) -> None:
 def test_first_report_of_work_waiting_with_free_agent_slots_moves_the_turn(moves: Moves) -> None:
     """dfx02: a work start waits for RAM despite three free agent slots and ample measured RAM."""
     task, session = moves.task(state="working")
-    moves.desk.online(moves.short, {**ROOM, "vm_slots_free": 3, "memory_queued_mib": 2048})
+    moves.desk.online(moves.short, {**ROOM, "memory_queued_mib": 2048})
     moves.queue(moves.short, task, waited=0)
     assert moves.run() == 1
     mark = moves.mark(session)

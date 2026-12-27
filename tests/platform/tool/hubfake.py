@@ -429,8 +429,6 @@ class HubFake:
         capacity = {
             "vm_memory_budget_mib": 8192,
             "vm_memory_used_mib": 0,
-            "vm_slots_total": 4,
-            "vm_slots_free": 4,
             "pool_ready": 1,
         }
         extra = {"agent_version": "1.0.0", "os": "linux", "arch": "arm64", "capacity": capacity}

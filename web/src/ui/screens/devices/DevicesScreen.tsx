@@ -32,7 +32,6 @@
 import '../../../core/i18n/lazy/devices';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import type { ListPaging } from '../../../core/lists/window';
 import type { MonitoredDevice } from '../../../core/monitoring/overview';
 import { submitBatch } from '../../../core/org/batch';
 import {
@@ -158,7 +157,7 @@ export function deviceListRows(
       stale: monitored !== null && input !== null && staleAt(monitored, input.now),
     });
     if (!open || build === null) continue;
-    deviceChildren(build, node ?? { device: { device_id: row.id, session_limit: null } as MonitoredDevice, vms: [] });
+    deviceChildren(build, node ?? { device: { device_id: row.id } as MonitoredDevice, vms: [] });
     list.push(...build.rows.splice(0));
   }
   return list;
@@ -185,22 +184,15 @@ const listRowKey = (item: DeviceListRow): string => item.key;
  *  with 100 cards shown and up to 9 069 in the table window of 200, over the page budget of 6 000 (KOR-35). */
 export const DEVICE_MAX_ROWS = PAGE;
 
-/** The entries of the whole list while only the devices of the loaded pages are shown: every device of the log and the
- *  rows of the open cards (the list counts entries, a card and each row below it). */
-export const listTotal = (devices: number, shown: number, items: number): number => devices + (items - shown);
-
 /** The device cards with the rows of the open ones, newest device first, windowed; a poll re-renders only rows whose
  *  content changed. */
 export function DeviceList(props: {
   readonly items: readonly DeviceListRow[];
   readonly actions: TreeActions;
-  /** The hub's next page, and the number of all devices while only some are shown. */
-  readonly paging?: ListPaging;
-  readonly total?: number;
   /** Something stands below the list (a dialog's button): rows come on request only (`WindowedList`, an open place). */
   readonly byHand?: boolean;
 }) {
-  const { items, actions, paging, total, byHand = false } = props;
+  const { items, actions, byHand = false } = props;
   return (
     <TreeContext.Provider value={actions}>
       <WindowedList
@@ -217,13 +209,6 @@ export function DeviceList(props: {
         newestLabel="devices.list.top"
         rowAttributes={listRowAttributes}
         rowHeight="lg"
-        {...(paging !== undefined && {
-          hasMore: paging.hasMore,
-          loading: paging.loading,
-          failed: paging.failed,
-          onLoadMore: paging.loadMore,
-        })}
-        {...(total !== undefined && { total })}
       />
     </TreeContext.Provider>
   );
@@ -262,8 +247,6 @@ export function RetiredNotices(props: {
         id: 'name',
         header: t('devices.retired.column.device'),
         kind: 'title',
-        sortable: true,
-        sortValue: ({ row }) => deviceName(t, row),
         cell: ({ row, retired }) => (
           <span data-testid="devices.retired.name" title={t('devices.retired.reason', { reason: retired.reason })}>
             {deviceName(t, row)}
@@ -277,9 +260,6 @@ export function RetiredNotices(props: {
         id: 'when',
         header: t('devices.retired.column.when'),
         kind: 'time',
-        sortable: true,
-        numeric: true,
-        sortValue: ({ retired }) => Date.parse(retired.at),
         cell: ({ retired }) => <TimeLabel at={Date.parse(retired.at)} testId="devices.retired.time" />,
       },
       {

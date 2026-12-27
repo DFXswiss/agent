@@ -7,6 +7,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { openPage } from './helpers/nav.ts';
+import { pick } from './helpers/picker.ts';
 
 test('lists, filters, pages and verifies the audit rows of the org @R-7.6', async ({ page, baseURL }) => {
   await addAuthenticator(page);
@@ -25,7 +26,7 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   await expect(page.getByTestId('audit.more')).toHaveCount(0);
 
   // the action group "log": only membership-log rows, with the founder's name
-  await page.getByTestId('audit.filter.action').selectOption('log');
+  await pick(page, 'audit.filter.action', 'log');
   await expect(page).toHaveURL(/\?action=log$/);
   const genesis = page.locator('[data-testid="audit.row"][data-action="log.genesis"]');
   const actions = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-action')));
@@ -44,8 +45,8 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   // the actor filter and a time window in the future (the hub finds nothing)
   await page.getByTestId('audit.filter.reset').click();
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/audit$`));
-  await expect(page.getByTestId('audit.filter.action')).toHaveValue('');
-  await page.getByTestId('audit.filter.actor').selectOption({ label: 'Ada Lovelace' });
+  await expect(page.getByTestId('audit.filter.action')).toHaveAttribute('data-value', '');
+  await pick(page, 'audit.filter.actor', 'Ada Lovelace');
   await expect(page).toHaveURL(new RegExp(`actor=${api.userId}`));
   await expect(rows.first().getByTestId('audit.row.actor')).toHaveText('Ada Lovelace');
   const later = new Date(Date.now() + 3600_000);

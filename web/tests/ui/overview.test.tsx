@@ -19,6 +19,7 @@ import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
+import { choices, chooseValue } from './lists/choose';
 import { readOn } from './reach';
 
 /** The full list (`/o/:org/tasks/all`); by default with "More filters" opened by the address (`?filters=1`). */
@@ -278,19 +279,29 @@ describe('task overview', () => {
     expect(stateCell.querySelector('svg')).not.toBeNull();
     const heads = screen.getAllByTestId('table.header').map((item) => item.dataset.column);
     expect(heads.indexOf('work_state')).toBe(heads.indexOf('title') + 1);
+    // the column orders by the design's order of the states, a task the hub names no state for last
+    const stateHead = screen.getAllByTestId('table.header').find((head) => head.dataset.column === 'work_state')!;
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    const tableOrder = () => screen.getAllByTestId('table.row').map((row) => row.dataset.task);
+    await waitFor(() => expect(tableOrder()).toEqual(['wait', 'work', 'idle', 'closed', 'missing']));
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    await waitFor(() => expect(tableOrder()).toEqual(['closed', 'idle', 'work', 'wait', 'missing']));
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
     expect(screen.getAllByTestId('tickets.filter.overview')).toHaveLength(1);
-    await waitFor(() => expect(within(status).getByRole('option', { name: 'Running (1)' })).toBeInTheDocument());
-    expect(within(status).getByRole('option', { name: 'Waiting for an answer (1)' })).toBeInTheDocument();
+    // more than ten situations: the field is searched
+    fireEvent.change(status, { target: { value: 'running' } });
+    await waitFor(() => expect(choices(status).map((option) => option.textContent)).toEqual(['Running (1)']));
+    fireEvent.change(status, { target: { value: 'an answer' } });
+    expect(choices(status).map((option) => option.textContent)).toEqual(['Waiting for an answer (1)']);
   });
 
   it('keeps a list situation choice while the board requests and shows every overview column', async () => {
     const t = await boardWorld();
     mount(t);
     await screen.findByTestId('tasks.list');
-    fireEvent.change(screen.getByTestId('tickets.filter.overview'), { target: { value: 'answer' } });
+    chooseValue(screen.getByTestId('tickets.filter.overview'), 'answer', 'an answer');
     await waitFor(() =>
       expect(
         t.client.calls.some(
@@ -327,7 +338,7 @@ describe('task overview', () => {
           ),
       ).toBe(true),
     );
-    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('answer');
+    expect(screen.getByTestId('tickets.filter.overview')).toHaveAttribute('data-value', 'answer');
     expect(screen.getByTestId('dashboard.count.overview.answer')).not.toBeDisabled();
     expect(screen.getByTestId('dashboard.count.overview.answer')).toHaveAttribute('aria-pressed', 'true');
   });
@@ -936,7 +947,7 @@ describe('task overview', () => {
     set('tasks.filter.wg', research);
     set('tasks.filter.work-state', 'noagent');
     set('tasks.filter', 'idle');
-    set('tickets.filter.overview', 'todo');
+    chooseValue(screen.getByTestId('tickets.filter.overview'), 'todo', 'no agent');
     set('tickets.filter.status', 'todo');
     set('tickets.filter.urgency', 'high');
     set('tickets.filter.assignee', 'none');
@@ -969,7 +980,7 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(research);
     expect(barSelect('work_state')).toHaveValue('noagent');
     expect(screen.getByTestId('tasks.filter')).toHaveValue('idle');
-    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('todo');
+    expect(screen.getByTestId('tickets.filter.overview')).toHaveAttribute('data-value', 'todo');
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('high');
     expect(screen.getByTestId('tickets.filter.assignee')).toHaveValue('none');

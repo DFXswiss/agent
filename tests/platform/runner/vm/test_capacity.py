@@ -21,27 +21,21 @@ VM = capacity.vm_footprint_mib(8192)
 """A VM of 8 GiB costs the host its memory plus its host share (ADR-075 addendum 4)."""
 
 
-def test_budget_and_slot_formula() -> None:
-    # 512 GiB host, 32 GiB reserve, 8 GiB per VM plus its host share: floor(491520 / 8400) slots.
+def test_the_budget_is_the_ram_above_the_reserve() -> None:
     result = compute(physical_mib=512 * 1024, reserve_mib=32768, vm_memory_mib=8192, vms=[])
-    assert (result.budget_mib, result.slots_total, result.slots_free, result.used_mib) == (491520, 58, 58, 0)
-    # The slot count is rounded down.
-    assert compute(physical_mib=32768 + 3 * VM + VM - 1, reserve_mib=32768, vm_memory_mib=8192, vms=[]).slots_total == 3
+    assert (result.budget_mib, result.room_mib, result.used_mib) == (491520, 491520, 0)
 
 
-def test_slot_states_and_stopped_vms() -> None:
+def test_the_states_that_hold_ram_and_stopped_vms() -> None:
     vms = [("pool", 8192), ("assigning", 8192), ("running", 4096), ("stopping", 8192), ("stopped", 8192)]
     result = compute(physical_mib=32768 + 10 * VM, reserve_mib=32768, vm_memory_mib=8192, vms=vms)
-    assert result.slots_total == 10
-    # Stopped VMs give their RAM back (Spike A): four VMs occupy slots, each with its host share.
-    assert result.slots_free == 6
+    # Stopped VMs give their RAM back (Spike A): four VMs hold theirs, each with its host share.
+    assert result.room_mib == 10 * VM - (8192 * 3 + 4096 + 4 * HOST)
     assert result.used_mib == 8192 * 3 + 4096 + 4 * HOST
     assert result.pool_ready == 1
     assert result.heartbeat() == {
         "vm_memory_budget_mib": 10 * VM,
         "vm_memory_used_mib": 28672 + 4 * HOST,
-        "vm_slots_total": 10,
-        "vm_slots_free": 6,
         "pool_ready": 1,
     }
 
@@ -50,20 +44,18 @@ def test_in_flight_clones_count_and_free_never_negative() -> None:
     result = compute(
         physical_mib=32768 + 2 * VM, reserve_mib=32768, vm_memory_mib=8192, vms=[("running", 8192)], in_flight=3
     )
-    assert result.slots_free == 0
+    assert result.room_mib == 0
     assert result.used_mib == 4 * VM
     tiny = compute(physical_mib=1024, reserve_mib=32768, vm_memory_mib=8192, vms=[])
-    assert (tiny.budget_mib, tiny.slots_total, tiny.slots_free) == (0, 0, 0)
+    assert (tiny.budget_mib, tiny.room_mib) == (0, 0)
 
 
 def test_capacity_low_is_true_only_when_the_host_is_really_short() -> None:
-    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve), not a share of
-    VM slots - and not the CPU: the runner compares its CPU with no bound for the report (ADR-819 section 8)."""
+    """ADR-364: the warning follows the really free memory (under 10 % of the RAM above the reserve) and
+    not the CPU: the runner compares its CPU with no bound for the report (ADR-819 section 8)."""
 
     def low(room: int, budget: int = 100_000) -> bool:
-        return capacity.Capacity(
-            budget_mib=budget, used_mib=0, slots_total=0, slots_free=0, pool_ready=0, room_mib=room
-        ).capacity_low
+        return capacity.Capacity(budget_mib=budget, used_mib=0, pool_ready=0, room_mib=room).capacity_low
 
     assert low(10_000) is False
     assert low(9_999) is True
@@ -93,7 +85,6 @@ def test_slots_all_taken_at_26_percent_real_use_still_admit_a_vm() -> None:
     assert found.room_mib == PRODUCTION_MIB - 137216 - 4096
     assert found.used_mib == 137216
     assert found.promised_mib == 19 * VM + WORK_MIB + 20 * HOST
-    assert found.slots_free == found.room_mib // VM > 0
     assert found.capacity_low is False
     unmeasured = compute(physical_mib=PRODUCTION_MIB, reserve_mib=None, vm_memory_mib=8192, vms=vms, other=work)
     assert unmeasured.room_mib == found.budget_mib - found.promised_mib
@@ -123,7 +114,7 @@ def test_the_measured_room_decides_and_the_real_floor_holds() -> None:
     tight = compute(
         physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], other=idle, measured_used_mib=10 * VM
     )
-    assert (tight.room_now_mib, tight.room_mib, tight.slots_free) == (0, 2 * VM, 2)
+    assert (tight.room_now_mib, tight.room_mib) == (0, 2 * VM)
     # the room says only what the RAM holds: `compute` takes no CPU verdict any more (ADR-819 section 8)
     assert "cpu_short" not in inspect.signature(compute).parameters
     assert (tight.memory_free_mib, full.memory_free_mib, one_less.memory_free_mib) == (2 * VM, 0, 10 * VM)
@@ -144,8 +135,8 @@ def test_the_measured_room_decides_and_the_real_floor_holds() -> None:
 
 def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
     """HOT-50, point 4: raising `VM_MEMORY_MIB` from 8 to 32 GiB cut 59 slots to 15, all taken at 21 % real use.
-    The default size only converts the room into VMs of that size for the heartbeat; the room itself, and whether a
-    VM of any size fits, stay the same (`VM_CPUS` is no input of the capacity at all)."""
+    The heartbeat names no number of VMs of that size any more; the room itself, and whether a VM of any size fits,
+    stay the same (`VM_CPUS` is no input of the capacity at all)."""
     vms = [("running", 8192)] * 30
     small, large = (
         compute(
@@ -157,7 +148,6 @@ def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
     assert small.fits(VM)
     assert large.fits(VM)
     assert large.fits(capacity.vm_footprint_mib(32768))
-    assert large.slots_free == large.room_mib // capacity.vm_footprint_mib(32768) > 0
 
 
 def test_a_standard_work_vm_fits_a_32_gib_device_whose_file_cache_is_large() -> None:
@@ -382,7 +372,7 @@ def test_a_really_full_host_refuses_and_says_so() -> None:
     """A plausible reading that leaves less than a VM above the reserve: nothing fits and the warning is up."""
     host = 4096 + 10 * VM
     full = compute(physical_mib=host, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=host - 4096)
-    assert (full.room_mib, full.slots_free, full.fits(VM), full.capacity_low) == (0, 0, False, True)
+    assert (full.room_mib, full.fits(VM), full.capacity_low) == (0, False, True)
 
 
 def test_physical_memory_from_sysconf() -> None:
@@ -418,18 +408,18 @@ def test_lru_victim_rules() -> None:
     assert lru_victim(tied, exclude_wg=None, now=NOW, idle_seconds=1800) == tied[1]
 
 
-def test_the_budget_alone_gives_the_slots_and_other_areas_hold_slots_and_memory() -> None:
+def test_the_budget_alone_gives_the_room_and_other_areas_hold_memory() -> None:
     """ADR-075 addendum 2: no fixed number of VMs, the memory budget alone; the VMs of other areas count against it."""
     host = 32768 + 10 * VM
     found = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[("running", 8192)])
-    assert (found.slots_total, found.slots_free) == (10, 9)
-    # two work VMs of 4 GiB: two slots by count, two by memory with their host shares -> two slots
+    assert (found.budget_mib, found.room_mib) == (10 * VM, 9 * VM)
+    # two work VMs of 4 GiB: their memory with their host shares
     other = capacity.Usage(vms=2, memory_mib=8192)
     shared = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[], other=other)
-    assert (shared.slots_free, shared.used_mib, shared.other_vms) == (8, 8192 + 2 * HOST, 2)
-    # one large work VM of 20 GiB: three slots by memory
+    assert (shared.room_mib, shared.used_mib, shared.other_vms) == (10 * VM - 8192 - 2 * HOST, 8192 + 2 * HOST, 2)
+    # one large work VM of 20 GiB
     large = compute(physical_mib=host, reserve_mib=32768, vm_memory_mib=8192, vms=[], other=capacity.Usage(1, 20480))
-    assert large.slots_free == 7
+    assert large.room_mib == 10 * VM - 20480 - HOST
     assert capacity.Usage(1, 2) + capacity.Usage(3, 4) == capacity.Usage(4, 6)
     assert capacity.Usage() == capacity.NO_USAGE
 
@@ -466,9 +456,9 @@ def test_the_host_reserve_is_a_base_need_plus_a_share_per_vm() -> None:
     assert capacity.vm_footprint_mib(8192) == 8192 + capacity.VM_HOST_MIB == 8400
     assert abs(9 * capacity.VM_HOST_MIB * 1024 * 1024 - 1.96e9) < 0.01e9  # the measurement: about 0.2 GiB each
     mini = capacity.compute(physical_mib=32 * 1024, reserve_mib=None, vm_memory_mib=8192, vms=[])
-    assert (mini.budget_mib, mini.slots_total) == (28 * 1024, 3)  # a Mac mini of 32 GB: 3 VMs of 8 GiB
+    assert mini.budget_mib == 28 * 1024  # a Mac mini of 32 GB
     big = capacity.compute(physical_mib=512 * 1024, reserve_mib=None, vm_memory_mib=8192, vms=[("running", 8192)])
-    assert (big.slots_total, big.used_mib) == (61, 8400)  # the platform device of 512 GB
+    assert (big.budget_mib, big.used_mib) == (508 * 1024, 8400)  # the platform device of 512 GB
     shared = capacity.compute(
         physical_mib=64 * 1024,
         reserve_mib=None,

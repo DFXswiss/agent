@@ -11,6 +11,7 @@ import { MergeRulesAllScreen, MergeRulesScreen } from '../../src/ui/screens/merg
 import { taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { withoutLazyScreens } from './lazy-screens';
+import { choose } from './lists/choose';
 
 // the screen is imported and mounted directly: no lazy screen
 withoutLazyScreens();
@@ -83,6 +84,20 @@ describe('the full list of the rules', () => {
     expect(saves()).toEqual([{ repo: 'example-org/app', base: 'develop', merge_after: 'review1', pulls: 'admins' }]);
     expect(field('row')).toHaveTextContent('example-org/app');
     expect(field('pulls')).toHaveValue('admins');
+  });
+
+  it('searches the repository of the rule among more than ten', async () => {
+    const repos = Array.from({ length: 12 }, (_, index) => `example-org/repo-${index}`);
+    const { saves } = await page({ read: () => ({ ...ANSWER, repos }) });
+    await screen.findByTestId('merge-rules.form');
+    expect(field('repo')).toHaveAttribute('role', 'combobox');
+    expect(field('repo')).toHaveValue('example-org/repo-0');
+    choose(field('repo'), 'example-org/repo-11');
+    expect(field('repo')).toHaveValue('example-org/repo-11');
+    fireEvent.click(field('save'));
+    await waitFor(() =>
+      expect(saves()).toEqual([{ repo: 'example-org/repo-11', base: 'develop', merge_after: 'both', pulls: 'all' }]),
+    );
   });
 
   it('takes both reviews for every pull request only', async () => {

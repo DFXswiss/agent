@@ -34,7 +34,7 @@ import functools
 import importlib.util
 import sys
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -248,7 +248,7 @@ def asked(root: Path) -> Callable[..., str]:
 
 def rows_of_base(root: Path, base: str, text: str | None) -> dict[str, Any]:
     """The rows of the list at the commit `base`, whose file has this text, with its entries."""
-    texts = times.entries_at(asked(root), root, times.FILE.relative_to(times.ROOT), base)
+    texts = times.entries_at(asked(root), root, times.FILE.relative_to(times.ROOT), base, times.with_entries)
     rows: dict[str, Any] = times.with_entries(times.read(text or ""), texts)
     return rows
 
@@ -256,17 +256,11 @@ def rows_of_base(root: Path, base: str, text: str | None) -> dict[str, Any]:
 def entered(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     """The newest measurement of each of the endpoints `names` in an entry the branch added since `base`."""
     file = times.FILE.relative_to(times.ROOT)
-
-    @functools.cache
-    def runs_at(commit: str) -> Collection[Any]:
-        texts = times.entries_at(asked(root), root, file, commit, times.with_entries)
-        rows = times.values_of(rows_at(root, [commit])[commit].values())
-        held: Collection[Any] = times.runs_of(times.entries.TIMES, rows, texts)
-        return held
-
+    ask = asked(root)
     found: dict[str, Any] = {}
-    added = times.branch_entries(asked(root), root, file, times.with_entries, start=base, base=base)
-    for name, values in times.runs_in(times.entries.TIMES, added, runs_at):
+    added = times.branch_entries(ask, root, file, times.with_entries, start=base, base=base)
+    of_base = functools.partial(times.held_by, ask, file, times.entries.TIMES, base)
+    for name, values in times.runs_in(times.entries.TIMES, added, of_base):
         row = times.row_of((name, *values))
         if name in names and row is not None and times.newer(row, found.get(name)):
             found[name] = row
@@ -297,7 +291,7 @@ def renewed(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     if not found:
         return result
     first = min(row.measured_at for rows in found.values() for row in rows)  # no older commit holds one of them
-    held = rows_at(root, commits(f"--since={first.isoformat()}", base)).values()
+    held = rows_at(root, commits(times.since(first), base)).values()
     for name, rows in found.items():
         of_base = {row.measured_at for old in held if (row := old.get(name)) is not None}
         mine = [row for row in rows if row.measured_at not in of_base]

@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["path", "text"],
+    ["line", "integer"],
+    ["kind", "text"],
+    ["gone_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "path", "line"],
+  "closed": [
+    ["kind", ["skip", "todo", "fixme", "failing"]]
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "path"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "one marker that leaves a test out, by its place in the code (ADR-3234, migration 20261227094500_core_skips)"
+    ],
+    "plaintext_allowed": [
+      "a core repository and the path of a test file in it, no line of code"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261227094500_core_skips)"
+    ]
+  }
+}

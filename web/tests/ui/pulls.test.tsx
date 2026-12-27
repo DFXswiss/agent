@@ -431,6 +431,15 @@ describe('Pull requests screen', () => {
     fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
     expect(router.state.location.hash).toBe('#q=Org%2FApp%237');
+    // "All" is no filter: it opens nothing; a search without words opens the full list as it is
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    fireEvent(await screen.findByTestId('pulls.filter.state'), new Event('change', { bubbles: true }));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls`);
+    fireEvent.change(screen.getByTestId('pulls.filter.search'), { target: { value: '  ' } });
+    fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(all));
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   it('shows a reader the rows without controls', async () => {
@@ -923,16 +932,7 @@ describe('paste a pull-request address', () => {
     expect(screen.queryByTestId('pulls.link.invalid')).toBeNull();
     await waitFor(() => expect(within(screen.getByTestId('pulls.link.task')).getAllByRole('option')).toHaveLength(2));
     expect(screen.getByRole('option', { name: 'Release notes' })).toBeInTheDocument();
-    // the search over the titles narrows the choice; a chosen task stays a choice
-    const options = () => within(screen.getByTestId('pulls.link.task')).getAllByRole('option').length;
-    const search = screen.getByTestId('pulls.link.task.search');
-    fireEvent.change(search, { target: { value: 'nothing like it' } });
-    expect(options()).toBe(1);
-    fireEvent.change(search, { target: { value: 'RELEASE' } });
-    expect(options()).toBe(2);
     fireEvent.change(screen.getByTestId('pulls.link.task'), { target: { value: TASK } });
-    fireEvent.change(search, { target: { value: 'nothing like it' } });
-    expect(options()).toBe(2);
     expect(screen.getByTestId('pulls.link.task')).toHaveValue(TASK);
     fireEvent.click(submit);
     expect(await screen.findByTestId('pulls.link.invalid')).toBeInTheDocument();

@@ -76,6 +76,7 @@ HUB_ERROR_CODES = frozenset(
         "nonce_replayed",
         "mode_needs",
         "mode_needs_instruction",
+        "mode_stays_on",
         "not_found",
         "not_watched",
         "orchestrator_unavailable",

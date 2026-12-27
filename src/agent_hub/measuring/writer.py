@@ -10,8 +10,8 @@ request, whatever the branch held.
 
 The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the
 branch. Every step reads before it writes, so a pass that broke off is taken up by the next one: a commit without its
-branch is unreachable, a branch whose verified head has the wanted files already gets no second commit, and a branch
-without its pull request gets it.
+branch is unreachable, a branch at the commit the hub kept for this run (`Proposal`) gets no second one while the run
+would write the same, and a branch without its pull request gets it.
 """
 
 from __future__ import annotations
@@ -71,6 +71,18 @@ Text = Callable[[Mapping[str, tuple[str, ...]]], tuple[str, str]]
 """Makes the title and the text of the pull request from the rows of each file that are newer on develop."""
 
 
+@dataclass(frozen=True)
+class Proposal:
+    """What a run says of its rows, and the commit an earlier pass of it wrote (`commit`). `keep` takes the ID of a new
+    commit before the branch moves to it, so that a later pass knows it as the hub's own, whoever else could write one
+    that looks the same."""
+
+    message: str
+    text: Text
+    commit: str | None
+    keep: Callable[[str], None]
+
+
 def _verified(commit: Mapping[str, Any]) -> bool:
     return (commit.get("verification") or {}).get("verified") is True
 
@@ -93,10 +105,11 @@ class Repository:
         found = self._ask("head", "GET", f"git/ref/heads/{branch}", missing=True)
         return None if found is None else str(found["object"]["sha"])
 
-    def _holds(self, commit: str, tree: str) -> bool:
-        """Whether the commit has these files and GitHub verified it."""
+    def _current(self, commit: str, tree: str, base: str) -> bool:
+        """Whether the commit the hub wrote has these files on this head of develop: neither develop nor the rows moved
+        on since."""
         found = self._ask("commit", "GET", f"git/commits/{commit}")
-        return found["tree"]["sha"] == tree and _verified(found)
+        return bool(found["tree"]["sha"] == tree and [parent["sha"] for parent in found["parents"]][-1:] == [base])
 
     def _list(self, path: str, ref: str) -> tuple[str, bool]:
         """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
@@ -122,7 +135,7 @@ class Repository:
         found = self._ask("pull", "GET", "pulls", params={"state": "open", "head": head, "base": BASE})
         return Standing(base, self._head(BRANCH), int(found[0]["number"]) if found else None)
 
-    def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], message: str, text: Text) -> Written:
+    def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
         files, newer = [], {}
         for path, lines in changes.items():
@@ -133,8 +146,8 @@ class Repository:
         if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
             raise NotWritten(NOTHING_CHANGED)
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
-        commit = self._commit(standing, tree, message)
-        title, body = text(newer)
+        commit = self._commit(standing, tree, proposal)
+        title, body = proposal.text(newer)
         said = {"title": title, "body": body}
         if standing.number is not None:
             self._ask("pull", "PATCH", f"pulls/{standing.number}", json=said)
@@ -142,16 +155,18 @@ class Repository:
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
         return Written(commit, int(opened["number"]))
 
-    def _commit(self, standing: Standing, tree: str, message: str) -> str:
-        """The commit with these files at the head of the branch, written unless it stands there."""
-        if standing.branch is not None and self._holds(standing.branch, tree):
+    def _commit(self, standing: Standing, tree: str, proposal: Proposal) -> str:
+        """The commit with these files at the head of the branch, written unless the one of this run stands there."""
+        own = standing.branch is not None and standing.branch == proposal.commit
+        if standing.branch is not None and own and self._current(standing.branch, tree, standing.base):
             return standing.branch
         parents = [standing.base] if standing.branch is None else [standing.branch, standing.base]
-        body = {"message": message, "tree": tree, "parents": parents}
+        body = {"message": proposal.message, "tree": tree, "parents": parents}
         made = self._ask("commit", "POST", "git/commits", json=body)
         if not _verified(made):
             raise NotWritten("commit_unverified")
         commit = str(made["sha"])
+        proposal.keep(commit)
         if standing.branch is None:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:

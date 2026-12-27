@@ -248,6 +248,64 @@
         ],
         "additionalProperties": false
       }
+    },
+    "ignored_by_repo": {
+      "description": "per repository how many response times and tests it ignores on the branch its changes go into, the most first; tests is the sum of runs (ignored test runs) and markers (tests the code skips) as far as they are known (ADR-3234)",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "$ref": "#/$defs/repo"
+          },
+          "measurements": {
+            "$ref": "#/$defs/ignored_cell"
+          },
+          "tests": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "unread",
+                  "running",
+                  "waiting",
+                  "failed",
+                  "current"
+                ]
+              },
+              "count": {
+                "$ref": "#/$defs/count_or_null"
+              },
+              "read_at": {
+                "$ref": "#/$defs/time_or_null"
+              },
+              "runs": {
+                "$ref": "#/$defs/count_or_null"
+              },
+              "markers": {
+                "$ref": "#/$defs/count_or_null"
+              }
+            },
+            "required": [
+              "state",
+              "count",
+              "read_at",
+              "runs",
+              "markers"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "repo",
+          "measurements",
+          "tests"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
@@ -256,7 +314,8 @@
     "totals",
     "missing",
     "ignored",
-    "repos"
+    "repos",
+    "ignored_by_repo"
   ],
   "additionalProperties": false,
   "$defs": {
@@ -452,7 +511,7 @@
           "$ref": "#/$defs/repo"
         },
         "branch": {
-          "$ref": "#/$defs/branch"
+          "$ref": "#/$defs/branch_name"
         },
         "list": {
           "$ref": "../ops/objects.json#/$defs/ignored_list"
@@ -541,6 +600,37 @@
               "type": "null"
             }
           ]
+        },
+        "marker": {
+          "description": "for a test the code skips, whose entry is its file: the line and the kind of the marker; null for a row of a list",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "line": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "skip",
+                    "todo",
+                    "fixme",
+                    "failing"
+                  ]
+                }
+              },
+              "required": [
+                "line",
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -558,7 +648,8 @@
         "invalid",
         "ignored_until",
         "due_at",
-        "target"
+        "target",
+        "marker"
       ],
       "additionalProperties": false
     },
@@ -694,6 +785,35 @@
           "additionalProperties": false
         }
       ]
+    },
+    "ignored_cell": {
+      "description": "how many entries of one kind a repository ignores: none where it keeps nothing that could be ignored; count is null while the hub knows none, and that of the read at read_at while a newer one runs, waits or failed",
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "none",
+            "unread",
+            "running",
+            "waiting",
+            "failed",
+            "current"
+          ]
+        },
+        "count": {
+          "$ref": "#/$defs/count_or_null"
+        },
+        "read_at": {
+          "$ref": "#/$defs/time_or_null"
+        }
+      },
+      "required": [
+        "state",
+        "count",
+        "read_at"
+      ],
+      "additionalProperties": false
     }
   }
 }

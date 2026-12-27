@@ -394,6 +394,74 @@ def test_the_backfill_names_the_reasons_of_the_attempts_that_take_over() -> None
     assert set(LATER_REASONS) <= set(prompts.RETRY_REASONS)
 
 
+# --- what the read of the prompts reads -------------------------------------------------------------------------------
+
+LONG_TASKS = 20
+LONG_PROMPTS = 1000
+"""Tasks and prompts per task of `test_the_prompts_since_a_start_are_read_from_it_on`."""
+
+
+def _scans(node: dict[str, Any], relation: str) -> list[dict[str, Any]]:
+    """The nodes of an `EXPLAIN (FORMAT JSON)` plan that read `hub.<relation>`."""
+    found = [node] if node.get("Relation Name") == relation else []
+    return found + [scan for child in node.get("Plans", []) for scan in _scans(child, relation)]
+
+
+@pytest.mark.parametrize("mode", ["force_custom_plan", "force_generic_plan"])
+def test_the_prompts_since_a_start_are_read_from_it_on(migrated_db: HubDatabase, mode: str) -> None:
+    """`PROMPTS_SINCE_SQL` reads a task's prompts since its start and none before it: the time is a condition of the
+    index `event_task_prompt_route`, in the plan for the values and in the generic one. As a filter of the join every
+    prompt of the task was read, 23 index pages one after the other for 1,625 prompts, 247 ms on a slow disk (ADR-1191).
+    Without a start (NULL) every prompt is read and returned."""
+    with migrated_db.admin() as admin:
+        at = _since(admin) + timedelta(days=1)
+        tasks = [uuid4() for _ in range(LONG_TASKS)]
+        write(admin, History(tasks=tasks), 900_000)
+        admin.execute(
+            "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind,"
+            " kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
+            " SELECT %(wg)s, (n - 1) * %(tasks)s + k, gen_random_uuid(), 'wg', %(org)s, %(wg)s, task, %(owner)s,"
+            " 'user', 'prompt', 'r', 1, received, 0, '', '', %(sig)s, 0, received"
+            " FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY AS t(task, k), generate_series(1, %(prompts)s) n,"
+            " LATERAL (SELECT %(at)s::timestamptz + n * interval '1 minute') r(received) ORDER BY n, k",
+            {
+                "wg": WG,
+                "org": ORG,
+                "owner": OWNER,
+                "sig": bytes(64),
+                "ids": tasks,
+                "tasks": LONG_TASKS,
+                "prompts": LONG_PROMPTS,
+                "at": at,
+            },
+        )
+        admin.execute("VACUUM (ANALYZE) hub.event")
+    late = at + timedelta(minutes=LONG_PROMPTS - 9)
+    with migrated_db.connect(migrated_db.writer_role) as writer:
+        writer.execute(f"SET plan_cache_mode = {mode}")
+        types = iter(("$1", "$2"))
+        statement = re.sub("%s", lambda _found: next(types), prompts.PROMPTS_SINCE_SQL)
+        writer.execute(f"PREPARE prompts_since (uuid[], timestamptz[]) AS {statement}", prepare=False)
+        for since, expected in ((late, 10), (None, LONG_PROMPTS)):
+            # only `EXECUTE` of a prepared statement follows the mode, and it takes its values as literals
+            execute = psycopg.ClientCursor(writer).mogrify(
+                "EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE prompts_since (%s::uuid[], %s::timestamptz[])",
+                ([tasks[3]], [since]),
+            )
+            [(explained,)] = writer.execute(execute, prepare=False).fetchall()
+            plan = explained[0]["Plan"]
+            [scan] = _scans(plan, "event")
+            assert scan["Index Name"] == "event_task_prompt_route", plan
+            assert "received_at" in scan["Index Cond"], plan
+            assert scan["Actual Rows"] * scan["Actual Loops"] == expected, plan
+        found = prompts._prompts_since(writer, {str(tasks[3]): late, str(tasks[4]): None})
+        assert [prompt.received_at for prompt in found[str(tasks[3])]] == [
+            late + timedelta(minutes=minute) for minute in range(10)
+        ]
+        assert found[str(tasks[4])] == prompts.task_prompts(writer, [tasks[4]])[str(tasks[4])]
+        assert len(found[str(tasks[4])]) == LONG_PROMPTS
+
+
 # --- the hub's own flows ----------------------------------------------------------------------------------------------
 
 

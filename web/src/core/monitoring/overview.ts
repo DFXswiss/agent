@@ -42,7 +42,6 @@ export interface MetricSample {
   readonly uptime_seconds: number | null;
   readonly reachable: boolean;
   readonly state: string;
-  readonly free_vm_slots: number | null;
   readonly free_mem_bytes: number | null;
   /** Bytes per second since the entity's sample before (the hub's; null without one or after a counter reset). */
   readonly net_rx_rate: number | null;
@@ -94,7 +93,6 @@ export const NUMERIC_FIELDS = [
   'net_rx_bytes',
   'net_tx_bytes',
   'uptime_seconds',
-  'free_vm_slots',
   'free_mem_bytes',
   'net_rx_rate',
   'net_tx_rate',

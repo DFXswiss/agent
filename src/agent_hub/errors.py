@@ -68,6 +68,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "decision_ignored": (409,),  # a decision a runner below `DECISIONS_VERSION` would ignore (ADR-820)
     "mode_needs": (409,),
     "mode_needs_instruction": (403,),
+    "mode_stays_on": (403,),  # a session and the coordinator of a task with an open pull request (ADR-1417)
     "community_muted": (403,),
     "community_not_member": (409,),
     "community_epoch_exists": (409,),

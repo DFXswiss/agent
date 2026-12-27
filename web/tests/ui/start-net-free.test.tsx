@@ -460,6 +460,43 @@ describe('the start page of net free', () => {
     expect(screen.queryByTestId('home.availability.free')).toBeNull();
   });
 
+  it('says with nothing left when the next subscription frees up, and turns the share bar red', async () => {
+    const t = await world();
+    // the 5 hours of the measured subscription used up until `RESET`
+    const rows = [
+      account(SUB, {
+        measured_at: iso(READ_AT),
+        state: 'exhausted',
+        release: iso(RESET),
+        figure: figure(0, false, RESET),
+        factors: [factor('five_hour', 100, RESET, 0)],
+      }),
+      ...ASKING_ROWS,
+    ];
+    const spent = (target: string) =>
+      summaryOf(target, () => variant(NOW, rows, { ahead: ahead(target, null, rows), history: course(target, 0) }));
+    const state = { usable: false, binding: 'five_hour', release: iso(RESET) };
+    const served = t.client.routes.get(LIST)!;
+    t.client.on(LIST, async (body, target) => {
+      const { subscriptions } = (await served(body, target)) as { subscriptions: { id: string }[] };
+      const reading = listedReading(spent(SUMMARY), SUB);
+      return {
+        subscriptions: subscriptions.map((item) =>
+          item.id === SUB ? { ...item, reading, state, fable_state: state } : item,
+        ),
+      };
+    });
+    t.client.on(SUMMARY, (_body, target) => spent(target));
+    await assertServedPair(t.client);
+    start(t);
+    expect(await screen.findByTestId('home.availability.free')).toHaveTextContent('0% free');
+    expect(screen.getByTestId('home.availability.usable')).toHaveTextContent(/^0 of 3 subscriptions usable$/);
+    expect(screen.getByTestId('home.availability.release')).toHaveTextContent(/^Frees up .*\d\d:\d\d$/);
+    const bar = screen.getByTestId('home.availability.summary').querySelector('[aria-hidden="true"] > span');
+    expect(bar).toHaveClass('bg-red-700');
+    expect(bar).toHaveStyle({ width: '0%' });
+  });
+
   it('shows a user without a subscription the empty text of "My subscriptions" and the token use per hour alone', async () => {
     const t = await world();
     t.client.on(HOURS, (_body, target) => hoursOf(target, 9, 'other'));
@@ -597,6 +634,12 @@ describe('the organization card of the start page', () => {
     expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
     fireEvent.click(screen.getByTestId('home.org-card.clear'));
     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+    // the chosen tile closes its list again
+    fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
+    expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('home.org-card.tile.waiting'));
+    expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+    expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'false');
   });
 });
 
@@ -1215,6 +1258,18 @@ describe('the chart "GitHub quota" of "Model availability" (the owner\'s order o
     fireEvent.click(screen.getByTestId('subscriptions.history.range.90d'));
     await waitFor(() => expect(screen.getByTestId('subscriptions.github')).toHaveAttribute('data-range', '90d'));
     await waitFor(() => expect(t.client.of(QUOTA).at(-1)?.target).toBe('/v1/platform/github-quota?range=90d'));
+  });
+
+  it('is read again every minute while the page is open', async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([HALF_ACCOUNT], 'account:7'));
+    start(t);
+    await screen.findByTestId('subscriptions.github.held');
+    const reads = t.client.of(QUOTA).length;
+    await act(async () => vi.advanceTimersByTime(60_000));
+    expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
   });
 
   it('writes the zero and its time in the data table', async () => {

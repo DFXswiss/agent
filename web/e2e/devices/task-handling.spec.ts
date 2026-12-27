@@ -6,6 +6,7 @@
 // to the defaults" with "Save" restores them.
 import type { Page, Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
+import { pick } from '../helpers/picker.ts';
 import { freshUser } from '../helpers/tasks.ts';
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
@@ -80,10 +81,10 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await expect(page.getByTestId('task-handling.orchestratorModel.default')).toHaveText('Default: Claude Fable 5.2');
   // DFX's defaults: one Opus model for the executor and the single session
   await expect(page.getByTestId('task-handling.executorModel.default')).toHaveText(`Default: ${OPUS_LABEL}`);
-  await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveValue(OPUS);
+  await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveAttribute('data-value', OPUS);
   await expect(page.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
   // an admin saves another single-session model and "To-do only" as the preselection
-  await page.getByTestId('task-handling.sessionModel.select').selectOption('claude-sonnet-5-5');
+  await pick(page, 'task-handling.sessionModel.select', 'Claude Sonnet 5.5');
   await page.getByTestId('task-handling.defaultHandling.choice').selectOption('todo');
   const saved = page.waitForRequest(isSave);
   await page.getByTestId('task-handling.save').click();
@@ -100,7 +101,7 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await expect(page.getByTestId('composer.handling')).toHaveAttribute('data-value', 'todo');
   // after a reload of the page the hub's row is shown, and "Back to the defaults" with "Save" restores them
   await openSettings(page, user.org);
-  await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveValue('claude-sonnet-5-5');
+  await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveValue('Claude Sonnet 5.5');
   await expect(page.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'todo');
   await page.getByTestId('task-handling.reset').click();
   const restored = page.waitForRequest(isSave);

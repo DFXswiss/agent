@@ -11,10 +11,12 @@ with what it takes at its start (`start_mib`) and with its RAM, and a session wi
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
+import psycopg
 import pytest
 
-from agent_hub.scheduler import diskroom
+from agent_hub.scheduler import diskroom, sessionroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -140,6 +142,24 @@ def test_placed_sessions_reserve_their_session_vm_until_the_runner_names_it(scen
     assert reserved(scene).pending == ()
 
 
+def test_a_chosen_first_program_shares_the_new_vm_with_no_choice(scene: Moves, owner: psycopg.Connection[Any]) -> None:
+    """ADR-3028: a session whose task pins the first program runs the same program as one without a pin, so both wait
+    for one new VM; a session of another program waits for one of its own."""
+    chosen, none, other = (scene.task()[0] for _ in range(3))
+    now = scene.now()
+    with owner.transaction():
+        owner.execute("DELETE FROM hub.task_combination WHERE task_id = ANY(%s)", ([chosen, none, other],))
+    pin = (
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, %s, %s, 'subscription', %s)"
+    )
+    one = (str(scene.desk.wg), START, SESSION_RAM)
+    scene.desk.execute(pin, chosen, "claude-code", "claude", now)
+    assert reserved(scene).pending == (one,)
+    scene.desk.execute(pin, other, "codex-app-server", "openai", now)
+    assert reserved(scene).pending == (one, one)
+
+
 def test_a_session_that_hangs_without_a_vm_frees_its_room_after_the_fixed_time(scene: Moves) -> None:
     """ADR-2928: a placed session whose VM never comes holds no room longer than `PENDING_SECONDS`, by its placement
     time (`placed_at`), else the time it was created."""
@@ -180,12 +200,21 @@ def test_a_restarted_vm_reserves_its_start_for_the_fixed_time(scene: Moves) -> N
 
 
 def test_the_pending_session_vm_has_the_size_of_the_device_s_class() -> None:
-    assert diskroom._pending(["wg:4:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
-    assert diskroom._pending(["b:1:1", "a:4:0"], "M6", 65536) == (("a", START, SESSION_RAM), ("b", 15 * GIB, 2 * GIB))
-    assert diskroom._pending(["wg:4:1"], None, 65536) == ()  # a device without a class takes no placement
-    # only the children's part is booked as well, at most the size a child books
-    assert diskroom._booked(["b:1:1", "a:4:0"], "M6", 65536) == 2 * GIB
-    assert diskroom._booked(["wg:8:1"], "M6", 65536) == diskroom.CHILD_VM_MIB
+    assert diskroom._pending(["wg:4:1:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
+    assert diskroom._pending(["b:1:1:1", "a:4:2:0"], "M6", 65536) == (
+        ("a", START, SESSION_RAM),
+        ("b", 15 * GIB, 2 * GIB),
+    )
+    # more sessions of a workgroup and program than one new VM takes at once wait for a second one (ADR-3028)
+    full = sessionroom.burst(4, SESSION_RAM)
+    assert diskroom._pending([f"wg:4:{full}:0"], "M6", 65536) == (("wg", START, SESSION_RAM),)
+    assert diskroom._pending([f"wg:4:{full + 1}:0"], "M6", 65536) == (("wg", 2 * START, 2 * SESSION_RAM),)
+    assert diskroom._pending(["wg:4:1:1"], None, 65536) == ()  # a device without a class takes no placement
+    # only the children's part is booked as well
+    assert diskroom._booked(["b:1:1:1", "a:4:2:0"], "M6", 65536) == 2 * GIB
+    assert diskroom._booked(["wg:4:9:1"], "M6", 65536) == SESSION_RAM
+    assert diskroom._booked(["wg:4:1:1"], None, 65536) == 0
+    assert diskroom.new_vms_mib(1, 4, None, None) == diskroom.CHILD_VM_MIB  # no class: the size is not known
     assert diskroom._restarts(["vm-0a1b2c3d:20:4096"]) == (("vm-0a1b2c3d", START, 4096),)
     assert diskroom._restarts(["vm-0a1b2c3d:15:4096"]) == (("vm-0a1b2c3d", 15 * GIB, 4096),)
 

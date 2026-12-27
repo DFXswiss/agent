@@ -9,6 +9,8 @@ queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
    room -> a stopped one with room, or its golden replacement -> pool -> clone); the session row names its VM from
    then on and every later transition carries it;
 2. `vm_ready`: guest health assigned to this workgroup; the journal task starts reading the VM;
+   before step 4 creates the guest session the hub must have taken this transition (`sync.confirm`, ADR-2928): a
+   session the hub ended meanwhile, because it goes on on another device, never starts here;
 3. model access and its credential (`model.access`: the owner's subscription or API key, or the platform key);
 4. `sandbox_ready`: `POST /v1/sessions` (harness context, model, initial prompt with its sender line, limits; then
    changed by the request amenders of `sessions.extensions`; an older guest that refuses the sender line with
@@ -26,7 +28,7 @@ device time. Failures end the session `failed` with the reason of `session-failu
 
 - VM could not be made ready (clone/start/restart): `vm_start_failed`; the workgroup's VM was set aside after a
   failed restart and no replacement could be made (HOT-34): `vm_set_aside`;
-- no slot free and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
+- no room and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
 - guest not reachable, not healthy or not assigned to the workgroup: `guest_unreachable`;
 - no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
   an org device for the platform access): `model_access_unavailable`;
@@ -76,18 +78,19 @@ from agent_runner.guestlink.errors import (
     GuestUnreachable,
     credential_not_taken,
 )
-from agent_runner.model import access, ordered, orders, provision, relay, selection
+from agent_runner.model import access, ordered, orders, provision, relay, selection, served
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
 from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, pull_repos, records
-from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_size_choice
+from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_program, vm_size_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import guest_features
 from agent_runner.subagents import limits as subagent_limits
+from agent_runner.sync.confirm import CONFIRMED
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
@@ -101,6 +104,8 @@ ACCEPT_BUDGET_S = 0.5
 VM_REASONS = frozenset({"vm_start_failed", "capacity_exhausted", "vm_set_aside"})
 REFRESH_TIMEOUT_S = 0.5
 UNEXPECTED = "agent_start_failed"
+STALLED = "stalled"
+"""The hub's reason of a start it ended because it did not end in time (`agent_hub.failover.watchdog`)."""
 STORE_ATTEMPTS = 3
 """Runs of steps 1-3 when the store gave no connection in time (`PoolTimeout`, a peak; HOT-42) before the start
 fails; once the guest session exists a busy store fails the start as before."""
@@ -410,7 +415,11 @@ class Starter:
     async def start(self, desired: Desired) -> StartReport:
         """Start the session when its turn in the daemon's queue of starts and resumes came (`sessions.gate`)."""
         async with self.env.turn("start", desired.session_id):
-            return await self._start(desired)
+            try:
+                return await self._start(desired)
+            finally:
+                if self.env.confirm is not None:
+                    self.env.confirm.drop(desired.session_id)
 
     async def _start(self, desired: Desired) -> StartReport:
         env = self.env
@@ -437,26 +446,37 @@ class Starter:
         """Go on with a start the stop of the daemon cut off before its agent was starting (PR 3021; a subagent whose
         request the pipeline takes up again, `subagents.controller`). Before `vm_ready` no guest knows the session: the
         steps run as at a first start. From `vm_ready` on the guest of its VM may hold a half-made session, which it
-        never makes a second time: the start is set up again on another VM (`restart`)."""
-        sid = session.id
-        async with self.env.turn("start", sid):
-            await operation_records.task_key(desired.task_id)
-            self.env.line(f"start_taken_up session_id={sid} state={session.state}")
-            if session.vm_id is None or session.state in ("requested", "vm_assigning"):
-                return await self._run(desired)
-            timer = self.timers[sid] = StartTimer(started=self.env.clock())
+        never makes a second time: the start is set up again on another VM (`restart`), once the hub took its `vm_ready`
+        as at a first start (`_confirmed`)."""
+        async with self.env.turn("start", session.id):
             try:
-                if not await self.restart(session, desired):
-                    raise StartFailed("device_shutdown")
-                await self._step(sid, "sandbox_ready")
-                await self._step(sid, "agent_starting")
-            except Ended:
-                self.timers.pop(sid, None)
-                await self._stop_guest(sid)
-                return StartReport(session_id=sid, started=False, reason="ended", timer=timer)
-            except Exception as exc:
-                return await self._failed(sid, exc, timer, guest_made=True)
-            return StartReport(session_id=sid, started=True, timer=timer)
+                return await self._take_up(session, desired)
+            finally:
+                if self.env.confirm is not None:
+                    self.env.confirm.drop(session.id)
+
+    async def _take_up(self, session: records.LocalSession, desired: Desired) -> StartReport:
+        sid = session.id
+        await operation_records.task_key(desired.task_id)
+        self.env.line(f"start_taken_up session_id={sid} state={session.state}")
+        if session.vm_id is None or session.state in ("requested", "vm_assigning"):
+            return await self._run(desired)
+        timer = self.timers[sid] = StartTimer(started=self.env.clock())
+        try:
+            if self.env.confirm is not None:
+                self.env.confirm.ask(sid)
+            await self._confirmed(sid)
+            if not await self.restart(session, desired):
+                raise StartFailed("device_shutdown")
+            await self._step(sid, "sandbox_ready")
+            await self._step(sid, "agent_starting")
+        except Ended:
+            self.timers.pop(sid, None)
+            await self._stop_guest(sid)
+            return StartReport(session_id=sid, started=False, reason="ended", timer=timer)
+        except Exception as exc:
+            return await self._failed(sid, exc, timer, guest_made=True)
+        return StartReport(session_id=sid, started=True, timer=timer)
 
     async def _run(self, desired: Desired) -> StartReport:
         """The steps of a recorded session, taken up again after a busy store or an unanswered claim."""
@@ -499,6 +519,8 @@ class Starter:
         row = await self._ensure_vm(desired, timer)
         async with await self._client(row) as guest:
             await self._check_guest(guest, desired)
+            if env.confirm is not None:
+                env.confirm.expect(sid)
             await self._step(sid, "vm_ready", fields={"vm_id": row.id})
             self.observe(sid, "vm_ready")
             env.watch(row)
@@ -511,15 +533,31 @@ class Starter:
                 await self._set(sid, model_access=choice.access, model_id=choice.model_id)
                 self.observe(sid, "model")
                 request = await self._request(desired, choice)
+                await self._confirmed(sid)
                 guest_made[0] = True
                 reported = await self._create(guest, request, row.id)
-                await self._provision(guest, sid, credential, reported)
+                await self._provision(guest, sid, credential, reported, vm_id=row.id)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
             await self._step(sid, "agent_starting")
             self.observe(sid, "agent_starting")
             await env.vms.touch(row.id)
+
+    async def _confirmed(self, sid: str) -> None:
+        """Wait until the hub took the session's `vm_ready` (`sync.confirm`, ADR-2928). When the hub had ended the
+        session - it goes on on another device - the start ends here, before anything of it ran, and its place in
+        the VM is free: `failed` with the hub's reason `stalled` when the hub failed it, else `stopped`. No event is
+        written: the hub ended the session, and what follows it is the hub's."""
+        outcome = CONFIRMED if self.env.confirm is None else await self.env.confirm.outcome(sid)
+        if outcome == CONFIRMED:
+            return
+        self.env.line(f"start_withdrawn session_id={sid} state={outcome}")
+        if outcome == "failed":
+            await self._advance(sid, "failed", reason=STALLED, fields={"failure_reason": STALLED})
+        else:
+            await self._advance(sid, "stopped")
+        raise Ended
 
     async def restart(self, session: records.LocalSession, desired: Desired) -> bool:
         """Set the start of `session` up again on another VM (HOT-42): its agent made no progress on its VM. The
@@ -550,6 +588,7 @@ class Starter:
                 avoid=[old],
                 task_id=desired.task_id,
                 **vm_size_choice(desired),
+                **vm_program(desired),
             )
         except RunnerError as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
@@ -588,7 +627,7 @@ class Starter:
             # a first start does, so the next transition names the access the session runs on
             await self._set(sid, model_access=choice.access, model_id=choice.model_id)
             reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
-            await self._provision(guest, sid, credential, reported)
+            await self._provision(guest, sid, credential, reported, vm_id=row.id)
 
     async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
         """The hub did not answer the claim of a start outside the permitted provider families
@@ -810,10 +849,17 @@ class Starter:
         return reported
 
     async def _provision(
-        self, guest: GuestClient, session_id: str, credential: Mapping[str, Any], reported: str | None = None
+        self,
+        guest: GuestClient,
+        session_id: str,
+        credential: Mapping[str, Any],
+        reported: str | None = None,
+        *,
+        vm_id: str,
     ) -> None:
-        """Put the session's credential to its guest; the relay form (ADR-538 section 3a, `model.relay`) waits for the
-        hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
+        """Put the session's credential to its guest on `vm_id`, with the subscription record it was opened from for
+        the usage of its requests (`model.served.marked`); the relay form (ADR-538 section 3a, `model.relay`) waits for
+        the hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
         `model_access_unavailable` without one.
 
         The stamp `model.ordered._resolved` proposed (`access.Provisions.proposed`) is taken here: without one nothing
@@ -834,6 +880,7 @@ class Starter:
                     credential = await relay.ready(self.env, session_id, credential, reported)
                 except relay.NoGrant:
                     raise StartFailed(access.UNAVAILABLE) from None
+            credential = await served.marked(self.env, session_id, vm_id, stamp, credential)
             # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder and
             # access kind the session's row keeps are true whatever the outcome - also when the guest takes it and the
             # daemon stops before its record, or the record fails; a renewal without a stamp compares with them

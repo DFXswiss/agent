@@ -1,4 +1,4 @@
-"""U-HUB-scheduler (capacity refusal, KOR-14): a device that has no free VM slot fails a session start with
+"""U-HUB-scheduler (capacity refusal, KOR-14): a device without room for the VM fails a session start with
 `capacity_exhausted` (05-runner.md section 3.4: "the hub then re-schedules"); the hub starts the next attempt of the
 task at once, on another device with room or waiting until a device reports capacity, delivers the first prompt
 exactly once and, from `AGENT_HUB_CAPACITY_REFUSALS` refusals on, holds the next attempt back instead of failing the
@@ -116,7 +116,7 @@ def test_the_first_prompt_is_delivered_exactly_once(world: World, fleet: Fleet) 
     the refused session is left out everywhere, and once the new session works the prompt counts as delivered."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device)
-    desk.online(desk.scene.other_device, {**CAPACITY, "vm_slots_free": 1})
+    desk.online(desk.scene.other_device, CAPACITY)
     task, first = desk.started()
     refuse(desk, first)
     second = mains(desk, task)[1][0]
@@ -398,8 +398,8 @@ def test_the_refusing_device_takes_nothing_of_any_workgroup_until_its_next_heart
 def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estimate: int) -> None:
     """The refusal holds for one interval, whatever VM of the workgroup stands on the device: until its next heartbeat
     the device is no candidate for the workgroup - also with a running VM, there is no last resort - and with that
-    heartbeat it is judged from its report again: full without free RAM whatever VM is there, and with room the VM only
-    gives the estimate (ADR-2928)."""
+    heartbeat it is judged from its report again: without free RAM a new or a restarted VM has no room there, and only a
+    running VM with room takes the session (ADR-3028)."""
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
     _, first = desk.started()
@@ -412,8 +412,11 @@ def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estim
     heartbeat(desk, device, FULL)
     assert online_candidates(desk) == [(device.id, False)]
     full = decide(desk)
-    assert isinstance(full, NoPlacement)
-    assert full.detail.startswith(f"not_eligible={device.id}:full(memory need_mib=8192 free_mib=")
+    if vm == "running":
+        assert full == Placement(device.id, estimate)
+    else:
+        assert isinstance(full, NoPlacement)
+        assert full.detail.startswith(f"not_eligible={device.id}:full(memory need_mib=8192 free_mib=")
     heartbeat(desk, device, CAPACITY)
     assert decide(desk) == Placement(device.id, estimate)
 

@@ -243,6 +243,7 @@ key in step 4 makes every copy of it - the removed file, its blocks in free spac
   upload archive (`workvm.browser`); the Cloudflare Pages pack (`cfpages`); the blobs, workspace digest, bundle and
   import archives of `github.checkout`, `github.bundle`, `github.commit`, `github.merge_base`, the branch keeper and the
   pull-request watch (`op-<id>`, `op-keeper-*`, `op-watch-*`).
+  Since #3335 also the inputs and kept answers of the calls of a work VM the hub placed on this device (`workvm.remote`, `workvm.placed_target`); once the wipe dropped the binding, such a call is refused, never written in plaintext.
   What a host tool reads is streamed from the runner's own
   process (`limactl shell` gets its stdin from the runner, the guest gets imports as a stream), so no plaintext copy is
   written for a tool.

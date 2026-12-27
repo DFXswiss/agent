@@ -13,8 +13,10 @@ that stores the event (`carried`):
 
 After the commit two notifications of one scope may overtake each other, and a process that dies between the commit
 and the notification sends none; the listener closes both gaps by the `scope_seq`, which has none
-(`agent_hub.stream.service`). The payload is canonical JSON with identifiers and
-the order, and the kind and session that tell a listener whether it needs the event at all:
+(`agent_hub.stream.service`). One the bus fails to send it sends again, and an orderly stop of the hub sends what
+is left, the jobs' last ones included (`agent_hub.stream.bus`, `agent_hub.app`); what cannot be sent then either is
+lost and logged, a gap like that of a process that dies. The payload is canonical JSON with identifiers and the order,
+and the kind and session that tell a listener whether it needs the event at all:
 `{"org_id", "scope", "scope_id", "scope_seq", "kind", "session"}` (`session` null without one; well below the
 8000-byte limit of PostgreSQL). A hub process reads a watched kind only when one of its streams watches the session
 (13-work-vm.md section 13.6). It never carries content (other header fields, ciphertext, signatures); a listener reads
