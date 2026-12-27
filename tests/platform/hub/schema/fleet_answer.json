@@ -7,13 +7,15 @@
     ["built_at", "timestamp with time zone"],
     ["overview", "bytea"],
     ["checks", "jsonb"],
-    ["marks", "jsonb"]
+    ["marks", "jsonb"],
+    ["form", "smallint"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the platform overview built outside the request and stored with its time (ADR-1191 section 4, migration 20261226085904_fleet_answer)"
+      "the platform overview built outside the request and stored with its time (ADR-1191 section 4, migration 20261226085904_fleet_answer)",
+      "`form`: the form of its fields, so an answer of another release is never served (migration 20261227182414_fleet_answer_form)"
     ]
   }
 }

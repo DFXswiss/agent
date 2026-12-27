@@ -41,6 +41,7 @@ The hub reads neither counter and stores the capacity without them, from an enro
 The guard for mixed versions: a runner of this change announces the feature `log.capacity` (`Agent-Features`).
 With it a fully configured central executor announces 61 tokens, one more than the former bound of 60.
 This hub keeps up to 64 (`agent_hub.device.features.MAX_FEATURES`), and `devices[].features` of `api/me-devices.response.json` takes 64 (`maxItems`, before 60), which leaves room for three further tokens.
+The difference of a device's features (`common.json#/$defs/device_feature_difference`) follows: `extra` takes 64 (before 60) and `missing` twice the bound, 128 (before 120).
 A hub of the bound of 60 cuts only `wait.self_pull` of such a device and sends it every hint until it is updated.
 `POST /v1/platform/log` refuses a new `device_certify` with three counters (`409 peer_outdated`, `detail.devices`) while an active device, of the platform or of an organization, has not announced it.
 An older runner would stop at the entry and miss every later decertification.

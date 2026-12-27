@@ -30,7 +30,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.device import parity
+from agent_hub.device import features, parity
 from agent_runner.sync import ws
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -361,6 +361,21 @@ def test_the_scan_needs_every_announcer_once() -> None:
         scan(SAMPLE.replace("def attested_runtimes", "def renamed"), _sample)
     with pytest.raises(UnknownShape):
         scan(SAMPLE + "\ndef features(context):\n    return ()\n", _sample)
+
+
+def test_the_contract_takes_every_difference_of_two_full_announcements() -> None:
+    """A device announces at most `features.MAX_FEATURES` tokens, so `extra` holds at most as many. A common feature is
+    announced by more than half of the devices, so there are fewer than twice as many: the bound of `missing`."""
+    contracts = ROOT / "contracts"
+    bounds = json.loads((contracts / "common.json").read_text())["$defs"]["device_feature_difference"]["properties"]
+    most = features.MAX_FEATURES
+    assert (bounds["extra"]["maxItems"], bounds["missing"]["maxItems"]) == (most, 2 * most)
+    listed = json.loads((contracts / "api" / "me-devices.response.json").read_text())
+    device = listed["properties"]["devices"]["items"]["properties"]
+    assert device["features"]["maxItems"] == most
+    full = {name: [f"{name}{index:02d}" for index in range(most)] for name in ("a", "b")}
+    found = parity.differences(full)
+    assert max(len(item["extra"]) for item in found.values()) == most
 
 
 def test_a_stale_entry_is_named() -> None:

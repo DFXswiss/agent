@@ -40,6 +40,7 @@ export const RUNNER_FEATURES = [
   'log.policy',
   'log.support',
   'log.trust',
+  'log.capacity',
   'log.agents_alongside',
   'vm.choice',
   'github.ways',
