@@ -1,12 +1,12 @@
 """An organization's subscriptions of the second agent program by record ID (ADR-1882 as amended on 2026-12-24).
 
-An organization holds one primary `openai_subscription` record and further ones. This device keeps the primary one where
-it always was, in `runner.credential_cache` under the organization and the kind (`cache.py`; it is unique there), and
-every further one by its ID in `runner.subscription_cache` (`subscriptions.py`), as the first program's further
-subscriptions. No record takes the place of another, and a caller that names a record ID gets exactly that record:
+An organization holds several `openai_subscription` records, each an equal one. This device keeps every one by its ID in
+`runner.subscription_cache` (`subscriptions.py`), as the first program's subscriptions. One of them is the record the
+endpoints without an ID mean (`own_order`); "primary" and "further" below name only by which endpoint a record is read
+from the hub. No record takes the place of another, and a caller that names a record ID gets exactly that record:
 
 - `opened(context, org, kind, record_id)`: `(header, body)` of exactly the record `record_id` of the organization, for
-  one use, whichever of the two places holds it. A cached further record is opened from the cache; else the primary one
+  one use. A cached record is opened from the cache; else the primary one
   when it is that record (fetched when none is cached); else the record is read by its ID once, unless this device
   already knows it as another owner's. At most three reads of the hub, none repeated. Anything else is
   `CredentialUnavailable`: `missing` when the organization holds no primary record and the hub does not know the ID,
@@ -38,7 +38,7 @@ from typing import Any, cast
 
 from psycopg import AsyncConnection
 
-from agent_runner.credentials import cache, identities, subscriptions
+from agent_runner.credentials import cache, identities, own_order, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED
@@ -118,26 +118,18 @@ def _id(record: Mapping[str, Any]) -> object:
 
 
 async def held(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> bool:
-    """This device caches the record `record_id` of `kind` for `owner`, as its primary or as a further one."""
-    primary = await cache.cached(conn, owner, kind)
-    if primary is not None and _id(primary[1]) == record_id:
-        return True
-    if kind != KIND:
-        return False
-    further = await subscriptions.cached(conn, record_id, kind)
-    return further is not None and further.owner == owner
+    """This device caches the record `record_id` of `kind` for `owner`."""
+    if kind in own_order.KINDS:
+        found = await subscriptions.cached(conn, record_id, kind)
+        return found is not None and found.owner == owner
+    single = await cache.cached(conn, owner, kind)
+    return single is not None and _id(single[1]) == record_id
 
 
 async def _known_elsewhere(conn: AsyncConnection[Any], org: str, kind: str, record_id: str) -> bool:
     """This device caches the record for another owner."""
-    further = await subscriptions.cached(conn, record_id, kind)
-    if further is not None:
-        return further.owner != org
-    cur = await conn.execute(
-        "SELECT 1 FROM runner.credential_cache WHERE kind = %s AND owner_id <> %s AND record->'header'->>'id' = %s",
-        (kind, org, record_id),
-    )
-    return await cur.fetchone() is not None
+    found = await subscriptions.cached(conn, record_id, kind)
+    return found is not None and found.owner != org
 
 
 async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened | None:

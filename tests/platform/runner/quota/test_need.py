@@ -612,7 +612,7 @@ def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monke
         primary.desired = DESIRED
         assert await primary.with_need(ALICE, 2, {"x": 1}, NOW, refused=True) == {"x": 1}
         async with env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ALICE,))
+            await conn.execute("DELETE FROM runner.subscription_cache WHERE owner_id = %s", (ALICE,))
         assert await primary.facts_of(ALICE, 1) is None
 
     run(store_dsn, body)

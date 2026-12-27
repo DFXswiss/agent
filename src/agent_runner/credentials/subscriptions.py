@@ -39,9 +39,9 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 `kind` (the first program's by default) and sees only rows of that kind, so no reader of one program ever meets a
 record of the other. What differs:
 
-- The organization's **primary** record of the kind stays where it is, in `runner.credential_cache` under its owner
-  and kind (`cache.py`): it is never cached here (`fetch` answers it uncached, `sync_owner` skips it). A row whose
-  record became the primary one goes without a purge: the record still exists.
+- The record the hub gives for the form without an ID (`own_order`) is cached by that form's read (`cache.py`), which
+  hubs of every level answer: `fetch` answers it without storing a version, `sync_owner` leaves it to that read. A
+  cached record that became the one it means, or no longer is, stays cached (`own_order.point`, `release`).
 - A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
   from the sessions that hold exactly it (the first program's further records are released by the pool,
   `model.operator`).
@@ -65,9 +65,8 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from psycopg import AsyncConnection
-from psycopg.types.json import Jsonb
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, own_order
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
@@ -107,6 +106,7 @@ class Subscription:
     id: str
     owner: str
     primary: bool
+    """The hub names it for the form without an ID (`own_order`); no rank among the owner's records."""
     version: int
     record: Mapping[str, Any]
 
@@ -119,7 +119,8 @@ class Subscription:
         return str(cast(Mapping[str, Any], self.record.get("header") or {}).get("kind", KIND))
 
 
-COLUMNS = "id::text, owner_id::text, is_primary, version, record"
+OWN = "EXISTS (SELECT 1 FROM runner.own_order o WHERE o.id = subscription_cache.id)"
+COLUMNS = f"id::text, owner_id::text, {OWN}, version, record"
 OF_KIND = "record->'header'->>'kind' = %s"
 
 
@@ -154,40 +155,39 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
     return [_row(row) for row in await cur.fetchall()]
 
 
-async def _store(conn: AsyncConnection[Any], found: Subscription) -> None:
-    await conn.execute(
-        "INSERT INTO runner.subscription_cache (id, owner_id, is_primary, version, record)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id,"
-        " is_primary = EXCLUDED.is_primary, version = EXCLUDED.version, record = EXCLUDED.record"
-        " WHERE runner.subscription_cache.version <= EXCLUDED.version",
-        (found.id, found.owner, found.primary, found.version, Jsonb(dict(found.record))),
-    )
+async def _follow(conn: AsyncConnection[Any], found: Subscription, *, own: bool) -> None:
+    """What the hub says of a cached record: the form without an ID means it, or not."""
+    if own:
+        await own_order.point(conn, found.owner, found.kind, found.id)
+    else:
+        await own_order.release(conn, found.id)
 
 
-async def _delete(context: Any, record_id: str, kind: str) -> str | None:
-    """Delete the cached record of `kind`: its owner, None when none was cached. No listener is called."""
+async def _delete(context: Any, record_id: str, kind: str) -> Subscription | None:
+    """Delete the cached record of `kind` and answer it, None when none was cached. No listener is called."""
     async with session(context.pool) as conn:
         cur = await conn.execute(
-            f"DELETE FROM runner.subscription_cache WHERE id = %s AND {OF_KIND} RETURNING owner_id::text",
+            f"DELETE FROM runner.subscription_cache WHERE id = %s AND {OF_KIND} RETURNING {COLUMNS}",
             (record_id, kind),
         )
         row = await cur.fetchone()
-    return None if row is None else str(row[0])
+    return None if row is None else _row(row)
 
 
-async def _purged(context: Any, owner: str, record_id: str, kind: str) -> None:
-    """After a purge: the fact line, and for the second program the listeners with the record ID (module docstring)."""
-    _line(context, f"purged id={record_id}")
-    if kind != KIND:
-        await cache._purged(context, owner, kind, record_id)
+async def _purged(context: Any, gone: Subscription) -> None:
+    """After a purge: the fact line, and the listeners with the record ID (module docstring) - of the first program
+    only for the record its owner's own sessions may run on, the pool releases the others."""
+    _line(context, f"purged id={gone.id}")
+    if gone.kind != KIND or gone.primary:
+        await cache._purged(context, gone.owner, gone.kind, gone.id)
 
 
 async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:
     """Delete a cached record; True when one was cached."""
-    owner = await _delete(context, record_id, kind)
-    if owner is None:
+    gone = await _delete(context, record_id, kind)
+    if gone is None:
         return False
-    await _purged(context, owner, record_id, kind)
+    await _purged(context, gone)
     return True
 
 
@@ -213,36 +213,42 @@ def _answer(answer: Mapping[str, object]) -> tuple[str, bool, object]:
 
 
 async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription | None:
-    """Fetch, verify and cache one record; None after a `404` (purged). A primary record of the second program is
-    answered uncached (module docstring)."""
+    """Fetch, verify and cache one record; None after a `404` (purged). The second program's record of the form without
+    an ID is answered without storing its version (module docstring)."""
+    gone: Subscription | None = None
+    found: Subscription | None = None
     async with cache._fetch_lock(context, record_id, kind):
         try:
             answer = await cache._sync(context).client.request("GET", _target(record_id))
         except HubRefusal as refusal:
             if refusal.status != 404:
                 raise
-            owner = await _delete(context, record_id, kind)
+            gone = await _delete(context, record_id, kind)
         else:
-            return await _fetched(context, record_id, kind, answer)
-    if owner is not None:
-        await _purged(context, owner, record_id, kind)
-    return None
+            found, gone = await _fetched(context, record_id, kind, answer)
+    if gone is not None:
+        await _purged(context, gone)
+    return found
 
 
-async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str, object]) -> Subscription:
-    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged and audited) when it is refused."""
+async def _fetched(
+    context: Any, record_id: str, kind: str, answer: Mapping[str, object]
+) -> tuple[Subscription, Subscription | None]:
+    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged and audited) when it is refused. Also the
+    copy it replaced when the record moved here from another owner: it is gone for that one."""
     try:
         owner, primary, record = _answer(answer)
         header, _key = await verify(context, record_id, owner, record, kind)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
-        if primary and kind != KIND:
-            await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
-            return found
-        async with session(context.pool) as conn:
+        async with session(context.pool) as conn, conn.transaction():
             current = await cached(conn, record_id, kind)
+            if primary and kind != KIND:
+                await _follow(conn, found, own=True)
+                return found, None
             if current is not None and current.version > found.version:
                 raise RecordRefused("version_conflict")
-            await _store(conn, found)
+            await own_order.keep(conn, owner, record_id, found.version, found.record)
+            await _follow(conn, found, own=primary)
     except RecordRefused as refused:
         _line(context, f"record_refused id={record_id} code={refused.code}")
         async with session(context.pool) as conn, conn.transaction():
@@ -256,7 +262,7 @@ async def _fetched(context: Any, record_id: str, kind: str, answer: Mapping[str,
                 target_id=record_id,
             )
         raise
-    return found
+    return found, current if current is not None and current.owner != owner else None
 
 
 def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], frozenset[str]]:
@@ -318,16 +324,19 @@ async def sync_listed(
         cache.read_failed(context, owner, exc)
         return None
     async with session(context.pool) as conn:
-        held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
+        # the second program's record of the form without an ID is left to that form's read (module docstring)
+        items = await cached_of(conn, owner, kind)
+        for item in items:
+            if item.id in listed and item.primary != (item.id in primary):
+                await _follow(conn, item, own=item.id in primary)
+        held = {item.id: item.version for item in items if kind == KIND or not item.primary}
     if kind != KIND and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
         if kind != KIND and record_id in primary:
-            if record_id in held:
-                await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
-            continue
+            continue  # the form without an ID reads it (module docstring)
         if held.get(record_id, 0) >= version:
             continue
         try:
@@ -401,7 +410,7 @@ async def put_sealed(
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise CredentialUnavailable("refused", "response_invalid")
         async with session(context.pool) as conn:
-            await _store(conn, Subscription(record_id, owner, False, stored, record))
+            await own_order.keep(conn, owner, record_id, stored, record)
     _line(context, f"stored owner={owner} id={record_id} version={stored}")
     return stored
 

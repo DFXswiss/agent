@@ -223,7 +223,7 @@ def test_a_named_owner_without_cached_subscription_is_fetched_once_per_interval(
         # a purged record (404) is not polled and fetched again only after the interval
         env.hub.records.clear()
         async with env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.credential_cache")
+            await conn.execute("DELETE FROM runner.subscription_cache")
         await polls.tick(DESIRED, NOW + 900)
         await polls.tick(DESIRED, NOW + 1000)
         assert len(double.requests) == 1
@@ -236,7 +236,7 @@ def test_a_named_owner_without_cached_subscription_is_fetched_once_per_interval(
         # an owner the hub no longer names is forgotten, its fetch interval too
         env.hub.records.clear()
         async with env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.credential_cache")
+            await conn.execute("DELETE FROM runner.subscription_cache")
         await polls.tick(DESIRED, NOW + 2700)
         assert ALICE in polls.fetched
         await polls.tick({"quota_poll_owners": []}, NOW + 2800)
@@ -299,7 +299,7 @@ def test_one_refresh_serves_every_owner_of_a_tick_and_a_halted_device_fetches_no
         assert len(double.requests) == 1
         env.hub.records.clear()
         async with env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.credential_cache")
+            await conn.execute("DELETE FROM runner.subscription_cache")
         env.world.state = "pending_certification"  # the device is halted: nothing is judged
         await polls.tick(DESIRED, NOW + 900)
         assert polls.fetched == {ALICE: NOW}
@@ -308,7 +308,7 @@ def test_one_refresh_serves_every_owner_of_a_tick_and_a_halted_device_fetches_no
 
 
 async def records_cached(env: Env) -> int:
-    rows = await env.rows("SELECT count(*) FROM runner.credential_cache")
+    rows = await env.rows("SELECT count(*) FROM runner.own_order")
     return int(rows[0][0])
 
 

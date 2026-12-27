@@ -83,7 +83,7 @@ RELOGIN = "renewal_refused"
 
 @dataclass(frozen=True)
 class Pending:
-    """A renewal not yet confirmed by the hub (a row of `runner.subscription_renewal`)."""
+    """A renewal of the first program not yet confirmed by the hub (a row of `runner.subscription_renewal`)."""
 
     id: str
     owner: str
@@ -119,10 +119,13 @@ def _line(context: Any, text: str) -> None:
 
 async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
     """The rows of not yet confirmed renewals (of one record), by ID."""
-    query = "SELECT id::text, owner_id::text, base_version, base_record, record FROM runner.subscription_renewal"
-    params: tuple[object, ...] = ()
+    query = (
+        "SELECT id::text, owner_id::text, base_version, base_record, record FROM runner.subscription_renewal"
+        " WHERE kind = %s"
+    )
+    params: tuple[object, ...] = (subscriptions.KIND,)
     if record_id is not None:
-        query, params = query + " WHERE id = %s", (record_id,)
+        query, params = query + " AND id = %s", (*params, record_id)
     async with store_session(context.pool) as conn:
         rows = await (await conn.execute(query + " ORDER BY id", params)).fetchall()
     return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4]) for row in rows]
@@ -131,10 +134,17 @@ async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
 async def _keep(context: Any, item: Pending) -> None:
     async with store_session(context.pool) as conn:
         await conn.execute(
-            "INSERT INTO runner.subscription_renewal (id, owner_id, base_version, base_record, record)"
-            " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET base_version = EXCLUDED.base_version,"
+            "INSERT INTO runner.subscription_renewal (id, owner_id, kind, base_version, base_record, record)"
+            " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET base_version = EXCLUDED.base_version,"
             " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
-            (item.id, item.owner, item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record))),
+            (
+                item.id,
+                item.owner,
+                subscriptions.KIND,
+                item.base_version,
+                Jsonb(dict(item.base_record)),
+                Jsonb(dict(item.record)),
+            ),
         )
 
 

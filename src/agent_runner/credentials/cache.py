@@ -1,5 +1,6 @@
 """Credential cache of the runner (05-runner.md section 2.6, 03-api.md section 6.1, 04-crypto.md section 4.4,
-02-data-model.md section 4 `credential_cache`).
+02-data-model.md section 4 `credential_cache`). The subscription kinds of both agent programs are cached by record ID
+like every subscription (`runner.subscription_cache`); `own_order` keeps which one an owner and a kind mean here.
 
 Records are end-to-end encrypted under the owner's credential key `CK` (scope `cred`, scope ID = owner, one key per
 epoch, held sealed with the storage key in `runner.scope_key`). The cache keeps the record exactly as the hub stores it
@@ -64,6 +65,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from agent_runner.credentials import own_order
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -171,6 +173,8 @@ def _target(owner: str, kind: str) -> str:
 
 async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
     """`(version, record)` of the cached record."""
+    if kind in own_order.KINDS:
+        return await own_order.cached(conn, owner, kind)
     cur = await conn.execute(
         "SELECT version, record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
     )
@@ -179,6 +183,9 @@ async def cached(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int
 
 
 async def _store(conn: AsyncConnection[Any], owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
+    if kind in own_order.KINDS:
+        await own_order.store(conn, owner, kind, version, record)
+        return
     await conn.execute(
         "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, %s, %s) "
         "ON CONFLICT (owner_id, kind) DO UPDATE SET version = EXCLUDED.version, record = EXCLUDED.record "
@@ -230,6 +237,9 @@ async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
     if before:
         await _before_purge(context, owner, kind, before)
     async with session(context.pool) as conn:
+        if kind in own_order.KINDS:
+            record_id = await own_order.delete(conn, owner, kind)
+            return None if record_id is None else Gone(record_id)
         cur = await conn.execute(
             "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s RETURNING record->'header'->>'id'",
             (owner, kind),
@@ -266,24 +276,38 @@ def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
     return cast(dict[tuple[str, str], asyncio.Lock], found).setdefault((owner, kind), asyncio.Lock())
 
 
-async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
+async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> str | None:
     """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `ORG_KINDS` a cached
     record under another ID (one this device missed the move or deletion of) gives way to it in the same transaction,
-    as a fetched one does (`fetch`); else the upsert's guard by version."""
+    as a fetched one does (`fetch`); else the upsert's guard by version. The owner this device cached the record for
+    until now, when it was another one (`_moved`)."""
     async with session(context.pool) as conn, conn.transaction():
         if kind in ORG_KINDS:
-            await conn.execute(
-                "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
-                " AND record->'header'->>'id' IS DISTINCT FROM %s",
-                (owner, kind, str(record["header"]["id"])),
-            )
+            await own_order.delete(conn, owner, kind, but=str(record["header"]["id"]))
+        former = await _former(conn, owner, kind, record)
         await _store(conn, owner, kind, version, record)
+    return former
+
+
+async def _former(conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]) -> str | None:
+    """The other owner this device caches the subscription record for: it moved, and storing it here ends that copy."""
+    return await own_order.former_owner(conn, owner, str(record["header"]["id"])) if kind in own_order.KINDS else None
+
+
+async def _moved(context: Any, former: str | None, kind: str, record: Mapping[str, Any]) -> None:
+    """A record that moved here from the owner `former` is gone for that one: the listeners of `subscribe`, outside the
+    fetch lock."""
+    if former is not None:
+        await _purged(context, former, kind, str(record["header"]["id"]))
 
 
 async def _take(conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]) -> None:
     """`record` in place of the cached record of the owner's `kind`, whatever its version (the caller holds the cached
     row `FOR UPDATE` and compared its record ID): the step of `replace` and of a fetched record of another ID."""
-    await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
+    if kind in own_order.KINDS:
+        await own_order.delete(conn, owner, kind)
+    else:
+        await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind))
     await _store(conn, owner, kind, int(record["header"]["version"]), record)
 
 
@@ -385,6 +409,7 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
     sync = _sync(context)
     purged: Gone | None = None
     record: dict[str, Any] | None = None
+    former: str | None = None
     async with _fetch_lock(context, owner, kind):
         try:
             answer = await sync.client.request("GET", _target(owner, kind))
@@ -394,31 +419,43 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
             purged = await _delete(context, owner, kind)
         else:
             record = cast(dict[str, Any], answer.get("record"))
-            await _fetched(context, sync, owner, kind, record)
+            former = await _fetched(context, sync, owner, kind, record)
     if record is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
         return None
+    await _moved(context, former, kind, record)
     await _stored(context, owner, kind)
     return record
 
 
-async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any]) -> None:
-    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged, counted and audited) when it is refused."""
+async def _current(conn: AsyncConnection[Any], owner: str, kind: str) -> tuple[int, str | None] | None:
+    """`(version, record ID)` of the cached record, its row held `FOR UPDATE`."""
+    if kind in own_order.KINDS:
+        found = await own_order.cached(conn, owner, kind, lock=True)
+        return None if found is None else (found[0], str(found[1]["header"]["id"]))
+    cur = await conn.execute(
+        "SELECT version, record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
+        " FOR UPDATE",
+        (owner, kind),
+    )
+    row = await cur.fetchone()
+    return None if row is None else (int(row[0]), row[1])
+
+
+async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, record: dict[str, Any]) -> str | None:
+    """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged, counted and audited) when it is refused.
+    The owner this device cached it for until now, when it was another one (`_moved`)."""
     try:
         header, _key = await verify_record(context, owner, kind, record)
         version = cast(int, header["version"])
         async with session(context.pool) as conn, conn.transaction():
-            cur = await conn.execute(
-                "SELECT version, record->'header'->>'id' FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
-                " FOR UPDATE",
-                (owner, kind),
-            )
-            current = await cur.fetchone()
+            current = await _current(conn, owner, kind)
+            former = await _former(conn, owner, kind, record)
             if current is not None and current[1] != header["id"] and kind in ORG_KINDS:
                 await _take(conn, owner, kind, record)  # another record of the kind: a change of identity
                 _line(context, f"record_changed owner={owner} kind={kind} version={version}")
-            elif current is not None and int(current[0]) > version:
+            elif current is not None and current[0] > version:
                 raise RecordRefused("version_conflict")
             else:
                 await _store(conn, owner, kind, version, record)
@@ -435,12 +472,13 @@ async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, recor
                 target_id=f"{owner}:{kind}",
             )
         raise
+    return former
 
 
 ORG_KINDS = ("openai_subscription",)
-"""The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21, the hub's
+"""The kinds a form without an ID reads for an organization too (ADR-1882 as amended on 2026-12-21, the hub's
 `records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
-under the organization's credential key. Its further records of the kind are kept by record ID
+under the organization's credential key. Its other records of the kind are read by record ID
 (`subscriptions.PROGRAM_KIND`, `program_records`)."""
 
 
@@ -557,7 +595,8 @@ async def put_renewal(
         stored = answer.get("version")
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise CredentialUnavailable("refused", "response_invalid")
-        await _written(context, owner, kind, stored, record)
+        former = await _written(context, owner, kind, stored, record)
+    await _moved(context, former, kind, record)
     _line(context, f"stored owner={owner} kind={kind} version={stored} renewal=true")
     await _stored(context, owner, kind)
     return stored
@@ -684,6 +723,7 @@ async def put(
         # the version the hub stored, an `int` once checked; None after a `version_conflict` (set inside the lock, read
         # after it: an `async with` may in principle swallow an exception, so a narrowing inside does not hold outside)
         stored: int | None = None
+        former: str | None = None
         async with _fetch_lock(context, owner, kind):
             try:
                 answer = await _transient(
@@ -698,9 +738,10 @@ async def put(
                 if not isinstance(found, int) or isinstance(found, bool) or found < 1:
                     raise CredentialUnavailable("refused", "response_invalid")
                 stored = found
-                await _written(context, owner, kind, stored, record)
+                former = await _written(context, owner, kind, stored, record)
         if stored is None:
             continue  # `version_conflict`: the slot is read again, outside the lock
+        await _moved(context, former, kind, record)
         _line(context, f"stored owner={owner} kind={kind} version={stored}")
         await _stored(context, owner, kind)
         return stored

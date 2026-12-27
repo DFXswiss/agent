@@ -2,8 +2,7 @@
 2026-12-14: renewed exactly like the first program's logins, `quota.renewal` - one renewing party, store first, a write
 pinned to the replaced refresh token, never a rotation without the write path).
 
-Built like `test_renewal.py` of the first program: the runner's store (`runner.credential_renewal` for primary records,
-`runner.program_renewal` for an organization's further ones, ADR-1882 as amended on 2026-12-24), its credential cache,
+Built like `test_renewal.py` of the first program: the runner's store (`runner.subscription_renewal`, one row per record ID), its credential cache,
 keys and seal are real. Replaced is only what lies outside
 the runner: the program's token endpoint (an `httpx.MockTransport` that answers what the pinned program's token
 endpoint answers, openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub
@@ -129,21 +128,10 @@ ROWS = "base_version, base_record, record, base_record::text || record::text"
 
 
 async def rows(env: Env) -> list[tuple[Any, ...]]:
-    """Every pending renewal: those of the primary records, then those of the further ones by ID."""
-    primary = await env.rows(
-        f"SELECT owner_id::text, record->'header'->>'id', {ROWS} FROM runner.credential_renewal ORDER BY created_at"
-    )
-    return primary + await env.rows(
-        f"SELECT owner_id::text, id::text, {ROWS} FROM runner.program_renewal ORDER BY created_at, id"
-    )
-
-
-async def found_by_the_release_before(env: Env, owner: str) -> list[tuple[Any, ...]]:
-    """What a runner of the release before reads as the owner's pending renewal: its own statement."""
+    """Every pending renewal by its record ID, the oldest first."""
     return await env.rows(
-        "SELECT base_version, base_record, record FROM runner.credential_renewal WHERE owner_id = %s AND kind = %s",
-        owner,
-        KIND,
+        f"SELECT owner_id::text, id::text, {ROWS} FROM runner.subscription_renewal WHERE kind = '{KIND}'"
+        " ORDER BY created_at, id"
     )
 
 
@@ -962,11 +950,12 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: st
 
 
 @pytest.mark.parametrize("owner", [ALICE, ORG_A])
-def test_a_rollback_and_the_upgrade_keep_a_pending_renewal_of_the_primary_record(store_dsn: str, owner: str) -> None:
-    """A runner of the release before finds the renewal this one stored for a primary record, a person's or an
-    organization's, by its own statement, and so never asks the provider with the replaced refresh token; what stands
-    there after the upgrade - or was left by the older runner after a rollback - is written to the hub without asking
-    the provider again. The pending renewal of a further record stands beside it."""
+def test_a_pending_renewal_reaches_the_hub_after_a_restart_without_asking_the_provider(
+    store_dsn: str, owner: str
+) -> None:
+    """What stands in the store at a start of the daemon - also what the migration moved there, when this device caches
+    no record any more - is written to the hub, and the provider is never asked with the replaced refresh token. The
+    pending renewal of another record of an organization stands beside it."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -979,12 +968,15 @@ def test_a_rollback_and_the_upgrade_keep_a_pending_renewal_of_the_primary_record
             endpoint.answers.append(tokens(refresh="new-refresh-b"))
         asked = len(endpoint.answers)
         await renewer(env, endpoint).tick(state, NOW)
-        [(version, base, record)] = await found_by_the_release_before(env, owner)
+        held = {row[1]: row for row in await rows(env)}
+        _owner, _id, version, base, record, _text = held[primary]
         assert (version, base) == (1, env.hub.records[(owner, KIND)])
         assert (record["header"]["id"], record["header"]["version"]) == (primary, 2)
         opened = credential_format.open_credential(ck(owner), record, env.hub.device_public)
         assert cast(dict[str, Any], parse_json(opened))["refresh_token"] == NEW_REFRESH
-        assert len(await rows(env)) == asked
+        assert len(held) == asked
+        async with env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.subscription_cache")
         env.hub.renewers.add(owner)
         await renewer(env, endpoint).tick(state, NOW + renewal.RETRY_S)  # another start of the daemon
         assert len(endpoint.seen) == asked
@@ -1122,7 +1114,7 @@ def test_the_regular_list_decides_whether_the_primary_record_is_read(store_dsn: 
 
         assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
         async with env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ORG_A,))
+            await conn.execute("DELETE FROM runner.subscription_cache WHERE owner_id = %s", (ORG_A,))
         assert [await asked(), await asked()] == [[LIST, PRIMARY], [LIST]]
         assert await org_token(env, first) == "access-a"
         del hub.served[first]

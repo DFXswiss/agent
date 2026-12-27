@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from psycopg.types.json import Jsonb
 
+from agent_runner.credentials import own_order
 from agent_runner.crypto.ids import uuid7
 from agent_runner.model import access, orders, served
 from agent_runner.sessions.records import LocalSession
@@ -24,6 +24,7 @@ from .test_usage import TOKENS, consume, immediate_usage, record, run, started
 
 USAGE_API: dict[str, Any] = {"subscriptions": {"api": 2, "shared": []}}
 RECORD = "01930050-0000-7000-8000-000000000050"
+OWN_RECORD = {"header": {"id": RECORD, "kind": "claude_subscription"}}
 __all__ = ["immediate_usage"]  # one `usage` item per record (KOR-35): the autouse fixture of test_usage.py
 
 
@@ -84,10 +85,7 @@ def test_the_record_a_carried_out_order_runs_the_session_on_is_kept(
             await _stored(conn, session, "subscription", None)
             await conn.execute("UPDATE runner.session SET served_record = 'before' WHERE id = %s", (session.id,))
             for kind, record in (("claude_subscription", RECORD), ("openai_subscription", OWN_SECOND)):
-                await conn.execute(
-                    "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)",
-                    (ALICE, kind, Jsonb({"header": {"id": record}})),
-                )
+                await own_order.store(conn, ALICE, kind, 1, {"header": {"id": record, "kind": kind}})
         held = access.Stamp(**{"access": "subscription", "owner_id": ALICE, **stamp})
         for _again in range(2):  # the same order again changes nothing
             await served.keep(SimpleNamespace(context=env.context), session.id, ALICE, given, held, program=program)
@@ -116,14 +114,10 @@ def test_usage_names_the_own_subscription(store_dsn: str) -> None:
         found.guest.emit(sid, "usage", record(FLASH, **TOKENS))
         await consume(found, reader)
         async with env.pool.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT record FROM runner.credential_cache WHERE kind = 'claude_subscription' AND owner_id = %s",
-                (ALICE,),
-            )
-            row = await cursor.fetchone()
-        assert row is not None
+            named = await own_order.named(conn, ALICE, "claude_subscription")
+        assert named is not None
         items = await found.of_kind("usage")
-        assert [item.get("subscription_id", "absent") for item in items] == [row[0]["header"]["id"], "absent"]
+        assert [item.get("subscription_id", "absent") for item in items] == [named, "absent"]
         await env.sync.pusher.drain()  # the hub checks the items against contracts/outbox/usage.json
 
     run(store_dsn, body)
@@ -155,16 +149,11 @@ def test_the_subscription_of_a_session(store_dsn: str) -> None:
             session = _session()
             await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
             assert await served.subscription(conn, session) is None
-            # the own subscription: nothing cached, a malformed record, then the record's ID
+            # the own subscription: nothing cached, then the record's ID
             assert await served.subscription(conn, _session(owner=None)) is None
             assert await served.subscription(conn, _session()) is None
-            for cached, expected in (({"header": "x"}, None), ({"header": {"id": RECORD}}, RECORD)):
-                await conn.execute(
-                    "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)"
-                    " ON CONFLICT (owner_id, kind) DO UPDATE SET record = EXCLUDED.record",
-                    (ALICE, "claude_subscription", Jsonb(cached)),
-                )
-                assert await served.subscription(conn, _session()) == expected
+            await own_order.store(conn, ALICE, "claude_subscription", 1, OWN_RECORD)
+            assert await served.subscription(conn, _session()) == RECORD
 
     run(store_dsn, body)
 
@@ -196,10 +185,7 @@ def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(s
                 await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))
                 assert await served.subscription(conn, session) == expected, (label, key)
             # the owner's own subscription: its record, also after a move away from the pool and back
-            await conn.execute(
-                "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)",
-                (ALICE, "claude_subscription", Jsonb({"header": {"id": RECORD}})),
-            )
+            await own_order.store(conn, ALICE, "claude_subscription", 1, OWN_RECORD)
             session = _session()
             await _stored(conn, session, "subscription", f"own:{ALICE}")
             await conn.execute("INSERT INTO runner.operator_origin (session_id) VALUES (%s)", (session.id,))

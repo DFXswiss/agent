@@ -75,8 +75,9 @@ async def token_of(env: Env, record_id: str, org: str = ORG_A) -> str:
 
 
 async def by_id(env: Env, owner: str = ORG_A) -> list[str]:
+    """The cached records of the kind the form without an ID does not mean."""
     async with env.pool.connection() as conn:
-        return [item.id for item in await subscriptions.cached_of(conn, owner, PROGRAM_KIND)]
+        return [item.id for item in await subscriptions.cached_of(conn, owner, PROGRAM_KIND) if not item.primary]
 
 
 def gets(env: Env) -> list[str]:
@@ -238,8 +239,8 @@ def test_an_ordered_record_opens_as_exactly_that_record(store_dsn: str) -> None:
 
 
 def test_the_primary_record_and_its_holder_survive_the_upgrade(store_dsn: str) -> None:
-    """The state a runner of the release before leaves: the organization's one record in `runner.credential_cache`. This
-    release opens it from there, without a call of the hub, and the holder of the stamp is the one the running
+    """The state the migration of a runner of the release before leaves: the organization's one record, which the form
+    without an ID means. This release opens it from there, without a call of the hub, and the holder of the stamp is the one the running
     session's row already keeps - so nothing is withdrawn and nobody logs in again -, also once further records are
     cached."""
 

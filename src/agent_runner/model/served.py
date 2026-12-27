@@ -23,8 +23,8 @@ record ID, never a token or a name.
   other label -> None;
 - without a label (a session resolved before `model_label` existed): once provisioned from the pool
   (`runner.operator_origin`) -> None (its late usage must not be taken for the owner's own), else the owner's record;
-- the owner's own subscription: the ID of the cached primary `claude_subscription` record of the session's owner
-  (`runner.credential_cache`, the header's `id`), None when none is cached.
+- the owner's own subscription: the ID of the cached own `claude_subscription` record of the session's owner
+  (`credentials.own_order`), None when none is cached.
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.credentials import own_order
 from agent_runner.model import limits, provision
 from agent_runner.model.operator import SHARED_PREFIX
 from agent_runner.model.orders import OWN, Order
@@ -80,15 +81,7 @@ async def _own_access(conn: AsyncConnection[Any], session: LocalSession, label: 
 
 async def _own_record(conn: AsyncConnection[Any], owner: str | None, kind: str = KIND) -> str | None:
     """The ID of the cached own subscription record of `owner` of `kind`, None when none is cached."""
-    if owner is None:
-        return None
-    cursor = await conn.execute(
-        "SELECT record FROM runner.credential_cache WHERE owner_id = %s AND kind = %s", (owner, kind)
-    )
-    cached = await cursor.fetchone()
-    record = cached[0] if cached is not None else None
-    header = record.get("header") if isinstance(record, Mapping) else None
-    return _record_id(header.get("id")) if isinstance(header, Mapping) else None
+    return None if owner is None else await own_order.named(conn, owner, kind)
 
 
 async def keep(env: Any, session_id: str, owner: str, order: Order, stamp: Any, *, program: str | None) -> None:
