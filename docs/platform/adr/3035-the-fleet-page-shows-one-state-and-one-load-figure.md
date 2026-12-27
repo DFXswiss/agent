@@ -67,7 +67,7 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The legend of its chart names its lines "Load", "CPU", "Memory" and "Disk" ("Auslastung", "CPU", "Arbeitsspeicher", "Speicherplatz"); the lower-case resource words stay for the hint "Bound by memory".
    Above the chart the page keeps what the page of a device showed before the one state, as values and not as a second state:
    - "Features differ" below the name, apart from the state (rule E-78);
-   - CPU from the hub's load measurement (`load.cpu_pct`, "17% of the whole device, from its load measurement") with the time of that measurement where the sample has no CPU, greyed with "(last report)" while `load.fresh` is false or the device is offline;
+   - CPU from the hub's load measurement (`load.cpu_pct`, "17% of the whole device" with "from its load measurement, 08:00" in the small line below) with the time of that measurement where the sample has no CPU, greyed with "(last report)" while `load.fresh` is false or the device is offline;
    - the free disk of the sample below the disk (`disk_free_bytes`, "90 GiB free");
    - the reachability of the sample: "Reachable", or "Unreachable" in red while current, each with the time of the sample, "Not known" without a sample, greyed with "(last report)" and no longer red once old.
    The state's reason `not_reachable` stays; the value only says what the newest sample reported.

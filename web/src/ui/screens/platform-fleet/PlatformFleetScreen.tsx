@@ -1817,7 +1817,7 @@ function DeviceDetail({
           devices of the landing page and of the full list */}
       <Truncated fleet={fleet} devices={false} />
       <section
-        className="flex min-w-0 flex-col gap-4"
+        className="flex min-w-0 flex-col gap-3"
         data-testid="platform-fleet.device"
         data-device={device.device_id}
         data-kind={device.kind}

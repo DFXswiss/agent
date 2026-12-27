@@ -86,8 +86,9 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
             <HostValue device={device} shown sampled={false} stale={!device.load!.fresh || offline}>
               <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.cpu.load">
                 <span>{t('platform-fleet.cpu.of-load', { percent: units.percent(loadCpu / 100) })}</span>
+                {/* the source in the small line with the time, so the value stays one line in a fifth of the width */}
                 <span className="text-xs" data-testid="platform-fleet.device.cpu.load.at">
-                  {t('platform-fleet.measured.at', { at: timeOf(device.load!.measured_at) })}
+                  {t('platform-fleet.cpu.of-load.at', { at: timeOf(device.load!.measured_at) })}
                 </span>
               </span>
             </HostValue>

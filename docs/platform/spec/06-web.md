@@ -4487,7 +4487,8 @@ all still shown, in these places:
   Below the name, apart from the state, it says "Differs from the other devices" with the features, as in its row (rule E-78); that is no state.
   The region "Load and resources" lists the reasons of the state in words, each with since when, and shows the load with the resource that binds and the time of its measurement.
   Beside the load it shows CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's share, and the time of the measurement.
-  Where the sample has no CPU, the CPU is the hub's load measurement (`load.cpu_pct`): "17% of the whole device, from its load measurement" with the time of that measurement, greyed with "(last report)" while `load.fresh` is false or the device is offline.
+  Where the sample has no CPU, the CPU is the hub's load measurement (`load.cpu_pct`): "17% of the whole device" with "from its load measurement, 08:00" (the time of that measurement) in the small line below, greyed with "(last report)" while `load.fresh` is false or the device is offline.
+  On a wide screen these values stand in five columns: the ones with a second line (load, CPU, memory, disk, reachability) in the first row, the time of the sample and the hardware in the second, so the page keeps within the calm-page height (C2).
   Below the disk stands its free space from the same sample (`disk_free_bytes`, "90 GiB free").
   "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)" and no longer red.
   The reason `not_reachable` of the state stays.

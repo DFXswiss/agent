@@ -1468,7 +1468,10 @@ describe('platform overview: one device', () => {
     });
     const cpu = () => within(device).getByTestId('platform-fleet.device.cpu');
     expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
-      /^17% of the whole device, from its load measurementmeasured .+$/,
+      /^17% of the whole devicefrom its load measurement, .+$/,
+    );
+    expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load.at')).toHaveTextContent(
+      /^from its load measurement, .+$/,
     );
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the free disk of the same sample below the disk
@@ -1482,9 +1485,7 @@ describe('platform overview: one device', () => {
     expect(within(device).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
     // a load measurement that is no longer fresh: greyed with "(last report)"
     device = await page({ latest: noCpu(now), cpu_share: null, load: load(old, false) });
-    expect(cpu()).toHaveTextContent(
-      /^CPU17% of the whole device, from its load measurementmeasured .+\(last report\)$/,
-    );
+    expect(cpu()).toHaveTextContent(/^CPU17% of the whole devicefrom its load measurement, .+\(last report\)$/);
     expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
     // of an offline device as well, though the measurement was fresh
     device = await page({
@@ -1508,7 +1509,7 @@ describe('platform overview: one device', () => {
       'de',
     );
     expect(within(device).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
-      /^17\s?% des ganzen Geräts, aus seiner Auslastungsmessunggemessen .+$/,
+      /^17\s?% des ganzen Gerätsaus seiner Auslastungsmessung, .+$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei$/);
     expect(within(device).getByTestId('platform-fleet.device.reachable')).toHaveTextContent(
