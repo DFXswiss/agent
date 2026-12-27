@@ -5644,7 +5644,8 @@
           "$ref": "../common.json#/$defs/uuid"
         },
         "primary": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "the one record the endpoints and items without a record ID mean: the record that serves its owner's own sessions longest, then the lowest ID; no rank among the owner's subscriptions, only for clients and runners that name no ID"
         },
         "version": {
           "$ref": "../common.json#/$defs/positive"
@@ -5905,7 +5906,12 @@
           "$ref": "../common.json#/$defs/uuid"
         },
         "primary": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "the one record the endpoints and items without a record ID mean: the record that serves its owner's own sessions longest, then the lowest ID; no rank among the owner's subscriptions, only for clients and runners that name no ID"
+        },
+        "own_use": {
+          "type": "boolean",
+          "description": "the record serves its owner's own sessions (ADR-1882, amendment of 2026-12-27); several records of an owner may. Absent from an older hub, whose own sessions run on the record with primary true"
         },
         "version": {
           "$ref": "../common.json#/$defs/positive"

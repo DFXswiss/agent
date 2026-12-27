@@ -41,7 +41,11 @@
           },
           "primary": {
             "type": "boolean",
-            "description": "the one record the endpoints without a record ID address; first in the list"
+            "description": "the one record the endpoints and items without a record ID mean: the record that serves its owner's own sessions longest, then the lowest ID; no rank among the owner's subscriptions, only for clients and runners that name no ID"
+          },
+          "own_use": {
+            "type": "boolean",
+            "description": "the record serves the organization's own sessions (ADR-1882, amendment of 2026-12-27); every one of the second program does. Absent from an older hub"
           },
           "version": {
             "$ref": "../common.json#/$defs/positive"
@@ -91,7 +95,7 @@
           "record"
         ],
         "additionalProperties": false,
-        "description": "ADR-1882, amendment of 2026-12-24: beside the kind and the sealed record the metadata, reading, state and need of a first-program row (objects.json subscription_row); absent from an older hub, which lists the primary record alone"
+        "description": "ADR-1882, amendment of 2026-12-24: beside the kind and the sealed record the metadata, reading, state and need of a first-program row (objects.json subscription_row); absent from an older hub, which lists one record alone"
       },
       "minItems": 0,
       "maxItems": 202

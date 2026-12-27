@@ -2,12 +2,12 @@
 2026-12-14: renewed exactly like the first program's logins, `quota.renewal` - one renewing party, store first, a write
 pinned to the replaced refresh token, never a rotation without the write path).
 
-Built like `test_renewal.py` of the first program: the runner's store (`runner.subscription_renewal`, one row per record ID), its credential cache,
-keys and seal are real. Replaced is only what lies outside
-the runner: the program's token endpoint (an `httpx.MockTransport` that answers what the pinned program's token
-endpoint answers, openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub
-at the sync client's HTTP level (`CredHub` of the credentials kit, with the renewal rule the hub must keep). The record
-kinds of the family are in the closed list of credential kinds (`crypto.credential.KINDS`, `common.json`, #1071).
+Built like `test_renewal.py` of the first program: the runner's store (`runner.subscription_renewal`, one row per record
+ID), its credential cache, keys and seal are real. Replaced is only what lies outside the runner: the program's token
+endpoint (an `httpx.MockTransport` that answers what the pinned program's token endpoint answers, openai/codex tag
+`rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub at the sync client's HTTP level
+(`CredHub` of the credentials kit, with the renewal rule the hub must keep). The record kinds of the family are in the
+closed list of credential kinds (`crypto.credential.KINDS`, `common.json`, #1071).
 """
 
 from __future__ import annotations

@@ -9,7 +9,8 @@
       "$ref": "../common.json#/$defs/uuid"
     },
     "primary": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the one record the endpoints and items without a record ID mean: the record that serves its owner's own sessions longest, then the lowest ID; no rank among the owner's subscriptions, only for clients and runners that name no ID"
     },
     "version": {
       "type": "integer",
