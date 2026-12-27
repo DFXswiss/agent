@@ -503,7 +503,7 @@ POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,53.2,2026-12-26T10:29:12.360Z,
+POST /v1/device/outbox,184.7,2026-12-27T00:14:14.418Z,2027-01-10T00:00:00Z
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
@@ -527,7 +527,7 @@ GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 
-GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
+GET /v1/device/pull,11.2,2026-12-26T22:26:21.891Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
