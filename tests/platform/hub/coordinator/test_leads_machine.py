@@ -446,7 +446,7 @@ def test_a_job_is_ordered_again_only_while_the_hub_leads() -> None:
 
 def asked(reason: str, run: int | None = None) -> State:
     order = Order(id=make_id(), kind="ask", head=HEAD, at=NOW, reason=reason, run=run, delivered_at=NOW, leads=True)
-    return State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order, quick=True)
+    return State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order)
 
 
 @pytest.mark.parametrize("reason", machine.REASONS)

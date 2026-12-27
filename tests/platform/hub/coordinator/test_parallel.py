@@ -332,7 +332,7 @@ def test_jobs_given_together_name_no_pull_request_for_what_follows() -> None:
 
 def test_a_running_turn_the_hub_ties_to_nothing_only_keeps_a_job_from_counting_as_ended() -> None:
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
-    working = store.Working([], store.Touches([], {}))
+    working = store.Working([], store.Touches([], {}), now)
     main = (UUID(int=1), "working", now, now)
     found = store.work_on(working, "o/r#1", main)
     assert (found.operating, found.writing, found.testing, found.reviewing_since) == (True, False, False, None)

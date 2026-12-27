@@ -110,8 +110,8 @@ check run of it runs, nor other work of the task that may be for the job (`_idle
 first after `REVIEW_IDLE`, then after twice the time, at most `FIX_WAIT`, without an end (`_rested`), and at the latest
 `CHECKS_WAIT` after its delivery, whatever still counts as work. Only a job whose session's turn on this pull
 request runs or whose pull request waits for a person (`Facts.held`) waits longer; a job of another pull request does
-not hold it (ADR-3486). So none of them ends in the job `ask` for a missing head, and `asked` is no last step: when what its job
-came for is there by now the head's steps go on (`_cause_over`).
+not hold it (ADR-3486). So none of them ends in the job `ask` for a missing head, and `asked` is no last step: when
+what its job came for is there by now the head's steps go on (`_cause_over`).
 
 Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 

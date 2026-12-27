@@ -24,7 +24,8 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 
 1. **Nobody works on it** means: the session's turn ended, and no subagent, operation or check run of this pull request runs.
    Only a push tells the hub which pull request a session writes, so until then it ties a running fix to an earlier one, or to none.
-   Other work of the task therefore holds the job too, while it goes on and for 15 minutes after its end: a subagent without the profile `review`, an operation, whenever it began (not one of a subagent with that profile), and the last turn of the session while the job is the newest one the task got, or one given within 15 minutes of it ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
+   Other work of the task therefore holds the job too, while it goes on and for 15 minutes after its end: a subagent without the profile `review`, an operation, whenever it began (not one of a subagent with that profile), and the last turn of the session while the job is the newest one the task got.
+   A job given within 15 minutes of the newest one counts as the newest too ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
    It holds only this repeat; a review or the first job of another pull request does not wait for it.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
    It comes 15 minutes after its delivery, then after 30, 60 and from there on every 120 minutes.

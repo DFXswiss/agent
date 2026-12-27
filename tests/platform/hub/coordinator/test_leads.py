@@ -428,9 +428,7 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     pushed = store.Touch(main, "o/r#2", at(-50))
     after = store.Touch(main, "o/r#2", at(-40), job=True)
 
-    def may(
-        items: list[store.Item], *touches: store.Touch, moved: datetime | None = None, state: str = "idle"
-    ) -> bool:
+    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None, state: str = "idle") -> bool:
         working = store.Working(items, store.Touches(list(touches), {}), now)
         return store.work_on(working, "o/r#1", (main, state, None, moved)).may_work
 
