@@ -52,7 +52,7 @@ ADR-030 (receipts, handler chains).
    Amended by #3075 (ADR-1191), which replaces the one call of this decision and the early items of #2616: a push runs in consecutive parts, in request order, each complete in one transaction with its events, items, receipts and stream position (`agent_hub.outbox.process.part_of`).
    An event never shares a part with an item that may wait for a lock, above all for the audit lock of all scopes, so nothing waits while the push holds a head.
    An event is stored exactly when its receipt is, and nothing behind the item a push ends at is stored: the order check and the claim of the work VMs come before the writes of each part.
-   A failure of the first part fails the push; a later one ends it at the part before, and so do more than 8 parts, answered as after a reseal.
+   A failure of the first part fails the push; a later one ends it at the part before, and so do more than 4 parts, answered as after a reseal.
    Only the checks find the refused events of a push, before any head is locked; storing events one by one is left for a refusal the checks of a single event do not show, and takes the audit lock first.
    In a push that stores its events last, the audit rows of refused items now come before the scope heads.
 8. **Content refusal vs. server failure.**
