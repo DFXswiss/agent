@@ -47,6 +47,7 @@
         "profile": "review"
       },
       "times": 1,
+      "verdict": "passed",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -60,6 +61,7 @@
         "profile": "review"
       },
       "times": 1,
+      "verdict": "passed",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -125,6 +127,7 @@
         "number": 12
       },
       "after": "subagent.request",
+      "by": "019a0c01-1000-7000-8000-000000000001",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -151,6 +154,7 @@
         "number": 13
       },
       "after": "subagent.request",
+      "by": "019a0c02-1000-7000-8000-000000000002",
       "answer": {
         "status": "succeeded",
         "result": {
