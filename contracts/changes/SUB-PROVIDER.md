@@ -8,7 +8,7 @@ A subscription has one of two: `claude` for a `claude_subscription` record, `ope
 
 - `objects.json#/$defs/subscription_row`: optional `provider`, in every row of `subscriptions` of `GET /v1/me/subscriptions` and of `GET /v1/orgs/{org}/subscriptions`.
 - `api/org-subscriptions.response.json`: optional `provider` in every row of `program_records` that is a subscription; the `kas` record is none and has no provider.
-- `api/subscriptions-usage.response.json`: optional `provider` in every entry of `subscriptions`, also of another owner's subscription; the hub keeps the use of the first program's records only, so it is `claude` today.
+- `api/subscriptions-usage.response.json`: optional `provider` in every entry of `subscriptions`, also of another owner's subscription.
 - `objects.json#/$defs/subscription_meta`: optional `provider`, in every row of `GET /v1/device/subscriptions`.
 
 An older hub sends none of them.

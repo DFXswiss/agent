@@ -26,6 +26,28 @@ COUNTS = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "
 FIGURES = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
+SECOND = "openai_subscription"
+
+
+def _second(meter: Meter, owner: str, *, primary: bool = True, organization: bool = False) -> str:
+    """A subscription of the second agent program that `owner`, a person or an organization, holds."""
+    record = new_id()
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+        record,
+        owner,
+        "org" if organization else "user",
+        SECOND,
+        secrets.token_bytes(32),
+        secrets.token_bytes(64),
+        meter.hub.clock(),
+        meter.hub.clock(),
+        primary,
+    )
+    return record
+
+
 def _record(meter: Meter, owner: Actor, *, primary: bool, kind: str = "claude_subscription") -> str:
     record = new_id()
     meter.execute(
@@ -145,6 +167,100 @@ def test_a_subscription_that_may_not_serve_the_session_records_nothing(meter: Me
     assert _push(meter, session, pooled) == ("ok", None)
     assert sorted((row[0], row[1], row[2]) for row in _rows(meter)) == sorted(
         [(shared, reader.id, writer.id), (pooled, reader.id, writer.id)]
+    )
+
+
+def _access(meter: Meter, session: str) -> list[str]:
+    return [row[0] for row in meter.rows("SELECT access FROM hub.token_usage WHERE session_id = %s", session)]
+
+
+@pytest.mark.parametrize("primary", [True, False])
+def test_the_use_of_an_organizations_second_program_subscription_is_attributed(meter: Meter, primary: bool) -> None:
+    """The measured defect of 2026-12-27: sessions ran on the organization's subscription of the second program and
+    every view of its use stayed empty (`requests` 0, no task), since only records of the first program were kept."""
+    writer, org = meter.scene.writer, meter.desk.org
+    record = _second(meter, org, primary=primary, organization=True)
+    task, session = meter.session("subscription")
+    assert _push(meter, session, record) == ("ok", None)
+    assert [(row[0], row[1], row[2], row[3]) for row in _rows(meter)] == [(record, org, writer.id, session)]
+    assert _access(meter, session) == ["shared"]
+    tokens = sum(COUNTS.values())
+    [entry] = _usage(writer, f"period=week&subscription={record}")["subscriptions"]
+    assert (entry["subscription_id"], entry["owner_id"], entry["workspace"]) == (record, org, True)
+    assert entry["provider"] == "openai"
+    assert (entry["total"]["requests"], entry["total"]["tokens"], entry["total"]["sessions"]) == (1, tokens, 1)
+    [person] = entry["people"]
+    assert [row["session_id"] for row in person["by_session"]] == [session]
+    [shared] = writer.browser.get("/v1/me/subscriptions").json()["shared"]
+    assert shared["id"] == record
+    assert [item["task_id"] for item in shared["tasks"]] == [task]
+    assert (shared["mine"]["week"]["requests"], shared["mine"]["week"]["tokens"]) == (1, tokens)
+    [served] = writer.browser.get(f"/v1/sessions/{session}").json()["subscriptions"]["served"]
+    assert (served["subscription_id"], served["tokens"]) == (record, tokens)
+
+
+def test_the_use_of_a_persons_second_program_subscription_is_attributed(meter: Meter) -> None:
+    writer = meter.scene.writer
+    first, second = _record(meter, writer, primary=True), _second(meter, writer.id)
+    _task, session = meter.session("subscription")
+    assert _push(meter, session, second) == ("ok", None)
+    assert [(row[0], row[1]) for row in _rows(meter)] == [(second, writer.id)]
+    assert _access(meter, session) == ["own_subscription"]
+    resets = meter.time(3 * 86400)
+    meter.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, %s, false, %s, %s)",
+        second,
+        writer.id,
+        Jsonb([{"window": "seven_day", "used_percent": 40, "resets_at": resets, "severity": None}]),
+        meter.hub.clock(),
+        meter.low.id,
+    )
+    found = _usage(writer, "period=week")["subscriptions"]
+    # the first program's record is listed without use, as before; the second's with its own measured window
+    assert [(item["subscription_id"], item["own"], item["total"]["requests"]) for item in found] == [
+        (first, True, 0),
+        (second, True, 1),
+    ]
+    assert [item["provider"] for item in found] == ["claude", "openai"]
+    assert found[0]["measured"] is None
+    assert (found[1]["measured"]["used_percent"], found[1]["measured"]["resets_at"]) == (40, resets)
+    assert [person["estimated_percent"] for person in found[1]["people"]] == [40.0]
+    # a chosen span measures no window
+    [_first, ranged] = _usage(writer, f"period=range&since={meter.time(-3600)}")["subscriptions"]
+    assert (ranged["subscription_id"], ranged["measured"], ranged["total"]["requests"]) == (second, None, 1)
+    hours = writer.browser.get(f"/v1/me/subscriptions/usage/hours?since={meter.time(-3600)}").json()
+    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", sum(COUNTS.values()))]
+
+
+def test_a_second_program_subscription_of_somebody_else_records_nothing(meter: Meter) -> None:
+    _task, session = meter.session("subscription")
+    theirs = _second(meter, meter.scene.reader.id)
+    elsewhere = _second(meter, new_id(), organization=True)
+    for record in (theirs, elsewhere):
+        assert _push(meter, session, record) == ("ok", None)
+    assert _rows(meter) == []
+    assert _access(meter, session) == ["own_subscription"]  # by the session's own access, as before
+
+
+def test_a_subscription_the_caller_used_before_leaving_its_organization_names_no_first_program_record(
+    meter: Meter,
+) -> None:
+    """The subscription is outside the caller's workspace now: the caller's own row alone, and no `primary`, which the
+    clients read as the owner's record of the first program."""
+    writer, org = meter.scene.writer, meter.desk.org
+    record = _second(meter, org, organization=True)
+    _task, session = meter.session("subscription")
+    assert _push(meter, session, record) == ("ok", None)
+    meter.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s", org, writer.id
+    )
+    [entry] = _usage(writer, "period=week")["subscriptions"]
+    assert (entry["subscription_id"], entry["primary"], entry["workspace"], entry["total"]) == (
+        record,
+        False,
+        False,
+        None,
     )
 
 
@@ -305,8 +421,8 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
 
 def test_every_entry_names_the_provider_also_of_a_record_the_caller_cannot_open(meter: Meter) -> None:
     """ADR-1882 as amended on 2026-12-27: `provider` is the family of the record's kind, also of another owner's record
-    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub itself
-    keeps no use of a record of the second program yet (`outbox._UPSERT`), so the rows are written here."""
+    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub keeps no
+    use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here."""
     writer, reader = meter.scene.writer, meter.scene.reader
     records = {
         _record(meter, reader, primary=True): "claude",

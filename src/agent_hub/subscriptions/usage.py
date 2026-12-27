@@ -1,4 +1,4 @@
-"""Who used how much of which Claude subscription (ADR-103 section 2; 03-api.md section 4.8): the answer of `GET
+"""Who used how much of which subscription (ADR-103 section 2; 03-api.md section 4.8): the answer of `GET
 /v1/me/subscriptions/usage`.
 
 Periods (`period`):
@@ -42,7 +42,8 @@ organization's member list; the owner's client opens its own records for names; 
 by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
 another owner, which the clients tell by its `primary` flag alone, also one that list does not hold).
 
-Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first), then the
+Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
+further agent programs after the first program's), then the
 workspace's in the order of `shared` (newest change first), then the others by owner and ID; people by tokens
 (descending), then user ID.
 
@@ -107,7 +108,7 @@ from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
-from agent_hub.subscriptions.store import owner_records, provider_of, readings_for, readings_of
+from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
 Connection = psycopg.Connection[Any]
@@ -188,7 +189,8 @@ looked up, not all of them."""
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary, c.kind FROM hub.subscription_usage u"
+    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary AND c.kind = 'claude_subscription', c.kind"
+    " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
 )
@@ -476,9 +478,11 @@ def answer(
     """`GET /v1/me/subscriptions/usage` (module docstring); `platform` the verified platform state (the operator's pool
     counts for the caller's workspace only with it)."""
 
+    # the caller's records of the further programs come with their reading in the one read that lists them
+    further = family_records(connection, caller)
     wanted = [
         Wanted(identity.id, caller, identity.primary, provider_of(identity.kind))
-        for identity in owner_records(connection, caller)
+        for identity in (*owner_records(connection, caller), *(record.identity for record in further))
     ]
     earliest = fixed.since if fixed is not None else now - WINDOWS[name][1]
     latest = fixed.until if fixed is not None else now
@@ -504,7 +508,9 @@ def answer(
     if fixed is not None:
         spans = [fixed] * len(wanted)
     else:
-        readings = readings_for(connection, [(item.record, item.owner, item.primary) for item in wanted])
+        named = {record.identity.id: record.reading for record in further}
+        read = [(item.record, item.owner, item.primary) for item in wanted if item.record not in named]
+        readings: dict[UUID, dict[str, Any] | None] = {**named, **readings_for(connection, read)}
         spans = [window_span(name, readings.get(item.record), now) for item in wanted]
     pairs: dict[str, set[str]] = {}
     entries = subscription_usage(connection, wanted, spans, caller=caller, narrow=narrow, pairs=pairs)

@@ -37,9 +37,10 @@ readings are kept with the record (`subscription_quota`), those of its primary o
 - `store_reading(connection, ...)`: the `quota` item of a further subscription (`agent_hub.usage.outbox`): kept when
   the record is a non-primary subscription of the owner (anything else is dropped without an error: the record may
   have been deleted or marked meanwhile), the newer `fetched_at` wins.
-- `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (the owner's own
-  subscription login of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with
-  that record, and read back for the decision of the family's own step (`agent_hub.models.access.program_step`).
+- `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (a subscription login
+  of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with the record it names -
+  without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
+  family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
   their newest readings in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
@@ -334,14 +335,19 @@ def store_reading(
     )
 
 
-UPSERT_FAMILY_READING = (
+_UPSERT_PROGRAM_READING = (
     "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
     " SELECT c.id, c.owner_id, %(windows)s, %(unreadable)s, %(fetched)s, %(device)s FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary"
+    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND "
+)
+_NEWER_READING = (
     " ON CONFLICT (credential_id) DO UPDATE SET windows = EXCLUDED.windows, unreadable = EXCLUDED.unreadable,"
     " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
     " WHERE hub.subscription_quota.fetched_at <= EXCLUDED.fetched_at"
 )
+UPSERT_RECORD_READING = _UPSERT_PROGRAM_READING + "c.id = %(id)s" + _NEWER_READING
+"""The reading of exactly the owner's record of a further program an item names (`subscription_id` with `family`)."""
+UPSERT_FAMILY_READING = _UPSERT_PROGRAM_READING + "c.is_primary" + _NEWER_READING
 """The reading of an owner's own subscription login of a further program's family (`store_family_reading`): kept with
 that record (the one record of its kind and owner, `credential_owner_primary`), as the reading of a further
 subscription is kept with its record; it goes with the record (`ON DELETE CASCADE`)."""
@@ -365,13 +371,16 @@ def store_family_reading(
     windows: list[dict[str, Any]] | None,
     fetched_at: datetime,
     device: UUID,
+    record: UUID | None = None,
 ) -> None:
-    """Keep the reading of the owner's own subscription login of `family` (`UPSERT_FAMILY_READING`); `windows` None =
+    """Keep the reading of a subscription login of `family` of the owner: of exactly `record` (`UPSERT_RECORD_READING`),
+    or without one - an item of an older runner - of the one record it reads (`UPSERT_FAMILY_READING`); `windows` None =
     unreadable. Dropped without an error while the owner holds no such record (it may have been deleted meanwhile);
     the newer `fetched_at` wins."""
     connection.execute(
-        UPSERT_FAMILY_READING,
+        UPSERT_FAMILY_READING if record is None else UPSERT_RECORD_READING,
         {
+            "id": record,
             "owner": owner,
             "kind": FAMILY_KINDS[family],
             "windows": None if windows is None else Jsonb(json.loads(json.dumps(windows))),
@@ -380,6 +389,13 @@ def store_family_reading(
             "device": device,
         },
     )
+
+
+def record_keys(connection: Connection, owner: UUID, family: str, record: UUID) -> list[str]:
+    """The keys the limits of the owner's record `record` of `family` are kept under (`access_keys`); none when the
+    owner holds no such record of that family."""
+    identity = load_identity(connection, record, FAMILY_KINDS[family])
+    return [] if identity is None or identity.owner.id != owner else access_keys(identity)
 
 
 def family_reading(connection: Connection, owner: UUID | str, family: str) -> dict[str, Any] | None:
