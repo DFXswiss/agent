@@ -16,6 +16,7 @@ from agent_hub.autofix import store as autofix
 from agent_hub.coordinator import enrol, light, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -558,39 +559,56 @@ def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog:
     ]
 
 
+BOTH = ["platform-pr-check", "platform-static"]
+FILES = [f".github/workflows/{name}.yml" for name in BOTH]
+
+
 @pytest.mark.parametrize(
-    ("repo", "runs", "kept", "built", "absent"),
+    ("repo", "delivered", "kept", "built", "absent"),
     [
         # the platform runs the checks: the aggregate status of its controller, whatever other status lies on the head
-        ("DFXswiss/backend", [], None, None, True),
-        ("DFXswiss/backend", ["agent/migrations", "agent/hub"], None, None, True),
-        ("DFXswiss/backend", ["agent/hub", "agent/ci"], None, None, False),
+        ("DFXswiss/backend", {}, None, None, True),
+        ("DFXswiss/backend", {"statuses": ["agent/migrations", "agent/hub"]}, None, None, True),
+        ("DFXswiss/backend", {"workflows": ["agent/ci"]}, None, None, True),
+        ("DFXswiss/backend", {"statuses": ["agent/hub", "agent/ci"]}, None, None, False),
         # GitHub runs them: the usable facts of the head
-        (REPO, [], {"light_missing": True}, None, True),
-        (REPO, ["platform-static"], {"light_missing": True}, None, True),
-        (REPO, [], {"light_missing": False}, None, False),
-        # without usable facts, as while the reader is throttled: the runs GitHub delivered
-        ("DFXswiss/agent", ["agent/hub", "cancel older runs"], None, {"fork": False}, True),
-        ("DFXswiss/agent", ["platform-static"], None, {"fork": False}, False),
-        ("DFXswiss/agent", [], {"light_missing": False, "light_unread": True}, None, True),
-        ("DFXswiss/agent", ["platform-static"], {"light_missing": True, "light_unread": True}, None, False),
-        (REPO, [], None, {"fork": False}, False),
+        (REPO, {}, {"light_missing": True}, None, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True}, None, True),
+        (REPO, {}, {"light_missing": False}, None, False),
+        # without usable facts, as while the reader is throttled: every light workflow by its name or its file
+        ("DFXswiss/agent", {"workflows": ["another workflow"]}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": BOTH[:1]}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"statuses": BOTH}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"workflows": [""], "files": FILES}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": ["", BOTH[0]], "files": FILES[1:]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": [""], "files": [".github/workflows/other.yml"]}, None, {"fork": False}, True),
+        # a run whose workflow nobody named yet: not known
+        ("DFXswiss/agent", {"workflows": [""]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {}, {"light_missing": False, "light_unread": True}, None, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True, "light_unread": True}, None, False),
+        (REPO, {}, None, {"fork": False}, False),
         # the hub starts none for a fork, a draft a person holds, or while it does not know
-        ("DFXswiss/agent", [], None, None, False),
-        ("DFXswiss/agent", [], None, {"fork": True}, False),
-        (REPO, [], {"light_missing": True, "fork": True}, None, False),
-        (REPO, [], {"light_missing": True, "draft_hold": "held"}, None, False),
+        ("DFXswiss/agent", {}, None, None, False),
+        ("DFXswiss/agent", {}, None, {"fork": True}, False),
+        (REPO, {}, {"light_missing": True, "fork": True}, None, False),
+        (REPO, {}, {"light_missing": True, "draft_hold": "held"}, None, False),
     ],
 )
 def test_the_light_checks_are_absent_only_where_the_hub_knows_it(
-    repo: str, runs: list[str], kept: dict[str, Any] | None, built: dict[str, Any] | None, absent: bool
+    repo: str,
+    delivered: dict[str, list[str]],
+    kept: dict[str, Any] | None,
+    built: dict[str, Any] | None,
+    absent: bool,
 ) -> None:
-    assert store.light_absent(repo, runs, kept, built or kept) is absent
+    assert store.light_absent(repo, store.Delivered(**delivered), kept, built or kept) is absent
 
 
 def test_a_late_light_check_is_found_while_the_reader_is_throttled(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The facts grow old while the reader is throttled; a delivered run of a light workflow ends the late start, and
-    another status does not."""
+    """The facts grow old while the reader is throttled. A delivered status does not hide the late start; a delivered
+    run ends it although its workflow has no name yet, and the mirror's file of the run tells which one it is."""
+    monkeypatch.setattr(light, "LIGHT", {REPO: ("platform-static.yml",)})
     monkeypatch.setattr(light, "RUNS", {REPO: ("platform-static",)})
     now = _now(ops)
     task, session = _on(ops)
@@ -600,38 +618,50 @@ def test_a_late_light_check_is_found_while_the_reader_is_throttled(ops: Ops, mon
     _checks(ops, repo, "none", built=now, light_missing=True)
     _sweep(ops, now)
     ops.desk.execute(
-        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s WHERE id = %s",
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s,"
+        " github_id = 7 WHERE id = %s",
         now + timedelta(hours=1),
         repo,
     )
+    target = handoff.Repo(UUID(str(repo)), UUID(str(ops.desk.org)), None, frozenset())
 
-    def delivered_check(kind: str, workflow: str, name: str) -> None:
+    def deliver(kind: str, name: str) -> None:
+        check = handoff.Check(kind, HEAD, name, "queued", None, 1, None, None, now, 5 if kind == "check_run" else None)
+        with transaction(ops.hub.pool) as connection:
+            assert handoff.write_check(connection, target, check, now)
+
+    def mirrored(run: int, file: str) -> None:
         ops.desk.execute(
-            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id,"
-            " read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'queued', 1, %s)",
-            uuid7(),
-            ops.desk.org,
-            repo,
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+            " status, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 1, %s, 5,"
+            " 'queued', '{}', sha256('f'), 1, now(), now(), 'delivery', %s)",
+            run,
             HEAD,
-            kind,
-            workflow,
-            name,
-            now,
+            f".github/workflows/{file}",
+            REPO.split("/")[0],
         )
 
-    delivered_check("status", "", "agent/hub")
+    deliver("status", "agent/hub")
     after = now + machine.LATE_AFTER + timedelta(minutes=1)
     _sweep(ops, after)
     assert _state(ops, task).late == "light_missing"
-    delivered_check("check_run", "platform-static", "static")
+    deliver("check_run", "static")
+    assert ops.desk.rows("SELECT workflow FROM hub.core_check WHERE kind = 'check_run'") == [("",)]
     _sweep(ops, after + timedelta(minutes=1))
+    assert _state(ops, task).late is None
+    mirrored(1, "other.yml")  # the run was another workflow's
+    _sweep(ops, after + timedelta(minutes=2))
+    assert _state(ops, task).late == "light_missing"
+    mirrored(2, "platform-static.yml")
+    _sweep(ops, after + timedelta(minutes=3))
     assert _state(ops, task).late is None
 
 
 def test_a_review_1_newer_than_a_person_s_hold_ends_it_for_a_late_start() -> None:
     kept = {"light_missing": True, "draft_hold": "held", "draft_held_at": "2026-12-26T20:00:00Z"}
     held_at = datetime(2026, 12, 26, 20, tzinfo=UTC)
-    assert store.light_absent(REPO, [], kept, kept, held_at + timedelta(minutes=1)) is True
-    assert store.light_absent(REPO, [], kept, kept, held_at - timedelta(minutes=1)) is False
+    none = store.Delivered()
+    assert store.light_absent(REPO, none, kept, kept, held_at + timedelta(minutes=1)) is True
+    assert store.light_absent(REPO, none, kept, kept, held_at - timedelta(minutes=1)) is False
     unavailable = {**kept, "draft_hold": "unavailable"}
-    assert store.light_absent(REPO, [], unavailable, unavailable, held_at) is False
+    assert store.light_absent(REPO, none, unavailable, unavailable, held_at) is False

@@ -232,10 +232,14 @@ _PULLS = (
     " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head,"
     # what the machine decides on without a fresh read of GitHub (machine docstring, point 4a)
     " coalesce(p.mergeable_head_sha = p.head_sha, false),"
-    # the statuses and the workflows of the check runs of the head, which GitHub's deliveries bring (`light_absent`)
-    " ARRAY(SELECT CASE c.kind WHEN 'status' THEN c.name ELSE c.workflow END FROM hub.core_check c"
-    " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
-    " AND (c.kind = 'status' OR (c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped')))"
+    # what GitHub's deliveries say of the head, also while the reader is throttled (`Delivered`)
+    " ARRAY(SELECT c.name FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    " AND c.kind = 'status'),"
+    " ARRAY(SELECT DISTINCT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    " AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'),"
+    " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
+    " AND w.head_sha = p.head_sha AND w.owner = split_part(r.full_name, '/', 1)"
+    " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped')"
     " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -896,31 +900,52 @@ def _facts_of(
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
     first = found.review1
-    if found.leads and light_absent(repo, pull[27], kept, built, None if first is None else first.at):
+    if found.leads and light_absent(repo, Delivered(*pull[27:30]), kept, built, None if first is None else first.at):
         found = replace(found, light_absent=True)
     return found, device
 
 
+@dataclass(frozen=True)
+class Delivered:
+    """What GitHub's deliveries say of the checks of a head, without a read of the hub (`_PULLS`)."""
+
+    statuses: Sequence[str] = ()
+    workflows: Sequence[str] = ()
+    """The workflows of the check runs that were not skipped (`hub.core_check`), `''` for a run whose workflow only the
+    reader names (`agent_hub.pulls.handoff._suite_workflow`)."""
+    files: Sequence[str] = ()
+    """The files of the workflow runs that were not skipped (`hub.gh_workflow_run`, empty while the mirror is off)."""
+
+    def light_missing(self, repo: str) -> bool:
+        """A light workflow of `repo` has no run, by its name or its file; not claimed where the hub knows none, or
+        while a run without a name lies on the head and the mirror names no run."""
+        if "" in self.workflows and not self.files:
+            return False
+        files = {file.rpartition("/")[2] for file in self.files}
+        pairs = zip(light.workflows_of(repo), light.runs_of(repo), strict=True)
+        return any(file not in files and name not in self.workflows for file, name in pairs)
+
+
 def light_absent(
     repo: str,
-    runs: Sequence[str],
+    delivered: Delivered,
     kept: dict[str, Any] | None,
     built: dict[str, Any] | None,
     reviewed_at: datetime | None = None,
 ) -> bool:
-    """The hub knows that no light check of the head has a run (`machine.Facts.light_absent`). `runs` are the statuses
-    and the workflows of the check runs of the head, which GitHub's deliveries bring also while the reader is throttled.
-    Where the platform's CI controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is
-    missing among them, whatever else lies on the head. Elsewhere the usable facts of the head (`kept`) say whether a
-    required workflow has no run (`light_missing`), unless their build could not read them (`hubfacts.LIGHT_UNREAD`);
-    without such an answer none of the light workflows the hub knows (`light.runs_of`) is among them. There the hub
+    """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
+    controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
+    delivered statuses, whatever else lies on the head. Elsewhere the usable facts of the head (`kept`) say whether a
+    required workflow has no run (`light_missing`), unless their build could not read the runs
+    (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
+    (`Delivered.light_missing`). There the hub
     starts none for the head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed - as the
     newest facts of the pull request say (`built`, also those of an earlier head; without any it is not known); a
     Review 1 of the head newer than the hold (`reviewed_at`) ends it, as at the start."""
     from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415 - the rules read the GitHub app's errors
 
     if light.platform_runs(repo):
-        return light.STATUS not in runs
+        return light.STATUS not in delivered.statuses
     if built is None or built.get("fork") is True:
         return False
     if built.get("draft_hold", "none") != "none":
@@ -929,8 +954,7 @@ def light_absent(
             return False
     if kept is not None and "light_missing" in kept and kept.get(hubfacts.LIGHT_UNREAD) is not True:
         return kept["light_missing"] is True
-    known = light.runs_of(repo)
-    return bool(known) and frozenset(known).isdisjoint(runs)
+    return delivered.light_missing(repo)
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
