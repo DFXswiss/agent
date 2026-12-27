@@ -206,7 +206,7 @@ def test_an_api_key_created_again_right_before_a_write_is_kept(
     tool: Tool, hub: HubFake, account: User, family: str, key_kind: str
 ) -> None:
     """A write without a guard judges nothing, so it is not made again on a record another client created after a
-    deletion: the hub's refusal is the answer, and the replacement key stays."""
+    deletion at the same version: the hub's refusal is the answer, and the replacement key stays."""
     store = ("credentials", "set-api-key", "--family", family)
     assert tool.run(*store, stdin="sk-test-first")[0] == 0
     write = hub.r_credential_put

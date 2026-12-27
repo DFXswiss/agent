@@ -10,8 +10,9 @@ the user, the actor or another active agent of the user (ADR-432) - for the kind
 entitled to the user's `CK`, which writes the record's next version when it links a Telegram account (ADR-706 section
 3; ADR-082 section 9.14 admits no device here for any other kind) - and its signature verifies under that key; its
 body is opened with the `CK` epoch of its header. A `guard` may decide from the stored record not to write; a `409
-version_conflict` is retried once on a re-read record; a record created again after a deletion is retried on only for a
-caller whose guard judges it (`put_record`, `judges_record`).
+version_conflict` is retried once on a re-read record, whichever record is stored then: also one created again after a
+deletion, when its version is another one. At the same version the hub names the other record instead, and only a caller
+whose guard judges the record tries again (`put_record`, `judges_record`).
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
@@ -648,8 +649,10 @@ def put_record(
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
     only when it is written; `new_id` the ID of the record when none is stored); one retry on a `409
     version_conflict`, for which `guard` judges the record stored then. A record created after a deletion meanwhile
-    (`_another_record`) is written over by no retry, except with `judges_record`: the caller's `guard` holds the ID of
-    the stored record against its base or builds `body` from that record's content (`agent_platform.mission`)."""
+    causes that conflict when its version is another one, so the retry writes over it unless `guard` stops it. At the
+    same version the hub names the other record (`_another_record`), and the write is refused without a retry, except
+    with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds `body` from
+    that record's content (`agent_platform.mission`)."""
     try:
         return _put(account, kind, body, guard, plain, new_id=new_id)
     except PlatformError as error:
