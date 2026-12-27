@@ -106,6 +106,7 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
+        "read.platform.github_quota",  # ADR-1914: the quota over time
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",

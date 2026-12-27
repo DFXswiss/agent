@@ -11,14 +11,18 @@ import { Prefs } from '../../src/core/account/prefs';
 import { orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { pairKey } from '../../src/core/log/state';
+import { VerifiedPlatformLog } from '../../src/core/log/platform';
+import { setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { HOUR_MS } from '../../src/core/subscriptions/hours';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { START_DEVICE_CAPACITY } from '../../src/core/monitoring/start-switch';
 import { DEVICE_CAPACITY_CHARTS, START_NET_FREE, WORK_MANAGEMENT, WORKSPACE_USAGE } from '../../src/core/work/features';
 import { preloadScreens } from '../../src/ui/lazy/screen';
+import { quotaName } from '../../src/ui/subscriptions/GitHubQuotaChart';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -39,8 +43,19 @@ import {
 import { mount } from './chat-world';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[]; axis?: { span: readonly [number, number] } }) => (
-    <p data-testid="uplot" data-axis={props.axis?.span.join(' ')}>{`${props.title}: ${props.labels.join(', ')}`}</p>
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    axis?: { span: readonly [number, number] };
+    data: { series: readonly { values: readonly (number | null)[] }[] };
+    palette?: readonly unknown[];
+  }) => (
+    <p
+      data-testid="uplot"
+      data-axis={props.axis?.span.join(' ')}
+      data-newest={props.data.series.map((series) => series.values.at(-1)).join(' ')}
+      data-palette={props.palette?.length}
+    >{`${props.title}: ${props.labels.join(', ')}`}</p>
   ),
 }));
 
@@ -1127,5 +1142,174 @@ describe('the switch of the start page', () => {
       expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', link);
       cleanup();
     }
+  });
+});
+
+const QUOTA = 'GET /v1/platform/github-quota';
+
+/** Makes the reader a platform admin in the browser's verified platform log. */
+function asPlatformAdmin(t: CredWorld): void {
+  const current = t.store.getState().orgs.platform!;
+  const roles = new Map([[pairKey(t.me.id, 'inviter'), 1]]);
+  setPlatform(t.store, new VerifiedPlatformLog(current.entries, [...current.states, current.state.with({ roles })]));
+}
+
+/** One identity of the hub's answer over two steps. */
+const quotaLine = (identity: string, values: (number | null)[], more: Record<string, unknown> = {}) => ({
+  identity,
+  kind: identity.split(':')[0],
+  app: null,
+  account: null,
+  now: null,
+  held: 0,
+  values,
+  ...more,
+});
+/** The platform's installation used up, with its reset 20 minutes from now, and an account with half of its quota. */
+const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
+  app: 'dfx-agent',
+  account: 'example-org',
+  now: { limit: 6750, remaining: 0, percent: 0, reset_at: iso(NOW + 20 * 60_000) },
+  held: 1234,
+});
+const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
+const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234) => ({
+  times: [NOW / 1000 - 300, NOW / 1000],
+  lines,
+  scarcest,
+  held,
+});
+
+describe('the chart "GitHub quota" of "Model availability" (the owner\'s order of 2026-12-27)', () => {
+  it('shows a platform admin one named line per identity, the zero as a value, and follows the period, in German', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([EMPTY_INSTALLATION, HALF_ACCOUNT], 'installation:31'));
+    start(t, 'de');
+    const part = await screen.findByTestId('subscriptions.github');
+    const chart = await within(part).findByTestId('uplot');
+    expect(chart).toHaveTextContent('GitHub-Kontingent: example-org (App dfx-agent), Konto Example-User');
+    expect(chart).toHaveAttribute('data-newest', '0 50');
+    expect(chart).not.toHaveAttribute('data-palette');
+    // on the time axis of the two charts above it
+    const axes = screen.getAllByTestId('uplot').map((found) => found.dataset.axis);
+    expect(axes).toHaveLength(3);
+    expect(new Set(axes).size).toBe(1);
+    expect(within(part).getByTestId('subscriptions.github.now')).toHaveTextContent(/^0\s%\sfrei$/);
+    expect(within(part).getByTestId('subscriptions.github.scarcest')).toHaveTextContent(
+      /^example-org \(App dfx-agent\), jetzt am knappsten; wieder voll um \d\d:\d\d$/,
+    );
+    expect(within(part).getByTestId('subscriptions.github.held')).toHaveTextContent(
+      /^Im Zeitraum zurückgehaltene Anfragen: 1.234$/,
+    );
+    expect(t.client.of(QUOTA).map((call) => call.target)).toEqual(['/v1/platform/github-quota?range=24h']);
+    fireEvent.click(screen.getByTestId('subscriptions.history.range.90d'));
+    await waitFor(() => expect(screen.getByTestId('subscriptions.github')).toHaveAttribute('data-range', '90d'));
+    await waitFor(() => expect(t.client.of(QUOTA).at(-1)?.target).toBe('/v1/platform/github-quota?range=90d'));
+  });
+
+  it('writes the zero and its time in the data table', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () => quotaOf([EMPTY_INSTALLATION], 'installation:31'));
+    start(t);
+    const part = await screen.findByTestId('subscriptions.github');
+    fireEvent.click(await within(part).findByTestId('monitoring.chart.table-toggle'));
+    expect(within(part).getByRole('table')).toHaveTextContent(/40%.*0%/);
+  });
+
+  it('is neither shown to nor asked for by anybody else', async () => {
+    const t = await world();
+    start(t);
+    await screen.findByTestId('home.availability.free');
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
+    expect(screen.queryByTestId('subscriptions.github')).toBeNull();
+    expect(t.client.of(QUOTA)).toHaveLength(0);
+  });
+
+  it('says that nothing runs and that a period is empty, for a platform admin without a subscription', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, (_body, target) => summaryOf(target, () => none(target), []));
+    across(t, 0);
+    t.client.on(QUOTA, () => quotaOf([], null, 0));
+    start(t);
+    await screen.findByTestId('home.availability.empty');
+    const part = await screen.findByTestId('subscriptions.github');
+    expect(await within(part).findByTestId('subscriptions.github.none')).toHaveTextContent(
+      'GitHub reports no running quota at the moment.',
+    );
+    expect(within(part).getByTestId('monitoring.chart.empty')).toBeInTheDocument();
+    expect(within(part).getByTestId('subscriptions.github.held')).toHaveTextContent(/: 0$/);
+  });
+
+  it('says that it loads, then a failed read with its code and "Reload"', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    let fail = true;
+    t.client.on(QUOTA, async () => {
+      await held;
+      if (fail) throw new HubError('unavailable', 503);
+      // the hub names the current share above zero as it is
+      const now = { limit: 5000, remaining: 2500, percent: 50, reset_at: iso(NOW + 60_000) };
+      return quotaOf([{ ...HALF_ACCOUNT, now }], 'account:7');
+    });
+    start(t);
+    expect(await screen.findByTestId('subscriptions.github.loading')).toBeInTheDocument();
+    await act(async () => release());
+    expect(await screen.findByTestId('subscriptions.github.failed')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('subscriptions.github.reload'));
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^50% free$/);
+    expect(screen.queryByTestId('subscriptions.github.failed')).toBeNull();
+  });
+
+  it('gives more than four identities a colour each', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    t.client.on(QUOTA, () =>
+      quotaOf(
+        [1, 2, 3, 4, 5].map((id) => quotaLine(`account:${id}`, [1, 2])),
+        null,
+      ),
+    );
+    start(t);
+    const part = await screen.findByTestId('subscriptions.github');
+    expect(await within(part).findByTestId('uplot')).toHaveAttribute('data-palette', '8');
+  });
+
+  it('takes no answer after the page is left', async () => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const releases: (() => void)[] = [];
+    t.client.on(QUOTA, async () => {
+      const fails = releases.length === 1;
+      await new Promise<void>((done) => releases.push(done));
+      if (fails) throw new HubError('unavailable', 503);
+      return quotaOf([], null);
+    });
+    start(t);
+    fireEvent.click(await screen.findByTestId('subscriptions.history.range.7d'));
+    await waitFor(() => expect(releases).toHaveLength(2));
+    cleanup();
+    await act(async () => releases.forEach((release) => release()));
+    expect(screen.queryByTestId('subscriptions.github')).toBeNull();
+  });
+
+  it.each([
+    ['installation:31', { app: 'dfx-agent', account: 'example-org' }, 'example-org (App dfx-agent)'],
+    ['installation:31', { app: 'dfx-agent' }, 'App dfx-agent, installation 31'],
+    ['installation:31', {}, 'App installation 31'],
+    ['app:9', { app: 'dfx-agent' }, 'App dfx-agent itself'],
+    ['app:9', {}, 'GitHub App 9'],
+    ['account:7', { account: 'Example-User' }, 'Account Example-User'],
+    ['account:7', {}, 'GitHub account 7'],
+    ['key:abcdef0123456789abcdef0123456789', {}, 'Access token abcdef'],
+  ])('names %s with %o', (identity, more, name) => {
+    const { t } = createI18n('en');
+    expect(quotaName(t, quotaLine(identity, [], more) as never)).toBe(name);
   });
 });
