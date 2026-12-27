@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-25), on the owner's order of that day.
 It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) points 9, 10 and 14 and [ADR-2663](2663-one-row-per-heavy-test-run.md) points 3 and 5.
+Amended by [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) (2026-12-26): `github.merge_base` and `github.rebase` apply the rule of point 7 themselves.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
