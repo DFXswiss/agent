@@ -240,10 +240,9 @@ const opening = (header: Fields, record: unknown, email: unknown): OpenedAddress
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
  *  its record of the second program (`program_records`), by ID. */
-function sealedOf(body: unknown): SealedRecords {
+function sealedOf(body: Record<string, unknown>): SealedRecords {
   const records = new Map<string, unknown>();
   const program = new Map<string, unknown>();
-  if (!isRecord(body)) return { records, program };
   for (const [list, into] of [
     [body.records, records],
     [body.program_records, program],

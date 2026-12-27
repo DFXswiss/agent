@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { Card } from '../../../src/ui/calm/Card';
 import { LineChart, chartMax, linePoints, plainNumber, pointCount, shownLabels } from '../../../src/ui/calm/LineChart';
+import { Meter, meterFill } from '../../../src/ui/calm/Meter';
 import { PAGE, Page, PageHead } from '../../../src/ui/calm/Page';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../../src/ui/calm/ResponsiveTable';
 import { RowMenu } from '../../../src/ui/calm/RowMenu';
@@ -232,6 +233,15 @@ describe('the card table', () => {
     // equal values keep their order
     const twice = sortRows(DEVICES, COLUMNS, { column: 'state', direction: 'asc' });
     expect(twice.map((row) => row.id)).toEqual(['b', 'c', 'a', 'd', 'e']);
+    // so do the rows without a value, all of them last
+    const unread = DEVICES.map((row) => (row.id === 'a' ? { ...row, slots: null } : row));
+    expect(sortRows(unread, COLUMNS, { column: 'slots', direction: 'desc' }).map((row) => row.id)).toEqual([
+      'b',
+      'e',
+      'd',
+      'a',
+      'c',
+    ]);
     const { result } = renderHook(() =>
       useTableSort(COLUMNS, DEVICES, { initial: { column: 'slots', direction: 'asc' } }),
     );
@@ -488,6 +498,33 @@ describe('LineChart', () => {
     expect(ends[0]!.className).toContain('pt-1');
     expect(ends[1]!.className).toContain('-translate-y-full');
     expect(screen.getByTestId('calm.chart.y')).toHaveTextContent(/^9k0$/);
+  });
+
+  it('draws nothing for a line without a value, neither a line nor a dot nor its name', () => {
+    mount(
+      <LineChart
+        title="Tokens"
+        series={[
+          { label: 'Large', values: [1, 4] },
+          { label: 'Not measured', values: [] },
+        ]}
+        xLabels={['a', 'b']}
+      />,
+    );
+    expect(screen.getByTestId('calm.chart.plot').querySelectorAll('polyline')).toHaveLength(1);
+    expect(screen.getAllByTestId('calm.chart.dot')).toHaveLength(1);
+    expect(screen.getAllByTestId('calm.chart.end').map((end) => end.textContent)).toEqual(['Large']);
+  });
+});
+
+describe('Meter', () => {
+  it('is full once something is used of nothing, and empty for a figure that is no number', () => {
+    expect(meterFill(1, 0)).toEqual({ px: 96, tone: 'full' });
+    expect(meterFill(0, 0)).toEqual({ px: 0, tone: 'ok' });
+    expect(meterFill(Number.NaN, Number.NaN)).toEqual({ px: 0, tone: 'ok' });
+    mount(<Meter value={2} max={0} />);
+    const meter = screen.getByRole('img', { name: '100 %' });
+    expect(meter).toHaveAttribute('data-tone', 'full');
   });
 });
 
