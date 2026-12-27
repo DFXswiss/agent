@@ -574,8 +574,6 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "vm_slots_total": 4 * TRIES,
-        "vm_slots_free": 4 * TRIES,
         "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB),
     }
     # the test's own work - the signed prompt events, the operation bodies, the device's heartbeat - is done before the
@@ -633,8 +631,6 @@ def test_the_placement_after_the_answer_of_the_private_organization(
     capacity = {
         **CAPACITY,
         "vm_memory_budget_mib": 1 << 20,
-        "vm_slots_total": 4 * TRIES,
-        "vm_slots_free": 4 * TRIES,
         "memory_free_mib": 1 << 20,
     }
     desk.online(keys.device, capacity)

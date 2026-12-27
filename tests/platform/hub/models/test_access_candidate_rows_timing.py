@@ -74,8 +74,6 @@ HUB_LINE = re.compile(r"hub\.request method=POST route=(\S+) kind=\w+ status=(\d
 ROOM = {
     **CAPACITY,
     "vm_memory_budget_mib": 1_048_576,
-    "vm_slots_total": 512,
-    "vm_slots_free": 512,
     "memory_free_mib": 1_048_576,
 }
 """Room for every session the series place on the scene's device; without free RAM for its VM a child waits, with the
