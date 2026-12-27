@@ -17,12 +17,18 @@ pages, as `prflow.live` reads its own. Off, it reads and writes nothing.
 
 Each intent is first held without any record while the hub cannot write it (`Dispatcher.held`): the shared provider of
 DFX Agent's App is missing or not ready (`no_provider`), it acts for another organization than the intent's
-(`other_org`: the hub writes only for the organization whose installation the provider holds), or the merge executor's
+(`other_org`: the hub writes only for the organization whose installation the provider holds), the merge executor's
 scope of the organization is not known yet or does not decide on the intent's repository (`scope_unknown`,
-`github_access.Scope.known`, `Scope.decides`). A held intent is counted as `held:<code>` and logged, and tried again by
-every pass until `store.LIVE_WINDOW` ends; then the planner counts it as carried out at its record (`store.read_done`)
-and, as for a start that brought no run, plans the recovery and after it the question `ask` with `ci_lost`
-(`plan._light`), which the view of the intents shows (`GET /v1/orgs/{org}/pr-intents`).
+`github_access.Scope.known`, `Scope.decides`), or the provider waits out a rate limit (`throttled`). A held intent is
+counted as `held:<code>` and logged, and tried again by every pass until `store.LIVE_WINDOW` ends; then it is lost.
+
+**A lost start is planned again.** A start that surely never left the hub - held until the window ended, `stale`, or
+refused before its first request (`refused:unsent_<code>`: the rate guard held it, its token could not be had, no
+connection was made, `ready_writer.refusal`) - is not carried out (`store.read_done`): the planner records the next one
+under a key of its own while the head still wants it (`plan.standing_key`). Before, it counted as carried out; the start
+of #3218 of DFXswiss/agent on 2026-12-27, planned while the quota was used up, was so spent, and since that repository
+gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them. A start of
+which one request was sent, or that GitHub answered, is never repeated so: its recovery is `ci_recover`.
 
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
@@ -81,7 +87,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.coordinator import light
-from agent_hub.coordinator.writes import RATE_LIMITED, Coordination
+from agent_hub.coordinator.writes import Coordination
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
@@ -93,6 +99,7 @@ from . import live, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 from .plan import RECORDS_WRITES
+from .ready_writer import refusal
 from .start import StartAssessor
 
 LOG = logging.getLogger("agent_hub.prflow")
@@ -135,6 +142,8 @@ platform runs itself (`light.PLATFORM`): the CI controller starts them on the re
 sent (module docstring)."""
 SCOPE_UNKNOWN = live.SCOPE_UNKNOWN
 """Why a start is held while GitHub's answer does not decide on its repository yet (`Dispatcher.held`, `decides`)."""
+THROTTLED = "throttled"
+"""Why a start is held while the provider waits out a rate limit (`Dispatcher.held`)."""
 _WORKFLOW_PATH = re.compile(r"\.github/workflows/([A-Za-z0-9._-]{1,100}\.ya?ml)")
 """A path of `lifecycle.light_workflows` and the file name it is dispatched by."""
 
@@ -164,14 +173,16 @@ class Dispatcher:
         return bool(self._coordination.available())
 
     def held(self, org: UUID) -> str | None:
-        """Why the hub cannot write an intent of `org` now (module docstring), from memory only; None when it can."""
+        """Why the hub cannot write an intent of `org` now (module docstring), from memory only; None when it can. While
+        the provider waits out a rate limit (`DfxAppProvider.paused`) it is `throttled`."""
         if not self._coordination.available():
             return "no_provider"
         if str(org).lower() not in self._coordination.organizations():
             return "other_org"
         if not self._coordination.known():
             return SCOPE_UNKNOWN
-        return None
+        paused = getattr(self._source(), "paused", None)
+        return THROTTLED if paused is not None and paused() else None
 
     def decides(self, repo: str) -> bool:
         """Whether that scope decides on `repo` (`Coordination.decides`, ADR-2842)."""
@@ -199,19 +210,19 @@ class Dispatcher:
             raise live.WriteRefused("not_found")
         provider = self._source()
         if provider is None:
-            raise live.WriteRefused(_code(shared.refusal()))
+            raise live.WriteRefused(_code(shared.refusal()), unsent=True)  # gone since `held`: nothing was sent
         try:
             client = provider.role(ROLE).client(OPERATION, write.repo, tenant=org)
         except DfxAppError as error:
-            raise live.WriteRefused(_code(error.code)) from None
+            raise refusal(error, unsent=True) from None  # no client, so nothing was sent
         workflows = {**({write.repo.lower(): tuple(trusted)} if trusted else {}), **self._workflows}
         live.GitHubWriter(self._call(client), workflows).write(write)
 
     @staticmethod
     def _call(client: Any) -> live.Call:
         """The one call `live.GitHubWriter` makes for a dispatch, through the provider's scoped client: only the
-        `POST` of a workflow dispatch (`_DISPATCH`); GitHub's rate limit is its status, as every other answer of
-        GitHub, and any other failure of the provider its code."""
+        `POST` of a workflow dispatch (`_DISPATCH`); a failure of the provider is its `ready_writer.refusal`: GitHub's
+        rate limit as its status, any other as its code, and `unsent` where the request never left the hub."""
 
         def call(method: str, path: str, body: Mapping[str, Any] | None) -> tuple[int, Any]:
             if method != "POST" or _DISPATCH.fullmatch(path) is None:
@@ -219,9 +230,7 @@ class Dispatcher:
             try:
                 answer = client.request(method, path, json=body)
             except DfxAppError as error:
-                if error.code == RATE_LIMITED and error.status is not None:
-                    return int(error.status), None
-                raise live.WriteRefused(_code(error.code), limited=error.code == "throttled") from None
+                raise refusal(error) from None
             return int(answer.status), answer.data
 
         return call

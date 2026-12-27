@@ -49,6 +49,9 @@ FIND_REVIEW = (
     "SELECT as_of, fact_digest, state = 'DISMISSED' FROM hub.gh_review WHERE id = %s AND owner = %s FOR UPDATE"
 )
 WRITE_REVIEW = _upsert("gh_review", REVIEW_COLUMNS, ("id", "owner"))
+EDITED = "UPDATE hub.gh_review SET edited = true WHERE id = %s AND owner = %s"
+"""The mark of a review an `edited` names, whatever `decide` says of its fact, so every order of the deliveries ends in
+the same mark: GitHub keeps the submission time of an edited review, so nothing orders its texts."""
 WRITE_THREAD = (
     "INSERT INTO hub.gh_review_thread AS t (id, owner, repository_id, number, resolution, seq, written_at, source)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET resolution = CASE"
@@ -59,7 +62,7 @@ WRITE_THREAD = (
 """The merge of a thread's fact (module docstring): its repository and pull request are those of its first fact, the
 resolution the one state every fact named (NULL for none, `conflict` for two), and `seq` and `written_at` those of the
 latest delivery, so the row is the same in every order of the same deliveries."""
-STATEMENTS = (FIND_REVIEW, WRITE_REVIEW, WRITE_THREAD)
+STATEMENTS = (FIND_REVIEW, WRITE_REVIEW, EDITED, WRITE_THREAD)
 """Every statement of the reviews' writes beside `store.STATEMENTS`;
 `tests/platform/hub/ghmirror/test_reviews_timing.py` times each."""
 
@@ -94,5 +97,7 @@ def apply(step: _Step, found: Facts) -> None:
     """Write the fact of one delivery of the reviews (module docstring)."""
     if found.pull_review is not None:
         _review(step, found.pull_review)
+        if found.edited:
+            step.connection.execute(EDITED, (found.pull_review.id, step.delivery.owner))
     if found.thread is not None:
         _thread(step, found.thread)
