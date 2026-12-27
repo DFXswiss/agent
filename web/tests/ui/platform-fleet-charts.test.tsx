@@ -494,14 +494,18 @@ describe('the one state of a device', () => {
         expect(screen.getByTestId('platform-fleet.device.starts.info.text')).toHaveTextContent(text);
         fireEvent.click(screen.getByTestId('platform-fleet.device.starts.info.close'));
       }
-      // the page of the device: a value of its own beside the work, no reason of the state, not opened as attention
+      // the page of the device: a value of its own beside the work in its further values, no reason of the state, and
+      // those values not opened as attention: they stay closed until asked for, as for every calm device
       await act(async () => {
         await router.navigate(`/platform/fleet/${DEVICE}`);
       });
+      const values = await screen.findByTestId('platform-fleet.device.values');
+      expect(values).toHaveAttribute('data-attention', 'false');
+      expect(screen.queryByTestId('platform-fleet.device.starts.detail')).toBeNull();
+      fireEvent.click(screen.getByTestId('platform-fleet.device.values.toggle'));
       const detail = await screen.findByTestId('platform-fleet.device.starts.detail');
       expect(detail).toHaveTextContent(failingText);
       expect(screen.queryByTestId('platform-fleet.device.reasons')).toBeNull();
-      expect(screen.getByTestId('platform-fleet.device.values')).toHaveAttribute('data-attention', 'false');
     }
   });
 
