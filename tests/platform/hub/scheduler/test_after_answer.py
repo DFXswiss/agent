@@ -18,8 +18,10 @@ and the scheduler's worker places them right after the answer, by the rule of `s
   that reached the session before the worker decided, each author once - while a new task notifies nobody, and the
   job `scheduler.reschedule` places a session whose worker never ran (the hub process ended between the answer and
   it).
-- `PUT /v1/tasks/{task}/model` that ends a start on a device without `task.model` creates its successor waiting and
-  answers; the worker places it for the task's model right after the answer, the job when the worker never ran.
+- `PUT /v1/tasks/{task}/model` stores the choice with its open row (`hub.access_pending`) and answers; right after it the
+  notification worker ends a start on a device without `task.model` and creates its successor waiting
+  (`models.choice.after_choice`; in a test at once after the call), which the scheduler's worker places for the model;
+  the job `models.access_pending` and the job `scheduler.reschedule` do each part when its worker never ran.
 
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
 sessions are where the in-request path put them, with the same `session.start` hints, and a placement that fails
@@ -40,6 +42,7 @@ import pytest
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.models import pending
 from agent_hub.scheduler import jobs, load
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE
@@ -1074,14 +1077,14 @@ def successor_of(desk: Desk, task: str, ended_start: str) -> tuple[str, str | No
 def test_a_model_choice_leaves_the_successor_for_the_worker(
     desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The request ends the start on the device without `task.model` and creates its successor waiting, the task
-    `scheduling` without a reason ("queued"); it decides no placement (`load.decide` never runs). The worker places the
-    successor on the device that runs the model, with one `session.start`."""
+    """The start on the device without `task.model` is ended and its successor created waiting, the task `scheduling`
+    without a reason ("queued"); neither decides a placement (`load.decide` never runs). The scheduler's worker places
+    the successor on the device that runs the model, with one `session.start`."""
     task, session = outdated_start(desk)
     published.clear()
 
     def decided(*_args: Any, **_options: Any) -> Any:
-        raise AssertionError("the request decides no placement")
+        raise AssertionError("nothing but the scheduler's worker decides the placement")
 
     with held():
         with monkeypatch.context() as request:
@@ -1119,6 +1122,57 @@ def test_the_successor_of_a_model_choice_whose_worker_never_ran_is_placed_by_the
     scheduler_signals.wait()
     assert successor_of(desk, task, session)[1] == desk.scene.device.id
     assert desk.task(task)["state"] == "starting"
+
+
+class Lost:
+    """A notification worker whose hub process ended before it ran: queued work is gone."""
+
+    def queue(self, _work: Any) -> None:
+        """Nothing runs."""
+
+
+def open_decisions(desk: Desk) -> int:
+    """The owner's changes the hub has not acted on yet, as `GET /v1/me` serves them (`access_decisions`)."""
+    response = desk.scene.writer.browser.get("/v1/me")
+    assert response.status_code == 200, response.text
+    return int(response.json()["access_decisions"]["pending"])
+
+
+def test_a_model_choice_answers_before_the_start_is_ended_and_the_job_ends_it(
+    desk: Desk, published: MemoryPublisher
+) -> None:
+    """The request stores the model and its open row and ends no start itself; the outdated device gets no hint while
+    its start still stands. The hub process ends before the worker ran: `GET /v1/me` counts the open change, and the job
+    `models.access_pending` ends the start and creates the successor, which is then placed."""
+    task, session = outdated_start(desk)
+    published.clear()
+    with pytest.MonkeyPatch.context() as lost:
+        lost.setattr(pending, "worker", Lost())
+        choose_model(desk, task)
+        scheduler_signals.wait()
+    assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", task) == [(CHOSEN,)]
+    assert [(found[0], found[1]) for found in mains(desk, task)] == [(session, "requested")]
+    assert hints(published, kind="reconcile") == []
+    assert open_decisions(desk) == 1
+    later(desk, pending.GRACE_SECONDS + 1)
+    assert pending.left_over(desk.hub.app.state.hub) == 1
+    scheduler_signals.wait()
+    assert successor_of(desk, task, session)[1] == desk.scene.device.id
+    assert desk.task(task)["state"] == "starting"
+    assert open_decisions(desk) == 0
+
+
+def test_a_model_cleared_before_the_worker_ran_ends_no_start(desk: Desk) -> None:
+    """The model is chosen and cleared again before the worker ran: any device may run the task, so the start stays."""
+    task, session = outdated_start(desk)
+    with pytest.MonkeyPatch.context() as lost:
+        lost.setattr(pending, "worker", Lost())
+        choose_model(desk, task)
+    response = desk.scene.writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": None})
+    assert response.status_code == 200, response.text
+    assert [(found[0], found[1]) for found in mains(desk, task)] == [(session, "requested")]
+    assert device_of(desk, session) == desk.scene.other_device.id
+    assert open_decisions(desk) == 0
 
 
 def test_a_model_credential_without_a_device_shows_the_reason(desk: Desk) -> None:

@@ -16,8 +16,8 @@
 
 A given consent and a changed model are occasions to decide the access of the task's live sessions again (ADR-818
 section 6): the request keeps the open decision with its time and trigger, and the hub makes it right after the
-answer (`agent_hub.models.pending`, ADR-1191 section 4). The successor of a start a chosen model ended is placed right
-after the answer as well, by the scheduler's worker (`agent_hub.scheduler.core.AFTER_ANSWER`, ADR-2431).
+answer (`agent_hub.models.pending`, ADR-1191 section 4). There it also ends the starts that wait on a device that does
+not run a chosen model and creates their successors, which the scheduler's worker places (ADR-2431 decision 9).
 
 Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a known task without the right: `403`).
 """
@@ -105,8 +105,9 @@ class ModelBody(Strict):
 def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | None) -> Effects:
     """`PUT /v1/tasks/{task}/model` (module docstring) in one transaction; the effects. A changed model is an
     occasion to decide the access of the task's sessions again (ADR-818 section 6): a required model is served only
-    by the accesses whose catalog allows it. The scheduler's worker, bound to the hub context here, places the
-    successor of a start the choice ended right after the answer (`choice.replace_outdated`, ADR-2431)."""
+    by the accesses whose catalog allows it. The same open row has the worker end the starts on devices that do not
+    run a chosen model and create their successors (`choice.after_choice`); the scheduler's worker, bound to the hub
+    context here, places those (ADR-2431)."""
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
     now = context.clock()

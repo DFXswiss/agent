@@ -57,14 +57,16 @@ from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.http import timing
 from agent_hub.models import access, jobs
+from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, reach, settings
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.subscriptions import shared, verdict
 from agent_hub.urgency import store as urgency_store
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_work_start import PATH as WORK_START
 from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, ROOMY, sized
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
@@ -1382,9 +1384,10 @@ def test_a_model_choice_of_the_private_organization_beside_a_private_only_device
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V25): `PUT /v1/tasks/{task}/model` of a task of the private organization whose main session waits to start
-    on a device without `task.model` (`agent_hub.models.choice.replace_outdated`): the hub ends that start and leaves
-    its successor for the scheduler's worker, which places it for the task's model right after the answer (ADR-2431,
-    `scheduler.reschedule`, `load.choose_reaching`, `load._reached`). With the
+    on a device without `task.model`: right after the answer the notification worker ends that start
+    (`agent_hub.models.choice.after_choice`) and the scheduler's worker places its successor for the task's model
+    (ADR-2431, `scheduler.reschedule`, `load.choose_reaching`, `load._reached`); both are drained after each call,
+    outside its measure. With the
     switch on, the placement reads `PRIVATE_ORG_OF` and judges the serving and the private-only device - both run the
     model, the source does not - by the one rule at the volume bound of 180 candidates (`_judged`: once per request,
     exactly those two, an organization served); every successor lands on the serving device. Every one of `TRIES`
@@ -1397,7 +1400,12 @@ def test_a_model_choice_of_the_private_organization_beside_a_private_only_device
     def put() -> None:
         _ok(writer.browser.put(f"/v1/tasks/{next(chosen)}/model", json={"model_id": OPUS_48}))
 
-    found = _hub_each(put, caplog, line=ANY_LINE)
+    def drained() -> None:  # the notification worker ends the start, then the scheduler's worker places its successor
+        notification_signals.wait()
+        scheduler_signals.wait()
+
+    with real_decisions(keys.hub.app.state.hub):
+        found = _hub_each(put, caplog, after=drained, line=ANY_LINE)
     figure = max(hub for hub, _client in found)
     placed = _newest_on(keys, tasks)
     print(

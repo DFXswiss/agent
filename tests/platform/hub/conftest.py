@@ -1060,9 +1060,9 @@ def start_hub(
 
 
 PLACING_ROUTES = re.compile(r"POST /v1/tasks(/[^/]+/prompts)?|PUT /v1/tasks/[^/]+/model")
-"""`POST /v1/tasks`, `POST /v1/tasks/{task}/prompts` and `PUT /v1/tasks/{task}/model`: each leaves the main session it
-creates for the scheduler's worker right after its answer (ADR-2431 decision 9 as amended,
-`agent_hub.scheduler.core.AFTER_ANSWER`)."""
+"""`POST /v1/tasks`, `POST /v1/tasks/{task}/prompts` and `PUT /v1/tasks/{task}/model`: the main session each creates, or
+has created right after its answer (`agent_hub.models.choice.after_choice`, in a test `inline_decisions`), is left for
+the scheduler's worker (ADR-2431 decision 9 as amended, `agent_hub.scheduler.core.AFTER_ANSWER`)."""
 
 
 def placed_after_the_answer(response: httpx.Response) -> None:
