@@ -1673,8 +1673,8 @@ def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) 
         early,
     )
     with transaction(ops.hub.pool) as connection:
-        [first] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 1)
-        both = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10)
+        [first] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 1, _now(ops))
+        both = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10, _now(ops))
     kept = machine.State.of(_driver(ops, early)[store.OTHERS]["invented-org/invented-older#7"])
     assert kept.order is not None
     assert first["id"] == str(kept.order.id)  # the oldest job, though it is under `others`

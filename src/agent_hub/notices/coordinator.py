@@ -65,7 +65,7 @@ _BEGAN = (
 )
 """When the hub received the session's newest `working`, through the index `session_transition_working`."""
 _LISTED = (
-    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}, now()"
+    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}"
     f" FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
@@ -92,6 +92,7 @@ def listed(
     connection: Any,
     device: UUID,
     limit: int,
+    now: datetime,
     *,
     classes: bool = False,
     outside: bool = False,
@@ -100,9 +101,9 @@ def listed(
     continued: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """At most `limit` prompts the device is to hand now (module docstring), the one with the oldest job first: the room
-    the route's answer leaves (`routes._listed`); none for a `limit` below one. `classes` is the switch
-    `finding_classes` of the hub, which the review prompts follow (`texts.text`, ADR-2294); `outside` is
-    `agent_hub.records.outside.on`, which the hand-back follows (`texts.HAND_BACK_OUTSIDE`), and `hub`
+    the route's answer leaves (`routes._listed`); none for a `limit` below one. `now` is the time of the request.
+    `classes` is the switch `finding_classes` of the hub, which the review prompts follow (`texts.text`, ADR-2294);
+    `outside` is `agent_hub.records.outside.on`, which the hand-back follows (`texts.HAND_BACK_OUTSIDE`), and `hub`
     `agent_hub.records.outside_read.acting`, with which it names the hub's own Ready and merge there
     (`texts.HAND_BACK_OUTSIDE_HUB`). `records` is the switch `records_decide`: a review job ordered before it was on is
     left out then, and the next pass of the coordinator orders anew (`machine.outdated`), as is a job `quick_checks` of
@@ -112,7 +113,7 @@ def listed(
     rows = connection.execute(_LISTED, (store.MODE, device, turns, max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     found: list[tuple[datetime, dict[str, Any]]] = []
-    for turn, value, session, began, at in rows:
+    for turn, value, session, began in rows:
         mid = turn == store.WORKING
         states = () if session in waiting else _states(value)
         jobs = [
@@ -125,7 +126,7 @@ def listed(
         several = sum(state.step not in (CLOSED, HANDED_BACK) for state in states) > 1 or len(jobs) > 1
         # only a hub that leads waits for a subagent that writes a head (`machine._authored`)
         parallel = several and any(order.leads for order, _text in jobs)
-        busy = mid or _begins(states, session, began, at)
+        busy = mid or _begins(states, session, began, now)
         for orders, text in _prompts(jobs, parallel=parallel, mid=busy):
             item = {
                 "id": str(orders[0].id),

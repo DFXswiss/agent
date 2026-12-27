@@ -1221,7 +1221,7 @@ def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: 
 
     assert kinds() == []  # not decided yet
     with transaction(ops.hub.pool) as connection:
-        assert len(coordinator_notices.listed(connection, device, 10)) == 1  # the switch off: as before
+        assert len(coordinator_notices.listed(connection, device, 10, _now(ops))) == 1  # the switch off: as before
     assert _decide(ops, _now(ops)) == {"ordered": 1}
     assert kinds() == ["early_stop"]
     _continued(ops, session, _now(ops))
