@@ -521,7 +521,8 @@ class TestRuns:
     placed_here: dict[str, PlacedHere] = field(default_factory=dict)
     """Per attempt the run of another device that goes on here and that the target did not take up yet."""
     carrying: set[str] = field(default_factory=set)
-    """The attempts of other devices' runs whose job this runner started or took up."""
+    """The attempts of other devices' runs whose job this runner started or took up, or whose VM it deletes because
+    nobody took them up (`untaken_pass`)."""
     placed_known: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` looked at the attempts of the runner before this one (`placed_here`): the target takes them up at
     once, since their leases go on while the device's own runs are still judged."""
@@ -1807,10 +1808,9 @@ class TestRuns:
                 os.unlink(run.files.archive)
 
     async def files_pass(self) -> int:
-        """Remove the result files whose time passed (`resultfiles.Kept.sweep`; the daemon task `workvm`), what is
-        kept for operations that ended (`_operations_pass`) and the attempts nobody took up (`_placed_pass`)."""
+        """Remove the result files whose time passed (`resultfiles.Kept.sweep`; the daemon task `workvm`) and what is
+        kept for operations that ended (`_operations_pass`)."""
         await self._operations_pass()
-        await self._placed_pass()
         return 0 if self.files is None else await self.files.sweep()
 
     async def _operations_pass(self) -> None:
@@ -2088,13 +2088,13 @@ class TestRuns:
             self.forgetting[placement] = task = asyncio.create_task(self.keep.forget(task_id, placement))
             task.add_done_callback(lambda _done: self.forgetting.pop(placement, None))
 
-    async def _placed_pass(self) -> None:
+    async def untaken_pass(self) -> None:
         """Delete the VM of an attempt in `placed_here` whose command's time is over: the hub names no attempts to this
         device any more, so its target never took it up. With a lifetime from the end of the work on (ADR-1849): the
         window nobody needs for the finalization is there for the time until this look, once a round of the daemon task
-        `workvm`. Not while the volume of the slot homes is away: the deletion would count as done while the VM's disk
-        stays (`reconcile`)."""
-        if not self.placed_here or await self.workvms.volume_away():
+        `workvm_untaken`, which waits for no other pass. Not while a fresh look finds the volume of the slot homes
+        away: the deletion would count as done while the VM's disk stays (`reconcile`)."""
+        if not self.placed_here or not await self.workvms.volume_pass():
             return
         for placement, here in list(self.placed_here.items()):
             now, clock = self.store.now(), self.clock()
@@ -2110,6 +2110,7 @@ class TestRuns:
                 pass  # a record nobody can read: nobody can take it up either
             if self.placed_here.pop(placement, None) is None:
                 continue
+            self.carrying.add(placement)  # a look of `reconcile` meanwhile never finds it again
             self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
             await self.workvms.delete(here.vm, reason="restart")
             self._forget_aside(here.task_id, placement)

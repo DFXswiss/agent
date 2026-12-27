@@ -760,6 +760,46 @@ def test_a_start_removes_the_files_of_results_it_no_longer_keeps(tmp_path: Path)
     assert (kept.exists(), gone.exists()) == (True, False)
 
 
+def test_the_removal_of_left_files_spares_those_of_a_run_that_ends_meanwhile(tmp_path: Path) -> None:
+    """A new run has sealed its files but not kept its result yet while the files of before are removed: only that it is
+    carried (`Target.tasks`) says that they are needed."""
+    archive = tmp_path / "files.tar"
+    with sealfile.open_write(archive) as out:
+        out.write(b"archive")
+    made, _logs = make(tmp_path, Hub([{}]))
+    made.scratch = tmp_path / "tmp"
+    root = resultfiles.directory(made.scratch)
+    root.mkdir(parents=True)
+    (root / f"{OPERATION}.{TASK}.parts").write_bytes(b"x")
+    result: dict[str, Any] = {}
+
+    async def body() -> None:
+        sealed, swept = asyncio.Event(), asyncio.Event()
+
+        async def carry(order: Mapping[str, Any]) -> None:
+            await made._seal_files(order, archive, result)
+            sealed.set()
+            await swept.wait()
+
+        made.carry = carry  # type: ignore[method-assign]
+        made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
+        made.resumed.set_result(None)
+        made.follow([{**ORDER, "state": "accepted"}])
+        await sealed.wait()
+        made.runs.placed_known.set()
+        assert made.taking is not None
+        await made.taking
+        assert made.sweeping is not None
+        await made.sweeping
+        assert made.kept == set()
+        swept.set()
+        await made.tasks[PLACEMENT]
+
+    asyncio.run(body())
+    assert "files_transfer" in result
+    assert [path.name for path in root.iterdir()] == [f"{PLACEMENT}.{TASK}.parts"]
+
+
 def test_an_archive_that_does_not_open_leaves_no_parts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     archive = tmp_path / "files.tar"
     with sealfile.open_write(archive) as out:

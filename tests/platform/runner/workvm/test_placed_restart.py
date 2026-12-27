@@ -1231,26 +1231,31 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
         await runs.reconcile()
         await runs.workvms.reconcile()
         ((placement, here),) = runs.placed_here.items()
-        await runs.files_pass()
+        await runs.untaken_pass()
         assert rows(scene[DEVICE_B], VMS) == [("running", None)]
         if case != "record":
             scene[DEVICE_B].world.now += timedelta(seconds=over - 30)
-            await runs.files_pass()
+            await runs.untaken_pass()
             assert rows(scene[DEVICE_B], VMS) == [("running", None)]
             scene[DEVICE_B].world.now += timedelta(seconds=30)
         else:
             begun = {key: value for key, value in here.begun.items() if key != "job_started_at"}
             runs.placed_here[placement] = dataclasses.replace(here, begun=begun)
-        looked = runs.workvms.volume_away
+        looks, delete = runs.workvms.volume_pass, runs.workvms.delete
 
         async def away() -> bool:
-            return True
+            return False
 
-        runs.workvms.volume_away = away
-        await runs.files_pass()  # the deletion would count as done while the VM's disk stays
+        async def looked_again(vm: Any, *, reason: str) -> Any:
+            await runs._placed_go_on()  # the look of a repeated reconciliation, in the other daemon task
+            assert runs.placed_here == {}
+            return await delete(vm, reason=reason)
+
+        runs.workvms.volume_pass = away
+        await runs.untaken_pass()  # the deletion would count as done while the VM's disk stays
         assert rows(scene[DEVICE_B], VMS) == [("running", None)]
-        runs.workvms.volume_away = looked
-        await runs.files_pass()
+        runs.workvms.volume_pass, runs.workvms.delete = looks, looked_again
+        await runs.untaken_pass()
         assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]
         assert disk.removing.is_set() == (case == "stalled")
         disk.goes.set()

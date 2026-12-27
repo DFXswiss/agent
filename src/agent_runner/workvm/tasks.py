@@ -168,6 +168,19 @@ async def run_workvm_placed(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
+async def run_workvm_untaken(context: Any) -> None:
+    """Daemon task `workvm_untaken`: every `INTERVAL` seconds the VMs of other devices' runs nobody took up after a
+    restart go once their time is over (`TestRuns.untaken_pass`). A task of its own: a pass of the other task that takes
+    long, or waits for a disk, never keeps such a VM beyond its lifetime (ADR-1849)."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "untaken_pass", runs_of(context, workvms).untaken_pass())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
+
+
 PROOF_INTERVAL = 5.0
 """How often `workvm_proof` looks for a request: a release waits for the answer."""
 
@@ -191,5 +204,6 @@ TASKS = [
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
     TaskSpec("workvm_placed", run_workvm_placed),
+    TaskSpec("workvm_untaken", run_workvm_untaken),
     TaskSpec("workvm_proof", run_workvm_proof),
 ]

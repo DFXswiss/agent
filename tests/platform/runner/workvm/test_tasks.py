@@ -113,6 +113,9 @@ class FakeRuns:
         self.workvms.calls.append("run_files_pass")
         return 0
 
+    async def untaken_pass(self) -> None:
+        self.workvms.calls.append("untaken_pass")
+
 
 class FakeBrowsers:
     def __init__(self, workvms: FakeWorkVms) -> None:
@@ -136,6 +139,7 @@ def test_task_is_registered() -> None:
         TaskSpec("workvm_health", tasks.run_workvm_health),
         TaskSpec("workvm_disk", tasks.run_workvm_disk),
         TaskSpec("workvm_placed", tasks.run_workvm_placed),
+        TaskSpec("workvm_untaken", tasks.run_workvm_untaken),
         TaskSpec("workvm_proof", tasks.run_workvm_proof),
     ] == tasks.TASKS
 
@@ -148,6 +152,7 @@ def test_without_work_vms_the_task_ends_at_once(monkeypatch: pytest.MonkeyPatch)
     assert asyncio.run(tasks.run_workvm_health(context)) is None
     assert asyncio.run(tasks.run_workvm_disk(context)) is None
     assert asyncio.run(tasks.run_workvm_placed(context)) is None
+    assert asyncio.run(tasks.run_workvm_untaken(context)) is None
     assert asyncio.run(tasks.run_workvm_proof(context)) is None
     # work VMs without the hub's placements (a standalone harness): nothing to hold against its word
     monkeypatch.setattr(tasks, "workvms_for", lambda context: SimpleNamespace(deps=SimpleNamespace(placed=None)))
@@ -212,6 +217,42 @@ def test_the_guard_looks_at_the_boundary_while_another_pass_hangs(monkeypatch: p
         return workvms.calls
 
     assert asyncio.run(run()).count("guard_pass") >= 3
+
+
+@pytest.mark.parametrize("hangs", ["left_over", "idle_pass", "files_pass"])
+def test_the_vms_nobody_took_up_are_looked_at_while_another_pass_hangs(
+    monkeypatch: pytest.MonkeyPatch, hangs: str
+) -> None:
+    """Red before: this look was the last step of the other task's round, so one that hung on a disk kept such a VM for
+    as long, beyond its lifetime."""
+    monkeypatch.setattr(tasks, "INTERVAL", 0.01)
+
+    async def run() -> list[str]:
+        stopping, never, hanging = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        workvms = FakeWorkVms(stopping, passes=99)
+        runs = FakeRuns(workvms)
+
+        async def hang() -> None:
+            hanging.set()
+            await never.wait()
+
+        setattr(runs if hangs == "files_pass" else workvms, hangs, hang)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        monkeypatch.setattr(tasks, "runs_of", lambda context, found: runs)
+        context = SimpleNamespace(stopping=stopping)
+        running = [asyncio.create_task(run(context)) for run in (tasks.run_workvm, tasks.run_workvm_untaken)]
+        async with asyncio.timeout(5):
+            await hanging.wait()
+            seen = workvms.calls.count("untaken_pass")
+            while workvms.calls.count("untaken_pass") < seen + 3:
+                await asyncio.sleep(0.01)
+        stopping.set()
+        for task in running:
+            task.cancel()
+        await asyncio.wait(running, timeout=5)
+        return workvms.calls
+
+    assert asyncio.run(run()).count("untaken_pass") >= 3
 
 
 def test_the_first_round_of_the_guard_follows_the_start_reconciliation(monkeypatch: pytest.MonkeyPatch) -> None:
