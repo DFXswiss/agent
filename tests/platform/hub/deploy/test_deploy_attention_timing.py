@@ -15,7 +15,8 @@ writes that derive a target's records (`POST .../proposals`, `PUT .../status`), 
 them since #1925 (`PUT .../ask` and `POST .../retire` of a target with an open request). The job `deploy.attention` is
 held to the same bound per statement: the three statements of its look for due targets (`attention.due`:
 `_EXPIRED`, one page of `_OPEN_PAGE`, the first and one in the middle, and one page of `_LOST_PAGE`) and the derivation
-of one target whose ten records stand (`attention.refresh`), each timed `CALLS` times in a transaction rolled back.
+of one target whose ten records stand (`attention.refresh`), each timed `CALLS` times in a transaction rolled back, and
+so is the one statement of the previous hub code in place of the pages (`PREVIOUS_OPEN`).
 Every one of them stays below 100 ms, and the suite's statement guard holds every statement to the same bound.
 """
 
@@ -45,6 +46,8 @@ ASKED = 10
 TASKS = 100_000
 OWN_TASKS = 20_000
 OWN_DEPLOYS = 200
+PREVIOUS_OPEN = "SELECT DISTINCT target_id FROM hub.deploy_entry WHERE kind = 'proposal' AND not_after > %(now)s"
+"""The look of the hub code before #3162, which runs on this schema until the new hub starts and after a step back."""
 VOLUME = """
 CREATE TEMP TABLE seed_org AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS wg, k
 FROM generate_series(1, %(orgs)s) AS k;
@@ -259,6 +262,9 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
                 connection,
                 lambda c, cursor=cursor: c.execute(attention._OPEN_PAGE, (*cursor, attention.OPEN_PAGE)).fetchall(),
             )
+        measured["job deploy.attention: the open proposals in one statement (PREVIOUS_OPEN)"] = timed_statement(
+            connection, lambda c: c.execute(PREVIOUS_OPEN, now).fetchall()
+        )
         measured["job deploy.attention: one page of the access look (_LOST_PAGE)"] = timed_statement(
             connection, lambda c: c.execute(attention._LOST_PAGE, (*middle, attention.LOST_PAGE)).fetchall()
         )

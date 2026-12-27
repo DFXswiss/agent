@@ -7,14 +7,28 @@ every later reader; outside such a block `once` always reads, so no other route 
 
 A result may be kept only for rows the transaction itself does not write: a repeatable-read transaction sees no other
 transaction's change, so a second read would give the same rows. A reader must not change what `once` returned.
+
+**Lists without rows** (`foresee`, `rows`). Most of the lists of a device's state are empty most of the time, and each
+was asked with a round trip of its own. Eight devices that asked at once spent most of their time in these round trips:
+each one wakes a backend and then a thread of the hub, which is dear when the two run on different cores. `foresee`
+counts the rows of many lists in one statement, and `rows` then answers a list without rows with no statement of its
+own. Both take the same `Read`, a query with its values, and a list counts as empty only for exactly that query and
+those values, inside the same snapshot: so `rows` gives what the query itself would give, and a read nobody foresaw is
+simply sent. The rule above holds here as well: only rows the transaction does not write before it reads them.
+
+**Reads sent ahead** (`foresee` with `ahead`). Reads that usually have rows go out beside that count in one pipeline, as
+those of `agent_hub.tasks.completion.report`: the request waits once for all of them, and `rows` gives each its rows.
+The lists that do have rows follow in a second pipeline, so a device with work waits once for all of these as well.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterator
-from contextlib import contextmanager
+import functools
+import re
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 _KEPT: ContextVar[tuple[object, dict[Hashable, Any]] | None] = ContextVar("agent_hub_db_kept", default=None)
 
@@ -39,3 +53,97 @@ def once[T](connection: object, key: Hashable, read: Callable[[], T]) -> T:
     if key not in values:
         values[key] = read()
     return cast(T, values[key])
+
+
+class Read(NamedTuple):
+    """A list the snapshot may read: its query and the query's values, by position or by name."""
+
+    query: str
+    params: Sequence[Any] | Mapping[str, Any]
+
+
+_EMPTY = "agent_hub.db.kept.empty"
+"""The first part of the key under which the values of a query whose list has no rows are kept."""
+_ROWS = "agent_hub.db.kept.rows"
+"""The first part of the key under which the rows of a read sent ahead are kept."""
+_ALL: ContextVar[bool] = ContextVar("agent_hub_db_kept_all", default=False)
+_PLACE = re.compile(r"%(?:\((\w+)\))?([sbt%])")
+"""A placeholder of psycopg: by position, by name, or the escaped `%%`."""
+
+
+@contextmanager
+def every_list() -> Iterator[None]:
+    """Inside the block `rows` sends every query, also one whose list has no rows: for a read whose purpose is that its
+    statements run (`agent_hub.device.rehearsal`)."""
+    token = _ALL.set(True)
+    try:
+        yield
+    finally:
+        _ALL.reset(token)
+
+
+@functools.lru_cache(maxsize=256)
+def _counting(queries: tuple[str, ...]) -> tuple[str, tuple[tuple[tuple[str, int | str], ...], ...]]:
+    """The one statement that counts the rows of each of `queries`, and per query the names its values get in it. The
+    count reads a query as the query itself is read (`EXISTS` would let the planner bet on an early first row, and a
+    list without rows never has one)."""
+    parts, names = [], []
+    for number, query in enumerate(queries):
+        given: dict[str, int | str] = {}
+
+        def named(found: re.Match[str], number: int = number, given: dict[str, int | str] = given) -> str:
+            name, form = found.groups()
+            if form == "%":
+                return "%%"
+            key = f"r{number}_{len(given) if name is None else name}"
+            given[key] = len(given) if name is None else name
+            return f"%({key}){form}"
+
+        parts.append(f"(SELECT count(*) FROM ({_PLACE.sub(named, query)}) r{number})")
+        names.append(tuple(given.items()))
+    return "SELECT " + ", ".join(parts), tuple(names)
+
+
+def foresee(connection: Any, lists: Sequence[Read], ahead: Sequence[Read] = ()) -> None:
+    """Count the rows of `lists` in one statement and keep, for the snapshot, which of them have none; send the reads
+    `ahead` beside it in one pipeline and keep their rows, and then those of `lists` that have rows in another one
+    (`rows` answers all of them). No read may depend on another. Without a read, or outside a `snapshot` of this
+    connection, it does nothing."""
+    found = _KEPT.get()
+    if not (lists or ahead) or found is None or found[0] is not connection:
+        return
+    query, names = _counting(tuple(read.query for read in lists))
+    values = {
+        key: cast(Any, read.params)[place] for read, given in zip(lists, names, strict=True) for key, place in given
+    }
+    counting = [Read(query, values)] if lists else []
+    answers = _together(connection, [*counting, *ahead])
+    counts, sent = (answers[0][0], answers[1:]) if lists else ((), answers)
+    full = []
+    for read, count in zip(lists, counts, strict=True):
+        if count:
+            full.append(read)
+        else:
+            found[1].setdefault((_EMPTY, read.query), []).append(read.params)
+    for read, kept_rows in zip([*ahead, *full], [*sent, *_together(connection, full)], strict=True):
+        found[1].setdefault((_ROWS, read.query), []).append((read.params, kept_rows))
+
+
+def _together(connection: Any, reads: Sequence[Read]) -> list[list[Any]]:
+    """The rows of each of `reads`, sent in one pipeline; a single one goes without, which would only add a wait."""
+    with connection.pipeline() if len(reads) > 1 else nullcontext():
+        cursors = [connection.execute(read.query, read.params) for read in reads]
+    return [cursor.fetchall() for cursor in cursors]
+
+
+def rows(connection: Any, read: Read) -> list[Any]:
+    """The rows of `read`: those `foresee` read, or none where it counted none, for the same query and values in
+    this snapshot and without a statement; else those the query gives."""
+    found = _KEPT.get()
+    if found is not None and found[0] is connection:
+        for params, kept_rows in found[1].get((_ROWS, read.query), ()):
+            if params == read.params:
+                return list(kept_rows)
+        if not _ALL.get() and read.params in found[1].get((_EMPTY, read.query), ()):
+            return []
+    return cast(list[Any], connection.execute(read.query, read.params).fetchall())
