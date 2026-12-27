@@ -27,6 +27,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import (
@@ -66,9 +67,10 @@ def intersect(profiles: Iterable[Profile]) -> Profile | None:
 
 
 def definitions(connection: Connection, org_id: UUID | str, wg_id: UUID | str) -> dict[str, Definition]:
-    """Every profile name usable in the workgroup with what it resolves to (module docstring)."""
+    """Every profile name usable in the workgroup with what it resolves to (module docstring); read once in the
+    registration of a `subagent.request` (`kept.once_registered`)."""
     pair = (str(UUID(str(org_id))), str(UUID(str(wg_id))))  # in any form PostgreSQL reads, as canonical text
-    return definitions_many(connection, [pair])[pair[1]]
+    return kept.once_registered(connection, (_DEFINITIONS, pair), lambda: definitions_many(connection, [pair])[pair[1]])
 
 
 def definitions_many(connection: Connection, workgroups: Sequence[tuple[str, str]]) -> dict[str, dict[str, Definition]]:
@@ -125,22 +127,13 @@ def effective_many(
     estimates it at the number of IDs. Before, one recursive statement read the chains: the planner takes ten steps of
     ten times the start rows for a recursive union, so for the 664 sessions of a device (`GET /v1/device/state`) it
     estimated 67,064 rows at a cost of about 568,000, above `jit_optimize_above_cost`, and the statement spent 69.5
-    ms of its 70.5 ms compiling its plan (ADR-1191, the violation V1 of `docs/platform/hub-call-inventory.md`)."""
-    starts = connection.execute(_STARTS, (uuid_array(session_ids),)).fetchall()
-    # every ancestor by its ID: its parent and its own snapshot; a chain ends at a session without a parent (or at a
-    # parent the hub no longer holds, as the recursive read did)
-    ancestors: dict[str, tuple[str | None, Any]] = {str(row[0]): (row[1], row[2]) for row in starts}
-    asked: set[str] = set()
-    wanted = {parent for parent, _own in ancestors.values() if parent is not None and parent not in ancestors}
-    while wanted:
-        asked |= wanted
-        level = connection.execute(_PARENTS, (uuid_array(sorted(wanted)),)).fetchall()
-        ancestors.update({str(row[0]): (None if row[1] is None else str(row[1]), row[2]) for row in level})
-        wanted = {
-            parent
-            for parent, _own in ancestors.values()
-            if parent is not None and parent not in ancestors and parent not in asked
-        }
+    ms of its 70.5 ms compiling its plan (ADR-1191, the violation V1 of `docs/platform/hub-call-inventory.md`).
+
+    The registration of a `subagent.request` reads the chains of the same sessions once (`kept.once_registered`): its
+    parent's with and without the computed profile, and its new child's for the frame and for the answer."""
+    starts, ancestors = kept.once_registered(
+        connection, (_STARTS, tuple(map(str, session_ids))), lambda: _chains(connection, session_ids)
+    )
     found: dict[str, Profile | None] = {}
     for start, first, own, task, orchestrating in starts:
         # the computed profile of an orchestrator session first (its name wins), every snapshot along the chain
@@ -158,6 +151,29 @@ def effective_many(
             snapshots.append(task)
         found[str(start)] = intersect(profile for profile in map(from_json, snapshots) if profile is not None)
     return found
+
+
+def _chains(
+    connection: Connection, session_ids: Sequence[UUID | str]
+) -> tuple[list[tuple[Any, ...]], dict[str, tuple[str | None, Any]]]:
+    """The rows of `_STARTS` of `session_ids`, and every session of their chains by its ID with its parent and its own
+    snapshot (`effective_many`)."""
+    starts = connection.execute(_STARTS, (uuid_array(session_ids),)).fetchall()
+    # every ancestor by its ID: its parent and its own snapshot; a chain ends at a session without a parent (or at a
+    # parent the hub no longer holds, as the recursive read did)
+    ancestors: dict[str, tuple[str | None, Any]] = {str(row[0]): (row[1], row[2]) for row in starts}
+    asked: set[str] = set()
+    wanted = {parent for parent, _own in ancestors.values() if parent is not None and parent not in ancestors}
+    while wanted:
+        asked |= wanted
+        level = connection.execute(_PARENTS, (uuid_array(sorted(wanted)),)).fetchall()
+        ancestors.update({str(row[0]): (None if row[1] is None else str(row[1]), row[2]) for row in level})
+        wanted = {
+            parent
+            for parent, _own in ancestors.values()
+            if parent is not None and parent not in ancestors and parent not in asked
+        }
+    return starts, ancestors
 
 
 _STARTS = (

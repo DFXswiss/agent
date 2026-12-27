@@ -388,23 +388,26 @@ def booked_many(
     found = dict.fromkeys(wanted, 0)
     if not wanted:
         return found
-    rows = connection.execute(
+    # both go out before the first answer is read: in a pipeline (`agent_hub.operations.register`) one wait for the two
+    moves = connection.execute(
         "SELECT s.release_target::text, s.task_id FROM hub.session s WHERE s.release_target = ANY(%s::uuid[])"
         " AND s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL"
         " UNION ALL SELECT s.device_id::text, s.task_id FROM hub.session s WHERE s.device_id = ANY(%s::uuid[])"
         " AND s.moved_from IS NOT NULL AND s.vm_id IS NULL AND s.state NOT IN ('stopped', 'failed')",
         (wanted, wanted),
-    ).fetchall()
-    moving = [(str(device), str(task)) for device, task in rows if without is None or str(task) != str(without)]
-    needs = need_many(connection, (task for _device, task in moving), now)
-    for device, task in moving:
-        found[device] += needs[task]
+    )
     granted = connection.execute(
         "SELECT target::text, COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target = ANY(%s::uuid[])"
         " AND closed_at IS NULL AND expires_at > %s GROUP BY target",
         (wanted, now),
-    ).fetchall()
-    for device, mib in granted:
+    )
+    moving = [
+        (str(device), str(task)) for device, task in moves.fetchall() if without is None or str(task) != str(without)
+    ]
+    needs = need_many(connection, (task for _device, task in moving), now)
+    for device, task in moving:
+        found[device] += needs[task]
+    for device, mib in granted.fetchall():
         found[str(device)] += int(mib)
     for device, mib in unstarted_many(connection, wanted, now).items():
         found[device] += mib

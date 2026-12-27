@@ -143,6 +143,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import room as capacity_room
+from agent_hub.db import kept
 from agent_hub.device import runner_version
 from agent_hub.device.features import (
     CAPACITY_MOVE,
@@ -227,14 +228,38 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     """The child stays with its parent: a test workgroup (ADR-112, its VM is the task's) or a task that holds a
     dedicated Mac (a succeeded `mac.request` without a later succeeded `mac.release`, ADR-325: the Mac is steered by
     its parent's device)."""
-    row = connection.execute(
+    row = kept.once_registered(connection, ("placement.bound", task.id), lambda: _bound_row(connection, task))
+    return bool(row is not None and (row[0] or row[1]))
+
+
+def _inputs(connection: Connection, task: TaskRow, now: datetime, online_seconds: int) -> load.Inputs:
+    """The scheduler's inputs for a child of the task, judged for its model (`load.for_model`), without their disk
+    reservations: nothing before `load.refreshed` judges them, and it reads them after the placement lock (as
+    `load.decide`). Read once per registration (`kept.once_registered`): a reviewer no device could ever start is
+    placed again as an ordinary child, and only what `load.refreshed` and `with_room` read after the lock is read again
+    for that second placement."""
+    return kept.once_registered(
+        connection,
+        ("placement.inputs", task.id, now, online_seconds),
+        lambda: load.for_model(
+            connection,
+            load.inputs(
+                connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False
+            ),
+            load.task_model(connection, task.id),
+        ),
+    )
+
+
+def _bound_row(connection: Connection, task: TaskRow) -> tuple[Any, ...] | None:
+    """Whether the task's workgroup shares one VM per task, and whether the task holds a dedicated Mac (`_bound`)."""
+    return connection.execute(
         "SELECT COALESCE((SELECT vm_per_task FROM hub.wg_vm_policy WHERE wg_id = %s), false),"
         " EXISTS (SELECT 1 FROM hub.operation r WHERE r.task_id = %s AND r.type = 'mac.request'"
         " AND r.state = 'succeeded' AND NOT EXISTS (SELECT 1 FROM hub.operation x WHERE x.task_id = r.task_id"
         " AND x.type = 'mac.release' AND x.state = 'succeeded' AND x.created_at >= r.created_at))",
         (task.wg_id, task.id),
     ).fetchone()
-    return bool(row is not None and (row[0] or row[1]))
 
 
 def outdated_parent(connection: Connection, task: TaskRow, parent_device: UUID) -> bool:
@@ -332,12 +357,7 @@ def _by_order(
         return None  # its only usable device is the parent's, which never takes a child of its own program (ADR-1882)
     # only devices that run the task's program (ADR-1027) and, for a child of its own program, that program's runtime
     # (`load.with_runtime`, ADR-1882); the parent's device is a candidate only for a child of the task's program
-    # without their disk reservations: nothing before `refreshed` judges them, and it reads them (as `load.decide`)
-    found = load.for_model(
-        connection,
-        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
-        load.task_model(connection, task.id),
-    )
+    found = _inputs(connection, task, now, online_seconds)
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
     if needs is not None:  # and what its access needs of the device (ADR-1882, `Combination.needs`)
@@ -564,12 +584,7 @@ def _beside_parent(
         return None if old or not parent_runs else parent_device
     # only devices that run the task's program (ADR-1027) and, for a child of its own program, that program's runtime
     # (`load.with_runtime`, ADR-1882); the parent's device is a candidate only for a child of the task's program
-    # without their disk reservations: nothing before `refreshed` judges them, and it reads them (as `load.decide`)
-    found = load.for_model(
-        connection,
-        load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
-        load.task_model(connection, task.id),
-    )
+    found = _inputs(connection, task, now, online_seconds)
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)
     if needs is not None:  # and what its access needs of the device (ADR-1882, `Combination.needs`)

@@ -178,9 +178,12 @@ def counts(
     if locked:
         lock(connection)
     params = {"devices": list(device_ids), "incoming": incoming}
-    found = {str(row[0]): int(row[1]) for row in connection.execute(COUNTS, params).fetchall()}
-    if _bound["central_images"]:
-        for row in connection.execute(IMAGE_BUILDS, {"devices": params["devices"]}).fetchall():
+    # both go out before the first answer is read: in a pipeline (`agent_hub.operations.register`) one wait for the two
+    counted = connection.execute(COUNTS, params)
+    builds = connection.execute(IMAGE_BUILDS, {"devices": params["devices"]}) if _bound["central_images"] else None
+    found = {str(row[0]): int(row[1]) for row in counted.fetchall()}
+    if builds is not None:
+        for row in builds.fetchall():
             found[str(row[0])] = found.get(str(row[0]), 0) + int(row[1])
     return {str(device): found.get(str(device), 0) for device in device_ids}
 
