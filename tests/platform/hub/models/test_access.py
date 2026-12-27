@@ -21,7 +21,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
@@ -52,6 +52,19 @@ def test_the_steps_of_a_preference_and_the_picker_walks_the_same() -> None:
     assert access.plan("api_key") == ("api_key",)
     assert access.plan("platform") == ("platform",)
     assert access.plan("other") == ()
+    # bound to a family, only its steps: the second program's session walks the same ones as the first's, never DFX
+    # access; a relayed family has no step at all
+    for family in ("claude", "openai"):
+        assert access.plan("auto", family) == ("subscription", "api_key", OPERATOR)
+        assert access.plan("subscription", family) == ("subscription", OPERATOR)
+        assert access.plan("api_key", family) == ("api_key",)
+        assert access.plan("platform", family) == ("subscription", "api_key", OPERATOR)
+        assert [access.family_of(step, family) for step in ("subscription", OPERATOR, "platform")] == [
+            family,
+            family,
+            "openrouter",
+        ]
+    assert access.family_of("subscription", None) == access.family_of("subscription", "google") == "claude"
     # the model picker walks the steps of the decision: the values it named by hand before ADR-818
     walked, kinds = dict(choice.PREFERRED), dict(choice.CATALOG_KIND)
     assert walked == {
@@ -376,10 +389,13 @@ def test_the_selection_figure_is_the_product_of_the_5_hour_and_the_week_share() 
 
 
 def _obeys(keys: Keys, session: str, obeys: bool = True) -> None:
-    """The runner of the session's device announced (or not) that it carries the access orders out."""
+    """The runner of the session's device announced (or not) that it carries the access orders out; what it opens of
+    the second program's records (`model.program_records`) stays as announced."""
     keys.execute(
-        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        "UPDATE hub.device SET features = %s::text[] || ARRAY(SELECT f FROM unnest(features) f WHERE f = %s)"
+        " WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
         [MODEL_ACCESS_ORDER] if obeys else [],
+        PROGRAM_RECORDS,
         session,
     )
 

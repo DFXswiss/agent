@@ -27,7 +27,7 @@ among the others, and nothing of the record's routes asks for it. The rotation o
 subscriptions sealed again, over the key holders of the volume (each rotation a single request). Every route is also
 taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest
 statement of its requests; the bound holds for both figures of every route. The release of the record by the one rule
-of the organization's subscriptions (`access.org_released`, `access.released_owners`: `eligible_owners` at the volume)
+of the organization's subscriptions (`access._served`, `access.released_owners`: `eligible_owners` at the volume)
 is measured on its own, without any relay."""
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from agent_hub.agents import review_child
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS
 from agent_hub.http import timing
-from agent_hub.models import access
+from agent_hub.models import access, combinations
 from agent_hub.subscriptions import orgowned
 from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
@@ -156,9 +156,9 @@ def _slowest_run(call: Callable[[], object]) -> float:
 
 def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
     """The statements the access decision of a session pinned to the second program adds (`access.org_record` over
-    `ORG_RECORD`, the release by the one rule `access.org_released`, module docstring) and the whole decision of check
-    H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the organization's
-    record first, then the owner's own)."""
+    `ORG_RECORD`, the release by the one rule `access.released_owners`, module docstring) and the whole decision of
+    check H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the owner's own
+    record first, then the organization's)."""
     _accepted(monkeypatch, accepted=True)
     org, device, owner = UUID(studio.org), UUID(executor.id), UUID(studio.scene.writer.id)
     features = studio.hub.config.features
@@ -191,10 +191,11 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
             platform=None,
             now=studio.hub.clock(),
             root_key=root,
+            pinned=combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION),
         )
-        assert access.org_released(connection, facts)
-        found["access decision: access.org_released (the one rule of the organization's subscriptions)"] = _slowest_run(
-            lambda: access.org_released(connection, facts)
+        assert access._served(connection, facts, org)
+        found["access decision: access._served (the organization's record and its release)"] = _slowest_run(
+            lambda: access._served(connection, facts, org)
         )
 
         def decide() -> object:

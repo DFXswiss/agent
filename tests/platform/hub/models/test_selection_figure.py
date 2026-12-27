@@ -17,6 +17,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
 from agent_hub.models.access import FILE, SHARED, Order
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
@@ -117,6 +118,69 @@ def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> 
     assert access.OWN_CANDIDATE not in _candidates(keys, barred)
 
 
+@programs.both
+def test_the_own_and_the_organizations_subscription_compete_by_their_figures(
+    keys: Keys, program: programs.Program
+) -> None:
+    """The one walk of both agent programs (ADR-818 section 2): the own subscription and the organization's compete by
+    the figure once the owner's setting or the task's consent lets the session cross, and only then; without an own
+    subscription the organization's serves anyway. A running session stays where it is, whatever the figures say."""
+    _settings(keys, "auto", own_to_dfx=True)
+    shared = program.shared(keys, 40, 40)  # 60 % x 60 % = 36 %
+    alone = program.session(keys)
+    assert _decide(keys, alone, _now(keys), applied=True) == Order("subscription", SHARED, shared)
+    program.own(keys, 20, 60)  # 80 % x 40 % = 32 %
+    crossing = program.session(keys)
+    assert _decide(keys, crossing, _now(keys), applied=True) == Order("subscription", SHARED, shared)
+    assert _figure(keys, crossing, shared) == pytest.approx(36.0)
+    assert _figure(keys, crossing, access.OWN_CANDIDATE) == pytest.approx(32.0)
+    # the organization's one is used further: the own one has the higher figure now and takes the next session, while
+    # the sessions that run keep theirs
+    _shared_reading(keys, shared, 50, 40)  # 50 % x 60 % = 30 %
+    own = program.session(keys)
+    assert _decide(keys, own, _now(keys), applied=True) == Order("subscription", "own")
+    _again(keys, crossing, access.READING)
+    assert _current(keys, crossing)[1:4] == ("subscription", SHARED, shared)
+    _shared_reading(keys, shared, 0, 0)
+    _again(keys, own, access.READING)
+    assert _current(keys, own)[1:4] == ("subscription", "own", None)
+    # without the setting the own one is the only one, however little it has left; the task's consent opens the other
+    _settings(keys, "auto")
+    barred = program.session(keys)
+    assert _decide(keys, barred, _now(keys), applied=True) == Order("subscription", "own")
+    assert access.OWN_CANDIDATE not in _candidates(keys, barred)
+    consented = program.session(keys)
+    _task(keys, consented, model_consent=True)
+    assert _decide(keys, consented, _now(keys), applied=True) == Order("subscription", SHARED, shared)
+    # the setting withdrawn, a session of an owner with an own subscription leaves the organization's
+    _again(keys, crossing, access.SETTING)
+    assert _current(keys, crossing)[1:4] == ("subscription", "own", None)
+
+
+@programs.both
+def test_a_used_up_own_subscription_waits_unless_the_session_may_cross(keys: Keys, program: programs.Program) -> None:
+    """The own subscription used up: without the setting the session waits on it although the organization's is free,
+    with it that one serves. Everything used up, it waits for the earliest release; nothing at all, it gets none."""
+    _settings(keys, "subscription")
+    writer = keys.bill.scene.writer.id
+    session = program.session(keys)
+    assert _decide(keys, session, _now(keys)) == program.nothing()
+    program.own(keys, 10, 10)
+    shared = program.shared(keys, 50, 50)
+    _mark(keys, program.key(writer), "exhausted", session, until=_now(keys) + timedelta(hours=2))
+    _wait(keys, 1)
+    order = _decide(keys, session, _now(keys))
+    assert order is not None
+    assert (order.kind, order.source, order.key, order.wait_until is None) == ("subscription", "own", None, False)
+    _settings(keys, "subscription", own_to_dfx=True)
+    assert _decide(keys, session, _now(keys)) == Order("subscription", SHARED, shared)
+    _mark(keys, shared, "exhausted", session, until=_now(keys) + timedelta(hours=1))
+    _wait(keys, 1)
+    order = _decide(keys, session, _now(keys))
+    assert order is not None
+    assert (order.kind, order.source, order.key, order.wait_until is None) == ("subscription", SHARED, shared, False)
+
+
 def test_the_own_subscription_is_no_candidate_when_its_catalog_does_not_serve_the_model(keys: Keys) -> None:
     """A required model the subscriptions' catalog does not allow: the own free subscription was never compared, so
     the decision log lists it nowhere - and the pool is not looked at for it either (`access._higher_pool`)."""
@@ -147,16 +211,17 @@ def _json(value: object) -> str:
     return json.dumps(value)
 
 
-def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys) -> None:
+@programs.both
+def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys, program: programs.Program) -> None:
     """A review child of a parent that runs on a subscription takes the highest figure, not its parent's; the parent
     keeps running where it is - no forced interruption."""
     _settings(keys, "subscription")
-    parent_on, higher = _shared(keys, 10, 10), _shared(keys, 50, 50)  # 81 % and 25 %
-    parent = _session(keys)
+    parent_on, higher = program.shared(keys, 10, 10), program.shared(keys, 50, 50)  # 81 % and 25 %
+    parent = program.session(keys)
     assert _decide(keys, parent, _now(keys), applied=True) == Order("subscription", SHARED, parent_on)
     # the parent's subscription is used further: 81 % becomes 9 %, the other one is the highest now
     _shared_reading(keys, parent_on, 70, 70)
-    children = [_child(keys, parent, model_id=OPUS) for _ in range(3)]
+    children = [program.pinned(keys, _child(keys, parent, model_id=OPUS)) for _ in range(3)]
     for child in children:
         assert _decide(keys, child, _now(keys), trigger=access.CHILD, applied=True) == Order(
             "subscription", SHARED, higher
@@ -166,12 +231,13 @@ def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys) -> N
     assert _current(keys, parent)[1:4] == ("subscription", SHARED, parent_on)
 
 
-def test_placements_in_flight_never_invert_the_order_of_the_figures(keys: Keys) -> None:
+@programs.both
+def test_placements_in_flight_never_invert_the_order_of_the_figures(keys: Keys, program: programs.Program) -> None:
     """Many concurrent starts land on the subscription with the higher figure until a reading changes it: the old
     penalty of 10 points per placement would have sent the third start to the lower one."""
     _settings(keys, "subscription")
-    high, low = _shared(keys, 40, 40), _shared(keys, 20, 60)  # 36 % and 32 %
-    sessions = [_session(keys, keys.issuer if n % 2 else None) for n in range(6)]
+    high, low = program.shared(keys, 40, 40), program.shared(keys, 20, 60)  # 36 % and 32 %
+    sessions = [program.session(keys, keys.issuer if n % 2 else None) for n in range(6)]
     for n, session in enumerate(sessions):
         assert _decide(keys, session, _now(keys) + timedelta(seconds=n + 1), applied=True) == Order(
             "subscription", SHARED, high
@@ -181,42 +247,43 @@ def test_placements_in_flight_never_invert_the_order_of_the_figures(keys: Keys) 
     assert (found[low]["placements"], found[low]["rank"]) == (0, pytest.approx(32.0))
 
 
-def test_equal_figures_tie_by_placements_then_key(keys: Keys) -> None:
+@programs.both
+def test_equal_figures_tie_by_placements_then_key(keys: Keys, program: programs.Program) -> None:
     _settings(keys, "subscription")
-    one, two = sorted([_shared(keys, 40, 40), _shared(keys, 40, 40)])
-    first = _session(keys)
+    one, two = sorted([program.shared(keys, 40, 40), program.shared(keys, 40, 40)])
+    first = program.session(keys)
     at = _now(keys)
     assert _decide(keys, first, at + timedelta(seconds=1), applied=True) == Order("subscription", SHARED, one)  # key
-    second = _session(keys)
+    second = program.session(keys)
     # the same figure: the one without a placement since its reading
     assert _decide(keys, second, at + timedelta(seconds=2), applied=True) == Order("subscription", SHARED, two)
 
 
-def test_a_subscription_without_a_reading_never_outranks_a_measured_one(keys: Keys) -> None:
-    writer = keys.bill.scene.writer.id
+@programs.both
+def test_a_subscription_without_a_reading_never_outranks_a_measured_one(keys: Keys, program: programs.Program) -> None:
     _settings(keys, "auto", own_to_dfx=True)
-    _record(keys, writer, SUBSCRIPTION)  # the own subscription, never read
-    unread = _shared(keys)
-    measured = _shared(keys, 99, 99)  # 1 % x 1 % = 0.01 %
-    session = _session(keys)
+    program.own(keys)  # the own subscription, never read
+    unread = program.shared(keys)
+    measured = program.shared(keys, 99, 99)  # 1 % x 1 % = 0.01 %
+    session = program.session(keys)
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, measured)
     found = _candidates(keys, session)
     assert (found[unread]["rank"], found[access.OWN_CANDIDATE]["rank"]) == (None, None)
 
 
-def test_a_partial_reading_is_measured_with_its_missing_window_whole(keys: Keys) -> None:
+@programs.both
+def test_a_partial_reading_is_measured_with_its_missing_window_whole(keys: Keys, program: programs.Program) -> None:
     """ADR-818 amendment of 2026-12-21: the provider reports a window only while one is open, so a readable reading
     without its 5-hour window or without its week is one nobody used there - the missing window is whole, as "My
     subscriptions" counts it. A 5-hour window 10 % used alone and a week 10 % used alone both rank 90 % and beat a
     complete 60 % x 60 %; a subscription never read stays unmeasured behind them."""
     _settings(keys, "subscription")
-    reader = keys.bill.scene.reader.id
     later = format_time(_now(keys) + timedelta(hours=3))
-    five_only = _further(keys, reader, windows=[window("five_hour", 10, later)], fetched=_now(keys))
-    week_only = _further(keys, reader, windows=[window("seven_day", 10, later)], fetched=_now(keys))
-    complete = _shared(keys, 40, 40)  # 60 % x 60 % = 36 %
-    unread = _shared(keys)
-    session = _session(keys)
+    five_only = program.shared(keys, found=[window("five_hour", 10, later)])
+    week_only = program.shared(keys, found=[window("seven_day", 10, later)])
+    complete = program.shared(keys, 40, 40)  # 60 % x 60 % = 36 %
+    unread = program.shared(keys)
+    session = program.session(keys)
     order = _decide(keys, session, _now(keys), applied=True)
     assert order is not None
     assert order.key in (five_only, week_only)
@@ -229,7 +296,7 @@ def test_a_partial_reading_is_measured_with_its_missing_window_whole(keys: Keys)
     for key in (five_only, week_only):
         _mark(keys, key, "exhausted", session, until=_now(keys) + timedelta(hours=1))
     _wait(keys, 1)
-    nxt = _session(keys)
+    nxt = program.session(keys)
     assert _decide(keys, nxt, _now(keys), applied=True) == Order("subscription", SHARED, complete)
 
 
@@ -265,27 +332,28 @@ def test_a_refused_own_subscription_opens_the_free_pool_but_no_paid_dfx_access(k
     assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order("platform")
 
 
-def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Keys) -> None:
+@programs.both
+def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Keys, program: programs.Program) -> None:
     """A subscription whose token expired, one its provider refused and one that is used up never compete, however
     much their windows say is left; the next highest wins, and they compete again once they are usable."""
     writer = keys.bill.scene.writer.id
     _settings(keys, "auto", own_to_dfx=True)
-    _own(keys, writer, 0, 0)  # 100 %, but refused below
-    expired, used_up, next_best = _shared(keys, 0, 0), _shared(keys, 0, 0), _shared(keys, 50, 50)  # 100, 100, 25
+    program.own(keys, 0, 0)  # 100 %, but refused below
+    expired, used_up = program.shared(keys, 0, 0), program.shared(keys, 0, 0)  # 100, 100
+    next_best = program.shared(keys, 50, 50)  # 25
     keys.execute(
         "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
-        " VALUES (%s, %s, 'token_expired', NULL, %s, %s, %s)",
-        expired,
-        keys.bill.scene.reader.id,
+        " SELECT id, owner_id, 'token_expired', NULL, %s, %s, %s FROM hub.credential WHERE id = %s",
         _now(keys),
         _now(keys) + timedelta(seconds=1),
         keys.device.id,
+        expired,
     )
-    probe = _session(keys)
-    _mark(keys, limits.own_key(writer), "blocked", probe)
+    probe = program.session(keys)
+    _mark(keys, program.key(writer), "blocked", probe)
     _mark(keys, used_up, "exhausted", probe, until=_now(keys) + timedelta(hours=1))
     _wait(keys, 2)
-    session = _session(keys)
+    session = program.session(keys)
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, next_best)
     found = _candidates(keys, session)
     assert {key: found[key]["reason"] for key in (expired, used_up, access.OWN_CANDIDATE)} == {
@@ -296,18 +364,19 @@ def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Ke
     # the renewed login of the expired one ends its need: it is the highest again
     keys.execute("UPDATE hub.credential SET updated_at = %s WHERE id = %s", _now(keys), expired)
     _wait(keys, 1)
-    again = _session(keys)
+    again = program.session(keys)
     assert _decide(keys, again, _now(keys), applied=True) == Order("subscription", SHARED, expired)
 
 
-def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys) -> None:
+@programs.both
+def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys, program: programs.Program) -> None:
     """The same rule at every selection: a main session's start, a review child's creation, the end of a wait and a
     move after the access was refused all take the highest figure."""
     _settings(keys, "subscription")
-    high, low = _shared(keys, 40, 40), _shared(keys, 20, 60)  # 36 % and 32 %
-    main = _session(keys)
+    high, low = program.shared(keys, 40, 40), program.shared(keys, 20, 60)  # 36 % and 32 %
+    main = program.session(keys)
     assert _decide(keys, main, _now(keys), applied=True) == Order("subscription", SHARED, high)
-    review = _child(keys, main, model_id=OPUS)
+    review = program.pinned(keys, _child(keys, main, model_id=OPUS))
     assert _decide(keys, review, _now(keys), trigger=access.CHILD, applied=True) == Order("subscription", SHARED, high)
     # a retry: the refused subscription of the review is left, and the next choice is the highest of the rest
     _mark(keys, high, "blocked", review)
@@ -316,7 +385,7 @@ def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys) -> N
     # a session that waits on a used-up subscription takes the highest figure when its wait ends, not the one it
     # waited on
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), high)
-    waiting = _session(keys)
+    waiting = program.session(keys)
     keys.execute(
         "INSERT INTO hub.session_access (session_id, seq, kind, source, key, wait, cause, applied, decided_at)"
         " VALUES (%s, 1, 'subscription', 'shared', %s, %s::jsonb, '{}', true, %s)",

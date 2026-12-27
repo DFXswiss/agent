@@ -9,7 +9,8 @@
     ["cause", "jsonb"],
     ["applied", "boolean"],
     ["decided_at", "timestamp with time zone"],
-    ["placed_at", "timestamp with time zone"]
+    ["placed_at", "timestamp with time zone"],
+    ["crossed", "boolean"]
   ],
   "indexes": [
     "(key, COALESCE(placed_at, decided_at)) WHERE ((key IS NOT NULL) AND applied)",

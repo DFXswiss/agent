@@ -35,7 +35,7 @@ from agent_hub.models import access, limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _current
+from tests.platform.hub.models.test_access import _current, _log, _settings
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _put
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
 from tests.platform.hub.models.test_review_child_timing import (  # noqa: F401 - the fixtures of the volume
@@ -191,7 +191,7 @@ def devices_elsewhere(keys: Keys, alone: str, migrated_db: HubDatabase) -> list[
 
 
 def _own_used_up(keys: Keys) -> None:
-    """The writer's own subscription of the family, which the walk takes after the organization's, is used up."""
+    """The writer's own subscription of the family, which the walk takes first, is used up."""
     now = keys.hub.clock()
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
@@ -212,6 +212,8 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
     desk = _desk(keys)
     _obeying(keys, RUNTIME, PROGRAM_RECORDS)
     assert _put(keys, CODEX_LOGIN).status_code == 200
+    # the writer's setting lets the session cross from the own subscription, so the decision reads every one
+    _settings(keys, own_to_dfx=True)
     _task, session = desk.started()
     assert _current(keys, session)[1:4] == ("subscription", "shared", free)
     hub = keys.hub
@@ -228,13 +230,8 @@ def test_the_decision_over_201_program_records_answers_within_100_ms(keys: Keys,
                 root_key=hub.config.platform_root_key,
             )
 
-    def steps() -> None:
-        with hub.pool.connection() as connection:
-            facts = access.facts_of(connection, session, hub.clock(), hub.config.platform_root_key)
-            assert facts is not None
-            assert len(list(access.org_program_steps(connection, facts))) == RECORDS + 1
-
-    figures = {"access.decide (201 records)": _slowest(again), "org_program_steps (201 records)": _slowest(steps)}
+    figures = {"access.decide (201 records)": _slowest(again)}
+    assert len(_log(keys, session)[-1][8]) >= RECORDS + 1  # every record was a candidate
     assert _current(keys, session)[1:4] == ("subscription", "shared", free)
     # every record is used up, and so is the owner's own subscription: the decision reads the same and waits
     keys.execute("UPDATE hub.access_limit SET ended_at = NULL WHERE access_key = %s", free)

@@ -11,6 +11,7 @@ from datetime import timedelta
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
 from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
@@ -46,14 +47,15 @@ def test_the_time_of_the_next_try_stands_while_the_session_waits_for_it() -> Non
     assert access.deferral({"until": format_time(LATER)}, T0, T0 + SECOND) == LATER
 
 
-def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys) -> None:
+@programs.both
+def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys, program: programs.Program) -> None:
     """A session without an access whose owner's own record the device cannot open: its order waits for the next
     try. Every look inside that time gives the same order - no new `seq`, no new row of the log."""
     writer = keys.bill.scene.writer.id
-    _record(keys, writer, "claude_subscription")
+    program.own(keys)
     _settings(keys, "subscription")
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", writer)
-    session = _session(keys)
+    session = program.session(keys)
     first = Order(wait_until=T0 + access.RECHECK, reason=access.UNAVAILABLE)
     assert _decide(keys, session, T0, applied=True) == first
     for seconds in (1, 150, 299):

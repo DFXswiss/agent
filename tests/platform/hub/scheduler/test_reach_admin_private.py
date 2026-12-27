@@ -314,7 +314,7 @@ def test_further_records_of_the_second_program_count_where_the_runner_opens_them
     scene: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2397 at 008f614: X holds only a further record of the second program (ADR-1882). The decision walks
-    it on a device whose runner opens further records (`model.program_records`, `access._further_steps`), so the
+    it on a device whose runner opens further records (`model.program_records`, `access._program_reads`), so the
     placement counts it there too: the device in X, which holds X's key, opens it and the private-only device is left
     out. Without that feature the decision would not walk it, so nothing is ruled out, as before. The private
     organization's own further record counts on such a device as well."""
@@ -365,7 +365,7 @@ def test_a_task_pinned_to_the_second_program_goes_where_its_record_serves(
     scene: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """X holds the second program's subscription and the device in X holds X's credential key: the private-only device
-    opens none of the records the decision walks (`access._program_order`), so it is left out. The private
+    opens none of the records the decision walks (`access.candidates`), so it is left out. The private
     organization's own record, released to both devices by their key of it, or the owner's own record serve on both,
     as for any organization. With the switch off, or for an organization that is not private, such a task is not
     judged (as before), and the operator's token files never serve it."""
