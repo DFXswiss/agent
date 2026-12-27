@@ -196,6 +196,16 @@ def cause(text: str) -> str | None:
         ("The pull request now waits for a person.", "open"),
         ("The gate still requires the owner's approval.", "open"),
         ("The page now shows the tasks, please merge it.", "open"),
+        # ... and neither finished work nor a report hides what stands beside it in the sentence
+        ("The page now shows the count but the migration is still missing.", "open"),
+        ("The app now shows the button and I will add the tests next.", "announced"),
+        ("The page now shows the count - shall I add the tests?", "question"),
+        ("The endpoint now shows the total and the timing test is not yet done.", "open"),
+        (
+            "I did not merge it into main, because the merge needs a person's approval, and I will add the tests.",
+            "announced",
+        ),
+        ("I did not merge it, because the merge needs a person's approval, and the tests are not done.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:

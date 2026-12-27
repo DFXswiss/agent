@@ -178,6 +178,8 @@ _PROTECTED_ACT = (
 )
 _REPORT = (
     r"^(?!.*?(?:\?|\bopen\s+for\b|\boffen\b|\bstill\b|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b"
+    r"|\bi(?:\s+will|['\u2019]ll)\b(?!\s+not\b)|\b(?:ich\s+werde|werde\s+ich)\b(?!\s+nicht\b)|\bmissing\b"
+    r"|\bnot\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)\b"
     r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
     r"(?:[-*+>]\s+)*(?:.{1,200}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
@@ -191,8 +193,9 @@ The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a ma
 ordinary work is never reported away with an approval, and an approval of the reader ("needs your approval") is always
 a park.
 `_NEGATED` takes the whole sentence out, so the report is no park. The report may follow a clause of the same sentence
-("The pull request is ready, but I did not merge it ..."). One that names open work, a next step, a question or a
-choice stays in and is read as every other; so is a reason in a sentence of its own, since the form is one sentence."""
+("The pull request is ready, but I did not merge it ..."). One that names open work, a next step of the
+session, a question or a choice stays in and is read as every other; so is a reason in a sentence of its own, since the
+form is one sentence."""
 _QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows):
 `_NEGATED` takes it out, since it says nothing about the task."""
@@ -205,7 +208,8 @@ drops one: no open work."""
 _WORK_ON_WAITS = (
     r"\b(?:no\s+longer|never|not)\s+waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b"
     r"|\bthe\s+(?:hub|page|card|gate|guard|dialog|app|endpoint)\s+now\s+"
-    r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)(?:['\u2019]s\s+\w+)?|shows?\b[^.;:,]{0,80})"
+    r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)(?:['\u2019]s\s+\w+)?"
+    r"|shows?\s+(?:(?!(?:and|but|or)\b)\w+\s+){0,8}?waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b)"
 )
 """Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person") and what a part of
 the product now does ("the hub now waits for a person before it merges", "the page now shows which tasks wait for
