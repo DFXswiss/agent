@@ -3384,13 +3384,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
     },
-    "pr.note": {
-        "properties": {
-            "step": [{"type": "string", "enum": ["delivered"]}],
-            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
-        },
-        "required": ["step", "notes"],
-    },
     "pr.outcome": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3510,6 +3503,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["pull_id", "number", "step"],
     },
+    "pr.note": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["delivered"]}],
+            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
+        },
+        "required": ["step", "notes"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
@@ -3625,8 +3625,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.tasks.counts": {"properties": {}, "required": []},
     "read.me.telegram": {"properties": {}, "required": []},
     "read.me.vault_confirmations": {"properties": {}, "required": []},
-    "read.milestone.items": {"properties": {}, "required": []},
     "read.milestone": {"properties": {}, "required": []},
+    "read.milestone.items": {"properties": {}, "required": []},
     "read.milestone.prs": {"properties": {}, "required": []},
     "read.milestone.tasks": {"properties": {}, "required": []},
     "read.milestones": {"properties": {}, "required": []},
@@ -3680,7 +3680,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
-    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pull_open_all": {"properties": {}, "required": []},
     "read.org.pull_open_counts": {"properties": {}, "required": []},
     "read.org.pull_open_history": {"properties": {}, "required": []},
@@ -3689,6 +3688,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_record_findings": {"properties": {}, "required": []},
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
+    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3712,9 +3712,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.subscriptions": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
     "read.org.task_handling": {"properties": {}, "required": []},
+    "read.org.tasks": {"properties": {}, "required": []},
     "read.org.tasks.counts": {"properties": {}, "required": []},
     "read.org.tasks.counts.status": {"properties": {}, "required": []},
-    "read.org.tasks": {"properties": {}, "required": []},
     "read.org.topic.boards": {"properties": {}, "required": []},
     "read.org.topic.created_resolved": {"properties": {}, "required": []},
     "read.org.topic.cumulative_flow": {"properties": {}, "required": []},
