@@ -55,7 +55,7 @@ from agent_hub.http.headers import SecurityHeaders
 from agent_hub.http.limits import RateLimiter
 from agent_hub.http.pipeline import HubPipeline
 from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
-from agent_hub.http.routing import HubRouter, route_spec, served_routes
+from agent_hub.http.routing import HubRouter, install_routes, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.loki import pending as log_answers
 from agent_hub.mergepolicy import engine as merge_engine
@@ -366,7 +366,7 @@ def create_app(
         redoc_url=None,
         lifespan=attributed_lifespan(serving),
     )
-    app.router.routes.extend(routes)
+    install_routes(app.router, routes)
     handlers.install(app)
     app.add_middleware(HubPipeline, hub=app)
     app.add_middleware(SecurityHeaders)

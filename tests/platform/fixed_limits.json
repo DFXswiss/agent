@@ -210,6 +210,10 @@
    "MAX_EVENTS_BYTES": "size",
    "WINDOW_LIMIT": "page"
   },
+  "src/agent_hub/measuring/text.py": {
+   "MAX_NAME": "size",
+   "MAX_ROWS": "answer"
+  },
   "src/agent_hub/measuring/rules.py": {
    "MAX_LINE_BYTES": "size",
    "MAX_LOSSES": "retry",
@@ -3182,9 +3186,19 @@
   },
   "src/agent_hub/orchestration/store.py": {
    "LIST_LIMIT": "page"
+  },
+  "src/agent_hub/orchestration/events.py": {
+   "EVENTS_MAX": "answer",
+   "SCAN_MAX": "page"
+  },
+  "src/agent_hub/orchestration/jobs.py": {
+   "SWEEP_LIMIT": "page"
   }
  },
  "slices": {
+  "src/agent_hub/measuring/publish.py": {
+   "('github_' + re.sub('[^a-z0-9_]', '_', code.lower()))[:64]": "size"
+  },
   "src/agent_hub/automerge/release_hold.py": {
    "(RULE + re.sub('[^a-z_]', '_', unknown[0].lower()))[:40]": "size"
   },
@@ -3806,6 +3820,7 @@
    "/oneOf/1/properties/session_vm_order/additionalProperties/properties/withheld/maxItems": "answer",
    "/oneOf/1/properties/session_vm_order/maxProperties": "answer",
    "/oneOf/1/properties/sessions/items/properties/child_prompts/maxItems": "answer",
+   "/oneOf/1/properties/sessions/items/properties/orchestrator_gate/properties/hold_s/maximum": "time",
    "/oneOf/1/properties/sessions/items/properties/overflowed_sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/pull_repos/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
@@ -4281,7 +4296,9 @@
    "/$defs/pr_link_aliases/maxItems": "answer",
    "/$defs/pull_record/properties/visual/anyOf/0/properties/defects/maximum": "answer",
    "/$defs/pull_record/properties/visual/anyOf/0/properties/files/maximum": "answer",
-   "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer"
+   "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer",
+   "/$defs/orchestration_passes/properties/events/maximum": "page",
+   "/$defs/orchestration_passes/properties/open/anyOf/0/properties/events/maximum": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -5816,6 +5833,7 @@
    "/$defs/order/properties/timeout_seconds/maximum": "time"
   },
   "contracts/api/device-measuring-jobs-end-post.request.json": {
+   "/properties/changes/maxItems": "size",
    "/properties/rows/maxItems": "size"
   },
   "contracts/api/repo-watches-add.request.json": {
@@ -6468,6 +6486,10 @@
   "contracts/api/me-orchestration.response.json": {
    "/properties/leads/maxItems": "page",
    "/properties/watched/maxItems": "page"
+  },
+  "contracts/audit/orchestration.pass.json": {
+   "/properties/events/maximum": "answer",
+   "/properties/led/maximum": "answer"
   }
  }
 }

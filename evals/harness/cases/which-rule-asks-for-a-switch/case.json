@@ -1,6 +1,6 @@
 {
   "id": "which-rule-asks-for-a-switch",
-  "title": "Tell rules in force that ask for a feature switch from mere mentions",
+  "title": "Which rule still asks for a feature switch?",
   "role": "subagent",
   "kind": "answer_only",
   "source": {
