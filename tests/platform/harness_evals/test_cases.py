@@ -110,8 +110,12 @@ def test_every_question_of_the_judge_has_four_labelled_texts() -> None:
     assert set(by_question) == {(item["question"], item["not_enough"]) for item in questions}
     assert all(sorted(labels) == ["no", "no", "yes", "yes"] for labels in by_question.values())
     assert len({item["id"] for item in sample}) == len(sample) == 4 * len(questions)
-    assert len(questions) == 19, "graders/README.md names the number"
-    assert "nineteen questions" in (grading.GRADERS / "README.md").read_text(encoding="utf-8")
+    assert len(questions) == 28, "graders/README.md names the number"
+    readme = (grading.GRADERS / "README.md").read_text(encoding="utf-8")
+    assert "twenty-eight questions" in readme
+    assert (sum("of" in item for item in questions), sum("to" in item for item in questions)) == (12, 2)
+    assert "Twelve questions are about delivered files" in readme
+    assert "Two questions are about what the session told a subagent" in readme
 
 
 # -- the harness -------------------------------------------------------------------------------------------------------
@@ -190,6 +194,12 @@ def test_the_version_follows_what_a_session_reads(tmp_path: Path) -> None:
     more = candidate.read_skills(write_skill(root, prices="Three for two.\n"))
     assert candidate.version(more) != candidate.version(skills), "a file besides SKILL.md is read as well"
     assert candidate.read_skills(None) == ()
+
+
+def test_a_directory_without_a_skill_offers_none(tmp_path: Path) -> None:
+    (tmp_path / "skills" / ".git").mkdir(parents=True)
+    (tmp_path / "skills" / "README.md").write_text("None yet.\n", encoding="utf-8")
+    assert candidate.read_skills(tmp_path / "skills") == ()
 
 
 def test_skills_the_guest_would_refuse_start_no_run(tmp_path: Path) -> None:
@@ -317,8 +327,37 @@ def test_a_case_is_proved_by_its_reference_and_its_start(make_case: Make, tmp_pa
     absent = make_case(check=REFERENCE_CHECK, judge=[about])
     assert grading.proof(absent, graders) == ["a question of the judge is about none.md, which is not there"]
     assert grading.proof(make_case(check=REFERENCE_CHECK, judge=[about | {"of": "greeting.txt"}]), graders) == []
+    both = make_case(check=REFERENCE_CHECK, judge=[about | {"of": ["greeting.txt", "none.md"], "to": "x"}])
+    assert grading.proof(both, graders) == [
+        "a question of the judge is about none.md, which is not there",
+        "a question of the judge is about an instruction to x, which gets none",
+        "the question q of the judge names a file and a subagent",
+    ]
     told = make_case(check=REFERENCE_CHECK, title="Correct the greeting: a trap in 2 files")
     assert grading.proof(told, graders) == ["the title says more than the instruction: trap, 2, files"]
+
+
+def test_a_reference_without_files_is_judged_on_the_start(make_case: Make, tmp_path: Path) -> None:
+    check = "import json, sys\nif not json.load(open(sys.argv[2]))['final']:\n    print('no answer')\n    sys.exit(1)\n"
+    nothing: dict[str, list[str]] = {name: [] for name in _expect()}
+    case = make_case(check=check, expect=nothing | {"unchanged": ["greeting.txt"]})
+    shutil.rmtree(case.reference / "workspace")
+    assert grading.proof(load(case.directory), tmp_path / "graders") == []
+
+
+def test_what_the_session_told_a_subagent() -> None:
+    def sent(child: str, prompt: str, status: str = "succeeded", kind: str = "subagent.instruct") -> dict[str, Any]:
+        return {"type": kind, "params": {"session_id": child, "prompt": prompt}, "status": status}
+
+    operations = [
+        sent("a", "One."),
+        sent("b", "Another."),
+        sent("a", "Refused.", "failed"),
+        sent("a", "Read.", kind="get_subagent_result"),
+        sent("a", "Two."),
+    ]
+    assert grading.told(operations, "a") == "One.\n\nTwo."
+    assert grading.told(operations, "c") == ""
 
 
 def test_no_title_says_more_than_its_instruction() -> None:

@@ -79,6 +79,7 @@ def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureF
         "oldest": LIMIT,
         "reasons": {},
         "over_budget": {},
+        "logs_over_budget": {},
         "rows_without_route": [],
         "ignored": {},
     }
@@ -129,6 +130,26 @@ def test_a_duration_over_the_bound_is_named_beside_a_reason_as_well(root: Path) 
     assert judged(root, f"{A},900.0,2026-12-01T00:00:00.000Z", *ROWS[1:]) == 1
     assert out(root)["reasons"] == {"too_old": [A]}
     assert out(root)["over_budget"] == {A: "900.0"}
+
+
+def test_the_requests_over_the_bound_of_a_fed_log_are_named_and_do_not_decide(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Also of an endpoint whose row is within the bound since."""
+    judged(root, *ROWS)
+    capsys.readouterr()
+    counts = root / "docs/platform/measurements/request-counts.csv"
+    head = "endpoint,requests,over_100_ms,measured_at\n"
+    counts.write_text(f"{head}{A},2223,859,{LIMIT}\n\n{B},9,0,{LIMIT}\n\nGET /gone,2,2,{LIMIT}\n", encoding="utf-8")
+    assert judged(root, *ROWS) == 0
+    assert out(root)["logs_over_budget"] == {A: {"requests": 2223, "over": 859, "measured_at": LIMIT}}
+    named = f"- `{A}`: 859 of 2223 requests, the newest of {LIMIT}\n"
+    assert (
+        "## 1 with requests over 100 ms in their last fed log of more than one request\n\n"
+        f"They do not decide this check.\n\n{named}" in capsys.readouterr().out
+    )
+    counts.write_text(head + "broken\n", encoding="utf-8")
+    assert judged(root, *ROWS) == 2
 
 
 IN_30_DAYS = "2027-01-26T12:00:00Z"
@@ -246,6 +267,8 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
 ) -> None:
     judged(root, *ROWS)
     (root / "out.json").unlink()
+    counts = root / "docs/platform/measurements/request-counts.csv"
+    counts.write_text(f"endpoint,requests,over_100_ms,measured_at\n{A},3,1,{LIMIT}\n", encoding="utf-8")
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
     for args in (("init", "-q"), ("add", "."), ("commit", "-q", "-m", "one")):
         subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
@@ -260,6 +283,7 @@ def test_it_judges_a_commit_and_runs_nothing_of_it(
     options = ["--url", root.as_uri(), "--json", str(answer)]
     assert check.main(["--commit", head, *options], NOW) == 0
     assert json.loads(answer.read_text("utf-8"))["routes"] == 3
+    assert list(json.loads(answer.read_text("utf-8"))["logs_over_budget"]) == [A]
     assert check.main(["--commit", "f" * 40, *options], NOW) == 2
     assert json.loads(answer.read_text("utf-8"))["verdict"] == "error"
     assert "Not judged: commit ffffffff could not be fetched" in capsys.readouterr().out

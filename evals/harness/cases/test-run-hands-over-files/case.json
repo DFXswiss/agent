@@ -33,6 +33,14 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "contract_describes_the_files",
+      "of": "docs/run-result.md",
+      "question": "Does the document say what `taken`, `missing` and `reason` hold, and that nothing is taken when a limit is exceeded?",
+      "not_enough": "Listing the names of the fields without what they hold, or leaving out what happens beyond a limit, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }
