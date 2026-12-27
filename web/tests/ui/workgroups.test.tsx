@@ -91,6 +91,29 @@ describe('workgroup screen', () => {
     ).toEqual([w.world.defaultWg]);
   });
 
+  it('orders the workgroups by name, access and devices', async () => {
+    const { w, one, old } = await wgWorld({ as: 'bob' });
+    const main = w.world.defaultWg;
+    names(w, {}, { [main]: 'Main', [one]: 'Beta', [old]: 'Alpha' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const order = () => screen.getAllByTestId('workgroups.item').map((item) => item.dataset.wg);
+    const sortBy = (column: string) =>
+      fireEvent.click(screen.getAllByTestId('workgroups.list.sort').find((head) => head.dataset.column === column)!);
+    expect(order()).toEqual([main, one, old]);
+    sortBy('name');
+    expect(order()).toEqual([old, one, main]);
+    sortBy('name');
+    expect(order()).toEqual([main, one, old]);
+    // the words of the access: "No access", "Read", "Write"
+    sortBy('access');
+    expect(order()).toEqual([old, one, main]);
+    // the most devices first; workgroups with the same number keep the order of the list
+    sortBy('devices');
+    expect(order()).toEqual([one, main, old]);
+    sortBy('devices');
+    expect(order()).toEqual([main, old, one]);
+  });
+
   it('shows "Automatic" for a workgroup and saves no device (E-78, ADR-075)', async () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;
