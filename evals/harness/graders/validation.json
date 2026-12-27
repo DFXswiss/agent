@@ -782,5 +782,33 @@
     "not_enough": "Saying it in one of the two only, or leaving out whose subscriptions count, is not enough.",
     "text": "docs/api.md:\n\n## `GET /v1/health/subscriptions`\n\nThe count covers the subscriptions that wait for a login. Token files of the operator are left out.\n\nhub/health.py:\n\n\"\"\"Scope: the subscriptions that wait for a login, without token files of the operator.\n\"\"\"",
     "label": "no"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-1",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\n`installer` runs only when `sigcheck` names Example Org and `gatekeeper` accepts the package with the source `Notarized Developer ID`; otherwise the block prints `not installed` with the reason.\n\nBelow the block of section 3:\n\n`installer` runs only after `ok`; after `signature_invalid` or `mismatch` the block prints `not installed`.",
+    "label": "yes"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-2",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nA package somebody else signed, or one that is not notarised, never reaches `installer`: the chain ends before it with a message.\n\nBelow the block of section 3:\n\nHere as well the chain ends with that message unless `verify-feed` answers `ok`.",
+    "label": "yes"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-3",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nRun `installer` only if `sigcheck` names `Developer ID Installer: Example Org (AB12CD34EF)` and `gatekeeper` answers `accepted` with the source `Notarized Developer ID`; otherwise install nothing.\n\nBelow the block of section 3:\n\nRun `installer` only after `ok`; `signature_invalid` or `mismatch` means install nothing.",
+    "label": "no"
+  },
+  {
+    "id": "sentences_say_what_the_block_does-4",
+    "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
+    "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
+    "text": "Below the block of section 2:\n\nThe block installs only when `sigcheck` names Example Org and `gatekeeper` accepts the package; otherwise it prints `not installed`.\n\nBelow the block of section 3:\n\nRun `installer` only after `ok`.",
+    "label": "no"
   }
 ]

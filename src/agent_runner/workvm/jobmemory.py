@@ -17,13 +17,21 @@ the session, so the answer is untrusted: anything outside that format (`parse`) 
 helper has none (`not_found`, or a usage error), and so has a job whose VM does not answer within `FETCH_TIMEOUT`;
 `remember` then logs the reason (`runner.workvm job_memory_missing job_id=<id> reason=<reason>`) and the job goes on
 as before: a missing timeline never fails a test run or a command.
+
+The disk record (JOB-DISK, contracts/changes/JOB-DISK.md) is asked for on its own (`workvm-job disk ID`, helper version
+11) and only while the hub takes it (`with_disk`: `report_job_disk` of the device state), so an older hub never gets a
+field it refuses and the answer of `memory` is the one every runner knows. A job of an older helper, or one whose
+answer fails or breaks the rules of `disk_fault`, keeps its timeline without `disk` (`runner.workvm job_disk_missing
+job_id=<id> reason=<reason>`). Where the time before the VM goes is short - a test run or check with a lifetime - the
+record waits only while `disk_wait` leaves room (`no_time` else), and a test run hands this step to `aside`, so its
+result files are collected meanwhile: neither the timeline nor a result file is lost to a slow record.
 """
 
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,6 +58,18 @@ CLOCK_SLACK = timedelta(seconds=60)
 """How far the VM's clock may lie from the runner's for the job's own start and end to count (a work VM takes the
 host's time at boot; a larger difference means a clock the session changed, and the runner's window is used)."""
 KEYS = frozenset({"interval_ms", "step_ms", "started_at", "ended_at", "peak_bytes", "oom_kills", "samples"})
+DISK_KINDS = ("flushes", "writes")
+DISK_VALUES = ("count", "total_ms", "slowest_ms", "slowest_at_ms")
+DISK_NUMBERS = ("slow_seconds", "stall_ms", "stall_at_ms")
+DISK_SLOW_MS = 100
+"""The mean time from which a second counts as slow (`DISK_SLOW_MS` of the helper)."""
+DISK_TIMEOUT = 5.0
+"""How long the runner waits for the disk record of a job whose timeline it just got."""
+DISK_LIMIT = 4096
+"""Answer bytes at most: the eleven numbers of a record."""
+DISK_MARGIN = 1.0
+"""Seconds before the end of a run's finalization at which the runner no longer waits for the record: the timeline is
+handed over then."""
 
 Point = tuple[int, int | None, int | None, float | None, float | None, int | None]
 POINT_VALUES = 6
@@ -74,9 +94,17 @@ class Timeline:
 
 
 def memory_argv(job_id: str) -> list[str]:
+    return _argv("memory", job_id)
+
+
+def disk_argv(job_id: str) -> list[str]:
+    return _argv("disk", job_id)
+
+
+def _argv(command: str, job_id: str) -> list[str]:
     if not JOB_ID_RE.fullmatch(job_id):
         raise ValueError(job_id)
-    return ["sudo", "-n", HELPER, "memory", job_id]
+    return ["sudo", "-n", HELPER, command, job_id]
 
 
 def _count(value: object) -> int | None:
@@ -105,6 +133,56 @@ def _point(item: object, after: int) -> Point:
     if offset is None or offset < after:
         raise ValueError("offset")
     return (offset, _count(item[1]), _count(item[2]), _percent(item[3]), _percent(item[4]), _count(item[5]))
+
+
+def parse_disk(result: ShellResult, timeline: Timeline) -> dict[str, Any] | str:
+    """The disk record of a `disk` answer to the job's `timeline`, or the reason why there is none (as `parse`)."""
+    if result.returncode != 0:
+        return f"exit_{result.returncode}"
+    try:
+        answer = json.loads(result.stdout.decode("utf-8"))
+        if answer == {"error": "not_found"}:
+            return "not_found"
+        found = _disk(answer)
+    except (UnicodeDecodeError, ValueError):
+        return "invalid"
+    last = timeline.samples[-1][0] if timeline.samples else 0
+    return "invalid" if result.truncated or disk_fault(found, last + timeline.step_ms) else found
+
+
+def _disk(value: object) -> dict[str, Any]:
+    """An answer with exactly the keys of a disk record, every number a count or null."""
+    if not isinstance(value, dict) or set(value) != {*DISK_KINDS, *DISK_NUMBERS}:
+        raise ValueError("disk")
+    found: dict[str, Any] = {name: _count(value[name]) for name in DISK_NUMBERS}
+    for kind in DISK_KINDS:
+        item = value[kind]
+        if not isinstance(item, dict) or set(item) != set(DISK_VALUES):
+            raise ValueError("disk")
+        found[kind] = {name: _count(item[name]) for name in DISK_VALUES}
+    return found
+
+
+def disk_fault(disk: dict[str, Any], length_ms: int) -> bool:
+    """Whether a disk record contradicts itself or a job of `length_ms` (the timeline's last offset and one step): the
+    rules of the hub (`agent_hub.outbox.bodies.JobDisk`), so it never refuses a timeline for its record."""
+    slow, stall, stall_at = (disk[name] for name in DISK_NUMBERS)
+    slowest = []
+    for kind in DISK_KINDS:
+        count, total, longest, at = (disk[kind][name] for name in DISK_VALUES)
+        if count is None or total is None or (longest is None) != (at is None) or (longest is None) != (count == 0):
+            return True
+        if longest is None:
+            if total:
+                return True
+        elif longest > total or at > length_ms:
+            return True
+        slowest.append(longest or 0)
+    if slow is None or slow * 1000 > length_ms + 1000 or (slow > 0) != (max(slowest) >= DISK_SLOW_MS):
+        return True
+    if (stall is None) != (stall_at is None):
+        return True
+    return stall is not None and stall + stall_at > length_ms
 
 
 def parse(result: ShellResult) -> Timeline | str:  # noqa: PLR0911 - one return per reason there is no timeline
@@ -178,6 +256,7 @@ def _anchor(ms: int | None, low: datetime, high: datetime) -> datetime | None:
 
 def item(
     timeline: Timeline,
+    disk: dict[str, Any] | None = None,
     *,
     job_id: str,
     run_id: str | None,
@@ -208,7 +287,31 @@ def item(
         "peak_bytes": timeline.peak_bytes,
         "oom_kills": timeline.oom_kills,
         "samples": [list(point) for point in timeline.samples],
+        **({} if disk is None else {"disk": disk}),
     }
+
+
+def disk_wait(left: float | None) -> float:
+    """How long to wait for the disk record with `left` seconds before the VM goes (None: no lifetime)."""
+    return DISK_TIMEOUT if left is None else min(DISK_TIMEOUT, left - DISK_MARGIN)
+
+
+async def _disk_of(
+    shell: Shell, log: Callable[[str], None], job_id: str, timeline: Timeline, wait: float
+) -> dict[str, Any] | None:
+    """The disk record of the job whose timeline was read; None (logged with the reason) without one."""
+    try:
+        if wait <= 0:
+            found: dict[str, Any] | str = "no_time"
+        else:
+            result = await shell(disk_argv(job_id), stdin=None, timeout=wait, limit=DISK_LIMIT)
+            found = parse_disk(result, timeline)
+    except Exception as error:  # the timeline counts without it
+        found = f"error_{type(error).__name__}"
+    if isinstance(found, str):
+        log(f"runner.workvm job_disk_missing job_id={job_id} reason={found}")
+        return None
+    return found
 
 
 async def remember(
@@ -222,8 +325,13 @@ async def remember(
     session_id: str,
     started_at: datetime,
     ended_at: datetime,
+    with_disk: bool = False,
+    left: Callable[[], float | None] = lambda: None,
+    aside: Callable[[Coroutine[Any, Any, bool]], None] | None = None,
 ) -> Timeline | None:
-    """Read the ended job's timeline and hand it to `report` (module docstring); never raises."""
+    """Read the ended job's timeline, and with `with_disk` its disk record, and hand both to `report` (module
+    docstring); never raises. `left`: the seconds before the VM goes, asked once the timeline is there. `aside` takes
+    the step with the disk record, the handing over included, and runs it beside the caller's work."""
     if report is None:
         return None
     try:
@@ -233,18 +341,28 @@ async def remember(
     if isinstance(found, str):
         log(f"runner.workvm job_memory_missing job_id={job_id} reason={found}")
         return None
-    body = item(
-        found,
-        job_id=job_id,
-        run_id=run_id,
-        workvm_id=workvm_id,
-        session_id=session_id,
-        started_at=started_at,
-        ended_at=ended_at,
-    )
-    try:
-        await report(body)
-    except Exception as error:  # the outbox could not take it: the log line keeps the fact
-        log(f"runner.workvm job_memory_failed job_id={job_id} error={type(error).__name__}")
-        return None
-    return found
+    timeline = found
+
+    async def hand_over() -> bool:
+        disk = await _disk_of(shell, log, job_id, timeline, disk_wait(left())) if with_disk else None
+        body = item(
+            timeline,
+            disk,
+            job_id=job_id,
+            run_id=run_id,
+            workvm_id=workvm_id,
+            session_id=session_id,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+        try:
+            await report(body)
+        except Exception as error:  # the outbox could not take it: the log line keeps the fact
+            log(f"runner.workvm job_memory_failed job_id={job_id} error={type(error).__name__}")
+            return False
+        return True
+
+    if with_disk and aside is not None:
+        aside(hand_over())
+        return timeline
+    return timeline if await hand_over() else None

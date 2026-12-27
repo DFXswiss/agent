@@ -56,6 +56,8 @@ class SyncOptions:
     package: str | None = None
     pusher_settings: Mapping[str, Any] = field(default_factory=dict)
     device_name: Callable[[], str | None] = hardware.suggestion
+    host_name: Callable[[], str | None] = hardware.this_host_name
+    """The device's own name for the header `Agent-Host-Name` (ADR-3033)."""
     client_settings: Mapping[str, Any] = field(default_factory=dict)
     """Settings of the hub client (`HubClient`: deadlines, the thresholds of its self-healing, its clock)."""
 
@@ -154,6 +156,7 @@ def build(context: Any, options: SyncOptions) -> SyncRuntime:
         backoff=Backoff(random=options.random),
         connect=options.connect,
         device_name=options.device_name,
+        host_name=options.host_name,
     )
     return SyncRuntime(client=client, pusher=pusher, ws=ws, storage_key=key, wall=options.wall)
 

@@ -63,6 +63,20 @@ def test_the_events_around_an_unlogged_one_are_stored_without_a_gap(outbox: Outb
     assert outbox.position() == 5
 
 
+def test_an_unlogged_event_ends_no_part_of_a_push(outbox: Outbox, runs: Runs) -> None:
+    """It takes no scope head, so it may stand between items that wait for the audit lock (rule 2)."""
+    session = outbox.session()[1]
+    alert = {"alert": "vm_budget_exceeded", "value": 2}
+    items = [
+        outbox.audit(1, "runner.alert", alert, target_kind="device"),
+        outbox.event(2, _event(outbox, session, "workvm.run")),
+        outbox.audit(3, "runner.alert", alert, target_kind="device"),
+    ]
+    assert outbox.statuses(*items) == [(seq, "ok", None) for seq in range(1, 4)]
+    assert runs.last == [True]
+    assert _stored(outbox) == []
+
+
 def test_an_unlogged_event_is_never_refused_for_its_content(outbox: Outbox) -> None:
     """It is not checked: an event the store would refuse (a session of nobody, a broken signature) is acknowledged as
     well, so no old runner is held up or audited for a record nobody keeps."""
