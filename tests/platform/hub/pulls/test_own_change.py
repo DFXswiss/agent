@@ -412,17 +412,58 @@ def test_a_list_with_both_rows_of_a_conflict_or_without_its_header_first_is_anot
         assert not own_change.rows_kept(old, own, new, head), head
 
 
-def test_counts_of_requests_keep_the_newer_one_and_of_one_time_the_higher() -> None:
-    def counts(requests: int, over: int, day: int) -> str:
-        return f"endpoint,requests,over_100_ms,measured_at\nGET /v1/a,{requests},{over},2026-12-{day:02d}T10:00:00Z\n"
+def counts(requests: int, over: int, day: int) -> str:
+    return f"endpoint,requests,over_100_ms,measured_at\nGET /v1/a,{requests},{over},2026-12-{day:02d}T10:00:00Z\n"
 
+
+def test_counts_of_requests_keep_the_newer_one_and_of_one_time_either() -> None:
+    """Of one time the script asks the list of measurements beside the counts, which this file does not name."""
     old, own = counts(2, 0, 1), counts(5, 1, 4)
-    for new, head in ((counts(3, 0, 5), counts(3, 0, 5)), (counts(9, 0, 4), own), (counts(3, 2, 4), counts(3, 2, 4))):
-        for shown in (own, new):
-            assert own_change.rows_kept(old, own, new, shown) is (shown == head)
-    unread = counts(3, 0, 4).replace(",0,", ",none,")  # nobody can tell the higher one: the row of either side
-    assert own_change.rows_kept(old, own, unread, own)
-    assert not own_change.rows_kept(old, own, unread, old)
+    cases = {counts(3, 0, 5): (False, True), counts(3, 0, 3): (True, False), counts(9, 0, 4): (True, True)}
+    for new, kept in cases.items():
+        assert tuple(own_change.rows_kept(old, own, new, head) for head in (own, new)) == kept
+        assert not own_change.rows_kept(old, own, new, old)
+
+
+def test_counts_of_requests_have_no_time_they_are_ignored_until() -> None:
+    """Their script refuses a value more, also an empty one, and the column."""
+    old, own, new = counts(2, 0, 1), counts(5, 1, 4), counts(3, 0, 5)
+    header, row = new.splitlines()
+    for head in (f"{header}\n{row},\n", f"{header},ignored_until\n{row},\n", f"{header},ignored_until\n{row}\n"):
+        assert not own_change.rows_kept(old, own, new, head), head
+
+
+def measured(duration: str, day: str, until: str = "") -> str:
+    return f"endpoint,duration_ms,measured_at,ignored_until\nGET /v1/a,{duration},{day}T10:00:00.000Z,{until}\n"
+
+
+def test_measurements_of_a_wrong_clock_or_without_a_number() -> None:
+    """Cases the platform leaves to a person: a time ahead gives way to a real one, and a duration that does not read
+    clears no time until which the row is ignored."""
+    old, own, ahead = measured("1", "2026-12-01"), measured("5", "2026-12-04"), measured("9", "2099-12-05")
+    for sides_ in ((own, ahead), (ahead, own)):
+        assert own_change.rows_kept(old, *sides_, own)
+        assert not own_change.rows_kept(old, *sides_, ahead)
+    ignored, unread = measured("5", "2026-12-04", "2027-01-02T00:00:00Z"), measured("x", "2026-12-05")
+    assert own_change.rows_kept(old, ignored, unread, measured("x", "2026-12-05", "2027-01-02T00:00:00Z"))
+    assert not own_change.rows_kept(old, ignored, unread, unread)
+    same = measured("7", "2026-12-04"), measured("x", "2026-12-04")  # of one time nobody can tell the slower one
+    assert all(own_change.rows_kept(old, *same, head) for head in same)
+
+
+def test_a_run_named_like_the_header_is_a_row_like_every_other() -> None:
+    old, own, new = (rows(run("test", day, result)) for day, result in ((1, "pass"), (10, "pass"), (12, "fail")))
+    assert own_change.rows_kept(old, own, new, new)
+    for head in (own, rows(run("test", 12, "fail"), run("test", 10))):
+        assert not own_change.rows_kept(old, own, new, head), head
+
+
+@pytest.mark.parametrize("change", ["\n{}", "\r\n{}", "crlf"])
+def test_a_blank_first_line_or_a_carriage_return_of_neither_side_is_another_change(change: str) -> None:
+    old, own, new = (rows(run("a", day), run("b", 1)) for day in (1, 10, 12))
+    head = new.replace("\n", "\r\n") if change == "crlf" else change.format(new)
+    assert not own_change.rows_kept(old, own, new, head)
+    assert own_change.rows_kept(old, own, head, head)  # the base has it itself
 
 
 def test_a_row_one_side_removed_is_gone_only_while_the_other_left_it() -> None:
@@ -467,6 +508,31 @@ COUNTED = "kind,limit\na,1\na,1\nb,2\n"
         (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), "path,limit\n/a,2\n/a,3\n/b,1\n", False),
         (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", "/c,1\n/d,1\n" + VALUES, False),  # the header not first
         (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", "", False),
+        # a header both sides renamed is the one of either side, never both, and no row
+        (VALUES, VALUES.replace("path", "own"), VALUES.replace("path", "base"), VALUES.replace("path", "own"), True),
+        (
+            VALUES,
+            VALUES.replace("path", "own"),
+            VALUES.replace("path", "base"),
+            "own,limit\nbase,limit\n/a,1\n/b,1\n",
+            False,
+        ),
+        # without a header the first row is a row, and both rows of its conflict are not
+        ("/b,1\n", "/a,1\n/b,2\n", "/b,3\n", "/a,1\n/b,2\n", True),
+        ("/b,1\n", "/a,1\n/b,2\n", "/b,3\n", "/b,3\n", False),
+        ("a,1,5\na,2,5\n", "a,1,6\na,2,5\n", "a,1,7\na,2,5\n", "a,1,6\na,2,5\n", False),
+        ("path,1\npath,2\n", "path,1\npath,3\n", "path,1\npath,4\n", "path,1\npath,3\npath,4\n", False),
+        # both sides gave the same row another name, or one that is told apart only by its value: nobody can tell
+        (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("/a", "/d"), "path,limit\n/c,1\n/d,1\n/b,1\n", False),
+        (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("/a", "/c"), VALUES.replace("/a", "/c"), True),
+        (
+            COUNTED,
+            COUNTED.replace("b,2", "b,3"),
+            COUNTED.replace("b,2", "b,4"),
+            COUNTED.replace("b,2", "b,3") + "b,4\n",
+            False,
+        ),
+        ("k,v\na,1\na,2\n", "k,v\na,1\na,3\n", "k,v\na,1\na,4\n", "k,v\na,1\na,3\na,4\n", False),
         # a header one side renamed comes first as well, also in a file with a row twice
         (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "path,max\n/a,1\n/b,1\n/c,1\n", True),
         (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "/a,1\npath,max\n/b,1\n/c,1\n", False),

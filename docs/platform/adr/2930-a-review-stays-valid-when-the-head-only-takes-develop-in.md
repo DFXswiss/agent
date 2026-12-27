@@ -104,6 +104,7 @@ Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only on
     It is judged by its rows (`agent_hub.pulls.own_change.rows_kept`).
     A row the pull request did not change is that of the base branch, and one only the pull request changed is its own.
     Of a row both sides changed, a list whose kind a script resolves holds what the script makes of it.
+    Two counts of requests of one time are the exception: the script asks the list of measurements beside them, so the row of either side stands there.
     In every other CSV file the row of either side stands there.
     A lost row, a row of neither side, or another header is another change.
 21. The kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)); a test holds the hub's rule to what that merge writes.
@@ -115,13 +116,15 @@ Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only on
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
 The same holds for some correct resolutions the hub cannot prove:
-- a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there;
+- a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there, and never when both sides replaced the same row;
+- a CSV file without a header whose first row one side changed or moved, when it takes more than the first column to name its rows;
 - a file both sides changed with only blank or repeated lines between the two changes.
 
 What names a row and which script judges it is read from the two sides and their merge base, never from the new head.
 So a file that holds both rows of a conflict gets a new review.
 So does one whose first row, the header, is not that of the side that changed it (of either side when both did).
-A list of results keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
+A blank first line or a carriage return neither side has gets a new review as well.
+A list of runs or measurements keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
 The order of the other rows is not compared.
 The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
 
