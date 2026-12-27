@@ -924,6 +924,7 @@ def test_a_renewal_that_follows_an_order_keeps_the_sessions_program(store_dsn: s
             await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
 
     async def body(found: FKit) -> None:
+        await found.guest_knows(guest_features.SERVED_BY)
         sid = await started(found, 1, on_entry("a"))
         assert await program_of(found, sid) == "claude-code"  # the start keeps it
         await set_program(found, sid, None)
@@ -950,6 +951,7 @@ def test_a_renewal_speaks_of_the_order_it_carried_out(
 
     async def body(found: FKit) -> None:
         store_record(found.env, "anthropic_api_key", api_key_body())
+        await found.guest_knows(guest_features.SERVED_BY)
         sid = await started(found, 1, on_entry("a"))
         put = gateways.put
         newer = [0]

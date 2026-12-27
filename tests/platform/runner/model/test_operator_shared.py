@@ -493,7 +493,7 @@ def test_a_session_bound_to_a_further_subscription_keeps_what_it_holds_without_a
             assert (pool.shared, pool.uses, pool.serves(ORG)) == ({}, {}, False)
         log = context.log.getvalue()
         assert log.count(f"operator_entry_kept session_id={SID} file={name}") == 1  # told once, not per renewal
-        assert "operator_access_revoked" not in log
+        assert "shared_release_ended" not in log
         monkeypatch.setattr(subscriptions, "verify", verify)
         # a row of a hub before ADR-788 (no `orgs`) releases nothing for a new session and has no known end: the
         # session already running on it stays by its sealed use

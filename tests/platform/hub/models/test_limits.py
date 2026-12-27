@@ -535,15 +535,17 @@ def _on_file(keys: Keys) -> str:
 
 def test_an_observation_on_a_token_file_makes_no_limit(keys: Keys) -> None:
     """ADR-538 as amended on 2026-12-27: a token file is no access any more. What the gateway of a session whose order
-    still names one observes is kept as an observation and makes no limit, whatever the answer was."""
+    still names one observes is kept as an observation and makes no limit, whatever the answer was. An answered request
+    (a `usage` item: no runner reports a success as an observation) finds no open streak and leaves no row."""
     _settings(keys, "subscription")
     session = _on_file(keys)
     _wait(keys, 60)
-    for status in ("429", "429", "429", "success"):
-        assert _observe(keys, session, status) == ("ok", None)
+    for _ in range(3):
+        assert _observe(keys, session, "429") == ("ok", None)
+    assert keys.bill.meter.usage(session, keys.device, output_tokens=7) == ("ok", None)
     assert _observe(keys, session, "401", record_version=1) == ("ok", None)
     assert _observe(keys, session, "403") == ("ok", None)
-    assert _effects(keys, session) == ["none"] * 6
+    assert _effects(keys, session) == ["none"] * 5
     kept = keys.rows("SELECT DISTINCT access_key FROM hub.access_observation WHERE session_id = %s", session)
     assert kept == [("operator:max-01",)]
     assert keys.rows("SELECT count(*) FROM hub.access_limit") == [(0,)]

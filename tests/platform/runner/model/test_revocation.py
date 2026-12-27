@@ -37,7 +37,7 @@ from agent_runner.vm import records as vm_records
 
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
-from ..sessions.kit import desired, session_id
+from ..sessions.kit import desired, order_wire, session_id
 from .fallback_kit import AT, ENTRY_A, ENTRY_B, HOUR, FKit, fallback_kit, listed, on_entry, order, state
 from .kit import ALICE, OPUS, TOKEN, api_key_body, model_env, store_record, subscription_body
 from .test_operator import token
@@ -79,9 +79,16 @@ def first_order(found: FKit) -> Order:
 
 
 async def running(found: FKit, n: int = 1, state_: str = "working", **overrides: Any) -> str:
+    """A started session. The device state lists it with its order while it starts: the runner opens the record of a
+    shared subscription only for an order of the device state or a session bound to it (`operator.refresh_shared`) -
+    afterwards the session's binding does that, and the state is again the one the test set."""
+    before = found.kit.session_env.desired
     if "model_access_pref" not in overrides:
-        overrides.setdefault("access", first_order(found))
+        given = first_order(found)
+        found.set_desired(state(listed(n, order_wire(given), **overrides)))
+        overrides.setdefault("access", given)
     assert (await found.start(n, **overrides)).started, found.log()
+    found.set_desired(before)
     await found.state(session_id(n), state_)
     return session_id(n)
 

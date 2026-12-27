@@ -187,6 +187,13 @@ function order(choice: string): (string | undefined)[] {
     .filter((key) => key === undefined || !view.has(key));
 }
 
+/** The list with its records opened: the figures come first, and until the names behind them are there the rows stand by
+ *  their keys (`subscriptions.opening`). */
+async function openedList(): Promise<void> {
+  await screen.findAllByTestId('subscriptions.account');
+  await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
+}
+
 const PAGES = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
@@ -239,7 +246,7 @@ describe('the pages show the figures of the hub as they are', () => {
   it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
     const t = await world();
     mount(t, PAGES, '/subscriptions/all');
-    await screen.findAllByTestId('subscriptions.account');
+    await openedList();
     // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
     expect(order('name')).toEqual([a(1), a(5), a(3), a(7), a(2)]);
     expect(order('least-free')).toEqual([a(7), a(2), a(3), a(1), a(5)]);
@@ -280,7 +287,7 @@ describe('the pages show the figures of the hub as they are', () => {
     t.client.on(SUMMARY, () => withShared);
     await assertServedPair(t.client);
     mount(t, PAGES, '/subscriptions/all');
-    await screen.findAllByTestId('subscriptions.account');
+    await openedList();
     expect(order('name')).toEqual([a(1), a(5), a(3), a(7), a(2), other]);
     expect(order('least-free')).toEqual([a(7), a(2), a(3), a(1), a(5), other]);
     expect(order('usable-again')).toEqual([a(1), a(3), a(2), a(7), a(5), other]);

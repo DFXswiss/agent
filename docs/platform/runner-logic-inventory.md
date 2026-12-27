@@ -4002,8 +4002,8 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: local-state, schedule
-  - Where: `src/agent_runner/metrics/sampler.py` `Sampler.operator` (241), `Sampler.tick` (258-262); `src/agent_runner/metrics/textfile.py` `_operator` (470), `_unmeasurable` (536), `_device` (241); `src/agent_runner/metrics/counters.py` `_operator_connects` (135)
-  - Decides: every 15 s to scan the operator's token directory (`pool.scan()`), and to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device.
+  - Where: `src/agent_runner/metrics/sampler.py` `Sampler.tick` (275-309); `src/agent_runner/metrics/textfile.py` `_unmeasurable` (570), `_device` (181); `src/agent_runner/metrics/counters.py` `_operator_connects` (138)
+  - Decides: every 15 s to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device (until 2026-12-27 also to scan the operator's token directory; a token file is no subscription any more, ADR-538).
   - Package: WP-16
 - ID: EA-04
   - Risk: low

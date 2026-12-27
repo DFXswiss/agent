@@ -132,8 +132,9 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 def test_every_name_is_listed_once() -> None:
     # VM_DISK_GIB is retired (ADR-1085); WORKVM_DISK_QUOTA_GIB is retired (#1855): the hub allocates the whole usable
     # disk; the 21 settings of MOVED_TO_HUB and the former VM_CPUS, VM_MEMORY_MIB and WORKVM_MAX_SIZE are the hub's
-    # decisions (ADR-820, WP-00)
-    assert len(NAMES) == len(set(NAMES)) == 53
+    # decisions (ADR-820, WP-00); the two settings of the operator's token files are retired (ADR-538, 2026-12-27)
+    assert len(NAMES) == len(set(NAMES)) == 51
+    assert not set(config_module.TOKEN_FILE_NAMES) & set(NAMES)
     assert not set(config_module.MOVED_TO_HUB) & set(NAMES)
     assert len(config_module.MOVED_TO_HUB) == len(set(config_module.MOVED_TO_HUB)) == 24
     assert "LOGIN_CONTAINER_IMAGE" in NAMES  # the login containers of the central executor's host (ADR-538 section 2)
