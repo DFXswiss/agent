@@ -386,11 +386,11 @@ The review does not change files.
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, and only merges through the hub wait for it, because nobody applies [main.json](docs/platform/runbooks/ci-rules/main.json) as it stands; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, and GitHub holds its first runs until a person approves them; closing and reopening the pull request starts them as well.
-  The required runs then end green and the status `release gate` holds the merge.
+  Its runs then end green, and the hub's merge waits for the status `release gate`.
   The gate starts no suite and needs no run of one: it reads the result file at exactly the head.
   It runs like an ordinary check: when the release pull request is opened, reopened or gets a commit, and through GitHub's re-run button; nothing else starts it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 13).
   Whoever merges re-runs its newest run once both reviews are recorded and the light checks ended, and again before a merge long after that: the 72 hours are judged at the moment of the run, and nothing ends a green status.
-  The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
+  The gate's run of the release pull request ends green; only a run that breaks ends red, and the hub's merge waits for the status `release gate`.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **A rule about a repository, branch or person is a setting** ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
   A rule of the organization that names a repository, a branch or a person is kept in the hub's database, changed by an admin on the web page or with `agent-platform`, audited, and never a constant in the code.

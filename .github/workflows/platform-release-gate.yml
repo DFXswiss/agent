@@ -58,8 +58,9 @@
 # head, so no heavy suite runs on a staging head; what the release needs of them says "What a pull request tests and
 # measures": https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md
 # This gate is not the first to read them: platform-pr-check runs the checks of both lists on every pull request into
-# develop and on develop itself, whose red `check` holds develop -> staging (scripts/list_checks.py, ADR-2559, amendment
-# of 2026-12-27). Here every row counts, whoever caused it, at the moment of judging. The
+# develop and on develop itself, on whose red `check` the hub does not merge develop -> staging
+# (scripts/list_checks.py, ADR-2559, amendment of 2026-12-27).
+# Here every row counts, whoever caused it, at the moment of judging. The
 # item `heavy results` comes from scripts/heavy_results_check.py `--commit <head>`, which fetches the files of the head
 # as data and runs nothing of them, and which finds each heavy test in the source of the head, so a run without a
 # fresh pass and a test that belongs to no run hold the release. The script itself is checked out from the commit of
@@ -347,7 +348,7 @@ jobs:
               longer decides. An entry that links this evaluation's own run (the overall status) compares only the
               link's fragment, the digest of every item, since every evaluation is another run. Before it posts, a run
               that is superseded stops (`ordered`); the fail-closed `pending` of a broken run is posted without that
-              check, since a pending status never lets a merge pass."""
+              check, since the hub never merges on a pending status."""
               own = wanted["url"].partition("#")[0] == os.environ.get("RUN_URL", "")
               have = current.get(wanted["context"])
               if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (
@@ -574,8 +575,8 @@ jobs:
           def list_item(repo, head, name, kind, script, path):
               """The item of one of the two lists, the file `path` of exactly this head: the results of the heavy tests
               or the response times. The check `script` comes from the commit of this workflow file and reads the head
-              as data; it starts no test and measures nothing. A head that could not be read is pending, which holds
-              the merge as well, and is read again when this check runs again.
+              as data; it starts no test and measures nothing. A head that could not be read is pending, so the
+              hub does not merge it either, and is read again when this check runs again.
               A check that is not done in time breaks the run, which then posts `pending` before its job is killed."""
               server = os.environ.get("SERVER", "https://github.com")
               url = f"{server}/{repo}/blob/{head}/{path}"
