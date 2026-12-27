@@ -42,8 +42,8 @@
 // answer is sent again with its IDs until the person chooses, also once the preselection reads "To-do only": never a
 // second task. "Orchestrator session" runs only the first agent program (ADR-1012 section 7): while it is chosen the
 // field "Agent" offers only rows of the first program, and a workgroup default or a pick of another program sends no
-// combination ("your current access"), so the hub gives the task the first program instead of refusing it. The line
-// below the model's default entry names what the hub applies to what is sent (`defaultOrder`).
+// combination ("your current access"), so the hub gives the task the first program instead of refusing it. The (i)
+// beside the model names what the hub applies to the default entry of what is sent (`defaultOrder`).
 // The field "To-dos" (`OrderTodos`, `core/tasks/orderTodos.ts`) appears only while the hub has `task_todos` on, for an
 // agent's start and for "To-do only" alike: the listed texts are sealed in the browser as the task's first to-dos of
 // origin `order` and go with the task as `todos`, at most 20. Off: neither the field nor a request field - the composer
@@ -76,6 +76,7 @@ import { CombinationUnavailable } from '../combination/CombinationUnavailable';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../core/tasks/tickets';
 import { HandlingChoice, useHandling } from './HandlingChoice';
+import { Info, InfoField } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -208,7 +209,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
-  // the line below the model's default entry: what the hub applies to what is sent (ADR-1012 sections 4 and 7) - no
+  // behind the (i) of the model, for its default entry: what the hub applies to what is sent (ADR-1012 sections 4 and 7) - no
   // agent: the workgroup default's model, else the role model, else the settings; an agent of the first program's
   // families: the role model (the hub takes no default model for a named combination), else the settings; another
   // program: that program's default model
@@ -221,14 +222,13 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     );
   // an orchestrator task whose workgroup default is another program takes the first program without that default's
   // model: the role model, else the settings
-  const defaultOrder =
-    fallback.order === null
-      ? null
-      : agent === null
-        ? otherDefault
-          ? roleOrder(null)
-          : fallback.order
-        : roleOrder(agent.provider_family);
+  const defaultOrder = !fallback.handling
+    ? null
+    : agent === null
+      ? otherDefault
+        ? roleOrder(null)
+        : t(multiAgent ? 'model.task.default.order' : 'model.task.default.order.role')
+      : roleOrder(agent.provider_family);
   // "To-do only": the task is captured, nothing starts (module comment)
   const todo = handling.on && handling.value === 'todo';
   // nothing chosen (the preselection not read): no `handling`, the hub applies the organization's (module comment)
@@ -487,14 +487,23 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               </div>
             )}
             {modelList !== null && (
-              <ModelChoice
-                list={modelList}
-                value={chosenModel}
-                onChange={setModel}
-                disabled={sending}
-                defaultOrder={defaultOrder}
-                testId="composer.model"
-              />
+              <InfoField
+                info={
+                  defaultOrder !== null && (
+                    <Info topic={t('model.task.label')} testId="composer.model.info">
+                      {defaultOrder}
+                    </Info>
+                  )
+                }
+              >
+                <ModelChoice
+                  list={modelList}
+                  value={chosenModel}
+                  onChange={setModel}
+                  disabled={sending}
+                  testId="composer.model"
+                />
+              </InfoField>
             )}
             <ModeChoice value={modes} onChange={setModes} disabled={sending} />
           </>

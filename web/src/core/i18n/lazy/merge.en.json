@@ -1,7 +1,7 @@
 {
   "title": "Merge by the hub",
   "intro": "The hub alone merges, and only exactly the head shown here. It checks every condition again right before the merge; a new commit starts the conditions anew.",
-  "github_note": "Nobody merges on GitHub: GitHub's merge button is not used, whatever your role there.",
+  "github_note": "Nobody merges on GitHub, whatever your role there.",
   "target.pull": "Pull request",
   "target.base": "Into",
   "target.head": "Head",
