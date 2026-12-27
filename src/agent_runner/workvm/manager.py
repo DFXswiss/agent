@@ -3622,7 +3622,19 @@ class WorkVms:
             began=began,
             ask=ask,
         )
-        return await asyncio.shield(asyncio.create_task(work, name=f"{TEARDOWN}{vm.id}"))
+        return await asyncio.shield(asyncio.create_task(self._deleting(vm, work), name=f"{TEARDOWN}{vm.id}"))
+
+    async def _deleting(self, vm: WorkVm, work: Awaitable[bool]) -> bool:
+        """Run a deletion. One of a VM on another device that fails, as with the store, may leave its row `running`,
+        which no sweep takes: the pass of the placed VMs ends it (`PlacedSource.given_up`)."""
+        try:
+            return await work
+        except InUse:
+            raise  # it stays on purpose
+        except Exception:
+            if vm.remote_placement is not None and self.deps.placed is not None:
+                self.deps.placed.given_up.add(vm.id)
+            raise
 
     async def _delete(
         self,

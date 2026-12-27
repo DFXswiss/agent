@@ -20,7 +20,7 @@ from agent_runner.sync import runtime as sync_runtime
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import records, service
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.manager import InUse, WorkVms
 
 from .kit import SESSION, TASK, World, session
 from .test_placed_source import OTHER, HubSide, answer, live_session, recorded, rows, wire, world
@@ -309,33 +309,129 @@ def test_a_refused_volume_ends_the_vm_of_every_scope_and_tells_the_hub_once(
     assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
 
 
-def test_the_pass_ends_a_vm_only_its_start_knew_when_that_start_could_not(
-    world: World, monkeypatch: pytest.MonkeyPatch
+class Broken:
+    """A function of the store (`records`) whose next call fails once `armed`."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+        self.armed = False
+        self.real = getattr(records, name)
+        monkeypatch.setattr(records, name, self)
+
+    async def __call__(self, *args: Any, **options: Any) -> Any:
+        if self.armed:
+            self.armed = False
+            raise RunnerError("store_unavailable")
+        return await self.real(*args, **options)
+
+
+async def _ended_by_the_pass(vms: WorkVms, hub: HubSide) -> None:
+    """The VM still runs and the hub heard of no end; the next pass ends it, though its session lives and the hub says
+    that its placement runs, and forgets it."""
+    placed = vms.deps.placed
+    assert placed is not None
+    [vm] = await records.placed(vms.deps.db)
+    assert (vm.state, hub.cancelled) == ("running", [])
+    assert await placed.settle(vms) == [vm.id]
+    assert await placed.settle(vms) == []
+    assert placed.given_up == set()
+
+
+@by_scope
+def test_the_pass_ends_a_given_up_start_whose_row_could_not_be_read(
+    world: World, monkeypatch: pytest.MonkeyPatch, scope: str, cancelled: list[Any], left: tuple[Any, ...]
 ) -> None:
-    """The store fails at the end of the withdrawn start: the VM runs on, and the next pass ends it."""
+    """The start is withdrawn once its VM runs, and the first look of `abandon` at the store fails."""
+    live_session(world)
 
     async def body(vms: WorkVms) -> HubSide:
-        async def leaves() -> None:
-            vms.deps.moves.leaving[SESSION] = TASK
-
-        async def broken(*_args: Any, **_options: Any) -> bool:
-            raise RunnerError("store_unavailable")
-
-        hub = Closing(leaves)
+        hub = HubSide(answer("placed"), answer("running"))
         placed = wire(world, vms, hub)
-        with monkeypatch.context() as failing:
-            failing.setattr(vms, "delete", broken)
-            with pytest.raises(OperationFailed):
-                await vms.obtain(session(), scope="run", cpus=4)
-        [vm] = await records.placed(vms.deps.db)
-        assert (vm.state, hub.cancelled) == ("running", [])
-        vms.runs_reconciled = True
-        assert await placed.settle(vms) == [vm.id]
+        read = Broken(monkeypatch, "get")
+
+        async def withdrawn(*_args: Any) -> None:
+            read.armed = True
+            raise OperationFailed("device_short", retryable=True)
+
+        monkeypatch.setattr(vms, "_decided", withdrawn)
+        with pytest.raises(OperationFailed):
+            await vms.obtain(session(), scope=scope, cpus=4)
+        assert not read.armed
+        if scope == "session":
+            assert await placed.settle(vms) == []
+        else:
+            await _ended_by_the_pass(vms, hub)
         return hub
 
-    assert world.run(body).cancelled == [(PLACEMENT, "restart")]
+    assert world.run(body).cancelled == cancelled
     assert any(line.startswith("runner.workvm placed_abandon_failed") for line in world.logs)
-    assert rows(world) == [("deleted", "restart", PLACEMENT, False)]
+    assert rows(world) == [left]
+
+
+@pytest.mark.parametrize("broken", ["get", "update"])
+def test_the_pass_ends_a_vm_only_its_start_knew_when_that_start_could_not(
+    world: World, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    """The store fails at the end of the start withdrawn while its ticket closed: at the look at the row (`get`) or at
+    its mark (`update`)."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        store = Broken(monkeypatch, broken)
+
+        async def leaves() -> None:
+            vms.deps.moves.leaving[SESSION] = TASK
+            store.armed = True
+
+        hub = Closing(leaves)
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed):
+            await vms.obtain(session(), scope="run", cpus=4)
+        assert not store.armed
+        await _ended_by_the_pass(vms, hub)
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert any(line.startswith("runner.workvm placed_abandon_failed") for line in world.logs)
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+@pytest.mark.parametrize("broken", ["get", "update"])
+def test_the_pass_ends_a_vm_its_owner_could_not_delete(
+    world: World, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    """The run is over and its VM goes, but the store fails before the row says so. A deletion that leaves a VM in use
+    gives nothing up."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        placed = wire(world, vms, hub)
+        vm = await vms.obtain(session(), scope="run", cpus=4)
+        vms.calls[vm.id] += 1
+        with pytest.raises(InUse):
+            await vms.delete(vm, reason="run_ended", unless_busy=True)
+        vms.calls[vm.id] -= 1
+        assert await placed.settle(vms) == []
+        store = Broken(monkeypatch, broken)
+        store.armed = True
+        with pytest.raises(RunnerError):
+            await vms.delete(vm, reason="run_ended")
+        await _ended_by_the_pass(vms, hub)
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+
+
+def test_an_end_the_store_does_not_keep_is_told_to_the_hub(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"))
+        Broken(monkeypatch, "placement_end_add").armed = True
+        await _given_up_without_a_row(world, vms, hub)
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert any(line.startswith("runner.workvm placed_abandon_failed") for line in world.logs)
 
 
 def test_the_device_lists_every_placement_it_holds_once_a_round(world: World) -> None:

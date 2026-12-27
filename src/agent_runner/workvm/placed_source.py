@@ -187,6 +187,10 @@ class PlacedSource:
     """The placed VMs this daemon started or took up again: any other one is left over from before its restart."""
     announced: Callable[[], bool] = lambda: False
     """Whether this device announced `FEATURE` to the hub: only then it reports what it holds."""
+    given_up: set[str] = field(default_factory=set)
+    """The VMs whose end this daemon began while their row may still say that they run, because the store failed: the
+    pass ends one of `OWNED_SCOPES` (`_over`), which nobody else would. Marked before the first look at the store that
+    can fail, and dropped once the VM is held no more (`settle`)."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 
@@ -310,8 +314,9 @@ class PlacedSource:
 
     async def abandon(self, vms: WorkVms, waiter: Waiter) -> None:
         """The start ended without its VM (time-out, refusal, cancellation, a move): the placement ends, also one that
-        started in this moment (`end_unowned`)."""
+        started in this moment (`end_unowned`). When the store fails here, the pass ends it (`given_up`)."""
         workvm_id = str(waiter.workvm_id)
+        self.given_up.add(workvm_id)
         async with vms.vm_lock(workvm_id):
             row = await records.get(self.db, workvm_id)
             if row is None or row.remote_placement != waiter.placement:
@@ -326,13 +331,13 @@ class PlacedSource:
 
     async def end_unowned(self, vms: WorkVms, vm: WorkVm) -> None:
         """The start of the running VM ended before its caller had it. Only this start knew one of `OWNED_SCOPES`, so it
-        ends here, unless its end began already; it is no VM of this daemon any more (`known`), so the pass ends it
-        when this deletion fails. A session's or task's VM stays after an explicit request, for the next call or the
-        idle end. Two ends of its own are elsewhere: an implicit start, the first call of a tool, ends the VM it leaves
-        (`WorkVms._end_start`), and a volume that does not open ends the VM of every scope (`WorkVms.obtain`)."""
+        ends here, unless its end began already; the pass ends it when this deletion fails (`given_up`). A session's
+        or task's VM stays after an explicit request, for the next call or the idle end. Two ends of its own are
+        elsewhere: an implicit start, the first call of a tool, ends the VM it leaves (`WorkVms._end_start`), and
+        a volume that does not open ends the VM of every scope (`WorkVms.obtain`)."""
         if vm.scope not in OWNED_SCOPES:
             return
-        self.known.discard(vm.id)
+        self.given_up.add(vm.id)
         row = await records.get(self.db, vm.id)
         if row is not None and row.state == RUNNING:
             await vms.delete(row, reason="failed")
@@ -353,9 +358,12 @@ class PlacedSource:
 
     async def _give_up(self, vms: WorkVms, placement: str, reason: str) -> None:
         """End a placement that has no row of a VM. The end is kept before the hub is told and goes once the hub took
-        it, so neither a silent hub nor a restart of this daemon loses it (`settle` tells it again)."""
-        await records.placement_end_add(self.db, placement, reason, vms.deps.now())
-        await self._tell_end(placement, reason)
+        it, so neither a silent hub nor a restart of this daemon loses it (`settle` tells it again). A store that does
+        not keep it does not keep it from the hub."""
+        try:
+            await records.placement_end_add(self.db, placement, reason, vms.deps.now())
+        finally:
+            await self._tell_end(placement, reason)
 
     async def _tell_end(self, placement: str, reason: str) -> None:
         if await self._cancel(placement, reason):
@@ -381,7 +389,10 @@ class PlacedSource:
         ended: list[str] = []
         for placement, reason in await records.placement_ends(self.db):
             await vms._step("placed_pass", f"placement={placement}", self._tell_end(placement, reason))
-        for vm in await records.placed(self.db):
+        before = set(self.given_up)  # one given up from here on is not in the list yet
+        listed = await records.placed(self.db)
+        self.given_up -= before - {vm.id for vm in listed}
+        for vm in listed:
             if not vms.vm_lock(vm.id).locked():
                 await vms._step("placed_pass", f"workvm_id={vm.id}", self._settle_one(vms, vm, ended))
         await self._report()
@@ -431,6 +442,8 @@ class PlacedSource:
 
     async def _over(self, vms: WorkVms, vm: WorkVm) -> str | None:
         """Why a running placed VM ends now, None while it goes on."""
+        if vm.id in self.given_up and vm.scope in OWNED_SCOPES:
+            return "failed"  # its end began in this daemon, and the store failed before the row said so
         if vm.id not in self.known:
             if vm.scope in OWNED_SCOPES:
                 # its test run or browser ended with the old daemon, whose run keeps its log first
