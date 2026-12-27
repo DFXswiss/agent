@@ -16,8 +16,12 @@ The runner hands the control process the single-use code of the VM's link once (
 2. **Reports.** From the first installed link on, every ``report_s`` seconds (the hub's figure) it reports the VM's
    health signed with the key (``POST /v1/guest/health``): ``helper_ok`` while the VM is not broken and assigned (a
    session VM has no job helper; its control process answers for it with the runner's own check), ``jobs_running``
-   0, its uptime, numbered by ``seq``. A report the hub answers ``401 key_revoked`` drops the link while it is still
-   the one reported for, so the VM keeps no ended link; the runner then hands a new code.
+   0, its uptime, numbered by ``seq``. A report whose answer is the hub's own error body ``{"error": <code>}`` naming
+   the link no more - ``401 key_revoked`` (it ended), ``401 key_unknown`` (the hub does not know it) or ``404
+   not_found`` (the switch is off, its routes are gone) - drops the link while it is still the one reported for: the VM
+   keeps no withdrawn link and reports no more until a new code signs in, which the runner hands while the hub asks for
+   links. Any other answer, also a ``404`` or ``401`` without exactly that body (an intermediary's page), keeps the
+   link, and the next period reports again.
 
 The key and the code never leave this process: no file, journal record, log line or socket holds them, and a restart of
 the process or of the VM draws a new key, whose link the runner asks for again (the hub names the old one silent). No
@@ -55,6 +59,15 @@ REPORT_FORM = 30
 """The one `report_s` the contracts allow in the hub's answers (`guest-enroll.response.json`,
 `guest-health.response.json`: `const`); an answer naming another installs nothing and changes nothing."""
 ENROLL_FIELDS = frozenset({"link", "report_s"})
+LINK_WITHDRAWN: dict[int, frozenset[str]] = {
+    401: frozenset({"key_revoked", "key_unknown"}),
+    404: frozenset({"not_found"}),
+}
+"""The answers to a report by which the hub names the link no more, per status: `401 key_revoked` (it ended) and
+`401 key_unknown` (the hub does not know it, `agent_hub.guestlink.store.health`), and `404 not_found`, the hub's answer
+to a path it has no route for, which a route of the switch `guest_hub_link` is while the switch is off
+(`agent_hub.http.routing.served_routes`, `agent_hub.http.handlers.http_error`). Each counts only as the hub's own error
+body (`agent_hub.errors.error_body`, `common.json#/$defs/error`): exactly `{"error": <code>}` (`withdrawn`)."""
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
 """`common.json#/$defs/uuid`, the form of the enrollment's `link`."""
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
@@ -92,6 +105,14 @@ def enrolled_answer(body: dict[str, Any] | None) -> tuple[str, int] | None:
     if not isinstance(link, str) or UUID_RE.fullmatch(link) is None or type(report_s) is not int:
         return None
     return (link, report_s) if report_s == REPORT_FORM else None
+
+
+def withdrawn(answer: Answer) -> bool:
+    """Whether a report's answer is the hub's own error body by which it names the link no more (`LINK_WITHDRAWN`):
+    exactly `{"error": <code>}` with a code of its status; anything else - no JSON, another code, another shape - is
+    no such answer."""
+    body = answer.body
+    return body is not None and set(body) == {"error"} and body["error"] in LINK_WITHDRAWN.get(answer.status, ())
 
 
 def _parsed(raw: bytes) -> dict[str, Any] | None:
@@ -278,11 +299,11 @@ class HubLink:
         answer = self.post(f"{kept.hub}/v1/guest/health", body, CALL_TIMEOUT_S)
         if answer.status == 200:
             self._take_period(answer.body)
-        elif answer.status == 401 and answer.error == "key_revoked":
+        elif withdrawn(answer):
             with self._lock:
                 if self._kept is kept:
                     self._kept = None
-            _log(f"revoked link={kept.link}")
+            _log(f"revoked link={kept.link} status={answer.status} error={answer.error or '-'}")
         return answer.status
 
     def _report_loop(self) -> None:

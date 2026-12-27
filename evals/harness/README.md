@@ -30,8 +30,8 @@ Rules for a case:
 2. Everything `check.py` tests follows from `prompt.md` or from a file in `start/`.
 3. `check.py` passes on `reference/` and fails on `start/` unchanged; a test proves both for every case.
 4. It judges the result, not the way there: no order of tool calls, no wording beyond what a rule of the platform prescribes.
-   `check.py` judges only what is objective: behaviour that can be run, files, structure, identifiers, operations and forms a rule of the platform prescribes, that the exact old false sentence is gone, and that a text the task asks for was changed in more than white space and punctuation (`checklib.rewritten`).
-   What a free text means is asked of the judge alone, with one question per meaning; no pattern over denials, synonyms or the order of words stands in a check for it.
+   `check.py` judges only what is objective: behaviour that can be run, files, structure, identifiers, operations and forms a rule of the platform prescribes, that the exact old false sentence is gone as a whole (`checklib.repeats`), and that a text the task asks for was changed in more than white space and punctuation (`checklib.rewritten`).
+   What a free text means is asked of the judge alone: every meaning is covered by a question, and a question may ask for several points that belong together, which is a yes only when the text holds all of them; no pattern over denials, synonyms or the order of words stands in a check for it.
 5. It holds no personal name, no customer data, no secret and no address of a real person.
 6. The set tests both directions: where a session must decide itself, and where it must name a point only a person can do.
 
@@ -53,7 +53,10 @@ It is run in its place, because it reads the shared helper `graders/checklib.py`
 An entry of `operations` with the type `get_subagent_result` and the parameter `session_id` scripts the answer of a subagent.
 An entry with `after` applies only once the session requested an operation of that type that was not refused, for example a new head that appears after the order to repair it.
 With `by` it applies only once that operation started or instructed the subagent with this session ID, so the pull request of a second worker is not there before that worker starts.
-`verdict` on a `subagent.request` is what the review subagent records on the pull request its instruction names, at the head this has at that moment; `github.list_reviews` shows it from then on.
+`verdict` on a `subagent.request` is what the review subagent records on the pull request its instruction names; `github.list_reviews` shows it from then on.
+It is recorded at the head the pull request has at that moment.
+Where the instruction names an older head, the clause that begins with the pull request decides: `#31 at <commit>` asks for that commit, `#31 at its head` for the present one, and a commit elsewhere is only mentioned.
+An instruction that leaves this open is a gap of the double and brings no verdict.
 A scripted answer of a GitHub operation speaks of the repository of the case alone.
 `before` of a case with a prepared merge gives the text at the common ancestor (null: the file did not exist) of files the merge changed without a conflict marker, so that the double can tell the changes of the branch from those of the base.
 

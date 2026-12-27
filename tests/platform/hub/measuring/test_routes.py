@@ -124,6 +124,19 @@ def test_a_second_start_joins_whatever_the_hub_knows_by_now(desk: Desk, seed: Se
     assert start(desk, CORE)["runs"] == [{**first, "joined": True}]
 
 
+def test_a_run_keeps_the_heads_of_the_repositories_beside_it(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core = repositories.Repository(CORE, 2, 30, beside=("alias:back", OTHER))
+    monkeypatch.setattr(repositories, "measured", lambda: (core,))
+    assert start(desk, CORE)["runs"][0]["reason"] == "not_read"  # the head of `back` is not known yet
+    seed.run("UPDATE hub.core_branch SET head_sha = %(head)s WHERE head_sha IS NULL", {"head": SHA_B})
+    assert start(desk, CORE)["runs"][0]["reason"] is None
+    [(beside, heads)] = desk.fleet.rows("SELECT beside, beside_heads FROM hub.measuring_run")
+    names = dict(desk.fleet.rows("SELECT id, COALESCE(alias, full_name) FROM hub.core_repo"))
+    assert {names[ident]: head for ident, head in zip(beside, heads, strict=True)} == {"back": SHA_B, OTHER: SHA_A}
+
+
 @pytest.mark.parametrize("repo", [OTHER, "invented-org/unknown", "nope"])
 def test_only_a_measured_repository_is_started(desk: Desk, seed: Seed, repo: str) -> None:
     assert start(desk, repo, status=404)["error"] == "not_found"

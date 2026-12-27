@@ -94,6 +94,7 @@
    "MAX_JOBS": "page",
    "MAX_PART": "answer",
    "MAX_ROTATED": "answer",
+   "MAX_ROTATED_CHARS": "size",
    "MAX_UPLOAD_BYTES": "size"
   },
   "src/agent_hub/autofix/detect.py": {
@@ -213,6 +214,9 @@
   "src/agent_hub/measuring/text.py": {
    "MAX_NAME": "size",
    "MAX_ROWS": "answer"
+  },
+  "src/agent_hub/measuring/sources.py": {
+   "MAX_LINK": "size"
   },
   "src/agent_hub/measuring/rules.py": {
    "MAX_LINE_BYTES": "size",
@@ -5849,7 +5853,8 @@
    "/$defs/order/properties/cpus/maximum": "resource",
    "/$defs/order/properties/results/maxItems": "answer",
    "/$defs/order/properties/rows/maxItems": "answer",
-   "/$defs/order/properties/timeout_seconds/maximum": "time"
+   "/$defs/order/properties/timeout_seconds/maximum": "time",
+   "/$defs/sources/properties/links/maxItems": "answer"
   },
   "contracts/api/device-measuring-jobs-end-post.request.json": {
    "/properties/changes/maxItems": "size",
