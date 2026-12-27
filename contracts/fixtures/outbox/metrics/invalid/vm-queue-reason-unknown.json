@@ -14,7 +14,6 @@
       "uptime_seconds": 120,
       "reachable": true,
       "state": "active",
-      "free_vm_slots": 2,
       "free_mem_bytes": 4294967296,
       "vm_queue": {
         "counts": {

@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-19, the owner's order to place sessions on the 4-core, 8 GiB session VMs adaptively toward 12 open sessions, without a slot limit).
 It keeps every gate of [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) addendum 1, [ADR-539](539-runner-vms-never-run-out-of-disk.md) and [ADR-075](075-resource-choice.md) addendum 2: no fixed number of sessions per VM.
 It follows [ADR-820](820-a-device-decides-nothing.md): the hub decides the order, the runner carries it out.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): the hub reads no `sessions_per_vm` of an older runner any more (point 7).
 Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): decisions 5 and 6, no VM is withheld any more, `withheld` is always empty; decision 7, the hub's device choice joins a running VM first.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-87](../KONZEPT.md#e-87)
@@ -54,7 +55,7 @@ Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-progr
    Each VM still passes the room check before it is taken - the reserve after one more largest task, pending starts and held resumes, pressure, swap, load, disk, an unmeasured guest - and the size, golden, cordon and program rules stay.
    A VM without room is passed over by that check, so the order never refuses a session.
    The preferences of step 1 (a resume's own VM, the VM the hub names, a parent's VM) and the test workgroups' own VMs are not affected.
-7. **What stays**: the hub's device choice counts no open sessions against the target, so no device is passed over for it (`agent_hub.scheduler`; the target only orders the VMs of a device a session may join, ADR-3028), the legacy `sessions_per_vm` of an older runner (not set to 12), the device admission, checkpoints, resumes and moves.
+7. **What stays**: the hub's device choice counts no open sessions against the target, so no device is passed over for it (`agent_hub.scheduler`; the target only orders the VMs of a device a session may join, ADR-3028), the device admission, checkpoints, resumes and moves.
    No session is moved, stopped, resized or evicted.
 
 ## What it means in numbers
