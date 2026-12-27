@@ -9,8 +9,8 @@ owner that is due:
   another device); an owner whose `claude_subscription` record is not cached here is fetched from the hub (at most
   once per `POLL_S`; `404` or a failed fetch skips the owner until then) after the desired state and the logs were
   refreshed (the owner may be ahead of the device's log copy; while the refresh fails nothing is fetched);
-- **when**: every 900 s per owner; after `429` not before `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts
-  as 24 h);
+- **when**: every 900 s per owner, a new record version (a new login) at once; after `429` not before
+  `max(Retry-After, 300 s)` (a `Retry-After` above 24 h counts as 24 h);
 - **how**: `GET` with `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept:
   application/json`, 8 s timeout, no redirects (a redirect is a failure); the token is decrypted for this request
   only (`credentials.cache.opened`) and never logged, stored or put into an error;
@@ -82,6 +82,8 @@ _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 @dataclass
 class OwnerState:
     next_at: float = 0.0
+    polled_version: int | None = None
+    """The record version of the last read of `SubscriptionPoller`: another one is a new login."""
     unavailable_version: int | None = None
     unavailable_until: float = 0.0
     limited_until: float = 0.0
@@ -188,12 +190,13 @@ class SubscriptionPoller:
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
-            if state.unavailable_version is not None:
-                if state.unavailable_version == version and now < state.unavailable_until:
+            if state.polled_version == version or now < state.limited_until:  # else a new login: read at once
+                if state.unavailable_version is not None:
+                    if state.unavailable_version == version and now < state.unavailable_until:
+                        continue
+                    # the 24 h are over: detect the feature again now
+                elif now < state.next_at:
                     continue
-                # a new login (record version) or the 24 h are over: detect the feature again now
-            elif now < state.next_at:
-                continue
             await self.poll(owner, state, now, version)
 
     async def _token(self, owner: str) -> str | None:
@@ -206,6 +209,7 @@ class SubscriptionPoller:
 
     async def poll(self, owner: str, state: OwnerState, now: float, version: int) -> None:
         state.next_at = now + POLL_S
+        state.polled_version = version
         state.unavailable_version = None
         token = await self._token(owner)
         if token is None:

@@ -69,6 +69,48 @@ def test_a_claude_access_without_a_model_binds_the_family_default(desk: Desk, ac
     assert bound(desk, session) == ("claude", None)  # bound already: the model reported later binds nothing
 
 
+@pytest.mark.parametrize(
+    ("program", "family", "own"),
+    [
+        ("codex-app-server", "openai", False),
+        ("codex-app-server", "openai", True),
+        ("antigravity-cli", "google", False),
+        ("claude-code", "claude", False),
+    ],
+)
+def test_the_row_names_the_family_of_the_sessions_combination(
+    desk: Desk, migrated_db: HubDatabase, program: str, family: str, own: bool
+) -> None:
+    """The measured defect of 2026-12-27: the access kinds have the same names for every family, so a session of the
+    second program was shown as one on the first program's subscriptions. `own`: a reviewer with its own combination in
+    a task of the first program (ADR-1882), else the pin of the task (ADR-1027)."""
+    task, session = desk.started()
+    if own:
+        desk.execute(
+            "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+            " created_at) VALUES (%s, %s, %s, 'subscription', 'gpt-6.3-astra', %s)",
+            session,
+            program,
+            family,
+            desk.hub.clock(),
+        )
+    else:
+        with migrated_db.admin() as admin:  # the hub's own role never changes nor removes a pin
+            admin.execute("DELETE FROM hub.task_combination WHERE task_id = %s", (task,))
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, %s, %s, 'subscription', %s)",
+            task,
+            program,
+            family,
+            desk.hub.clock(),
+        )
+    assert desk.session(session)["binding"] is None  # not bound yet
+    desk.transition(session, "vm_assigning", model_access="subscription", model_id="gpt-6.3-astra")
+    assert desk.session(session)["binding"] == {"family": family, "model_id": "gpt-6.3-astra"}
+    assert bound(desk, session) == ("claude", "gpt-6.3-astra")  # the column tells the access kinds apart, as before
+
+
 def test_the_database_refuses_to_change_a_binding(desk: Desk) -> None:
     _task, session = desk.started()
     desk.transition(session, "vm_assigning", model_access="platform", model_id=PLATFORM_MODEL)

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.pulls import lists, own_change
+from agent_hub.pulls import list_entries, lists, own_change
 from agent_hub.pulls.own_change import Difference, Entries, Entry, File
 from tests.platform.conftest import REPO_ROOT
 
@@ -249,6 +249,22 @@ def test_every_csv_file_is_left_to_its_rows() -> None:
     moved = File("new.csv", "renamed", "old.csv", CODE)
     assert not own_change.is_list(moved)  # it has no one name to read its rows by
     assert not own_change.is_list(code(name="src/csv.py"))
+
+
+def test_an_entry_both_removed_is_no_change() -> None:
+    """The reviewed change removed an entry no row needs any more, and so did the base before the merge of it."""
+    end = "20261227T080000Z-0011aabb.csv"
+    assert own_change.ENTRY.pattern.endswith("/" + list_entries.FILE.pattern.replace("(", "").replace(")", ""))
+    for folder in ("docs/test-results", "docs/platform/measurements/response-times"):
+        entry = code(name=f"{folder}/{end}", status="removed")
+        assert own_change.is_entry(entry.name)
+        assert difference([entry], []) == Difference((), (), (), removed=(entry.name,))  # the caller looks at the base
+        assert difference([], [entry]) == Difference((entry.name,), (), ())
+        added = code(name=entry.name, status="added")
+        assert difference([added], []) == Difference((entry.name,), (), ())
+    for name in ("docs/test-results/README.md", f"src/{end}", end):
+        other = code(name=name, status="removed")
+        assert difference([other], []) == Difference((other.name,), (), ())
 
 
 BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))
