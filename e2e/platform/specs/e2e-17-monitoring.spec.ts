@@ -67,7 +67,7 @@ interface Sample {
   readonly uptime_seconds: number | null;
   readonly reachable: boolean;
   readonly state: string;
-  readonly free_vm_slots: number | null;
+  readonly free_mem_bytes: number | null;
 }
 
 interface Overview {
@@ -75,7 +75,7 @@ interface Overview {
     device_id: string;
     online: boolean;
     capacity_low: boolean;
-    capacity: { vm_slots_total: number; vm_slots_free: number; pool_ready: number };
+    capacity: { vm_memory_budget_mib: number; vm_memory_used_mib: number; pool_ready: number };
     memory_use: { used_mib: number; budget_mib: number };
     load: { score_pct: number; cpu_pct: number | null; memory_pct: number | null; fresh: boolean } | null;
     latest: Sample | null;
@@ -333,8 +333,8 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     const names = new Set(all.map((labels) => labels.__name__));
     for (const name of [
       'agent_runner_device_up',
-      'agent_runner_device_vm_slots',
-      'agent_runner_device_vm_slots_free',
+      'agent_runner_device_vm_memory_budget_bytes',
+      'agent_runner_device_vm_memory_used_bytes',
       'agent_runner_device_capacity_low',
       'agent_runner_vm_cpu_ratio',
       'agent_runner_vm_memory_bytes',
@@ -377,15 +377,10 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
       ]),
     );
 
-    // Lower the capacity: no free slot is left. Badge in the web, capacity_low in Prometheus, the Grafana rule
-    // pending or firing, and promtool's test of the alert rule with the live value fires.
-    const [capacity] = await orchestrator.hubQuery<{ total: number; free: number }>(
-      `SELECT (capacity->>'vm_slots_total')::int AS total, (capacity->>'vm_slots_free')::int AS free
-         FROM hub.device WHERE id = '${uuid(device)}'`,
-    );
-    const occupied = capacity!.total - capacity!.free;
-    expect(occupied).toBeGreaterThan(0);
-    await orchestrator.call('POST', '/runners/capacity', { slots: occupied });
+    // Lower the capacity: the reserve takes all RAM, so none is left for a VM whatever runs. Badge in the web,
+    // capacity_low in Prometheus, the Grafana rule pending or firing, and promtool's test of the alert rule with the
+    // live value fires.
+    await orchestrator.call('POST', '/runners/capacity', { slots: 0 });
     await expect.poll(async () => (await deviceOf()).capacity_low, { timeout: 120_000, intervals: [2000] }).toBe(true);
     await navTo(page, 'home');
     await navTo(page, 'devices');

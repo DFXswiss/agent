@@ -555,7 +555,7 @@ def test_the_cpu_decides_a_build_and_a_number_of_vms_never(placing: Placing) -> 
     assert placing.place() == 0
     assert placing.row(build)[0] == "waiting"
     for device in placing.devices:
-        placing.desk.online(device, {**MEASURED, "cpus": 8, "vm_slots_free": 0}, load=(10, 10))
+        placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(10, 10))
     assert placing.place() == 1
     assert placing.row(build)[0] == "placed"
 
@@ -691,6 +691,36 @@ def test_a_move_picked_after_a_build_placed_between_plan_and_pick_counts_the_bui
     with placing.hub.pool.connection() as connection, connection.transaction():
         assert room.with_image_memory(connection, [target]) == [target]
         assert room.pick(connection, plan, now) == placement  # switched off: the judgement before
+
+
+def test_a_move_picked_after_a_build_took_the_targets_free_cores_goes_nowhere(
+    placing: Placing, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3196: the target has RAM for the task beside a build placed after the plan, but its four free cores
+    are the build's; the pick finds no room by the CPU alone, and with the switch `central_images` off it picks as
+    before."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    first, second = placing.devices
+    for device in placing.devices:
+        placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(50, 10))  # four of eight cores free
+    now, online = placing.hub.clock(), placing.hub.config.device_online_seconds
+    with placing.hub.pool.connection() as connection:  # the plan, before the lock and before the build
+        found = load.candidates(connection, placing.desk.wg, now, online, run=True)
+        [(target, fit)] = room.eligible([item for item in found if item.device_id == second.id], now)
+        model = load.task_model(connection, placing.task)
+    placement = Placement(second.id, target.estimate_ms(fit))
+    plan = room.Plan(str(placing.task), first.id, 1024, (placement,), (target,), model)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert room.pick(connection, plan, now) == placement
+    _row(placing, states.PLACED, cpus=4, device=second.id, executor=placing.executor.id)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        [read] = room.with_image_memory(connection, [target])
+        assert read.reserved.image_cpus == 4
+        assert room.has_room(read, 1024, 0)  # by its RAM the target still holds the task
+        assert room.pick(connection, plan, now) is None
+    monkeypatch.setitem(occupancy._bound, "central_images", False)
+    with placing.hub.pool.connection() as connection, connection.transaction():
+        assert room.pick(connection, plan, now) == placement
 
 
 def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_heartbeat(placing: Placing) -> None:
