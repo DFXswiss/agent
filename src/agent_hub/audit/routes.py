@@ -21,6 +21,7 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.audit import query, verification
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import tally
 from agent_hub.events.routes import parse_count
@@ -45,7 +46,7 @@ def _list(
     paged: bool,
     counted_task: bool,
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    def work(connection: Any) -> dict[str, Any]:
         return query.list_audit(
             connection,
             org,
@@ -57,6 +58,11 @@ def _list(
             paged=paged,
             counted_task=counted_task,
         )
+
+    if counted_task:  # one snapshot for the right, the window of the task and its page
+        return snapshot.read(context.pool, work)
+    with context.pool.connection() as connection:
+        return work(connection)
 
 
 def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:

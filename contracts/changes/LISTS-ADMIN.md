@@ -33,6 +33,7 @@ A request without the new parameters gets the answer of before; only the monitor
 - `total` of the members (also of `members/count`, whose other two numbers are null then), of the confirmations, of the support releases and people and of the limits is counted up to 10001, which means that many or more; `total` of the audit rows of a task up to 201.
 - Every other number of this change is exact.
 - `total` of the audit rows is absent when the newest 250 rows of the task do not settle it: a client then shows no number, never a zero.
+  For a reader who is no admin these are the newest 250 rows this reader may read, so a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
 - With `total=true` a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
 - A page and its number come from one snapshot of the database.
 - A name the clients seal is unknown to the hub, so no list is ordered or searched by it; only the names of the support people are the hub's own.
