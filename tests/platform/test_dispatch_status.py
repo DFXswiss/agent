@@ -133,7 +133,10 @@ def test_a_light_job_posts_pending_after_its_head_check_and_its_result_last(name
     posted = [step for job in jobs.values() for step in status_steps(job)]
     assert len(posted) == len(starts) + len(finals)
     assert all(step in posted for step in starts + finals)
-    # the checkout comes after the pending posts: nothing of the head runs before it
+    # the checkout comes after the pending posts, that of a head of develop included: nothing of the head runs before it
+    if (name, ds.LIGHT_START_JOBS[name]) == ds.DEVELOP_START:
+        starts.append(ds.develop_start())
+        assert first["steps"][len(starts)] == starts[-1]
     assert str(first["steps"][1 + len(starts)].get("uses") or "").startswith("actions/checkout@")
     for job_id, job in jobs.items():
         assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id
