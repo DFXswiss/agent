@@ -57,7 +57,9 @@ class Scene:
         self.builds: list[Any] = []
         self.built: list[tuple[str, int]] = []
         self.triaged: list[bool] = []
-        guard = SimpleNamespace(paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60)
+        guard = SimpleNamespace(
+            paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60, left_below=lambda _share, _at: False
+        )
         self.reader = pull_reader.Reader(SimpleNamespace(guard=guard))  # type: ignore[arg-type]
         # the carry-over of ADR-1468 and the base merge of ADR-1469 off: this suite reads no coordinator
         config = SimpleNamespace(features=OFF)

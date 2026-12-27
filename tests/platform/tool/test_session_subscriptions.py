@@ -10,7 +10,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from agent_platform import subaddresses, subscriptions
+import pytest
+
+from agent_platform import orgsubs, subaddresses, subscriptions
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -20,6 +22,7 @@ from .fakes.sessions import state_of as sessions_of
 from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
+from .test_orgsubs import _jwt
 from .test_subscriptions import body, reading, sealed
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
@@ -517,6 +520,81 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
         person = {**_person(account.id), "by_session": broken}
         state_of(hub).usage = {"period": "week", "subscriptions": [_entry(own, account.id, person)]}
         assert tool.run("subscriptions", "usage", "--period", "week")[1]["reason"] == "response_invalid", broken
+
+
+PROGRAM_LOGINS: dict[str, tuple[Json, str | None]] = {
+    "undecodable": ({"token": "pasted-token", "email": "seat@example.com"}, "token_unreadable"),
+    "decodable": ({"token": _jwt({"email": "seat@example.com"}), "email": "former@example.com"}, None),
+    "logged_out": ({"relogin": "logged_out", "email": "seat@example.com"}, None),
+}
+"""The user's own login of the second program by case, and the reason its answers name for a stored address."""
+
+
+def _own_program(monkeypatch: pytest.MonkeyPatch, case: str) -> tuple[str, str | None]:
+    """The user holds the login `case` of the second program: its ID, and the reason of `PROGRAM_LOGINS`."""
+    login, reason = PROGRAM_LOGINS[case]
+    program = uuid7()
+    monkeypatch.setattr(orgsubs, "_own_program_record", lambda _account: (program, 1, "A" * 86, dict(login)))
+    return program, reason
+
+
+@pytest.mark.parametrize("case", PROGRAM_LOGINS)
+def test_usage_names_the_reason_of_a_stored_address(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Review 1 of #3011: the answer of `subscriptions usage` itself carries `address_fallback`, for no other row."""
+    program, reason = _own_program(monkeypatch, case)
+    own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+    entries = [_entry(record, account.id, _person(account.id)) for record in (program, own)]
+    state_of(hub).usage = {"period": "week", "subscriptions": entries}
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    login, other = found["subscriptions"]
+    assert (login["title"], login.get("address_fallback")) == ("seat@example.com", reason)
+    assert ("address_fallback" in login) == (reason is not None)
+    assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
+    assert "pasted-token" not in json.dumps(found)
+
+
+@pytest.mark.parametrize("case", PROGRAM_LOGINS)
+def test_the_decision_names_the_reason_of_a_stored_address(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Review 1 of #3011: the chosen subscription, the candidates and the line of the decision of `session show` name
+    the reason as `now` and `served` of the same answer do."""
+    program, reason = _own_program(monkeypatch, case)
+    own = add(hub, account.id, sealed(hub, account, body()), reading(40.0))
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    served = _served(program, account.id, 1.0)
+
+    def shown(decision: Json) -> Any:
+        sessions_of(hub).served[session] = {**_block("subscription", _now(served), served), "decision": decision}
+        code, found = tool.run("session", "show", "--session", session)
+        assert code == 0, found
+        assert "pasted-token" not in json.dumps(found)
+        return found["subscriptions"]
+
+    found = shown(_decision(_candidate(40.0, subscription_id=program), _candidate(12.0, subscription_id=own)))
+    decision = found["decision"]
+    for row in (found["now"], found["served"][0], decision["chosen"]):
+        assert (row["title"], row.get("address_fallback")) == ("seat@example.com", reason)
+        assert ("address_fallback" in row) == (reason is not None)
+    [other] = decision["candidates"]
+    assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
+    name = "seat@example.com" if reason is None else "seat@example.com [address_fallback: token_unreadable]"
+    assert decision["text"] == f"Runs on {name} \N{EN DASH} 40% free, the most of the subscriptions it may use."
+    # as a candidate that was not chosen; the line names the other one and no reason
+    decision = shown(_decision(_candidate(40.0, subscription_id=own), _candidate(12.0, subscription_id=program)))[
+        "decision"
+    ]
+    [candidate] = decision["candidates"]
+    assert (candidate["title"], candidate.get("address_fallback")) == ("seat@example.com", reason)
+    assert "address_fallback" not in decision["text"]
+    # a session that waits on it, by the sentence of the wait
+    waited = _candidate(0, subscription_id=program, eligible=False, reason="used_up")
+    wait = {"until": "2026-12-04T14:05:00.000Z", "dfx_choice": False}
+    text = shown(_decision(waited, wait=wait, most_free=False))["decision"]["text"]
+    assert text.startswith(f"The subscription it waits on, {name}, is used up.")
 
 
 def test_session_show_names_a_further_subscription_of_another_owner_by_its_label(
