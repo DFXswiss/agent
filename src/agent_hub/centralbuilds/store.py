@@ -501,7 +501,7 @@ def ranked_device(
     `capacity.disk.judge` admits without its reservations, takes none) and holds the disk the VM's
     clone takes in its class by those figures less the hub's reservations not yet in them (`capacity.disk.judge`
     with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
-    builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
+    builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL` - judged against
     the same disk figures: a device any of whose stored disk figures (`diskroom.STAMPED`) changed between the two
     reads, a heartbeat in between, takes none in this call, `Reserved.measured` in `capacity.disk.judge`), and its
     room is judged by its free CPU (`Candidate.cpu_short`) and the class table (`vm_size.memory_mib`, the RAM of each
@@ -523,8 +523,8 @@ def ranked_device(
     heartbeat between the plan and the lock that changed a stamped disk figure makes that device take none in this call
     (`Reserved.measured` in `capacity.disk.judge`). Without `found` (the central builds, `device_for`) the candidates
     are read here, after the caller's lock, as before. `reads` (required with `sized`, the images' placement, else a
-    ValueError): the disk reservations of the caller's hold of the placement lock, read once per device for all the
-    builds it ranks (`diskroom.Reads`, its own placed builds counted with `Reads.placed_image`)."""
+    ValueError): the disk reservations of the caller's hold of the placement lock, read once per device
+    (`diskroom.Reads`)."""
     from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     taken = placed or {}
