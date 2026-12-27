@@ -207,8 +207,8 @@ def test_fit_and_check() -> None:
 def test_the_harness_rules_name_the_prefix() -> None:
     rules = " ".join((ROOT / "images" / "harness" / "RULES.md").read_text(encoding="utf-8").split())
     assert f"`{PREFIX}…`" in rules
-    platform = PLATFORM_CONTINUATION.split(": ")[1]
-    assert f"`{PREFIX}{platform}: …`" in rules
+    assert "or the platform itself, which is no person" in rules
+    assert "the platform (not a person)" in PLATFORM_CONTINUATION
 
 
 def test_the_platform_line_passes_the_contract() -> None:
