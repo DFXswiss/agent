@@ -51,6 +51,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 - Catalogue entry `coordinator`, version 1, `test: false`, no driver (`drivers: []`, the hub decides, as for `auto_merge` and `monitor`), settings the empty closed object, needs none, accesses none, `passes_on: false`.
 - `operations` lists the types the jobs of section 5 ask of the session.
 - Brief: the section "Working mode: coordinator" of `images/harness/RULES.md`.
+  Since #3125 its rules are the section "Working modes" of `RULES.md` and the topic `mode-coordinator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - A person switches it on in the web (task page, "Arbeitsweisen"), with the agent tool (`agent-platform task mode on --task <task> --mode coordinator`) or with a sentence of the instruction (`task.mode` with the quote, ADR-098 §3).
 - Without the mode a task works exactly as today; nothing of this ADR runs for it.
 - `off` stops the machine at once and keeps its state; a later `on` clears the state (`agent_hub.modes.store.switch_on`), so the machine starts over.
@@ -204,6 +205,7 @@ The session does not decide the next step; it ends its turn after each job.
 
 - Behind the switch `coordinator_check_triage` (`src/agent_hub/features.json`), the step `checks` of section 3 reads `red_checks` and `checks` without the failures of an older head on the head (the CI gate's "the branch moved after the gate's check"), from the fact `triage` of auto-merge's build ([ADR-1467](1467-coordinator-triage-of-red-checks.md) §1).
 - A red head whose red runs the hub may re-run gets the job `rerun` once before `fix_checks` (ADR-1467 §2 and §3); the job counts no round.
+  While the hub's own writer re-runs red checks (ADR-1661, addendum of #3056), no job is ordered and the step waits for that re-run in its place.
 - The owner's decision of 2026-12-17 and the measurement are in ADR-1467.
 
 ## Addendum 2026-12-17: light checks on push (ADR-1478)
@@ -315,7 +317,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head.
   Else `checks_held` when no check of the head is red yet the checks are not green (a failed A38 verdict status, a skipped or neutral run, the gate's hold), else `checks_pending`.
 - `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
-- After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).
+- After the job `rerun`, or while the hub re-runs the head itself (ADR-1661): `rerun_pending` while the re-run has not shown (ADR-1467).
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
@@ -404,6 +406,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
+  Since #3125 that is the topic `mode-coordinator`.
 - **A normal task from then on.**
   ADR-1517's guard (its rule 2, also the listing of its notices) and the supervision (ADR-1490, `facts.coordinator`) count the task as a normal one for a core pull request it handed back (`store.handed_back`); its other pull requests stay the hub's.
   A hand-back names its pull request by the repository and number its state keeps, or by its place, which an involvement row of the pull request names in the clear.

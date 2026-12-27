@@ -35,6 +35,7 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 8. A `github.comment` that is a note and nothing else is refused with `note_instead` on a pull request of a listed and coordinated core repository.
    The device names such a comment and the hub decides (E-76).
    A comment on an issue, in a repository the hub does not coordinate, and one that a check or another part of the platform reads is decided as before.
+   So is the closing comment the coordinator orders from a session while the hub does not keep the closing as a record.
 9. The change has no switch, and comments posted before stay on GitHub.
 10. The hosted orchestrator gets both operations as well (`agent_hub.profiles.model.ORCHESTRATOR_NOTES`, duty D7 of [its mission](../orchestrator-mission.md)); without them point 8 would leave it no way to name a merge blocker.
     A migration brings the stored profiles of its tasks and sessions along, because a profile is stored as a snapshot.
@@ -47,7 +48,8 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 - A session finds and refuses only by the pull requests its own organization keeps, because it reads no other organization.
   An orchestrator hosted in a person's private organization therefore gets `not_found` for a pull request of the company, and reaches the responsible task with `task prompt` instead.
 - A device before this change posts its comments as before until it is updated.
-- A person's own agent outside a task reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`; it writes no note, because a note belongs to a session (E-91).
+- A person's own agent outside a task reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`; it writes no note, because a note belongs to a session.
+  The hosted orchestrator has a session and writes one, so this is the open gap G8 of [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) section 4 (E-91).
 
 ## Alternatives considered
 

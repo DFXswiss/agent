@@ -164,6 +164,7 @@ A record has two halves.
 - The rights profile `review` may give this operation.
   The reviewing subagent records its own result, and the step in which its parent copies the text into a comment ends.
 - The question "is there a Review 1 at the newest commit" is the read of one row of `hub.core_pull` by its key: `review1_on_head`.
+  A review the hub carried over to that commit answers it as well (section "A review carried over to a later head").
 
 How the first step decides the details (`agent_hub.operations.review_records`, check H3f of the registration):
 
@@ -284,14 +285,16 @@ The kind `release` keeps the result of a review of a release pull request `stagi
 A person starts both reviews, the release review and the security review, on the page of the pull request, one button each:
 
 - `GET /v1/orgs/{org}/release-reviews` answers every member of the organization the state of each review for exactly the present head: `not_started`, `running`, `passed`, `failed`, `unfinished` or `outdated` (the newest finished review is of an older head).
+  While the newest review the pull request has at that head has no result, its state is shown.
+  Otherwise the result is the one a release gate counts for the commit, also when another release pull request with the same head has it (section "How a release gate learns the result").
   The hub reads all of it from its own rows; nothing asks GitHub.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
-- One review of a type runs per head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
-  After a failed one a person may start another at the same head, and the newest counts.
+- One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
+  After a failed one a person may start another at the same head, and its result counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
   Starting it again ends it in the same transaction, so from then on it takes no result; it is marked `closing`, and the job `release.review_close` closes its task and stops its sessions within half a minute (`agent_hub.release.review_close`, ADR-1191).
   Until its task is closed the ended review takes no words from outside either.
@@ -328,6 +331,21 @@ For both:
 - The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
   With either of the two off the hub publishes `limits.release_record` false and stores no release record, so no review can be started (`records_off`), and a comment of an ordinary task is posted as before.
 - The records people write by hand stay untouched (section "What stays on GitHub").
+
+### A review carried over to a later head
+
+A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
+
+- `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
+  It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
+  Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
+- `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, and the proof or the reason of the lapse.
+  A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
+- A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
+  Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.
+  A review of the head itself goes before it.
+- The answer of the pull request names the origin of a carried review (`review.carried`) and the newest comparison of each run (`review_carry`); the page words both.
+- `scripts/review_carry_proof.py` makes the same comparison in a clone, for a person or an agent without the hub.
 
 ### How a release gate learns the result
 
@@ -368,6 +386,7 @@ This part is built and active without a switch.
 - The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest five and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
 - A `github.comment` that is a note and nothing else is refused on a pull request of a listed, coordinated core repository (`note_instead`).
   Comments that another part of the platform or a check reads keep their own rules: review comments, local CI reports, visual review comments, release records and the commands of the CI controller.
+  So does the coordinator's closing comment, which a session posts unchanged while the hub does not keep the closing as a record; the runner knows it by its last fact line.
 - Comments posted before stay on GitHub.
 
 ### What follows a record instead of a comment
@@ -391,7 +410,8 @@ This part is built and active without a switch.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
-  The one carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
+  They count a review the hub carried over to a head that only takes the base branch in, whose record is a row at that head (section "A review carried over to a later head").
+  The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
   Nothing on GitHub changes with a record, so no delivery asks for that read: after its commit the record puts the pull request into the central reader's queue, and that enqueue is all the request does for it (DFXswiss/agent#2477).
@@ -701,6 +721,7 @@ Clear columns only; every text is a sealed event.
 | Table | One row is | Key and indexes |
 |---|---|---|
 | `hub.pull_record` | one record | ID; the unique index and the two indexes below |
+| `hub.pull_record_comparison` | one comparison of a head with the head a review names | record and head; per head and run one, with its repository and number or its row of `hub.pull_record_pull` |
 | `hub.pull_finding` | one finding of a review record | record and position; class, harm, the to-do it opened |
 | `hub.task_todo_item` | one to-do | ID; index on task and position; the two indexes of origin below |
 | `hub.core_review` | one review, as today | gets the record as a second possible source |

@@ -147,14 +147,6 @@ def _profile(config: object, read: Mapping[str, Any]) -> Profile | None:
     return stand_in(str(read.get("default_branch") or ""))
 
 
-_BLOCKERS_1: LiteralString = (
-    "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
-    " AND r.kind = 'review' AND r.run = 1)"
-)
-_BLOCKERS_2: LiteralString = (
-    "(SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
-    " AND r.kind = 'review' AND r.run = 2)"
-)
 BUILD_DUE: LiteralString = (
     "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
@@ -165,12 +157,12 @@ BUILD_DUE: LiteralString = (
     " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage', 'held:waits_for')"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
-    " AND " + _BLOCKERS_1 + " = 0 AND " + _BLOCKERS_2 + " = 0"
+    " AND " + outside.BLOCKERS_1 + " = 0 AND " + outside.BLOCKERS_2 + " = 0"
     " ORDER BY p.merge_built_at NULLS FIRST, p.id LIMIT %(limit)s"
 )
 """The rows of one organization due for a build (module docstring, step 1), a row never built first, then the oldest
 build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` by migration
-`20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
+`20261224160514_pull_record_pull_merge_built`), each record by its unique index (`outside.BLOCKERS_1`). A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: its head asked already, a release base, a merge only a person
 gives or a pair of branches off the profile's path) is not rebuilt for its age, only once the row changed (the review
 findings of #2558 and #2665). One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once
@@ -189,9 +181,9 @@ KEEP: LiteralString = (
 ROW: LiteralString = (
     "SELECT p.state, p.head_sha, p.merge_head, p.merge_base, p.merge_facts, p.merge_failure, p.merge_built_at,"
     " p.updated_at, p.id, p.number, p.facts, "
-    + _BLOCKERS_1
+    + outside.BLOCKERS_1
     + ", "
-    + _BLOCKERS_2
+    + outside.BLOCKERS_2
     + ", "
     + holds.OUTSIDE
     + ", "
@@ -200,7 +192,7 @@ ROW: LiteralString = (
     " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
-Review 1 and Review 2 record of its head (each one probe of `pull_record_outside_review`; null without a record), and
+Review 1 and Review 2 that decide for its head (`outside.BLOCKERS_1`; null without a record), and
 whether an earlier pull request its text names is open (`holds.OUTSIDE`) and whether it comes from an admin
 (`admins.OUTSIDE`)."""
 CANDIDATES: LiteralString = (
@@ -364,17 +356,18 @@ def assessed(pool: Any, request: Pinned, now: datetime, criteria: merge_engine.C
     return Assessment(False, found.head_sha or "", merge_engine.VERSION, None, (reason,), blockers=codes or (reason,))
 
 
-def access(scope: Any, switches: Any) -> Callable[[Any, str | None], bool]:
-    """The merge writer's scope (`github_writer.AppWriter`, `access`): the organization's scope (`Scope.permits`), and
-    while the hub acts outside the core repositories also a repository its installation reaches and the organization
-    does not list (`outside_ready.reached`), from memory."""
+def access(scope: Any, switches: Any) -> Callable[[Any, str], bool | None]:
+    """The merge writer's scope (`github_writer.AppWriter`, `access`): the organization's scope (`Scope.permission`),
+    and while the hub acts outside the core repositories also a repository its installation reaches and the organization
+    does not list (`outside_ready.reached`), from memory and all of one answer of GitHub (`Scope.seen`); None while that
+    answer does not decide on the repository."""
 
-    def permitted(org_id: Any, repo: str | None) -> bool:
-        if scope.permits(org_id, repo):
-            return True
-        if repo is None or switches is None or not outside_read.acting(switches):
-            return False
-        return outside_ready.reached(scope, org_id, repo) and not scope.lists(org_id, repo)
+    def permitted(org_id: Any, repo: str) -> bool | None:
+        seen: github_access.Seen = scope.seen()
+        found = seen.permission(org_id, repo)
+        if found is not False or switches is None or not outside_read.acting(switches):
+            return found
+        return outside_ready.reached(seen, org_id, repo) and not seen.lists(org_id, repo)
 
     return permitted
 

@@ -623,7 +623,7 @@ GET /v1/device/wraps,4.8,2026-12-27T05:59:13.336Z,
 
 POST /v1/device/wraps,3.3,2026-12-26T10:57:25.423Z,
 
-GET /v1/device/ws,4.2,2026-12-26T10:57:26.217Z,
+GET /v1/device/ws,4.3,2026-12-27T07:10:17.448Z,
 
 GET /v1/direct-messages,2.5,2026-12-26T11:11:46.928Z,
 
@@ -685,7 +685,7 @@ POST /v1/me/agents,7.1,2026-12-26T11:10:36.873Z,
 
 DELETE /v1/me/agents/{agent_id},3.0,2026-12-26T10:58:58.353Z,
 
-GET /v1/me/approval-passkeys,2.6,2026-12-27T01:50:51.438Z,
+GET /v1/me/approval-passkeys,2.2,2026-12-27T09:11:49.054Z,
 
 POST /v1/me/approval-passkeys/register/begin,7.9,2026-12-27T02:26:05.352Z,
 
@@ -873,7 +873,7 @@ POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.2
 
 GET /v1/orgs/{org}/deploy-attention,2.2,2026-12-26T10:53:26.534Z,
 
-GET /v1/orgs/{org}/devices,13.4,2026-12-27T00:56:16.483Z,
+GET /v1/orgs/{org}/devices,10.3,2026-12-27T07:07:30.162Z,
 
 PUT /v1/orgs/{org}/devices/{device}/operator-root,8.3,2026-12-26T14:00:27.910Z,
 
@@ -997,7 +997,7 @@ GET /v1/orgs/{org}/pulls/open-list,2.0,2026-12-26T11:02:47.165Z,
 
 GET /v1/orgs/{org}/pulls/summary,11.7,2026-12-26T15:56:33.322Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},5.6,2026-12-26T11:15:05.369Z,
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},21.5,2026-12-26T22:08:52.308Z,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,
 
@@ -1011,7 +1011,7 @@ GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,4.9,2026-12-26T22:46:07.321Z,
 
-GET /v1/orgs/{org}/release-reviews,4.0,2026-12-26T22:16:19.038Z,
+GET /v1/orgs/{org}/release-reviews,3.3,2026-12-27T04:50:51.568Z,
 
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 
@@ -1115,6 +1115,12 @@ PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,
 
 GET /v1/orgs/{org}/usage/hours,14.1,2026-12-27T06:31:01.789Z,
 
+POST /v1/orgs/{org}/workflow-run-requests,3.5,2026-12-27T07:15:39.472Z,
+
+GET /v1/orgs/{org}/workflow-run-requests/{request},1.1,2026-12-27T07:16:05.196Z,
+
+GET /v1/orgs/{org}/workflow-runs,2.0,2026-12-27T07:16:30.728Z,
+
 GET /v1/orgs/{org}/workflows,5.3,2026-12-26T11:03:30.655Z,
 
 GET /v1/orgs/{org}/workflows/{workflow},4.9,2026-12-26T11:03:30.648Z,
@@ -1127,7 +1133,7 @@ POST /v1/orgs/{org}/workflows/{workflow}/unarchive,2.9,2026-12-26T10:21:37.821Z,
 
 POST /v1/passkeys/login/begin,2.0,2026-12-26T11:11:24.906Z,
 
-POST /v1/passkeys/login/finish,3.5,2026-12-26T11:11:24.911Z,
+POST /v1/passkeys/login/finish,4.8,2026-12-27T09:12:24.950Z,
 
 POST /v1/passkeys/register/begin,3.4,2026-12-26T11:11:24.893Z,
 
@@ -1163,7 +1169,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,9.9,2026-12-27T03:18:52.500Z,
+GET /v1/platform/fleet,6.8,2026-12-27T07:10:10.206Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 

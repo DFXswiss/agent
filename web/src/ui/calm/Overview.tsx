@@ -1,9 +1,9 @@
 // The overview of a calm landing page (ADR-796: at most 1.5 screens on a desktop, 3 on a phone, at most 10 items per
 // list): up to six summary figures (label, value, an optional hint and tone), then the first rows of a list as the
 // caller renders them (`OverviewList` or a `ResponsiveTable`), then the link "Show all {n}" to the sub-page when the
-// list has more, and an optional folded line for a remainder group ("12 unused subscriptions") that opens in place or
-// leads to its own page. A list of an overview carries `data-calm-list` and its items `data-calm-item`, so a guard can
-// count them.
+// list has more ("Show all" while nobody knows how many), and an optional folded line for a remainder group ("12 unused
+// subscriptions") that opens in place or leads to its own page. A list of an overview carries `data-calm-list` and its
+// items `data-calm-item`, so a guard can count them.
 import '../../core/i18n/lazy/calm';
 import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -43,6 +43,8 @@ export interface OverviewProps {
   readonly children?: ReactNode;
   /** The size of the whole list and the sub-page that shows it: the link appears when the list has more than `limit`. */
   readonly total?: number;
+  /** The list has more than the rows shown, but its size is not known: the link then stands without a number (C3). */
+  readonly more?: boolean;
   readonly limit?: number;
   readonly allTo?: string;
   /** What the link to the sub-page carries in the history entry (`location.state`), for example where it was shown. */
@@ -60,6 +62,8 @@ const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800
 export function Overview(props: OverviewProps) {
   const { figures = [], total = 0, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
+  const counted = total > limit;
+  const all = counted || props.more === true ? allTo : undefined;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid={testId}>
       {/* the summary as the design's tiles: as many as fit in a row (at least 180 px each, 140 px below `md`), equal
@@ -112,17 +116,19 @@ export function Overview(props: OverviewProps) {
       {props.children}
       {/* the ways on to the whole list and to a remainder group stand side by side where there is room: two lines of
           links below a list of ten are longer than what they say */}
-      {((allTo !== undefined && total > limit) || (remainder !== undefined && 'to' in remainder)) && (
+      {(all !== undefined || (remainder !== undefined && 'to' in remainder)) && (
         <div className="flex min-w-0 flex-wrap gap-x-6" data-testid={`${testId}.more`}>
-          {allTo !== undefined && total > limit && (
+          {all !== undefined && (
             <Link
               className={LINK}
-              to={allTo}
+              to={all}
               state={props.allState}
               data-testid={`${testId}.show-all`}
-              data-total={total}
+              {...(counted && { 'data-total': total })}
             >
-              {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+              {counted
+                ? t('calm.overview.show-all', { count: formatNumber(total, locale) })
+                : t('calm.overview.show-all.more')}
             </Link>
           )}
           {remainder !== undefined && 'to' in remainder && (
