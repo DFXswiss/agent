@@ -88,6 +88,9 @@ Asked which way to go, the owner decided on
    stays complete for the caller.
    The hub sums (`lines` of `GET /v1/me/subscriptions/usage/hours`); the browser sums
    nothing.
+   Each category, the caller's use of other subscriptions included, has one line per provider of its records (SUB-HOURS-PROVIDER), by the one mapping from a record's kind (`agent_hub.subscriptions.store.provider_of`), in the order of the course: categories first, then the providers by their ID.
+   A provider the platform adds later gets its lines without a change here.
+   The use of a record goes with the record (`ON DELETE CASCADE`, of either kind), so no line stands for a removed one and none is without a provider.
 7. **Out of scope.**
    The operator's token files (KOR-50) have no rows in `hub.subscription_usage` (ADR-103 §1: the
    runner sends `subscription_id: null` for them), so neither the chart nor the overview can count their use; that
