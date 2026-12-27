@@ -5,7 +5,6 @@ free, erase and verification before a box is handed out again, every release rea
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import io
 import json
 import tarfile
@@ -1036,21 +1035,14 @@ def call(world: MacWorld, tool: str, arguments: dict[str, Any], *, prepare: bool
     return world.run(body)
 
 
-def test_exec_mirrors_runs_as_the_account_and_records_the_run(world: MacWorld) -> None:
+def test_exec_mirrors_and_runs_as_the_account_and_writes_no_event(world: MacWorld) -> None:
     world.workspace = {"app/main.swift": b"print(1)\n"}
     world.scripts["xcodebuild -version"] = (b"Xcode 27.0\n", "exited", 0)
     result = call(world, "workvm_exec", {"command": "xcodebuild -version", "wait_seconds": 5})
     assert (result["state"], result["exit_code"], result["output"]) == ("exited", 0, "Xcode 27.0\n")
     assert result["synced"] == {"files": 1, "bytes": 9, "deleted": 0}
     assert world.started[0]["cwd"] == "/workspace"
-    runs = world.states("workvm.run")
-    assert [run["state"] for run in runs] == ["running", "exited"]
-    assert runs[0]["workvm_id"].startswith("mac-")
-    # owner decision of 2026-12-12: the stored event carries no output, only its size and the command's program name
-    assert all("output" not in run for run in runs)
-    assert (runs[-1]["output_bytes"], runs[-1]["command"]) == (11, "xcodebuild")
-    assert (runs[-1]["command_bytes"], runs[-1]["command_lines"]) == (19, 1)
-    assert runs[-1]["command_sha256"] == hashlib.sha256(b"xcodebuild -version").hexdigest()
+    assert {kind for _identity, kind, _body in world.events} == {"mac.state"}  # a job is no event (ADR-3022)
 
 
 def test_exec_without_sync_and_a_start_that_fails(world: MacWorld) -> None:
@@ -1161,9 +1153,9 @@ def test_sync_failures(world: MacWorld) -> None:
         call(world, "workvm_sync", {"direction": "from_vm", "path": "x"})
 
 
-def test_a_long_output_stays_on_the_mac_and_runs_are_settled_at_release(world: MacWorld) -> None:
-    """The final record of a long output names its size and that it stays on the Mac; nothing of it is uploaded (the
-    hub stores no full log, ADR-080 addendum of 2026-12-12). A short output names no log."""
+def test_the_open_jobs_are_forgotten_at_release(world: MacWorld) -> None:
+    """A job that ended leaves the open jobs of the daemon at once, one that still runs with the release of its Mac;
+    neither is written as an event (ADR-3022)."""
     world.add("mini-01")
     world.scripts["make all"] = (b"x" * 70000, "exited", 0)
     world.scripts["sleep 999"] = (b"", "running", None)
@@ -1171,30 +1163,13 @@ def test_a_long_output_stays_on_the_mac_and_runs_are_settled_at_release(world: M
     async def body(macs: Macs) -> None:
         await ask(macs)
         await macs.call("env", session(), "workvm_exec", {"command": "make all", "sync": "none"})
-        await macs.call("env", session(), "workvm_exec", {"command": "sleep 999", "sync": "none"})
+        running = await macs.call("env", session(), "workvm_exec", {"command": "sleep 999", "sync": "none"})
+        assert set(macs.runs) == {running["job_id"]}
         await macs.release(session(), {})
+        assert macs.runs == {}
 
     world.run(body)
-    runs = world.states("workvm.run")
-    assert [run["state"] for run in runs][-1] in ("lost", "exited")
-    assert {run["state"] for run in runs} >= {"running", "exited", "lost"}
-    assert [run.get("log") for run in runs if run["state"] == "exited"] == [{"bytes": 70000, "kept": "machine"}]
-    assert all("log" not in run for run in runs if run["state"] != "exited")
-
-
-def test_a_short_output_names_no_log(world: MacWorld) -> None:
-    world.scripts["make all"] = (b"y" * 100, "exited", 0)
-    world.add("mini-01")
-
-    async def body(macs: Macs) -> None:
-        await ask(macs)
-        await macs.call("env", session(), "workvm_exec", {"command": "make all", "sync": "none"})
-        await macs.release(session(), {})
-
-    world.run(body)
-    final = [run for run in world.states("workvm.run") if run["state"] == "exited"]
-    assert final
-    assert "log" not in final[0]
+    assert {kind for _identity, kind, _body in world.events} == {"mac.state"}
 
 
 def test_job_helper_answers_are_untrusted(world: MacWorld) -> None:
@@ -1222,7 +1197,7 @@ def test_an_unknown_job_label_comes_from_the_list(world: MacWorld) -> None:
     assert world.run(body)["command"] == "swift test"
 
 
-def test_runs_are_settled_by_the_idle_pass_and_lost_with_a_dead_box(world: MacWorld) -> None:
+def test_jobs_are_settled_by_the_idle_pass_and_forgotten_with_a_dead_box(world: MacWorld) -> None:
     world.add("mini-01")
     world.scripts["sleep 999"] = (b"", "running", None)
 
@@ -1231,10 +1206,12 @@ def test_runs_are_settled_by_the_idle_pass_and_lost_with_a_dead_box(world: MacWo
         first = await macs.call("env", session(), "workvm_exec", {"command": "sleep 999", "sync": "none"})
         second = await macs.call("env", session(), "workvm_exec", {"command": "sleep 999", "sync": "none"})
         world.helper.jobs[first["job_id"]].state, world.helper.jobs[first["job_id"]].exit_code = "exited", 0
-        assert await macs.idle_pass() == []  # the finished run is recorded, the running one stays open
+        assert await macs.idle_pass() == []  # the finished job is taken out, the running one stays open
+        assert set(macs.runs) == {second["job_id"]}
         world.dead.add("mini-01")
         assert await macs.idle_pass() == []  # its box does not answer: counted as lost from now
         await macs.release(session(), {})
+        assert macs.runs == {}
         assert second["state"] == "running"
         made = await records.for_scope(macs.deps.db, task_id=TASK, session_id=None)
         assert made is None
@@ -1242,8 +1219,6 @@ def test_runs_are_settled_by_the_idle_pass_and_lost_with_a_dead_box(world: MacWo
         await macs.end(await records.mac(macs.deps.db, released["id"]), reason="idle")  # type: ignore[arg-type]
 
     world.run(body)
-    states = [run["state"] for run in world.states("workvm.run")]
-    assert states == ["running", "running", "exited", "lost"]
     assert [row["reason"] for row in world.mac_rows()] == ["released"]
 
 

@@ -1325,7 +1325,7 @@ machine-id at first boot (cloud-init new instance-id).
 - A work VM the hub placed on another device (ML-18, runner migration `20261226224858_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
   Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
   `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
-  The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, the jobs and the events of this section are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.
+  The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, and the jobs are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.
   The start waits for the hub's word that the target started the VM, within the time a queued start has; a placement refused or lost before that is the hub's to place again, and its next answer names the new one.
   A placed VM uses no slot, RAM or disk of the session's device and is not in its health, metrics or billing, which are the target's.
   It has no stopped state: its disk is on the target and goes with the placement, so what stops a VM of this device (idle, a paused session, no credit) deletes a placed one, and what was installed in it is gone.
@@ -1333,6 +1333,9 @@ machine-id at first boot (cloud-init new instance-id).
   Every end of the VM ends its placement at the hub (`POST /v1/device/work-placements/cancel`); while the hub does not take that, the row stays `deleting` and the daemon task `workvm_placed` tells it again.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
   No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
+- **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
+  No runner writes `workvm.run` or `workvm.state`, here and wherever this document names one, and the hub acknowledges those of an older runner without storing them.
+  Both kinds stay in the contracts, because the events stored before stay readable; their form was:
 - Event `workvm.run` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
   set): `{workvm_id, job_id, kind: "exec"|"browse", command, state: "running"|"exited"|"killed"|
   "timed_out"|"lost", exit_code, started_at, ended_at (null while running), duration_ms, output_bytes}`; `command`
@@ -1379,6 +1382,7 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   ended, §8) and `workvm.state`
   (created/deleted, size, runtime) in the session's timeline; the session header shows the work VM runtime of the
   session and of the task (sum of `deleted` events plus the running VM).
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) only stored events show there, and the header shows the runtime the hub measured.
 - Session panel "Work VM" (stage d, `WorkvmPanel`, between the session header and its tabs, also on phones): the
   state of the session's VM – `none`, `starting` (a `workvm.request` operation row of the session is open and no VM
   of the session runs: countdown to the 10 s target with ring and digits, "delayed" after it), `running`, `deleted`
@@ -1389,6 +1393,7 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   collapsed list).
   An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
+- Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the panel has the states `starting` (an open `workvm.request`), `measured` (the work VM the hub measured last for the session: ID, runtime, CPU, memory, last measurement), `none` (none measured) and `loading`, and says that commands in a work VM are not logged.
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests.
@@ -2016,7 +2021,7 @@ search is not switched on: open a search page with url, like a person."
   To
   look at an app running in the work VM, the session uses `workvm_browse` or a Playwright script there (not recorded,
   not live, E-09).
-- Watch only: a captcha or a second factor that needs a person goes through `human.question`.
+- Watch only: a captcha or a second factor that needs a person is an open step of that person (`person.request`, reason `sign_in`, ADR-2911).
 - The record keeps every action as text like every event of the task (no own quota; an entry is a few hundred bytes
   up to a few KiB).
   It keeps no picture: the hub stores no pictures (ADR-085 amendment of 2026-12-12).
