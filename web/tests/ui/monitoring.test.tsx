@@ -1227,7 +1227,7 @@ describe('monitoring tree volume', () => {
     })),
     summary: { capacity_low: 0, memory_alarms: 0, unassigned },
   });
-  // More entries than the window holds after its move (it slides past TREE_MAX_ROWS), and no more: the
+  // More entries than the window holds after its two moves (it slides past TREE_MAX_ROWS), and no more: the
   // unassigned list builds a row for every session before it windows them, under coverage about 3 ms each, and 600
   // took the windowed test past its 5 s limit on CI.
   const LARGE = TREE_MAX_ROWS + TREE_SIZE;
@@ -1247,9 +1247,7 @@ describe('monitoring tree volume', () => {
     expect(list).toHaveAttribute('data-total', String(LARGE));
     expect(list.children).toHaveLength(TREE_SIZE);
     expect(first()).toBe('01930000-0000-7000-8000-000000000000');
-    readOn('monitoring.unassigned.list');
-    // below the 200 rows of a table: a row of the tree is a heavy one (KOR-35)
-    expect(TREE_MAX_ROWS).toBe(100);
+    for (let move = 0; move < 2; move += 1) readOn('monitoring.unassigned.list');
     expect(list.children).toHaveLength(TREE_MAX_ROWS);
     expect(first()).toBe('01930000-0000-7000-8000-000000000050');
     expect(screen.getByTestId('monitoring.unassigned.list.newer')).toBeInTheDocument();

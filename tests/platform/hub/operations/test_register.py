@@ -687,6 +687,9 @@ def test_no_pull_request_table(ops: Ops) -> None:
         ("pull_record_pull",),
         # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
         ("pull_note",),
+        # who a pull request waits for (`agent_hub.personwaits`, migration `20261227120033_pull_person_wait`): the hub's
+        # own row ID of a pull request of the two kinds above and the GitHub login, no state of the pull request
+        ("pull_person_wait",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

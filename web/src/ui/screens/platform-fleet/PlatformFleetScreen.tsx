@@ -467,7 +467,9 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
       // only the host name (ADR-3033) is no hardware, so the name stands once
       const hint = hardwareHint(device)?.trim() ?? '';
       const model =
-        hint !== '' && !(shown.base ?? '').toLocaleLowerCase(locale).includes(hint.toLocaleLowerCase(locale))
+        shown.base !== null &&
+        hint !== '' &&
+        !shown.base.toLocaleLowerCase(locale).includes(hint.toLocaleLowerCase(locale))
           ? hint
           : null;
       return { device, name, shown, model };

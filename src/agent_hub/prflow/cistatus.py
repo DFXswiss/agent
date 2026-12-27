@@ -24,13 +24,15 @@ whose light checks the platform runs itself (`light.platform_runs`).
 
 **Before a clean Review 1, and with a conflict** (`_awaited`; the owner's decision of 2026-12-27) a head gets an entry
 only when it waits for something other than its own author's work: Review 1 ordered or running (`ORDERED`, `RUNNING`), a
-person (`PERSON`), no task that leads it (`NO_TASK`) or a task whose coordinator is off (`COORDINATOR_OFF`). It reads
+person, no task that leads it or a task whose coordinator is off. The last three are the platform's own matter and no
+word about the code, so the entry says only that the checks did not start and links the page on agent.dfx.swiss that
+shows who waits for whom (`ON_PLATFORM`, #3317). It reads
 the state the coordinator keeps of exactly this head (`_LEADS`) and decides nothing. While the task works on it
 (`WORKING`, `WORK_STEPS`), and while the hub itself has to read or judge something, there is no entry at all. GitHub
 deletes no commit status, so a head that has one already gets the true words instead of the outdated ones (`_silent`);
 the next push starts without any. The hub starts the light checks of a head no task leads without a review (`unled`), so
-the state of that start follows `NO_TASK` unless a conflict or a merge blocker is there. The words name no moving value,
-so a wait costs no request while it stays the same.
+the entry names the state of that start in place of `ON_PLATFORM` unless a conflict or a merge blocker is there. The
+words name no moving value, so a wait costs no request while it stays the same.
 A head without the entry is neither merged early nor held: nothing reads the entry ("No check of the head").
 
 The runs are those of the hub's mirror of GitHub's `workflow_run` deliveries (`hub.gh_workflow_run`, ADR-2032 S4), so a
@@ -76,7 +78,8 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub import personwaits
+from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
 from agent_hub.coordinator import store as coordinator
@@ -124,9 +127,9 @@ ORDERED = "Review 1 ordered at"
 """With the time of the order, until its job reached the session."""
 RUNNING = "Review 1 runs"
 """With "since HH:MM UTC" where the hub knows when its job reached the session."""
-NO_TASK = "no task leads this pull request"
-COORDINATOR_OFF = "the coordinator is off for the task of this pull request"
-PERSON = "waits for a person"
+ON_PLATFORM = "not started: the reason is on agent.dfx.swiss"
+"""For a wait for a person, a draft a person holds, no task and a coordinator that is off: GitHub is told nothing about
+persons and tasks."""
 SETTLE = unled.SETTLE
 """How long after its opening a pull request without a task gets no entry: the link of its task is stored after GitHub
 told the hub of the pull request, and an entry once written stays on the head."""
@@ -201,7 +204,7 @@ reviews (ADR-1191)."""
 _LEADS = (
     "SELECT h.repo_id, h.number, p.created_at, l.id IS NOT NULL, l.state, l.kept ->> 'head', l.kept ->> 'step',"
     " l.kept ->> 'wait_reason', l.kept -> 'order' ->> 'kind', l.kept -> 'order' ->> 'at',"
-    " l.kept -> 'order' ->> 'delivered_at', l.task_state"
+    " l.kept -> 'order' ->> 'delivered_at', " + personwaits.WAITS + ", l.task_state"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[]) AS h(repo_id, number)"
     " JOIN hub.core_pull p ON p.repo_id = h.repo_id AND p.number = h.number"
     " LEFT JOIN LATERAL (SELECT t.id, t.state AS task_state, m.state, CASE WHEN m.driver_state ->> 'repo' = r.full_name"
@@ -347,6 +350,8 @@ class Lead:
     job: str | None = None
     ordered_at: datetime | None = None
     delivered_at: datetime | None = None
+    person: bool = False
+    """The pull request waits for a person (`agent_hub.personwaits`)."""
     busy: bool = False
     """A session of the task works now (`hub.task.state`)."""
 
@@ -375,8 +380,6 @@ class Head:
     other_ran: frozenset[str] = frozenset()
     """The workflows that ran on the head of `other_start` since: that start did not land here."""
     left: bool = False
-    person: bool = False
-    """A label `waits-for:<login>` names a person the pull request waits for."""
     lead: Lead | None = None
     """Read only for a head without a clean Review 1 or with a conflict (`_led`)."""
 
@@ -465,8 +468,9 @@ def waiting(head: Head, now: datetime, page: str) -> Entry | None:
 
 def _silent(head: Head) -> str:
     """The true words of a head that should have no entry but has one, which GitHub cannot delete."""
-    if head.person and head.kept is not None and head.kept.description == PERSON:
-        return PERSON  # stays while its task works: the entry never changes with each turn, but it never begins so
+    waits = head.lead is not None and head.lead.person
+    if waits and head.kept is not None and head.kept.description == ON_PLATFORM:
+        return ON_PLATFORM  # stays while its task works: the entry never changes with each turn, but it never begins so
     if head.review1 == "defects":
         return "not started: Review 1 found a merge blocker"
     return "not started: " + ("conflict with the base branch" if head.conflict else "no clean Review 1 yet")
@@ -503,14 +507,15 @@ def _awaited(head: Head, now: datetime) -> str | None:
     led = lead.task and lead.mode == "on"
     if led and ((reviewing := _reviewing(head, lead)) is not None or _works(head, lead)):
         return reviewing
-    if head.person or (led and (lead.wait in ASKS or lead.step == machine.ASKED)):
-        return None if lead.task and lead.busy else PERSON  # also for a task without the mode: its work comes first
+    if lead.person or (led and (lead.wait in ASKS or lead.step == machine.ASKED)):
+        # also for a task without the mode: its work comes first
+        return None if lead.task and lead.busy else ON_PLATFORM
     if not lead.task:
         if now - lead.opened_at < SETTLE:
             return None
         starts = head.review1 in unled.WAIVED and not head.conflict  # the hub starts them without a review
-        return f"{NO_TASK}; {_start(head, now)}" if starts else NO_TASK
-    return COORDINATOR_OFF if lead.mode == "off" else None
+        return _start(head, now) if starts else ON_PLATFORM
+    return ON_PLATFORM if lead.mode == "off" else None
 
 
 def _start(head: Head, now: datetime) -> str:
@@ -524,7 +529,7 @@ def _start(head: Head, now: datetime) -> str:
         late = now - start.ran_at > NO_RUN
         said = "started by the hub, but GitHub shows no run" if late else "started, waits for the run"
     elif head.held:
-        said = "not started: a person holds the draft"
+        said = ON_PLATFORM
     else:
         said = "the start is due"
     return ("Review 1 carried over from the reviewed head; " if head.carried else "") + said
@@ -618,7 +623,6 @@ def _eligible(row: Sequence[Any], chain: routes.Chain | None) -> Head | None:
         start=None if row[17] is None else Start(row[17], row[18], tuple(row[19] or ())),
         other_start=None if other is None or other.ran_nothing(len(workflows)) else other.ran_at,
         other_ran=frozenset(str(path).rsplit("/", 1)[-1] for path in row[27] or ()),
-        person=holds.waits_for(row[8] or ()),
     )
 
 
@@ -681,7 +685,8 @@ def _led(connection: Any, heads: Sequence[Head]) -> list[Head]:
             job=row[8],
             ordered_at=None if row[9] is None else parse_time(row[9]),
             delivered_at=None if row[10] is None else parse_time(row[10]),
-            busy=row[11] == "working",
+            person=row[11] is True,
+            busy=row[12] == "working",
         )
     return [replace(head, lead=found.get((head.repo_id, head.number))) for head in heads]
 

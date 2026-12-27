@@ -213,6 +213,21 @@ def test_review_2_waits_for_the_light_checks() -> None:
     assert kinds(view(), assessment(review2="defects")) == ["fix_review", "status"]
 
 
+def test_the_heavy_runs_come_after_green_light_checks_and_before_review_2() -> None:
+    """ADR-3478: the rows make a new head, so this one gets no Review 2, no Ready and no merge; nothing is re-run."""
+    rows = assessment(heavy_rows_open=True, review2="missing")
+    assert kinds(view(), rows) == ["fix_checks", "status"]
+    [fix, status] = plan(view(), rows, FULL, Done(), now=NOW, budget=10).intents
+    assert status.detail["description"] == planner.HEAVY_ROWS
+    assert fix.key != _key("fix_checks")
+    assert kinds(view(), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
+    assert kinds(view(draft=False), assessment(heavy_rows_open=True)) == ["fix_checks", "status"]
+    assert kinds(view(fork=True), rows) == ["status"]
+    # before the light checks are green nothing asks for a heavy run
+    assert kinds(view(), assessment(heavy_rows_open=True, light="pending")) == ["status"]
+    assert kinds(view(), assessment(heavy_rows_open=True, light="failed")) == ["ci_rerun", "status"]
+
+
 def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
     verdict = assessment(light="failed", review2="missing")

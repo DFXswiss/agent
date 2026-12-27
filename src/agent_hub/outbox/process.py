@@ -199,6 +199,12 @@ class Outcome:
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys whose first row the push appended so far (`PushContext.reads`), for its next part."""
 
+    @property
+    def stores(self) -> bool:
+        """An item was stored, with its receipt (rule 4). A part may commit without one: another push holds the work VM
+        of its first new item, its first event asks for a reseal, or it holds nothing but resends."""
+        return any(result.status in ("ok", "rejected") for result in self.results)
+
     def join(self, part: Outcome) -> None:
         """Add the next part of the push, whose transaction committed."""
         self.acked_through, self.following, self.reads = part.acked_through, part.following, part.reads

@@ -353,6 +353,8 @@ describe('Pull requests screen', () => {
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
+    // the row's menu opts in to opening above where below it would be covered (`flipUp`)
+    expect(within(row).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     // no device serves the workgroup: the read fails with its reason
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
@@ -2198,8 +2200,6 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*40/));
     expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*1/);
-    // the row's menu opens above where below the phone's bottom navigation would cover "Unlink" (`flipUp`)
-    expect(within(item(A)).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     fireEvent.click(within(item(A)).getByTestId('pulls.actions.more'));
     fireEvent.click(await screen.findByTestId('pulls.unlink'));
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*39/));

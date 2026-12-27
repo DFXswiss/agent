@@ -1287,13 +1287,18 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(sheet).toHaveAccessibleName('What is short');
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
     expect(text).toHaveTextContent('The hub names what is short of the room for a new VM');
-    // the CPU is no reason of the warning (E-71); the rule names it only for where new sessions go
-    // a running VM is joined first; a strained device is chosen only without another one (ADR-3028)
-    expect(text).toHaveTextContent(
-      'a new session goes to a device where it joins a running VM of its workgroup, and only without one to a device with room for a new VM',
-    );
-    expect(text).toHaveTextContent('short of memory, CPU or disk takes the session only when no other is left');
-    expect(text).toHaveTextContent('enough free memory counts first, then enough disk, then the shorter queue');
+    // the CPU is no reason of the warning (E-71); the rule names it only for the room of a new VM
+    // the order of the text is that of `agent_hub.scheduler.core.judge` and `order` (ADR-3028)
+    for (const sentence of [
+      'a running one first, then one that is starting, then a stopped one',
+      'only without one to a device whose free CPU, memory and disk hold a new VM',
+      'short of memory or disk or has VMs in its queue takes the session only when no other is left',
+      'many prompts still wait for their delivery is passed over while another one remains',
+      'enough free memory counts first, then enough disk, then the less memory its queue waits for',
+      'the least work for the size of the device decides, then how much of it is free',
+    ]) {
+      expect(text).toHaveTextContent(sentence);
+    }
     expect(text.textContent!.match(/CPU/g)).toHaveLength(1);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(

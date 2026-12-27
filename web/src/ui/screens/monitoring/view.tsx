@@ -36,12 +36,11 @@ import { nextStaleAt, rowKey, sameRow, type TreeInput, type TreeRow, unassignedR
 /** The overview is read again this often (new devices, VMs, sessions and presence). */
 export const POLL_MS = 60_000;
 
-/** Rows of the tree shown at first, added per move, rendered at most: a row with its values, bars and actions is a heavy
- *  row, so the window is below the 200 of a table (ADR-086 section 1, "Weight, not only rows"): 200 unassigned entries
- *  measured 6 258 elements, over the page budget of 6 000 (KOR-35). */
+/** Rows of the tree shown at first, added per move, rendered at most: heavy rows (ADR-086 section 1 "Weight, not only
+ *  rows"), 200 of them measured 6 258 elements, over the page budget of 6 000 (KOR-35). */
 export const TREE_SIZE = 100;
 export const TREE_PAGE = 50;
-export const TREE_MAX_ROWS = 100;
+export const TREE_MAX_ROWS = 150;
 
 /** Task ID → verified title of the overview's sessions - while work management is on with the task's key (or handle)
  *  before it (ADR-906 section 2; WM-06) -: one selector for the whole list, stable while unchanged. */
