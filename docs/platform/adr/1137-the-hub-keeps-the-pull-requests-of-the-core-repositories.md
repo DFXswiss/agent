@@ -166,6 +166,13 @@ What they cost:
   The job runs only while the guard is `ok`: below 1,000 remaining points and while throttled it sends nothing, so it never takes the points the stretched reconciliation saves.
 
 The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
+Amended on 2026-12-27 (#3241): GitHub counts REST (`core`) and GraphQL (`graphql`) apart, and `core` as two separate budgets split by endpoint family, each with its own window ([ADR-1914](1914-every-github-quota-wait-is-a-defect.md) names the measurement).
+The guard keeps every live window of both resources, from the rate headers of every answer and from `rateLimit`, and the tightest live window of each decides.
+Resets at most 5 seconds apart are one window, because GitHub names the reset of the same window a second apart.
+A threshold below holds when it holds for any live window, `reset_at` is the latest reset of those below 200 points, and a window that is over holds nothing.
+Before, one reading stood for all, the one that resets last: on 2026-12-27 from 10:01 to 10:05 UTC it was the fresh `core` budget 2, while budget 1 fell from 3,551 to 2,820 of 7,850.
+The App's own bucket, which the token mints spend, is kept apart and never stands for the installation's `core`.
+Where one figure is shown (the record of a failed read), it is the live window with the fewest points left.
 
 - Below 1,000 remaining points the reconciliation runs every 300 seconds instead of 60 (`ok` with `reconcile_seconds` 300), which saves 1,440 points an hour.
 - Below 200 remaining points, or when GitHub answers that the bucket is spent, the reader is `throttled` with `reset_at`:

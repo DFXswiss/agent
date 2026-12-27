@@ -46,10 +46,15 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 - A build sends at most a few reads more: a remembered read it no longer needs, and up to three more looks at a pull request whose merge state GitHub still computes.
 - More builds run in the same time, all within the one guard: below 1,000 remaining points the job builds one at a time, below 200 none.
   The job looks at the points before it takes each pull request.
-- Amended on 2026-12-27: the job begins no pass while less than half of the window's quota is left (`agent_hub.pulls.ready.RESERVE`).
+- Amended on 2026-12-27: the job begins no pass while less than half of one of the installation's two quotas, REST (`core`) or GraphQL (`graphql`), is left (`agent_hub.pulls.ready.RESERVE`).
   The installation's quota is also the one the sessions' operations spend, and the job had no bound above 1,000 points.
   On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
   Below the reserve the reader builds these pull requests in its pass, as before this decision.
+  `core` itself is two separate budgets, split by endpoint family, each with its own window ([ADR-1914](1914-every-github-quota-wait-is-a-defect.md)); the tightest live window of each resource decides (`RateGuard.left_below`), as a share of its own limit.
+  Until #3241 the guard kept one reading for everything, the one that resets last, so the reserve did not engage in production.
+  On 2026-12-27 from 10:01 to 10:05 UTC `core` budget 1 fell from 3,551 to 2,820 of 7,850, below the reserve, while the guard held the fresh budget 2 (reset 11:00:57).
+  The job went on with about 135 counted requests a minute, 70 of them in budget 1.
+  In the hour from 09:00 UTC the hub alone spent 6,970 of budget 2 (`pulls.ready` 4,895, `pulls.read` 2,075) and 4,506 of budget 1.
 - No endpoint of the API waits for any of this; it all runs in jobs.
 - A restart loses the names and the remembered reads: the first build of each repository after it is as slow as before.
 

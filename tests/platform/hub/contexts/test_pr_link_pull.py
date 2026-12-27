@@ -1095,7 +1095,9 @@ def test_a_low_budget_ends_the_pass_between_repositories(ops: Ops, core_org: Cor
     original = github.graphql
 
     async def spend(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
-        github.guard.observe(10, at(ops, 3600).timestamp())  # the first answer leaves the budget low
+        github.guard.observe(
+            10, at(ops, 3600).timestamp(), now=at(ops, 0).timestamp()
+        )  # the first answer leaves the budget low
         return await original(query, variables)
 
     github.graphql = spend  # type: ignore[method-assign]
