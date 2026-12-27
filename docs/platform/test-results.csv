@@ -209,7 +209,7 @@ hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-26T23:50:04Z,331.810,4,fail,2027-01-10T00:00:00Z
+hub/storage,2026-12-27T00:11:48Z,121.819,2,pass,
 
 hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
@@ -229,7 +229,7 @@ hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
-hub/usage,2026-12-25T18:37:28Z,105.401,2,pass,
+hub/usage,2026-12-26T19:36:01Z,120.859,2,fail,2027-01-10T00:00:00Z
 
 hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
