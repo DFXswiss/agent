@@ -1000,6 +1000,11 @@ def _facts_of(
     first = found.review1
     if found.leads and light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at):
         found = replace(found, light_absent=True)
+    if found.leads and ci == "success" and kept is not None:
+        from . import finish  # noqa: PLC0415 - the merge area reads the coordinator
+
+        hold_read, hold = finish.hold_of(connection, task_id, repo_id, number, str(pull[23]), kept)
+        found = replace(found, hold_read=hold_read, hold=hold)
     return found, device
 
 

@@ -11,8 +11,8 @@ No session is replaced that
 - does something, or whose task has a running session or a pending operation: its result wakes the session;
 - holds its prompts on purpose: a credit or budget stop or a model-quota wait (`watchdog.HOLDS_SQL`), which end by an
   event of their own;
-- has been resting for less than the bound: a device that is away only briefly keeps its session, and one that is away for
-  longer loses it to `agent_hub.failover.sweep` first, where another device can take it;
+- has been resting for less than the bound: a device that is away only briefly keeps its session, and one that is away
+  for longer loses it to `agent_hub.failover.sweep` first, where another device can take it;
 - could not be started again: the placement is decided first, on another device, else on the same one; without one the
   session stays, its device is told again and the next pass decides anew.
 
