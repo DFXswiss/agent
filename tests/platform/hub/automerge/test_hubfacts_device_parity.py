@@ -27,6 +27,7 @@ from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
 from agent_runner.operations.settings import WorkgroupSettings
 from tests.platform.hub.automerge.rules import device_original as automerge
 
@@ -113,6 +114,7 @@ class DeviceClient:
 
     def __init__(self, world: World) -> None:
         self.world = world
+        self.cache_key, self.cache = "parity", ResponseCache()  # what the device keeps of missing files (`absent`)
 
     async def request(self, method: str, path: str, *, body: Any = None, params: Any = None, **_: Any) -> Answer:
         if method != "GET":
