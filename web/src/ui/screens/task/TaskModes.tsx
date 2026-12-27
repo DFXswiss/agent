@@ -27,6 +27,7 @@ import { isReviewRunning, sendErrorCode } from '../../../core/tasks/send';
 import { Info, InfoField } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useModeCatalogue } from '../../modes/catalogue';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
@@ -157,24 +158,21 @@ export function TaskModes({
               </Info>
             }
           >
-            <select
+            <PickerSelect
               className="min-h-11 max-w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
-              aria-label={t('modes.on.label')}
+              label={t('modes.on.label')}
+              options={[
+                { value: '', label: t('modes.on.choose') },
+                ...offered.map((entry) => ({ value: entry.name, label: entry.title[locale] })),
+              ]}
               value={choice}
               disabled={busy}
-              onChange={(event) => {
+              onChange={(mode) => {
                 setFailed(null);
-                setChoice(event.target.value);
+                setChoice(mode);
               }}
-              data-testid="task.modes.select"
-            >
-              <option value="">{t('modes.on.choose')}</option>
-              {offered.map((entry) => (
-                <option key={entry.name} value={entry.name}>
-                  {entry.title[locale]}
-                </option>
-              ))}
-            </select>
+              testId="task.modes.select"
+            />
           </InfoField>
           {choice !== '' && missing.length === 0 && (
             <button

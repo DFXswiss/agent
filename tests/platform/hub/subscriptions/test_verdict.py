@@ -25,7 +25,9 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, insert_platform_entries
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.usage.support import window
 
 KIND = "claude_subscription"
@@ -93,7 +95,7 @@ def _store(desk: Desk, owner: Actor, record: Json, record_id: str | None = None,
     wrong), under its header's ID or `record_id`; `owner_kind` `org` for a record an organization owns (ADR-1892)."""
     header = record["header"]
     row = record_id or header["id"]
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " created_at, is_primary, owner_kind) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, false, %s)",
@@ -158,7 +160,7 @@ def test_the_writers_are_looked_up_once_per_read(desk: Desk, monkeypatch: Any) -
     writer = desk.scene.writer
     # the owner is in a second organization whose log names neither device: each reader's key comes from the log that
     # names it
-    desk.world.private_org(writer)
+    stored_org(desk.world, writer, private=True)
     authors = (desk.scene.device, desk.scene.other_device, desk.scene.device)
     records = [_store(desk, writer, _sealed(desk, writer, author=author)) for author in authors]
     reads = _counted_readers(monkeypatch)
@@ -188,7 +190,7 @@ def test_a_platform_device_writes_while_certified_and_not_after_its_decertificat
     log = PlatformLog()
     certified = log.certify(device)
     insert_platform_entries(hub.pool, log.entries, hub.clock())
-    private = world.private_org()
+    private = stored_org(world, private=True)
     owner = private.founder
     private.add("device_assign", owner, device=device.id, wg=private.default_wg, platform_seq=certified)
     wraps = private.wraps(owner, "wg", private.default_wg, 1, [device]) + private.wraps(
@@ -208,7 +210,7 @@ def test_an_agent_the_verified_log_names_writes_until_the_log_removes_it(desk: D
     """An own-identity agent the owner's organization log adds (`agent_add`) writes with the key that log names for it;
     once the owner removes it from the log (with the rotations owed), its records no longer verify."""
     world, hub = desk.world, desk.hub
-    draft = world.public_org()
+    draft = stored_org(world)
     owner = draft.founder
     own = own_agent(hub, owner, [draft])
     desk.ck(owner, 1)
@@ -512,7 +514,7 @@ def test_the_check_of_the_stored_bytes_answers_as_the_check_of_the_api_form(desk
 
 def _need(desk: Desk, owner: Actor, record: UUID, blocker: str | None) -> None:
     device = desk.scene.device.id
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
             " VALUES (%s, %s, 'token_expired', %s, %s, %s, %s)",
@@ -546,7 +548,7 @@ def test_the_hub_counts_the_subscriptions_that_ask_their_owner_to_act(desk: Desk
     # a reading an older device could not read and reported without a need: the hub names the login it needs, in the
     # list and in the count alike (no client infers it)
     refused = _store(desk, writer, _sealed(desk, writer))
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
             " VALUES (%s, %s, NULL, true, %s, %s)",
@@ -601,7 +603,7 @@ def _org_record(desk: Desk, draft: OrgDraft, author: Actor, **options: Any) -> U
 def _released(desk: Desk, record: UUID, org: str, used: float | None = None) -> None:
     """The record's use names the organization (its sessions may use it), with a reading `used` percent full."""
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
             " VALUES (%s, %s, false, %s::jsonb, %s)",
@@ -625,7 +627,7 @@ def test_a_record_of_an_organization_verifies_by_the_readers_of_its_own_key(desk
     all of them, in `of_records` (the rows of other members and the access plan) and in the summary of a member whose
     sessions may use them."""
     world = desk.world
-    draft = world.public_org()
+    draft = stored_org(world)
     admin, member, device = draft.founder, world.user(), world.device()
     world.join(draft, member)
     world.join(draft, device, wgs={draft.default_wg: "device"})
@@ -681,7 +683,7 @@ def test_a_renewal_of_the_central_executor_verifies_until_its_decertification(de
     log decertifies it (`PlatformState.excluded`), while its device row still says active. The summary of a member
     whose sessions may use it follows: verified and usable before, unverifiable without a figure after."""
     world = desk.world
-    draft = world.private_org()
+    draft = stored_org(world, private=True)
     member = world.user()
     world.join(draft, member)
     executor, log = _central_executor(desk, draft)
@@ -755,7 +757,7 @@ def test_an_admin_writes_for_the_organization_until_the_log_removes_it(desk: Des
     """A second admin's record verifies while the organization's verified log names it an admin, and no longer once
     the first admin removes it (with the rotations owed), while the first admin's own record still does."""
     world = desk.world
-    draft = world.public_org()
+    draft = stored_org(world)
     first, second = draft.founder, world.user()
     world.join(draft, second, role="admin")
     by_second, by_first = _org_record(desk, draft, second), _org_record(desk, draft, first)
@@ -772,7 +774,7 @@ def test_an_admin_writes_for_the_organization_until_the_log_removes_it(desk: Des
 def test_an_admins_agent_writes_for_the_organization_until_the_log_removes_it(desk: Desk) -> None:
     """An admin's agent the organization's log adds writes with the key that log names for it; once the admin removes
     it (with the rotations owed), its records no longer verify, while the admin's own still do."""
-    draft = desk.world.public_org()
+    draft = stored_org(desk.world)
     admin = draft.founder
     own = own_agent(desk.hub, admin, [draft])
     by_agent, by_admin = _org_record(desk, draft, own.actor), _org_record(desk, draft, admin)
@@ -791,7 +793,7 @@ def test_the_prepared_candidate_list_judges_a_record_of_an_organization_as_the_v
     its own `cred` scope (`Writers` with `org`), give the verdict `of_records` gives, and judge them again once an
     entry of the organization's own log moved the basis."""
     world = desk.world
-    draft = world.public_org()
+    draft = stored_org(world)
     admin, member = draft.founder, world.user()
     world.join(draft, member)
     records = [_org_record(desk, draft, admin), _org_record(desk, draft, admin)]

@@ -398,8 +398,8 @@ def test_the_refusing_device_takes_nothing_of_any_workgroup_until_its_next_heart
 def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estimate: int) -> None:
     """The refusal holds for one interval, whatever VM of the workgroup stands on the device: until its next heartbeat
     the device is no candidate for the workgroup - also with a running VM, there is no last resort - and with that
-    heartbeat it is judged from its report again: full without free RAM whatever VM is there, and with room the VM only
-    gives the estimate (ADR-2928)."""
+    heartbeat it is judged from its report again: without free RAM a new or a restarted VM has no room there, and only a
+    running VM with room takes the session (ADR-3028)."""
     device = desk.scene.device
     desk.offline(desk.scene.other_device)
     _, first = desk.started()
@@ -412,8 +412,11 @@ def test_a_refusing_device_with_a_vm_of_the_workgroup(desk: Desk, vm: str, estim
     heartbeat(desk, device, FULL)
     assert online_candidates(desk) == [(device.id, False)]
     full = decide(desk)
-    assert isinstance(full, NoPlacement)
-    assert full.detail.startswith(f"not_eligible={device.id}:full(memory need_mib=8192 free_mib=")
+    if vm == "running":
+        assert full == Placement(device.id, estimate)
+    else:
+        assert isinstance(full, NoPlacement)
+        assert full.detail.startswith(f"not_eligible={device.id}:full(memory need_mib=8192 free_mib=")
     heartbeat(desk, device, CAPACITY)
     assert decide(desk) == Placement(device.id, estimate)
 

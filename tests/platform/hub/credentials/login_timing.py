@@ -28,6 +28,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
     volume,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_records as further
 
 BOUND = 0.1
@@ -77,7 +78,7 @@ _OPEN = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 
 def estate(desk: Desk, owner: psycopg.Connection[Any], template: str) -> None:
     """Other users' requests, records and notices at production's size; `template` names a stored request."""
     [(record,)] = desk.world.rows("SELECT id FROM hub.credential ORDER BY created_at LIMIT 1")
-    with deferred_indexes(owner, DEFERRED), desk.hub.pool.connection() as connection, connection.transaction():
+    with deferred_indexes(owner, DEFERRED), storing(desk.hub.pool) as connection:
         clone(connection, "device_request", template, REQUESTS, _REQUEST)
         clone(connection, "credential", record, RECORDS, _RECORD)
         connection.execute(_NOTICES, {"count": NOTICES})
@@ -148,5 +149,5 @@ def block(desk: Desk, key: str) -> None:
     """An open block of `key`, the one before it ended by the previous write."""
     assert blocks(desk, key) == 0
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(_BLOCK, (key, now, new_id(), desk.scene.device.id, now))

@@ -296,6 +296,8 @@ class Facts:
     """The fact of a check run, a status or a workflow run (ADR-2032 S4, `agent_hub.ghmirror.checks`)."""
     pull_review: PullReviewFact | None = None
     """An ordinary review of a pull request (`agent_hub.ghmirror.reviews`)."""
+    edited: bool = False
+    """The delivery says that the text of `pull_review` changed."""
     thread: ThreadFact | None = None
     """The review thread a review comment or a thread event names (`agent_hub.ghmirror.reviews`)."""
 

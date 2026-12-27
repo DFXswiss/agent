@@ -477,7 +477,7 @@
   "merge_release_base": {
     "title": "A session merges no release",
     "body": "A session merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
-    "action": "A locally connected agent with a release grant merges a release into staging; only a person merges into main."
+    "action": "A locally connected agent or the hosted orchestrator merges a release into staging with a release grant; only a person merges into main."
   },
   "merge_unsupported": {
     "title": "Not possible",
@@ -498,6 +498,11 @@
     "title": "Not asked for by a person",
     "body": "Only a person's instruction can switch on a working mode; the session quoted none.",
     "action": "Name the working mode in your instruction, or switch it on on the task page."
+  },
+  "mode_stays_on": {
+    "title": "The working mode stays on",
+    "body": "A session cannot switch the coordinator off while its task has an open pull request.",
+    "action": "Let the session work on, or switch the working mode off yourself on the task page."
   },
   "model_access_unavailable": {
     "title": "No model access",
