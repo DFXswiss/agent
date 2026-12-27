@@ -274,9 +274,11 @@ describe('who used how much: the landing page', () => {
       'Consumed mostyou',
     ]);
     expect(screen.getByTestId('subusage.period.five_hour')).toBeChecked();
-    // what the figures mean stands behind the (i) of the list, not on the page
+    // what the page shows and what the figures mean stand behind the one (i) of the heading, not on the page
     expect(screen.queryByText(/100% is one subscription's full window/)).toBeNull();
+    expect(screen.getByTestId('subusage.figures.info')).toHaveAccessibleName('About “Who used how much”');
     expect(infoTexts('subusage.figures.info')).toEqual([
+      expect.stringMatching(/^How much of the quota each person consumed/),
       expect.stringContaining("Consumption in % of one subscription's quota: 100% is one subscription's full window"),
       expect.stringContaining('Most of it usually is "cache read"'),
       expect.stringContaining('cannot be estimated'),
@@ -408,7 +410,7 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage?period=range&from=2026-11-20&to=2026-11-21');
     await waitFor(() => expect(persons()).toHaveLength(2));
     expect(figure('consumed')).toHaveTextContent('Tokens in total16K');
-    expect(infoTexts('subusage.figures.info')[0]).toContain('People are ordered by tokens');
+    expect(infoTexts('subusage.figures.info')[1]).toContain('People are ordered by tokens');
     const me = persons()[0]!;
     expect(within(me).getByRole('meter', { name: 'Share of you of all tokens' })).toHaveAttribute(
       'aria-valuetext',
@@ -470,6 +472,44 @@ describe('who used how much: the landing page', () => {
     onUsage(t, () => answer('week', [entry(t, { measured: null })], people));
     const { router } = open(t, `${path}?period=week&explain=1`);
     expect(await screen.findByTestId('subusage.figures.info.text')).toHaveTextContent('Most of it usually is');
+    fireEvent.click(screen.getByTestId('subusage.figures.info.close'));
+    expect(screen.queryByTestId('subusage.figures.info.text')).toBeNull();
+    expect(address(router)).toBe(`${path}?period=week`);
+    fireEvent.click(screen.getByTestId('subusage.figures.info'));
+    expect(screen.getByTestId('subusage.figures.info.text')).toBeVisible();
+    expect(address(router)).toBe(`${path}?period=week&explain=1`);
+  });
+
+  const refused = () => {
+    throw new HubError('unavailable', 503);
+  };
+  it.each([
+    ['the overview nobody used', '/subscriptions/usage', 'subusage.empty', 'usage', () => answer('week', [])],
+    ['the overview after a failed read', '/subscriptions/usage', 'subusage.load-failed', 'usage', refused],
+    ['the overview without the subscriptions', '/subscriptions/usage', 'subscriptions.load-failed', 'subs', refused],
+    ['the people after a failed read', '/subscriptions/usage/people', 'subusage.load-failed', 'usage', refused],
+    [
+      'the people without the subscriptions',
+      '/subscriptions/usage/people',
+      'subscriptions.load-failed',
+      'subs',
+      refused,
+    ],
+    ['the subscriptions after a failed read', '/subscriptions/usage/all', 'subusage.load-failed', 'usage', refused],
+    [
+      'one subscription that is gone',
+      `/subscriptions/usage/${SUB}`,
+      'subusage.detail.gone',
+      'usage',
+      () => answer('week', []),
+    ],
+  ] as const)('opens and closes the explanation of %s by the address', async (_, path, state, failing, reply) => {
+    const t = await world();
+    if (failing === 'subs') t.client.on('GET /v1/me/subscriptions', reply);
+    onUsage(t, reply);
+    const { router } = open(t, `${path}?period=week&explain=1`);
+    expect(await screen.findByTestId(state)).toBeInTheDocument();
+    expect(screen.getByTestId('subusage.figures.info.text')).toHaveTextContent('Most of it usually is');
     fireEvent.click(screen.getByTestId('subusage.figures.info.close'));
     expect(screen.queryByTestId('subusage.figures.info.text')).toBeNull();
     expect(address(router)).toBe(`${path}?period=week`);
@@ -567,7 +607,7 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage', 'de');
     await waitFor(() => expect(persons()).toHaveLength(1));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Wer hat wie viel genutzt');
-    expect(infoTexts('subusage.figures.info')[0]).toContain('Verbrauch in % eines Abo-Kontingents');
+    expect(infoTexts('subusage.figures.info')[1]).toContain('Verbrauch in % eines Abo-Kontingents');
     expect(within(persons()[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '23,5\u00a0%');
     expect(within(persons()[0]!).getByTestId('subusage.people.name')).toHaveTextContent(/^du$/);
     // the text is compared with its spaces normalized: the no-break space of the locale is a space here

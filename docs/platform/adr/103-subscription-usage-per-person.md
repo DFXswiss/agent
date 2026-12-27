@@ -278,7 +278,7 @@ detail".
   people.
   The view per subscription (`/subscriptions/usage/all` and the page of one subscription) stays, reached only
   through a secondary link ("Show by subscription"), as do the unused subscriptions.
-  Amended 2026-12-26: the sentence that explains the unit stands behind the i symbol of the list of the people (`subusage.figures.info`).
+  Amended 2026-12-26: the sentence that explains the unit stands behind the i symbol of the page's heading (`subusage.figures.info`).
 - **Agent tool**: `subscriptions usage` passes `people` (named and marked like the people of an entry) and
   `people_total` on, with `unit`, the sentence of the unit.
 

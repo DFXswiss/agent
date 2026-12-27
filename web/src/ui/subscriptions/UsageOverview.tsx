@@ -9,7 +9,7 @@
 // subscriptions the person used closed until asked for). "Show all {n}" leads to the full list of the people
 // (`/subscriptions/usage/people`); the view per subscription stays one secondary link ("By subscription",
 // `/subscriptions/usage/all`), and so do the unused subscriptions (that list filtered by them). What the
-// figures mean stands behind the (i) of the list (`UsageInfo`). Below, the usage through DFX access with the link to
+// figures mean stands behind the (i) of the heading (`UsageInfo`). Below, the usage through DFX access with the link to
 // the page "Credit and usage" of the organization, where it is shown per person (ADR-083, ADR-642). Numbers only, no
 // content.
 import { useMemo } from 'react';
@@ -70,19 +70,15 @@ function DfxAccess({ org }: { readonly org: string | null }) {
 /** The ID of the heading of the page that names this overview (`UsageHeader`). */
 export const USAGE_TITLE_ID = 'subusage-title';
 
-/** The heading and the explanation of "Who used how much": the page's own, shown also while it loads. */
+/** The heading and the explanation of "Who used how much": the page's own, shown also while it loads, after a failed read
+ *  and while nobody used anything. */
 export function UsageHeader() {
   const { t } = useTexts();
+  const { period } = useUsagePeriod();
   return (
     // the design's head: the heading alone, no sentence below it
     <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
-      <InfoRow
-        info={
-          <Info topic={t('subusage.title')} testId="subusage.info">
-            {t('subusage.intro')}
-          </Info>
-        }
-      >
+      <InfoRow info={<UsageInfo topic={t('subusage.title')} range={period === 'range'} people intro />}>
         <h1 id={USAGE_TITLE_ID} className={PAGE_TITLE}>
           {t('subusage.title')}
         </h1>
@@ -153,7 +149,6 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
             heading={2}
             defaultOpen
             lockId="subscriptions.usage.people"
-            aside={<UsageInfo topic={t('subusage.people.list')} range={range} people />}
             testId="subusage.people"
           >
             <OverviewList

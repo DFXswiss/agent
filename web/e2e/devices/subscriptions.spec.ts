@@ -109,9 +109,9 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await me.getByTestId('subusage.people.detail.toggle').click();
   const row = me.getByTestId('subusage.people.sub');
   await expect(row.getByTestId('subusage.people.sub.figures')).toHaveText('≈ 40% of its quota · 100% of its tokens');
-  // what the figures mean stands behind the (i) of the list
+  // what the figures mean stands behind the (i) of the heading
   await expect(page.getByTestId('subusage.figures.info.text')).toHaveCount(0);
-  await section.getByTestId('subusage.figures.info').click();
+  await page.getByTestId('subusage.figures.info').click();
   await expect(page.getByTestId('subusage.figures.info.text')).toContainText('Estimated');
   await page.getByTestId('subusage.figures.info.close').click();
   await expect(section.getByTestId('subusage.dfx.link')).toHaveAttribute('href', `/o/${user.org}/billing`);

@@ -1265,7 +1265,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     and three figures of the hub's `people_total` and `people` (rule E-58): people with use, consumed in total (in
     percent of one subscription's quota; for a chosen span the tokens in total) and who consumed most (the first
     person of the hub's order).
-    The i symbol of the list (`subusage.figures.info`) explains the unit (C15): the consumption in **percent of one
+    The i symbol of the heading (`subusage.figures.info`) says what the page shows and explains the unit (C15): the consumption in **percent of one
     subscription's quota** – 100 % is one subscription's full window –, estimated by the hub as the sum over the
     subscriptions of the person's share of the tokens times the measured use of that subscription's window
     (`quota_percent`, ADR-103 §7); the bar is the person's share of everything consumed (`quota_share`).
@@ -1315,7 +1315,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     where the user reads its workgroup (the titles selected and loaded once for the opened list; "a task you do not
     read", "task no longer known" otherwise) with the session's ID behind the copy control, the last use (relative,
     the exact time on demand) and the first, the four token counts, the total and the requests.
-  - On all four, behind the i symbol of the list or the heading (`subusage.figures.info`, C15), which the address `?explain=1` opens: that the share is an estimate (the provider measures per
+  - On all four, behind the i symbol of the heading (`subusage.figures.info`, C15), which the address `?explain=1` opens, also while the page loads, after a failed read and while nobody used anything: that the share is an estimate (the provider measures per
     subscription only), not for a chosen span; that "tokens in total" is
     the sum of the four kinds and mostly "cache read"; why a subscription has no measurement; and the command of the
     agent tool that lists the same figures.

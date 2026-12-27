@@ -307,6 +307,24 @@ describe('the overview of the AI value', () => {
     expect(infoTexts('value.info').join(' ')).not.toContain('spread evenly');
   });
 
+  it('names the spread in the open explanation only once the answer is there', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    open(
+      VALUE,
+      hub(() => new Promise((resolve) => (release = resolve))),
+    );
+    expect(screen.getByTestId('value.loading')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('value.info'));
+    const shown = screen.getByTestId('value.info.text');
+    expect(shown).toHaveTextContent('nothing is charged');
+    expect(shown).not.toHaveTextContent('spread evenly');
+    await act(async () => release(answerOf()));
+    await loaded();
+    expect(screen.getByTestId('value.info.text')).toHaveTextContent(
+      'Before Dec 12, 2026, 11:00 AM the tokens are spread',
+    );
+  });
+
   it('leads to every task, person and model with the period and the view kept', async () => {
     const many = answerOf({ totals: { tokens: 1, spread_tokens: 0, tasks: 12, people: 11 }, models_count: 7 });
     open(

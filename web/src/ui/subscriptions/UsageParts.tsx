@@ -1,7 +1,7 @@
 // The parts the pages of "Who used how much" share (ADR-103, calm pages ADR-796): the period switch (the running
 // 5-hour window, the running week or a chosen span, kept in the address by `useUsagePeriod`), the state of the read
-// (loading, a failure with "Reload", an invalid span), the explanation of the figures behind the (i) of the list they
-// stand in (`UsageInfo`) and one subscription as a row – its name, the used share of its measured window as a bar, the
+// (loading, a failure with "Reload", an invalid span), the explanation of the figures behind the (i) of the page's
+// heading (`UsageInfo`) and one subscription as a row – its name, the used share of its measured window as a bar, the
 // time to its reset and the people who used most of it. The row leads to the page of the subscription, where its people, their tokens and their
 // sessions are.
 import { Link } from 'react-router-dom';
@@ -105,23 +105,27 @@ export function UsageStatus({ usage }: { readonly usage: UsageState }) {
   return null;
 }
 
-/** What the figures of a list mean, behind the (i) of its heading (`topic`; `?explain=1` opens it): for the people
- *  (`people`) the unit of their consumption or, for a chosen span (`range`), their order; for the subscriptions that
- *  the share of the quota is an estimate; what "tokens in total" adds up, why a subscription has no reading, and the
- *  command of the agent tool that lists the same figures. That no quota is measured for a chosen span stands on the
+/** What the figures of a page mean, behind the (i) of its heading (`topic`; `?explain=1` opens it, also while the page
+ *  has no figures: nobody used anything, the read failed): on the landing page (`intro`) what the page shows; for the
+ *  people (`people`) the unit of their consumption or, for a chosen span (`range`), their order; for the subscriptions
+ *  that the share of the quota is an estimate; what "tokens in total" adds up, why a subscription has no reading, and
+ *  the command of the agent tool that lists the same figures. That no quota is measured for a chosen span stands on the
  *  page (`PeriodSwitch`). */
 export function UsageInfo({
   topic,
   range,
   people = false,
+  intro = false,
 }: {
   readonly topic: string;
   readonly range: boolean;
   readonly people?: boolean;
+  readonly intro?: boolean;
 }) {
   const { t } = useTexts();
   return (
     <Info topic={topic} testId="subusage.figures.info" urlKey="explain">
+      {intro && t('subusage.intro')}
       {people && t(range ? 'subusage.unit.range' : 'subusage.unit')}
       {!people && !range && t('subusage.estimate.note')}
       {t('subusage.explain.total')}
