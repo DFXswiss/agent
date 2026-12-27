@@ -448,6 +448,8 @@ class FakeHelper:
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
             return ShellResult(0, b"{}", False)
+        if command == "disk":
+            return ShellResult(0, json.dumps(self.world.disk_record).encode() + b"\n", False)
         if command == "memory":
             answer = self.world.timelines.get(args[0], self.world.timelines.get("*", {"error": "not_found"}))
             return ShellResult(0, json.dumps(answer).encode() + b"\n", False)
@@ -728,6 +730,8 @@ class World:
     """VM paths `workvm-job packfile` brought out of a VM."""
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
+    disk_record: dict[str, Any] = field(default_factory=lambda: {"error": "not_found"})
+    """What `workvm-job disk ID` answers for every job (JOB-DISK)."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     disk_text: bytes = GUEST_DISK_TEXT
