@@ -206,7 +206,6 @@ EXEMPT: Mapping[tuple[str, str], str] = {
     ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "a step of the person "
     "(agents.scope.ORCHESTRATOR_EXCEPTIONS)",
     ("PUT", "/v1/vault/items/{id}/vm"): "the release of the user's vault item, not the task",
-    ("POST", "/v1/vnc/{request}/passes"): "a pass to one screen for the person alone, never an agent, not the task",
     ("POST", "/v1/me/orchestration/leads"): "the lead itself, which `store` decides",
     ("POST", "/v1/me/orchestration/watched"): "the list of the user's orchestrators, not the task",
     ("POST", "/v1/orgs/{org}/milestones/{milestone}/tasks"): "the milestone's list, not the task",
@@ -214,7 +213,8 @@ EXEMPT: Mapping[tuple[str, str], str] = {
         "POST",
         "/v1/orgs/{org}/pulls/ignores",
     ): "the organization's list of what its pages leave out, not the pull request",
-    ("PUT", "/v1/orgs/{org}/measuring-setting"): "the organization's setting of its measuring runs, not a pull request",
+    ("PUT", "/v1/orgs/{org}/measuring-setting"): "the organization's setting for its measuring runs, not the task",
+    ("POST", "/v1/vnc/{request}/passes"): "a pass to a screen, which only the person gets, never an orchestrator",
     ("POST", "/v1/orgs/{org}/topics/{topic}/keys/start"): "the numbering of a topic, not the task",
     ("POST", "/v1/workgroups/{wg}/pr-links/pulls"): "which pull request a link means, not an act on it",
     ("POST", "/v1/workgroups/{wg}/mac-booking"): "the workgroup's Mac, not the task",
@@ -230,9 +230,10 @@ def check(  # noqa: PLR0917 - one write, as the pipeline holds it
 ) -> None:
     """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads."""
     try:
-        request: Request = (path, json.loads(body) if body else None)
+        parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
-        return  # the route refuses the body itself
+        parsed = None  # it names no target; the path still does, and a route without a body would not refuse this one
+    request: Request = (path, parsed)
     now = context.clock()
     with context.pool.connection() as connection:
         targets = GUARDED[route](connection, request)

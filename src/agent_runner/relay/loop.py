@@ -25,7 +25,9 @@ One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL`
    memories of reported refusals and readings keep only listed sessions and readings younger than `WINDOW_S`.
 
 Between steps 4 and 5 the pass takes the grants of the placed test runs that asked for model access (`runs`, ADR-2970):
-listed, issued, limited and ended on their own, resolved as a session's, and put into the same book beside them.
+listed, issued, limited and ended on their own, resolved as a session's, and put into the same book beside them. What
+the desired state withdraws from them leaves the book before step 1 (`Relay._withdraw_runs`), so no failure of the pass
+keeps it.
 
 The loop decides nothing: which access a session runs on is the hub's order, which grant counts is the hub's list.
 """
@@ -157,6 +159,7 @@ class Relay:
             # no list of the hub (no desired state yet, or none for this executor): nothing is ended or issued
             await self.flush()
             return
+        self._withdraw_runs(desired)
         listed = books.listed(desired)
         now = self.now()
         async with self.store.transaction() as conn:
@@ -183,9 +186,18 @@ class Relay:
         self.windows = {key: at for key, at in self.windows.items() if self.clock() - at < WINDOW_S}
         await self.flush()
 
+    def _withdraw_runs(self, desired: Mapping[str, Any] | None) -> None:
+        """Take what `desired` withdraws from the placed test runs out of the book at once (`runs.Runs.withdrawn`),
+        before a step of the pass that can fail or wait: neither a failure of the sessions nor one of the runs keeps an
+        authorization the hub removed."""
+        if self.runs is not None and desired is not None:
+            self.run_entries = self.runs.withdrawn(desired, self.run_entries)
+            self.book.amend(placed.KEY, *self.run_entries)
+
     async def _run_entries(self, desired: Mapping[str, Any] | None, now: datetime) -> placed.Entries:
         """What the book holds of the placed test runs (`runs`); a failure of theirs never holds the sessions back:
-        the entries of the last pass stay, each still bounded by its own end."""
+        the entries of the last pass stay without what this desired state withdrew (`_withdraw_runs`), each still
+        bounded by its own end."""
         if self.runs is None or desired is None:
             return {}, {}
 

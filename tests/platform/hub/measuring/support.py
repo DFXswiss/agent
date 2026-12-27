@@ -1,0 +1,145 @@
+"""A stand-in for GitHub behind the writer of the measuring runs (`agent_hub.measuring.writer`): one repository in
+memory with its commits, files, branches and pull requests. It takes a write only when the operation
+`measuring.results` may send it (`agent_hub.dfx_app.results`), and moves a branch only forward, as GitHub does without
+force."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+
+from agent_hub.dfx_app import results
+from agent_hub.measuring import writer
+from agent_hub.pulls import lists
+
+CORE = "invented-org/core"
+TESTS, TIMES = lists.DEFAULT[lists.TESTS], lists.DEFAULT[lists.TIMES]
+Files = dict[str, str]
+
+
+@dataclass(frozen=True)
+class Commit:
+    files: Files
+    parents: tuple[str, ...] = ()
+    message: str = ""
+
+
+def _sha(*parts: object) -> str:
+    return hashlib.sha1(repr(parts).encode(), usedforsecurity=False).hexdigest()
+
+
+def _named(pull: dict[str, Any]) -> dict[str, Any]:
+    """A pull request as GitHub's list names it."""
+    return {**pull, "head": {"ref": pull["head"], "repo": {"full_name": CORE}}, "base": {"ref": pull["base"]}}
+
+
+@dataclass
+class GitHub:
+    """`refused` answers a step, `METHOD path`, with this status once; `verified` is what GitHub says of new commits."""
+
+    files: Files
+    verified: bool = True
+    commits: dict[str, Commit] = field(default_factory=dict)
+    trees: dict[str, Files] = field(default_factory=dict)
+    refs: dict[str, str] = field(default_factory=dict)
+    pulls: list[dict[str, Any]] = field(default_factory=list)
+    refused: dict[str, int] = field(default_factory=dict)
+    writes: list[str] = field(default_factory=list)
+    unverified: set[str] = field(default_factory=set)
+    seen: results.Seen = field(default_factory=lambda: results.Seen(CORE))
+
+    def __post_init__(self) -> None:
+        self.develop(self.files)
+
+    def develop(self, files: Files) -> str:
+        """Develop moves on to these files."""
+        head = self.refs.get("develop")
+        self.refs["develop"] = self._commit(files, (head,) if head else (), "develop")
+        return self.refs["develop"]
+
+    def repository(self, _org: str, name: str) -> writer.Repository:
+        self.seen = results.Seen(CORE)  # each has a client of its own
+        return writer.Repository(self, name)
+
+    def branch(self) -> Commit:
+        return self.commits[self.refs[results.BRANCH]]
+
+    def _tree(self, files: Files) -> str:
+        sha = _sha("tree", sorted(files.items()))
+        self.trees[sha] = files
+        return sha
+
+    def _commit(self, files: Files, parents: tuple[str, ...], message: str) -> str:
+        self._tree(files)
+        sha = _sha("commit", sorted(files.items()), parents, message)
+        self.commits[sha] = Commit(files, parents, message)
+        return sha
+
+    def _follows(self, commit: str, earlier: str) -> bool:
+        return commit == earlier or any(self._follows(one, earlier) for one in self.commits[commit].parents)
+
+    def request(
+        self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
+    ) -> Any:
+        rest = path.removeprefix(f"/repos/{CORE}/")
+        step = f"{method} {rest}"
+        if step in self.refused:
+            return SimpleNamespace(status=self.refused.pop(step), data={"message": "refused"})
+        answer = self._answer(method, rest, step, json, dict(params or {}))
+        self.seen.took(method, rest, answer.status, answer.data)
+        return answer
+
+    def _answer(self, method: str, rest: str, step: str, json: Any, params: dict[str, Any]) -> Any:
+        if method == "GET":
+            return self._read(rest, params)
+        assert any(verb == method and pattern.fullmatch(rest) for verb, pattern in results.WRITES), step
+        assert self.seen.allowed(method, rest, json), (step, json)
+        self.writes.append(step)
+        return self._write(method, rest, json)
+
+    def _read(self, rest: str, params: dict[str, Any]) -> Any:
+        def found(data: Any) -> Any:
+            return SimpleNamespace(status=200, data=data)
+
+        if rest.startswith("git/ref/heads/"):
+            head = self.refs.get(rest.removeprefix("git/ref/heads/"))
+            return found({"object": {"sha": head}}) if head else SimpleNamespace(status=404, data={})
+        if rest.startswith("git/commits/"):
+            commit = rest.removeprefix("git/commits/")
+            verification = {"verified": commit not in self.unverified}
+            return found({"tree": {"sha": self._tree(self.commits[commit].files)}, "verification": verification})
+        if rest.startswith("contents/"):
+            text = self.commits[params["ref"]].files[rest.removeprefix("contents/")]
+            return found({"sha": base64.urlsafe_b64encode(text.encode()).decode()})
+        if rest.startswith("git/blobs/"):
+            text = base64.urlsafe_b64decode(rest.removeprefix("git/blobs/")).decode()
+            return found({"content": base64.encodebytes(text.encode()).decode()})
+        assert (rest, params["head"], params["base"]) == ("pulls", f"invented-org:{results.BRANCH}", results.BASE)
+        return found([_named(pull) for pull in self.pulls if pull["state"] == params["state"]])
+
+    def _write(self, method: str, rest: str, body: dict[str, Any]) -> Any:
+        def made(data: Any) -> Any:
+            return SimpleNamespace(status=201 if method == "POST" else 200, data=data)
+
+        if rest == "git/trees":
+            files = {**self.commits[body["base_tree"]].files, **{one["path"]: one["content"] for one in body["tree"]}}
+            return made({"sha": self._tree(files)})
+        if rest == "git/commits":
+            sha = self._commit(self.trees[body["tree"]], tuple(body["parents"]), body["message"])
+            return made({"sha": sha, "verification": {"verified": self.verified}})
+        if rest.startswith("git/refs"):
+            held = self.refs.get(results.BRANCH)
+            if (held is None) != (method == "POST") or (held is not None and not self._follows(body["sha"], held)):
+                return SimpleNamespace(status=422, data={})
+            self.refs[results.BRANCH] = body["sha"]
+            return made({"object": {"sha": body["sha"]}})
+        if method == "POST":
+            self.pulls.append({"number": len(self.pulls) + 7, "state": "open", **body})
+            return made(self.pulls[-1])
+        [pull] = [one for one in self.pulls if one["number"] == int(rest.removeprefix("pulls/"))]
+        pull.update(body)
+        return made(pull)

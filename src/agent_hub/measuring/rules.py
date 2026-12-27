@@ -1,8 +1,8 @@
 """The states of a measuring run and of its jobs (ADR-2852), decided without a database.
 
 A **run** goes `listing` (the hub plans its VMs from the two lists it holds), `measuring` (one VM per test run, one per
-batch of endpoints), `entering` (one VM enters the results with the repository's own scripts), `publishing` (the hub
-writes the commit and the pull request) and ends `done`, `failed` or `stopped`.
+batch of endpoints), `entering` (VMs enter the results with the repository's own scripts, each at most `MAX_ROWS` of
+them), `publishing` (the hub writes the commit and the pull request) and ends `done`, `failed` or `stopped`.
 
 A **job** is one VM. A job whose VM the platform lost - a VM that went away, a set-up that failed - with rows that have
 no result is placed once more for those; the second loss leaves it `unfinished`, and its rows without a report stay as
@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 
 from agent_hub.pulls.derive import storable
+from agent_hub.pulls.lists import MAX_DURATION
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
 DONE, FAILED, STOPPED = "done", "failed", "stopped"
@@ -63,10 +64,22 @@ def fits(line: str, verdict: str) -> bool:
     return verdict in VERDICTS and storable(line) and 1 <= len(line.encode()) <= MAX_LINE_BYTES
 
 
+def duration(milliseconds: float | None) -> float | None:
+    """A reported duration the hub can keep, else None."""
+    return milliseconds if milliseconds is not None and 0 <= milliseconds <= MAX_DURATION else None
+
+
+def replaces(was: str, becomes: str) -> bool:
+    """Whether the hub can keep a line of a list as it was and as it is: one line each, within the bound of a report."""
+    return all(
+        storable(line) and "\n" not in line and 1 <= len(line.encode()) <= MAX_LINE_BYTES for line in (was, becomes)
+    )
+
+
 def following(state: str, jobs: Iterable[tuple[str, str]], *, measured: bool) -> tuple[str, str | None]:
     """The state of a run after its jobs `(kind, state)` changed, and the reason of a run that failed. `measured` says
-    whether any of its rows has a report. A run whose results cannot be entered fails; one with unfinished rows goes
-    on, because they are named in its pull request."""
+    whether any of its rows has a report. A run none of whose results can be entered fails; one with unfinished rows
+    goes on, because they are named in its pull request."""
     states = list(jobs)
     if any(job in (WAITING, PLACED) for _kind, job in states):
         return state, None

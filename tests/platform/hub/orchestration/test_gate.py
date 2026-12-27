@@ -320,6 +320,20 @@ def test_a_body_that_names_nothing_reaches_the_route(crew: Crew, body: bytes) ->
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
+def test_a_body_that_cannot_be_read_does_not_lift_the_lead_of_the_path(crew: Crew) -> None:
+    """A route without a body, such as the removal of a link, would not refuse the broken one."""
+    task = crew.task()
+    crew.release.lead("set", {"task_id": task}, until=crew.later(hours=1))
+    response = crew.main.client.request(
+        "DELETE",
+        f"/v1/tasks/{task}/links/{task}",
+        content=b"{",
+        headers={"Agent-Lead": "orchestrator", "Content-Type": "application/json"},
+        extensions={"contract": False},
+    )
+    assert refusal((response.status_code, response.json())) == (409, "led_by_other", crew.release.holder)
+
+
 def test_the_repository_of_the_scene_is_kept(crew: Crew) -> None:
     """The scene's pull request is a core pull request with its responsible task, as the reader keeps it."""
     scene = Scene(crew)
