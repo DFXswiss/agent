@@ -236,7 +236,8 @@ class ObjectStore:
         return {path: FileEntry(path, entry.mode, entry.sha) for path, entry in self.walk(sha) if not entry.is_tree}
 
     def build(self, files: Mapping[str, tuple[str, str]]) -> str:
-        """Store the trees for `files` (path → (mode, blob id)) and return the root tree id."""
+        """Store the trees for `files` (path → (mode, blob id), or an empty directory → (tree mode, its tree id)) and
+        return the root tree id."""
         children: dict[str, dict[str, tuple[str, str]]] = {}
         entries: list[TreeEntry] = []
         for path, (mode, sha) in files.items():

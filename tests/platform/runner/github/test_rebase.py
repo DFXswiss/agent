@@ -46,6 +46,7 @@ class Git:
         self.fork: dict[str, Any] = {
             "fork": True,
             "parent": {"full_name": UPSTREAM},
+            "node_id": "R_fork",
             "html_url": f"https://github.example/{FORK}",
             "permissions": {"push": True},
         }
@@ -84,6 +85,10 @@ class Git:
         if request.url.path.endswith("/git-upload-pack"):
             return httpx.Response(404)  # no Git fetch here: the contents come from the REST reads (`objects.fetch`)
         body: Any = json.loads(request.content) if request.content else None
+        if path == "/graphql":
+            asked = body["variables"]
+            assert (body["query"], asked["repository"]) == (rebase.MOVE, "R_fork")
+            return self._patch(FORK, asked["name"].removeprefix("refs/heads/"), asked)
         if method == "GET" and path == f"/repos/{FORK}":
             return httpx.Response(200, json=self.fork)
         for repo in (FORK, UPSTREAM):
@@ -126,13 +131,20 @@ class Git:
         return httpx.Response(404, json={"message": "Not Found"})
 
     def _patch(self, repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
+        """The mutation `rebase.MOVE`: GitHub moves the branch only from the commit it names (`before`). The update of
+        REST names none, so GitHub moves the branch from wherever it is (`force`)."""
         self.patches.append(body)
         if self.moved_by_patch is not None:
             self.refs[(repo, branch)] = self.moved_by_patch
         if self.patch_error is not None:
             return httpx.Response(self.patch_error, json={"message": "Reference update failed"})
-        self.refs[(repo, branch)] = body["sha"]
-        return httpx.Response(200, json={"object": {"sha": body["sha"]}})
+        if "before" not in body:
+            self.refs[(repo, branch)] = body["sha"]
+            return httpx.Response(200, json={})
+        if self.refs[(repo, branch)] != body["before"]:
+            return httpx.Response(200, json={"data": None, "errors": [{"message": "the ref is not at beforeOid"}]})
+        self.refs[(repo, branch)] = body["after"]
+        return httpx.Response(200, json={"data": {"updateRefs": {"clientMutationId": None}}})
 
     def _ancestors(self, sha: str) -> list[str]:
         line = [sha]
@@ -309,7 +321,8 @@ def test_the_branch_is_replayed_signed_and_moved_with_the_lease() -> None:
         {"sha": git.commits[new]["parents"][0], "verification": valid},
     ]
     assert git.refs[(FORK, "feat")] == new
-    assert git.patches == [{"sha": new, "force": True}]
+    named = {"repository": "R_fork", "name": "refs/heads/feat"}
+    assert git.patches == [{**named, "before": c["c2"], "after": new}]  # GitHub compares `before` as it moves
     second = git.commits[new]
     first = git.commits[second["parents"][0]]
     assert first["parents"] == [c["u1"]]
@@ -374,7 +387,7 @@ def test_a_retry_after_a_lost_answer_of_the_moved_branch_succeeds() -> None:
     original = git._patch
 
     def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        git.moved_by_patch = body["sha"]
+        git.moved_by_patch = body["after"]
         return original(repo, branch, body)
 
     git._patch = patch  # type: ignore[method-assign]
@@ -398,7 +411,7 @@ def test_a_retry_after_a_lost_answer_replays_onto_the_tip_of_the_precheck() -> N
     original = git._patch
 
     def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        git.moved_by_patch = body["sha"]
+        git.moved_by_patch = body["after"]
         return original(repo, branch, body)
 
     git._patch = patch  # type: ignore[method-assign]
@@ -427,6 +440,55 @@ def test_a_conflict_stops_and_moves_nothing(kind: str) -> None:
     assert failed.message.startswith(f"Commit {c['c1'][:12]} conflicts with develop in: a.")
     assert git.refs[(FORK, "feat")] == c["c2"]
     assert git.patches == []
+
+
+def test_a_generated_list_is_merged_by_its_rows() -> None:
+    """ADR-3037: both sides renewed a row beside the other's; the lines conflict and the rows do not."""
+    header = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+    old, ours, theirs = (f"{name},2026-12-24T10:00:00Z,1.000,1,pass,\n" for name in ("m", "a", "b"))
+    git = Git()
+    base = git.commit({"list.csv": header + old}, [])
+    git.refs[(UPSTREAM, "develop")] = git.commit({"list.csv": f"{header}{ours}\n{old}"}, [base], "Upstream.")
+    git.refs[(FORK, "feat")] = git.commit({"list.csv": f"{header}{theirs}\n{old}"}, [base], "Mine.")
+    files = git.trees[git.commits[run(git)["new_sha"]]["tree"]]
+    assert git.blobs[files["list.csv"][1]].decode() == f"{header}{ours}\n{theirs}\n{old}"
+
+
+@pytest.mark.parametrize(
+    ("modes", "want"),
+    [
+        (("100644", "100644", "100755"), "100755"),
+        (("100644", "100755", "100644"), "100755"),
+        (("100755", "100755", "100644"), "100644"),
+        ((None, "100755", "100644"), None),
+    ],
+)
+def test_a_list_merged_by_its_rows_keeps_a_changed_mode(modes: tuple[str | None, str, str], want: str | None) -> None:
+    """ADR-3037: the mode one side changed is kept, whichever side it is; two modes nothing decides stay a conflict."""
+    header = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+    texts = [f"{header}{name},2026-12-24T10:00:00Z,1.000,1,pass,\n" for name in ("m", "a", "b")]
+    git = Git()
+
+    def commit(mode: str | None, text: str, parents: list[str]) -> str:
+        sha = git.commit({} if mode is None else {"list.csv": text}, parents)
+        if mode is not None:
+            git.commits[sha]["tree"] = git.tree({"list.csv": (mode, git.blob(text)[1])})
+        return sha
+
+    base = commit(modes[0], texts[0], [])
+    git.refs[(UPSTREAM, "develop")] = commit(modes[1], texts[1], [base])
+    head = git.refs[(FORK, "feat")] = commit(modes[2], texts[2], [base])
+    if want is None:
+        with pytest.raises(OperationFailed) as failed:
+            run(git)
+        assert failed.value.code == "conflicts_unresolved"
+        assert git.refs[(FORK, "feat")] == head
+        return
+    files = git.trees[git.commits[run(git)["new_sha"]]["tree"]]
+    assert files["list.csv"][0] == want
+    rows = git.blobs[files["list.csv"][1]].decode()
+    assert "\na," in rows
+    assert "\nb," in rows
 
 
 def test_a_conflict_message_names_at_most_twenty_paths() -> None:
@@ -480,6 +542,17 @@ def test_a_refused_update_is_settled_by_reading_the_branch() -> None:
         run(git3)
 
 
+def test_a_commit_pushed_between_the_look_and_the_move_is_never_overwritten() -> None:
+    """GitHub took no push, the branch was still where the check saw it, and somebody else pushed before the move
+    arrived: the move names the commit it expects, so it is refused and their commit stays."""
+    git, c = world()
+    theirs = git.commit({"a": "theirs\n"}, [c["c2"]], "Somebody else.")
+    git.moved_by_patch = theirs
+    assert fails(git).code == "non_fast_forward"
+    assert git.refs[(FORK, "feat")] == theirs
+    assert all("before" in asked for asked in git.patches)
+
+
 def test_a_refused_update_that_reached_the_new_head_succeeds() -> None:
     git, _c = world()
     git.patch_error = 409
@@ -487,7 +560,7 @@ def test_a_refused_update_that_reached_the_new_head_succeeds() -> None:
     original = git._patch
 
     def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        git.moved_by_patch = body["sha"]
+        git.moved_by_patch = body["after"]
         return original(repo, branch, body)
 
     git._patch = patch  # type: ignore[method-assign]

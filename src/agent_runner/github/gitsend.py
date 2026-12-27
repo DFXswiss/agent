@@ -18,7 +18,9 @@ may be made is the caller's to know: Git itself takes one that is no fast-forwar
 push of a temporary ref, whose commit holds the tree, and the ref is deleted when the request is done, also when it
 failed. The ref is `refs/agent/transfer/<UUIDv7>`: outside `refs/heads/` and `refs/tags/`, the only names a branch or
 tag rule, a pull request or a workflow can mean, and new for every use, so two of them never meet. A ref left behind (a
-daemon that ended in between) is deleted with the next such ref once it is older than `STALE_S`. GitHub documents
+daemon that ended in between) is deleted at the end of a later one, once this daemon has seen it for `STALE_S` by its
+own clock: the time in a name is another device's, whose clock may be wrong, and nobody uses a ref longer than
+`HELD_S`, so a transfer that still runs elsewhere is never deleted. GitHub documents
 neither a ref outside those two names nor that the REST API sees objects that came with a push at once; both hold in
 practice, and a refusal of either only costs the REST requests of before.
 
@@ -28,6 +30,7 @@ The token goes as `GitHubClient` sends it to the configured web host; it is in n
 from __future__ import annotations
 
 import asyncio
+import time
 import zlib
 from collections.abc import AsyncIterator, Callable, Collection, Iterable, Sequence
 from contextlib import asynccontextmanager, suppress
@@ -44,10 +47,13 @@ if TYPE_CHECKING:
 HEADS = "refs/heads/"
 TRANSFER = "refs/agent/transfer/"
 """Where the temporary refs are (`held`)."""
+HELD_S = 1800.0
+"""How long the objects a temporary ref holds are used; what is not done by then goes over REST (`rebase`)."""
 STALE_S = 3600.0
-"""A temporary ref older than this belongs to no running operation: the end of the next one deletes it as well."""
+"""A temporary ref this daemon has seen for so long belongs to no running operation (`HELD_S`, with one request that
+began before its end): the end of the next one deletes it as well."""
 STALE_MAX = 50
-"""How many of them one push deletes at most."""
+"""How many of them are watched in a repository, and one push deletes at most."""
 OFFER_LIMIT = 16 * 1024 * 1024
 """The most bytes of an offer that are read; a repository with more refs than that is written over REST."""
 REPORT_LIMIT = 1024 * 1024
@@ -59,6 +65,9 @@ DROP_S = 20.0
 KEEPER = signing.Person("agent-runner", "agent-runner@localhost", 0)
 """The author of the unsigned commit a temporary ref names (`held`); it is never on a branch."""
 KEEPER_MESSAGE = "Objects of a commit being created"
+
+clock = time.monotonic
+"""The clock of `HELD_S` and `STALE_S`: this process's own, which nobody sets."""
 
 Objects = Iterable[tuple[str, bytes]]
 """Objects to send: `(kind, content)`."""
@@ -218,11 +227,15 @@ async def send(
     report(bytes(raw), updates)
 
 
-def _stale(found: Offer, now: float) -> list[str]:
-    """The temporary refs of `found` that belong to no running operation (`STALE_S`)."""
-    named = [(ref, ref.removeprefix(TRANSFER)) for ref in found.refs if ref.startswith(TRANSFER)]
-    old = [ref for ref, name in named if ids.is_uuid7(name) and now - ids.uuid7_ms(name) / 1000 > STALE_S]
-    return old[:STALE_MAX]
+def _stale(github: GitHubClient, repo: str, found: Offer) -> list[str]:
+    """The temporary refs of `found` that belong to no running operation: those this daemon has seen for `STALE_S`
+    (`ResponseCache.transfers`, the first of them by name). A ref that is gone is forgotten."""
+    now, seen = clock(), github.cache.transfers.pop(repo.lower(), {})
+    named = sorted(ref for ref in found.refs if ids.is_uuid7(ref.removeprefix(TRANSFER)))
+    watched = {ref: seen.get(ref, now) for ref in named[:STALE_MAX]}
+    if watched:
+        github.cache.transfers[repo.lower()] = watched
+    return [ref for ref, since in watched.items() if now - since >= STALE_S]
 
 
 async def move(
@@ -284,7 +297,7 @@ async def held(
         yield failed
     finally:
         if found is not None:  # also after a failure: the push may have arrived although its answer did not
-            stale = [Update(old, found.refs[old], zero(fmt)) for old in _stale(found, github.wall())]
+            stale = [Update(old, found.refs[old], zero(fmt)) for old in _stale(github, repo, found)]
             await _drop(github, repo, [Update(ref, commit, zero(fmt)), *stale], found, fmt)
 
 

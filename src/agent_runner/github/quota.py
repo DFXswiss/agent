@@ -972,6 +972,8 @@ class ResponseCache:
     """The write generation of the repository's own answer (`REPO_SCOPE`): every write but one of content."""
     settings_events: dict[str, int] = field(default_factory=dict)
     """The event generation of the repository's own answer: events about its settings, never a push."""
+    transfers: dict[str, dict[str, float]] = field(default_factory=dict)
+    """The temporary refs of other transfers by repository, with the time this daemon first saw each (`gitsend`)."""
     absent: OrderedDict[tuple[str, str, str, str | None], None] = field(default_factory=OrderedDict)
     """The paths GitHub did not find, by token digest, repository, path and ref (`github.absent`), at most
     `ABSENT_KEPT`."""

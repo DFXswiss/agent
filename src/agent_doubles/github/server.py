@@ -378,6 +378,7 @@ ROUTES = (
 )
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 GET_PULL = next(route for route in ROUTES if route.name == "get_pull")
+UPDATE_REF = next(route for route in ROUTES if route.name == "update_ref")
 """The route whose access rules the background rounds' GraphQL query follows (`_background_pulls`)."""
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
 Result = tuple[int, Any, list[tuple[str, str]]]
@@ -908,6 +909,12 @@ def _tree_item_sha(objects: ObjectStore, item: dict[str, Any], path: str, kind: 
     if sha is not None and (not isinstance(sha, str) or objects.kind(sha) != kind):
         raise unprocessable(f"Invalid tree info: {kind} {sha} does not exist")
     return sha
+
+
+def _tree_files(objects: ObjectStore, tree: str) -> dict[str, tuple[str, str]]:
+    """The files below a tree by path, and its empty directories: git keeps their entries in a tree made from it."""
+    entries = objects.walk(tree)
+    return {path: (item.mode, item.sha) for path, item in entries if not item.is_tree or not objects.tree(item.sha)}
 
 
 def _valid_path(path: Any) -> bool:
@@ -1883,7 +1890,7 @@ class _Handler(DoubleHandler):
         if base is not None:
             if not isinstance(base, str) or objects.kind(base) != "tree":
                 raise unprocessable("Invalid tree info: base_tree is not a tree")
-            files = {path: (f.mode, f.sha) for path, f in objects.files(base).items()}
+            files = _tree_files(objects, base)
         token = call.the_token
         workflow = any(isinstance(item, dict) and str(item.get("path")).startswith(WORKFLOWS_DIR) for item in entries)
         if workflow and token.kind == "installation" and not token.grants("workflows"):
@@ -1913,13 +1920,13 @@ class _Handler(DoubleHandler):
         sha = _tree_item_sha(objects, item, path, kind)
         if sha is None and not below:
             raise unprocessable(f"Invalid tree info: cannot delete missing path {path}")
-        for p in below:
+        filled = [p for p, (kept, _) in files.items() if kept == TREE_MODE and path.startswith(f"{p}/")]
+        for p in below if sha is None else [*below, *filled]:
             del files[p]
         if sha is None:
             return
-        if mode == TREE_MODE:
-            for sub, entry in objects.files(sha).items():
-                files[f"{path}/{sub}"] = (entry.mode, entry.sha)
+        if mode == TREE_MODE and objects.tree(sha):
+            files.update({f"{path}/{sub}": entry for sub, entry in _tree_files(objects, sha).items()})
         else:
             files[path] = (mode, sha)
 
@@ -2179,7 +2186,31 @@ class _Handler(DoubleHandler):
             return self._background_pulls(call, query, variables)
         if query.startswith(f"query {BRIEF_PULL}("):
             return self._brief_pull(call, query, variables)
+        if "updateRefs(" in query:
+            return self._update_refs(call, variables)
         return self._more_queries(call, query, variables)
+
+    def _update_refs(self, call: Call, variables: dict[str, Any]) -> Result:
+        """The mutation ``updateRefs`` as `github.rebase` sends it: one existing branch of a fork, moved by force to
+        ``after`` when it is at ``before`` (``beforeOid``), else refused as GitHub refuses it: nothing is moved."""
+        name, node = variables.get("name"), variables.get("repository")
+        repo = next((r for r in self.double.world.repos.values() if render.node_id("Repository", r.id) == node), None)
+        if repo is None:
+            return 200, graphql_error("updateRefs", "NOT_FOUND", f"Could not resolve to a node: '{node}'"), []
+        moving = replace(call, route=UPDATE_REF, params={"owner": repo.owner, "repo": repo.name, "ref": str(name)})
+        try:
+            self._check_repo_access(moving)
+            sha = self._commit_sha(moving, variables.get("after"))
+            if not isinstance(name, str) or repo.parent is None or repo.refs.get(name) != variables.get("before"):
+                raise unprocessable("the ref is not at the expected value")
+            self._workflow_gate(moving, repo.refs[name], sha)
+            self._default_branch_gate(moving, sha)
+        except Reply as refused:
+            kind = {403: "FORBIDDEN", 404: "NOT_FOUND"}.get(refused.status, "UNPROCESSABLE")
+            return 200, graphql_error("updateRefs", kind, str(refused.payload)), []
+        repo.refs[name] = sha
+        repo.pushed = int(self.double.clock())
+        return 200, {"data": {"updateRefs": {"clientMutationId": None}}}, []
 
     def _more_queries(self, call: Call, query: str, variables: dict[str, Any]) -> Result | None:
         """The CI controller's open pulls (`_ci_open_pulls`) and the hub reader's queries (`_hub_reader`)."""
