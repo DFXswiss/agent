@@ -181,6 +181,9 @@
       "SAVE_S": "SE-33",
       "WITHDRAW_S": "SE-33"
     },
+    "agent_runner.prompts.resume": {
+      "REST_S": "SE-29"
+    },
     "agent_runner.prompts.retention": {
       "RETAIN_S": "MI-19"
     },
@@ -277,6 +280,10 @@
       "WATCH_SECONDS": "WV-21"
     },
     "agent_runner.workvm.manager": {
+      "FLUSH_SECONDS": "WV-20",
+      "HELD_SECONDS": "WV-20",
+      "LOCK_SECONDS": "WV-20",
+      "STORE_SECONDS": "WV-20",
       "VOLUME_POLL": "WV-19",
       "WorkVms._free_slot": "WV-11"
     },
@@ -293,6 +300,7 @@
       "PROOF_INTERVAL": "WV-45"
     },
     "agent_runner.workvm.proof": {
+      "GONE_S": "WV-52",
       "POLL_S": "WV-52",
       "RETRY_S": "WV-52",
       "SETTLE_S": "WV-52",
@@ -311,6 +319,10 @@
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",
       "quota_body": "MQ-54"
+    },
+    "agent_runner.runplace.modelaccess": {
+      "POLL_SECONDS": "WV-51",
+      "WAIT_SECONDS": "WV-51"
     },
     "agent_runner.runplace.source": {
       "FOLLOW_POLL": "WV-51",

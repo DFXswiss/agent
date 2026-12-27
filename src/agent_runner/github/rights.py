@@ -22,7 +22,7 @@ from typing import Any
 
 DATA = "mirror_target"
 """The key of the target in the registration."""
-HUB_API = 15
+HUB_API = 17
 """`limits.api` of a hub that takes `mirror_target`."""
 REFUSED = frozenset({401, 403, 404})
 """The answers by which GitHub refuses a read; it hides what a token may not see behind `404`."""

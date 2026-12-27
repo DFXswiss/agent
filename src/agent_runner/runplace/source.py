@@ -5,9 +5,10 @@ follows the answer. One path for every placement, also one on this device itself
 
 1. **Ask** (`_ask`): `POST /v1/device/work-start` with a fresh ticket, the cores, the kind `run`, the operation and
    the command's resource declaration (`declared`: the hub places the run only on a class whose table holds it), every
-   `QUEUE_POLL` seconds. `unplaced` waits (the hub names why); `impossible` ends the run with the hub's message;
-   `placed` names the attempt and its target. A cancel of the run (its session ended, its task closed, the credit ran
-   out) is told to the hub (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
+   `QUEUE_POLL` seconds, or sooner when the hub names it (`manager.poll_after`). `unplaced` waits (the hub names why);
+   `impossible` ends the run with the hub's message; `placed` names the attempt and its target. A cancel of the
+   run (its session ended, its task closed, the credit ran out) is told to the hub
+   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
 2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
    order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
    own verified logs - never from the hub - and stream over `workspace` in the role `source` (on this daemon's device
@@ -52,7 +53,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
 from agent_runner.workvm import resultfiles
-from agent_runner.workvm.manager import QUEUE_POLL  # the same interval as every other ticket of the work VM queue
+from agent_runner.workvm.manager import QUEUE_POLL, poll_after  # asked as every other ticket of the work VM queue
 
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
@@ -98,6 +99,9 @@ class Order:
     """The result files the run hands over (`resultfiles.Ask.wire`, ADR-2488); None: none."""
     files_to: Path | None = None
     """Where the source writes the run's archive of them; no part of the sealed order."""
+    model: Mapping[str, Any] | None = None
+    """The model access the run asks for (`{models, max_tokens}`, ADR-2970), in clear with the ticket: the hub checks it
+    and binds it to the operation. The sealed order says only that there is one."""
 
 
 @dataclass
@@ -152,6 +156,7 @@ class Source:
             "kind": "run",
             "operation_id": order.operation_id,
             "declared": None if order.declared is None else dict(order.declared),
+            **({} if order.model is None else {"model": dict(order.model)}),
         }
         follow = _Follow()
         try:
@@ -216,7 +221,7 @@ class Source:
                         retry_after=60,
                         message=f"No device could take the test run in time ({answer.get('reason')}).",
                     )
-                await self.sleep(self.poll)
+                await self.sleep(poll_after(answer, self.poll))
                 continue
             raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
 
@@ -364,6 +369,7 @@ class Source:
                 "vault": list(order.vault),
                 "workspace": workspace,
                 **({} if order.files is None else {"files": order.files}),
+                **({} if order.model is None else {"model": True}),
             },
         )
         sig = seal.sign_order(self.signing, fields, sealed)
@@ -451,7 +457,7 @@ class Source:
         out, ask = order.files_to, resultfiles.ask_of(order.files)
         assert out is not None
         assert ask is not None
-        refused: Exception | None = None
+        refused: str | None = None  # the failure's name, never the failure: its traceback holds this frame with the key
         assembler: seal.Assembler | None = None
         sink: BinaryIO | None = None
         try:
@@ -462,7 +468,7 @@ class Source:
             assembler = seal.Assembler(key, fields, archive)
             sink = sealfile.open_write(out)
         except (CryptoError, OSError) as error:
-            refused = error
+            refused = type(error).__name__
         try:
             while True:
                 kind, body = await stream.receive(socket, stream.PAIR_SECONDS)
@@ -474,7 +480,7 @@ class Source:
                     try:
                         await bulkio.run(sink.write, assembler.add(*stream.part_body(body)))
                     except (CryptoError, OSError) as error:
-                        refused = error
+                        refused = type(error).__name__
         except stream.StreamBroken:
             with contextlib.suppress(OSError):  # a later delivery may bring no archive: no part of this one stays
                 await bulkio.run(out.unlink)
@@ -484,12 +490,12 @@ class Source:
                 try:
                     sink.close()
                 except OSError as error:
-                    refused = error
+                    refused = type(error).__name__
         if refused is None and assembler is not None:
             with contextlib.suppress(CryptoError):
                 assembler.done()
                 return
-        cause = CryptoError.__name__ if refused is None else type(refused).__name__
+        cause = refused or CryptoError.__name__
         self.log(f"runner.runplace files_refused placement_id={fields['placement_id']} error={cause}")
         with contextlib.suppress(OSError):
             await bulkio.run(out.unlink)
@@ -522,7 +528,10 @@ def _measure(path: Path) -> tuple[int, str]:
 
 def _impossible(answer: Mapping[str, Any]) -> OperationFailed:
     """The run's failure for the hub's end of its ticket (`impossible`), with the hub's message: retryable after a
-    wait the hub bounded (`wait`), not for a size no device can ever hold."""
+    wait the hub bounded (`wait`), not for a size no device can ever hold. A model access the hub refuses (`model`,
+    ADR-2970) is a fault of the parameters."""
+    if answer.get("reason") == "model":
+        return OperationFailed("params_invalid", message=str(answer.get("message") or "The model access was refused."))
     waited = answer.get("reason") == "wait"
     return OperationFailed(
         "workvm_unavailable",

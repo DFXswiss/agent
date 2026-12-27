@@ -1,14 +1,24 @@
 """Approval passkeys of deploy approvals (ADR-849 section 5, 03-api.md section 4.1b).
 
-An approval passkey is a dedicated ES256 credential on the platform's RP ID whose WebAuthn assertion a deploy device
-verifies as an OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature. It is kept apart from the sign-in
-passkeys: its own table `hub.approval_passkey`, never in `hub.passkey`, so the sign-in (`login/finish`), the proof of a
-fresh assertion and the identity bundle never know it (`credential_invalid` for the first two, `403 forbidden` for a
-bundle slot `passkey:<credential>`). A person may hold several.
+A person approves a release with a passkey they sign in with (`approval_keys`, the definition of an active approval
+key); nothing is registered for that. A dedicated approval passkey, which this module registers, is a further choice and
+never demanded: an ES256 credential on the platform's RP ID whose WebAuthn assertion a deploy device verifies as an
+OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature, as it does that of a sign-in passkey. It has its own
+table `hub.approval_passkey` and is never in `hub.passkey`, so the sign-in (`login/finish`), the proof of a fresh
+assertion and the identity bundle never know it (`credential_invalid` for the first two, `403 forbidden` for a bundle
+slot `passkey:<credential>`). A person may hold several.
 
-- `GET /v1/me/approval-passkeys`: the caller's active approval passkeys (at most `PER_USER`), oldest first, with their
-  65-byte public point and the RP ID, from which the browser builds the allowed-signers line and the fingerprint
-  (`web/src/core/deploy/sshsig.ts`). A further registration beyond `PER_USER` active ones is `413 quota_exceeded`.
+- `GET /v1/me/approval-passkeys?limit=&after=&first=`: a page of the caller's active approval keys with their 65-byte
+  public point and the RP ID, from which the browser builds the allowed-signers line and the fingerprint
+  (`web/src/core/deploy/sshsig.ts`). One order over both kinds: the sign-in passkeys (`sign_in_passkeys`), most recently
+  used first, then the dedicated ones (`approval_passkeys`), oldest first. `limit` (1 to `PAGE_MAX`) bounds both lists
+  together, `after` is the `next_after` of the page before (null at the end), so every active key is reached. `first`
+  names a key to put at the front: when it is an active usable key of the caller it is on the first page and on no later
+  one that names it too; any other credential ID changes nothing and is not told apart. A key that is not usable
+  (`approval_keys.usable`) is on no page; `sign_in_unusable` is the number of sign-in passkeys this page left out for
+  that reason, which a client adds up over the pages it reads. A page reads and checks its own rows and one more, so its
+  work is bounded by `limit`; the answer names no number of all keys, because only the point of each key tells whether
+  it counts, and that work would grow with the keys of the person (KONZEPT E-87).
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -16,7 +26,8 @@ bundle slot `passkey:<credential>`). A person may hold several.
   user verification and a resident key required, a user handle of its own for each credential (never the account's),
   the purpose as name, no extension and the caller's approval passkeys excluded (never the sign-in passkeys: a browser
   refuses `create()` on an authenticator holding an excluded credential, so the synced provider or hardware key that
-  holds the sign-in passkey could never hold an approval passkey).
+  holds the sign-in passkey could never hold an approval passkey). With `PER_USER` active ones it is `413
+  quota_exceeded`, before the person makes a passkey the hub would not take; `register/finish` checks again.
 - `POST /v1/me/approval-passkeys/register/finish {ceremony_id, credential}`: the attestation is verified as for a
   sign-in passkey (`verify_registration`: type, challenge, origin, RP ID, UP, UV, ES256 on P-256); an extension output
   (flag ED) is `credential_invalid`. Audit `auth.passkey_add {passkey_id, purpose: "approval"}`.
@@ -30,9 +41,11 @@ The hub stores no name for a key: the authenticator keeps the name the browser g
 
 from __future__ import annotations
 
+import json
 import secrets
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import psycopg
@@ -41,6 +54,7 @@ from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import FLAG_ED, verify_registration
 from agent_core.signing import b64url_decode, b64url_encode
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.auth import approval_keys
 from agent_hub.auth.ceremonies import (
     ES256,
     RP_NAME,
@@ -56,7 +70,8 @@ from agent_hub.auth.ceremonies import (
 from agent_hub.auth.fields import Strict, Uuid7, decode
 from agent_hub.auth.keys import Principal
 from agent_hub.auth.register import AttestationCredential
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import canonical, format_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
@@ -69,6 +84,47 @@ USER_NAME = "agent.dfx.swiss deploy approval"
 USER_HANDLE_BYTES = 16
 PER_USER = 20
 """The most active approval passkeys of one user; a further registration is `413 quota_exceeded`."""
+PAGE_MAX = 100
+"""The most keys of one page of the listing, both kinds together, and its default."""
+CREDENTIAL_MAX = 1023
+"""The longest credential ID in bytes (the CHECK of both tables)."""
+CURSOR_MAX = 2048
+"""The longest text taken as a cursor: one of the longest credential ID is about 1900 characters."""
+SIGN_IN, DEDICATED = "sign_in", "dedicated"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_LISTED = {
+    SIGN_IN: (
+        "SELECT credential_id, public_key, created_at, last_used_at FROM hub.passkey WHERE user_id = %(user)s"
+        " AND removed_at IS NULL AND credential_id <> %(first)s"
+        " AND last_used_at <= %(at)s AND (last_used_at < %(at)s OR credential_id > %(id)s)"
+        " ORDER BY last_used_at DESC, credential_id LIMIT %(rows)s"
+    ),
+    DEDICATED: (
+        "SELECT credential_id, public_key, created_at, created_at FROM hub.approval_passkey WHERE user_id = %(user)s"
+        " AND retired_at IS NULL AND credential_id <> %(first)s"
+        " AND created_at >= %(at)s AND (created_at > %(at)s OR credential_id > %(id)s)"
+        " ORDER BY created_at, credential_id LIMIT %(rows)s"
+    ),
+}
+"""The rows of one kind after a place, in the order of the list. The first condition on the time is a range of the index
+(`passkey_user_used`, `approval_passkey_user`), so a later page begins at its place and reads no row before it."""
+_FIRST = {
+    SIGN_IN: (
+        "SELECT credential_id, public_key, created_at FROM hub.passkey"
+        " WHERE credential_id = %s AND user_id = %s AND removed_at IS NULL"
+    ),
+    DEDICATED: (
+        "SELECT credential_id, public_key, created_at FROM hub.approval_passkey"
+        " WHERE credential_id = %s AND user_id = %s AND retired_at IS NULL"
+    ),
+}
+type Position = tuple[str, datetime, bytes]
+"""A place in the order of the listing: the kind, the time that orders it and the credential ID; the page after it."""
+_START: dict[str, Position] = {
+    SIGN_IN: (SIGN_IN, datetime(2200, 1, 1, tzinfo=UTC), b""),
+    DEDICATED: (DEDICATED, _EPOCH, b""),
+}
+"""The place before the first key of each kind (2200: its microseconds are still an integer of canonical JSON)."""
 
 
 class ApprovalBegin(Strict):
@@ -119,23 +175,93 @@ def creation_options(context: HubContext, challenge: bytes, exclude: list[bytes]
     }
 
 
-def listing(context: HubContext, principal: Principal) -> dict[str, Any]:
-    """`GET /v1/me/approval-passkeys`."""
+def encode_cursor(position: Position) -> str:
+    """The opaque list cursor of a place (its time in microseconds since the epoch)."""
+    kind, at, credential_id = position
+    micros = (at - _EPOCH) // timedelta(microseconds=1)
+    return b64url_encode(canonical({"at": micros, "id": b64url_encode(credential_id), "kind": kind}))
+
+
+def decode_cursor(text: str) -> Position:
+    """The place of a cursor; anything `encode_cursor` does not write is `400 request_invalid` at `/after`."""
+    try:
+        raw = b64url_decode(text) if len(text) <= CURSOR_MAX else None
+        data = None if raw is None else json.loads(raw)
+        if not isinstance(data, dict) or set(data) != {"at", "id", "kind"} or data["kind"] not in (SIGN_IN, DEDICATED):
+            raise ValueError("not a cursor")
+        micros, credential_id = data["at"], b64url_decode(data["id"]) if isinstance(data["id"], str) else None
+        if type(micros) is not int or credential_id is None or len(credential_id) > CREDENTIAL_MAX:
+            raise ValueError("not a cursor")
+        position = (data["kind"], _EPOCH + timedelta(microseconds=micros), credential_id)
+        if encode_cursor(position) != text:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, OverflowError, RecursionError):
+        raise HubError("request_invalid", detail={"pointers": ["/after"]}) from None
+    return position
+
+
+def decode_first(text: str) -> bytes:
+    """The credential ID of `first`; what is none is `400 request_invalid` at `/first`."""
+    credential_id = b64url_decode(text)
+    if not credential_id or len(credential_id) > CREDENTIAL_MAX or b64url_encode(credential_id) != text:
+        raise HubError("request_invalid", detail={"pointers": ["/first"]})
+    return credential_id
+
+
+def _named(connection: psycopg.Connection[Any], user_id: uuid.UUID, first: bytes) -> tuple[str, Any] | None:
+    """The key `first` with its kind while it is an active usable key of the caller."""
+    for kind, query in _FIRST.items():
+        row = connection.execute(query, (first, user_id)).fetchone()
+        if row is not None:
+            return (kind, row) if approval_keys.usable(bytes(row[1])) else None
+    return None
+
+
+def listing(
+    context: HubContext,
+    principal: Principal,
+    *,
+    limit: int = PAGE_MAX,
+    after: Position | None = None,
+    first: bytes | None = None,
+) -> dict[str, Any]:
+    """`GET /v1/me/approval-passkeys` (module docstring). Each read takes one row more than the page has room for, which
+    says whether a further page follows."""
+    user_id = _user(principal)
+    place = after or _START[SIGN_IN]
+    reads = (SIGN_IN, DEDICATED) if place[0] == SIGN_IN else (DEDICATED,)
     with transaction(context.pool) as connection:
-        rows = connection.execute(
-            "SELECT credential_id, public_key, created_at FROM hub.approval_passkey WHERE user_id = %s"
-            " AND retired_at IS NULL ORDER BY created_at, credential_id LIMIT %s",
-            (_user(principal), PER_USER),
-        ).fetchall()
-    keys = [
-        {
-            "credential_id": b64url_encode(bytes(row[0])),
-            "public_key": b64url_encode(bytes(row[1])),
-            "created_at": format_time(row[2]),
-        }
-        for row in rows
-    ]
-    return {"rp_id": context.config.public.rp_id, "approval_passkeys": keys}
+        named = None if first is None else _named(connection, user_id, first)
+        front = [named] if named is not None and after is None else []
+        room = limit - len(front)
+        found: list[tuple[str, Any]] = []
+        for read in reads:
+            if len(found) <= room:
+                _, at, credential_id = place if read == place[0] else _START[read]
+                values = {"user": user_id, "first": first if named is not None else b"", "at": at, "id": credential_id}
+                rows = connection.execute(_LISTED[read], values | {"rows": room + 1 - len(found)}).fetchall()
+                found += [(read, row) for row in rows]
+    kept, more = found[:room], len(found) > room
+    if kept:
+        place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
+    usable = [(read, row) for read, row in kept if approval_keys.usable(bytes(row[1]))]
+    signs_in = [sum(read == SIGN_IN for read, _ in keys) for keys in (kept, usable)]
+    page = [*front, *usable]
+    return {
+        "rp_id": context.config.public.rp_id,
+        "approval_passkeys": [_key(row) for read, row in page if read == DEDICATED],
+        "sign_in_passkeys": [_key(row) for read, row in page if read == SIGN_IN],
+        "sign_in_unusable": signs_in[0] - signs_in[1],
+        "next_after": encode_cursor(place) if more else None,
+    }
+
+
+def _key(row: tuple[Any, ...]) -> dict[str, Any]:
+    return {
+        "credential_id": b64url_encode(bytes(row[0])),
+        "public_key": b64url_encode(bytes(row[1])),
+        "created_at": format_time(row[2]),
+    }
 
 
 def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dict[str, Any]:
@@ -155,6 +281,8 @@ def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dic
         )
         # only the approval passkeys: excluding a sign-in passkey would refuse the authenticator that holds it
         exclude = _approval_ids(connection, user_id)
+        if len(exclude) >= PER_USER:  # said before the person makes a passkey that `finish` would refuse
+            raise HubError("quota_exceeded")
         append_audit(
             connection,
             AuditRow(

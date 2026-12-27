@@ -299,7 +299,25 @@ start of such a caller on any eligible device that announced it as well (`agent_
 runner keeps today's answers: the parser of an older runner refuses the state `placed`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
-VM on the hub host, never a runner device, so the platform's device list leaves it out (`agent_hub.platform.fleet`)."""
+VM on the hub host, never a runner device, so the platform's device list (`agent_hub.platform.fleet`) and the free
+capacity chart of an organization (`agent_hub.monitoring.capacity`) leave it out by the rule `central_host_sql`."""
+
+
+def central_host_sql(device: str, feature: str = "%s") -> str:
+    """The rule that the device row `device` (an alias of `hub.device`) is a central executor's host, the one definition
+    of the fleet (`agent_hub.platform.fleet.CENTRAL_HOSTS_SQL`) and the capacity chart
+    (`agent_hub.monitoring.capacity.MEMBERS`): its runner announced `CENTRAL_HOST` - bound to the placeholder `feature`
+    - or a stored central certificate names it (`hub.central_certificate`, any row, valid or not: a host named there
+    never provides VMs, central-executor.md section 2; a probe of the certificate's primary key, whose first column is
+    the device). The rule names no state: each reader decides which devices it reads at all. `device.features` is never
+    NULL (`NOT NULL DEFAULT '{}'`, migration `0013_admit`) and only a connection replaces it (`record_features`), never
+    a removal, so `NOT` of the rule keeps every runner device and a removed or retired host stays a host."""
+    return (
+        f"({feature} = ANY({device}.features)"
+        f" OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = {device}.id))"
+    )
+
+
 RUN_PLACED = "run.placed"
 """The runner takes part in placed runs (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776): as a source it asks the hub for
 the VM of a `test.run` with a work start of kind `run` and follows the answer `placed` (the export is sealed to the
@@ -462,7 +480,11 @@ def features_and_version(connection: Connection, device_id: object) -> tuple[fro
     (`hub.device.runner_version`, `agent_hub.device.runner_version.record`; None: unknown, or no such device), in the
     same one statement (a probe of the primary key): a route that refuses gate work to a runner below
     `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` reads the version with the features it reads anyway, so it
-    gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3)."""
+    gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3). From the row `agent_hub.device.row`
+    keeps, when kept."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.features, kept.runner_version
     row = connection.execute(FEATURES_AND_VERSION, (device_id,)).fetchone()
     if row is None:
         return frozenset(), None  # no such device: no feature, an unknown version

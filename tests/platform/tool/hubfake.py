@@ -626,6 +626,7 @@ class HubFake:
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention", self.r_attention),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/attention/summary", self.r_attention_summary),
             ("GET", r"/v1/me/attention/summary", self.r_me_attention_summary),
+            ("GET", r"/v1/me/open-steps", self.r_me_open_steps),
             ("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/tasks/counts", self.r_task_counts),
             ("GET", r"/v1/me/tasks/counts", self.r_me_task_counts),
             *self.routes,
@@ -715,12 +716,22 @@ class HubFake:
         return 200, self._agent_me(self.agents[cast(str, request.agent)])
 
     approval_keys: dict[str, list[dict[str, str]]] | None = None
-    """The active approval passkeys per user (`agent_hub.auth.approval_passkeys.listing`), none until a test sets
-    them."""
+    """The active dedicated approval passkeys per user (`agent_hub.auth.approval_passkeys.listing`), none until a test
+    sets them."""
+    sign_in_keys: dict[str, list[dict[str, str]]] | None = None
+    """The usable active sign-in passkeys per user of the same listing, none until a test sets them."""
+    sign_in_unusable = 0
 
     def r_approval_passkeys(self, request: Request, body: Any) -> tuple[int, Any]:
-        keys = (self.approval_keys or {}).get(cast(str, request.user), [])
-        return 200, {"rp_id": "agent.dfx.swiss", "approval_passkeys": keys}
+        user = cast(str, request.user)
+        dedicated, signs_in = (self.approval_keys or {}).get(user, []), (self.sign_in_keys or {}).get(user, [])
+        return 200, {
+            "rp_id": "agent.dfx.swiss",
+            "approval_passkeys": dedicated,
+            "sign_in_passkeys": signs_in,
+            "sign_in_unusable": self.sign_in_unusable,
+            "next_after": None,
+        }
 
     def r_me(self, request: Request, body: Any) -> tuple[int, Any]:
         user = self.users[cast(str, request.user)]
@@ -816,7 +827,7 @@ class HubFake:
         if body["expected_version"] != current:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:
-            return 400, {"error": "request_invalid"}
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
         if body.get("account_ref") in self.org_accounts:
             return 409, {"error": "subscription_duplicate_account"}
         self.credentials[(user.id, kind)] = {"record": record, "version": header["version"]}
@@ -1408,6 +1419,28 @@ class HubFake:
         total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
         # the caller's subscriptions that ask their owner to act, counted by the hub (none in this double)
         return 200, {"total": total, "orgs": each, "subscription_requests": 0}
+
+    def r_me_open_steps(self, request: Request, body: Any) -> tuple[int, Any]:
+        """`GET /v1/me/open-steps` (OPEN-STEPS): the assigned tasks that wait for the caller, urgent ones first."""
+        ranks = ("urgent", "high", "normal", "low")
+        rows = [
+            (task, row)
+            for org in self.orgs.values()
+            for task, row in self._attention_rows(request, org.id)
+            if row["reason"] == "assigned" and row.get("ref_id") == request.user
+        ]
+        keyed = sorted(
+            (f"{ranks.index(task.get('urgency') or 'normal')}|{row['since']}|{row['task_id']}", task, row)
+            for task, row in rows
+        )
+        before = request.query.get("before")
+        left = [item for item in keyed if before is None or item[0] > before]
+        limit = min(int(request.query.get("limit", "50")), 100)
+        return 200, {
+            "items": [{"task": task, "attention": row} for _key, task, row in left[:limit]],
+            "next_before": left[limit - 1][0] if len(left) > limit else None,
+            "total": len(keyed),
+        }
 
 
 def head_of(log: VerifiedLog) -> Head:

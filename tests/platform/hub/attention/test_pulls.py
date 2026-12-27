@@ -15,10 +15,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.attention import jobs, pulls
-from agent_hub.attention.derive import MERGE, PULL_LACKS
+from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE
 from agent_hub.attention.pulls import GAVE_UP, LINK_HOLDS, Outside, Pull, furthest, lack, lack_outside
 from agent_hub.automerge import conditions, selfmerge
+from agent_hub.coordinator import machine
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES, Switches
 from agent_hub.records import outside
 from agent_hub.stream.publish import MemoryPublisher
@@ -41,6 +43,9 @@ def _codes(*codes: str) -> dict[str, Any]:
     ("fields", "expected"),
     [
         ({"kept": False}, "pull_unread"),
+        # a review or light checks the hub did not start: its own error before everything else
+        ({"late": "light_missing", "draft": True, "conflict": True}, "pull_late_light_missing"),
+        ({"late": "a_newer_cause"}, "pull_late_silent"),
         # a draft first, then a conflict, then a failed check, whatever else holds
         ({"draft": True, "conflict": True, "ci": "failure", **CLEAN}, "pull_draft"),
         ({"conflict": True, "ci": "failure", **CLEAN}, "pull_conflict"),
@@ -71,6 +76,9 @@ def _codes(*codes: str) -> dict[str, Any]:
         ({"ci": "success", "release": True}, "pull_undecided"),
         ({"ci": "success", "review1": "no_defect", "review2_after": True}, "pull_undecided"),
         ({"ci": "success", "review2_after": True}, "pull_review_missing"),
+        # ... but the merge blockers of one that is there
+        ({"ci": "success", "review1": "no_defect", "review2": "defects", "review2_after": True}, "pull_review_defects"),
+        ({"ci": "success", "review1": "no_defect", "blockers": 1, "review2_after": True}, "pull_review_defects"),
         # with a decision the reviews it names
         ({"ci": "success", **_codes("review1")}, "pull_review_missing"),
         ({"ci": "success", "review1": "no_defect", **_codes("review2")}, "pull_review_missing"),
@@ -120,7 +128,7 @@ def test_what_a_pull_request_lacks(fields: dict[str, Any], expected: str) -> Non
     assert lack(Pull(**fields)) == expected
 
 
-CLEAR = {"head_sha": HEAD, "draft": False, "checks": "success", "mergeable": "clean"}
+CLEAR = {"head_sha": HEAD, "draft": False, "checks": "success", "mergeable": "clean", "base_ref": "develop"}
 
 
 def _outside(**fields: Any) -> dict[str, Any]:
@@ -151,10 +159,29 @@ def _outside(**fields: Any) -> dict[str, Any]:
         (_outside(hold="read_failed"), "pull_undecided"),
         (_outside(hold="held:pr_text"), "pull_held"),
         (_outside(hold="held:not_admin"), "merge"),
+        # what keeps only the hub from merging, as in a core repository
+        (_outside(hold="held:protected_path"), "merge"),
+        (_outside(hold="held:fork"), "merge"),
+        (_outside(hold="held:base_not_allowed"), "merge"),
+        # an earlier pull request is open again, whatever the hub held or asked before
+        (_outside(hold="held:not_admin", earlier_open=True), "pull_held"),
+        (_outside(request="refused", earlier_open=True), "pull_held"),
+        (_outside(request="merged", earlier_open=True), "pull_hub_merge"),
         (_outside(request="queued"), "pull_hub_merge"),
         # its own merge happened: nobody waits for a person's until the hub reads it at GitHub
         (_outside(request="merged"), "pull_hub_merge"),
         (_outside(request="refused"), "merge"),
+        # the refusal names what a person waits for as well, or only what keeps the hub from merging
+        (_outside(request="refused", blockers=frozenset({"changes_requested", "fork"})), "pull_held"),
+        (_outside(request="refused", blockers=frozenset({"protected_path"})), "merge"),
+        # the build after the refusal: held, or finished and never asked a second time
+        (_outside(request="refused", hold="held:pr_text"), "pull_held"),
+        (_outside(request="refused", blockers=frozenset({"pr_text"}), hold="held:asked"), "merge"),
+        (_outside(request="queued", hold="held:pr_text"), "pull_hub_merge"),
+        # the base changed after the ask: no request of the new base, the hub asks no second time
+        (_outside(hold="held:asked"), "merge"),
+        (_outside(hold="held:release_base"), "merge"),
+        (_outside(hold="held:changes_requested"), "pull_held"),
     ],
 )
 def test_what_a_pull_request_outside_the_core_repositories_lacks(fields: dict[str, Any], expected: str) -> None:
@@ -168,7 +195,12 @@ def test_the_task_names_the_pull_request_furthest_from_its_merge() -> None:
     for code in PULL_LACKS:
         assert furthest(["merge", code]) == code
     assert furthest(["pull_checks_running", "pull_review_missing", "pull_hub_merge"]) == "pull_review_missing"
-    assert furthest(reversed(PULL_LACKS)) == "pull_draft"
+    assert furthest(reversed(PULL_LACKS)) == "pull_late_silent"
+
+
+def test_every_cause_of_a_late_start_has_its_reason() -> None:
+    assert {lack(Pull(late=cause)) for cause in machine.LATE_CAUSES} == set(PULL_LATE)
+    assert {f"pull_late_{cause}" for cause in machine.LATE_CAUSES} == set(PULL_LATE)
 
 
 class Pulls:
@@ -289,13 +321,13 @@ class Pulls:
         rules = [["review1", "pass", "clean"], *([code, "fail", (words or {}).get(code)] for code in codes)]
         self.desk.execute(
             "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-            " rule_version, assessed_at, facts_built_at, rules, source_changed_at) SELECT p.repo_id, p.number, %s, %s,"
-            " %s, %s, %s, 'mp-x', %s, %s, %s, p.changed_at FROM hub.core_pull p WHERE p.repo_id = %s"
-            " AND p.number = %s ON CONFLICT (repo_id, number)"
+            " rule_version, assessed_at, facts_built_at, rules, ready_sha, source_changed_at) SELECT p.repo_id,"
+            " p.number, %s, %s, %s, %s, %s, 'mp-x', %s, %s, %s, %s, p.changed_at FROM hub.core_pull p"
+            " WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number)"
             " DO UPDATE SET head_sha = excluded.head_sha, assessed_sha = excluded.assessed_sha,"
             " verdict = excluded.verdict, blockers = excluded.blockers, assessed_at = excluded.assessed_at,"
             " facts_built_at = excluded.facts_built_at, rules = excluded.rules,"
-            " source_changed_at = excluded.source_changed_at",
+            f" source_changed_at = excluded.source_changed_at, {decide.READY_KEPT}",
             self.desk.org,
             head,
             assessed or head,
@@ -304,6 +336,24 @@ class Pulls:
             self.situation.hub.clock(),
             self.situation.hub.clock(),
             Jsonb({"head": head, "stage": "feature", "authorization": "person_order", "rules": rules}),
+            decide.Decision(verdict, assessed or head, codes).ready(),
+            self.repo(),
+            number,
+        )
+
+    def facts(self, number: int = 1, *, merge_sha: str | None = None, **facts: Any) -> None:
+        """The facts the hub built of the pull request's head as it is now, pushed at this moment."""
+        now = self.situation.hub.clock()
+        self.desk.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " merge_sha, built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', %s,"
+            " true, %s, %s, %s FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s ON CONFLICT"
+            " (repo_id, number) DO UPDATE SET head_sha = excluded.head_sha, facts = excluded.facts,"
+            " merge_sha = excluded.merge_sha, built_at = excluded.built_at",
+            Jsonb({"head_at": now.isoformat(), **facts}),
+            merge_sha,
+            now,
+            now,
             self.repo(),
             number,
         )
@@ -311,16 +361,7 @@ class Pulls:
     def merge_check(self) -> None:
         """A check of GitHub's merge commit of pull request 1 that runs, read now."""
         now = self.situation.hub.clock()
-        self.desk.execute(
-            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-            " merge_sha, built_at, source_read_at) VALUES (%s, 1, %s, %s, 'develop', '{}', true, %s, %s, %s)",
-            self.repo(),
-            self.desk.org,
-            HEAD,
-            MERGED_HEAD,
-            now,
-            now,
-        )
+        self.facts(merge_sha=MERGED_HEAD)
         self.desk.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
             " read_at) VALUES (%s, %s, %s, %s, 'check_run', 'tests', 'in_progress', NULL, 9, %s)",
@@ -421,6 +462,28 @@ def test_only_a_finished_pull_request_waits_for_the_merge(kept: Pulls) -> None:
     assert kept.kind() == WAITS
 
 
+def test_a_review_the_hub_did_not_start_is_named(kept: Pulls) -> None:
+    """The coordinator's state of the pull request at exactly the head, as the task's own one or one of its others."""
+    kept.pull(1, draft=True)
+    late = {"repo": REPO, "number": 1, "head": HEAD, "late": "merge_unknown"}
+    kept.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, %s)",
+        kept.task,
+        kept.situation.scene.writer.id,
+        kept.situation.hub.clock(),
+        Jsonb(late),
+    )
+    assert kept.kind() == ("done", "pull_late_merge_unknown")
+    for state, named in (
+        ({**late, "late": None}, "pull_draft"),
+        ({**late, "head": OLD_HEAD}, "pull_draft"),
+        ({"repo": REPO, "number": 2, "head": HEAD, "others": {f"{REPO}#1": late}}, "pull_late_merge_unknown"),
+    ):
+        kept.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), kept.task)
+        assert kept.kind() == ("done", named)
+
+
 def test_a_decision_counts_only_for_exactly_the_current_head(kept: Pulls) -> None:
     kept.pull(1)
     kept.decide(1, "person", head=OLD_HEAD)
@@ -441,6 +504,7 @@ def test_a_push_to_the_base_does_not_flip_a_finished_pull_request(kept: Pulls, p
     decision is missing; what is really missing is named at once."""
     context, clock = kept.situation.hub.app.state.hub, kept.situation.hub.clock
     kept.pull(1)
+    kept.facts(1)
     # never finished before: the missing decision is named, however new the row is
     assert kept.kind() == ("done", "pull_undecided")
     kept.decide(1, "person")
@@ -484,6 +548,57 @@ def test_a_later_pull_request_never_takes_the_reason_of_an_earlier_one(kept: Pul
     assert kept.kind() == ("done", "pull_undecided")
 
 
+def test_a_later_head_never_takes_the_reason_of_an_earlier_one(kept: Pulls) -> None:
+    """The hub decides on a new head before the record is written anew, but never finds it ready: `merge` spoke of the
+    head before it. A head that was ready keeps it while the hub waits for GitHub's state."""
+    kept.pull(1)
+    kept.facts(1)
+    kept.decide(1, "person")
+    assert kept.kind() == WAITS
+    for verdict, codes in (("unknown", ["facts"]), ("wait", ["not_mergeable"])):
+        kept.change(1, mergeable_current=False)
+        kept.decide(1, verdict, *codes)
+        assert kept.kind() == WAITS
+    kept.change(1, release=True, head_sha=OLD_HEAD)
+    kept.decide(1, "unknown", "facts", head=OLD_HEAD)
+    record = kept.desk.rows("SELECT category, reason, since FROM hub.task_attention WHERE task_id = %s", kept.task)
+    # before the hub built the facts of the new head, and with them; the record stands as if it was not read since, so
+    # its time lies after the push of the new head
+    record = [(*record[0][:2], kept.situation.hub.clock() + timedelta(seconds=30))]
+    for built in (False, True):
+        kept.desk.execute(
+            "UPDATE hub.task_attention SET category = %s, reason = %s, since = %s WHERE task_id = %s",
+            *record[0],
+            kept.task,
+        )
+        if built:
+            kept.facts(1)
+        assert kept.kind() == ("done", "pull_undecided")
+
+
+def test_a_ready_head_of_a_fork_keeps_the_merge_over_a_push_to_the_base(kept: Pulls) -> None:
+    """The facts of a fork's head name the time of their build, not of its push: only the decision says it was ready."""
+    kept.pull(1)
+    kept.decide(1, "blocked", "fork")
+    assert kept.kind() == WAITS
+    kept.change(1, mergeable_current=False)
+    kept.facts(1)
+    kept.decide(1, "wait", "not_mergeable", "fork")
+    assert kept.kind() == WAITS
+
+
+def test_a_ready_head_stands_until_the_hub_decides_again(kept: Pulls) -> None:
+    """The last decision says itself that the head was ready; one that named an open condition never did."""
+    kept.pull(1)
+    kept.decide(1, "blocked", "protected_path")
+    assert kept.kind() == WAITS
+    kept.change(1, mergeable_current=False)
+    assert kept.kind() == WAITS
+    kept.decide(1, "wait", "frozen")
+    kept.change(1, mergeable_current=True)
+    assert kept.kind() == ("done", "pull_undecided")
+
+
 def test_a_check_of_the_merge_commit_that_is_newer_than_the_decision(kept: Pulls) -> None:
     """A check of GitHub's merge commit moves no time of the row: a decision on older facts does not stand."""
     kept.pull(1)
@@ -498,12 +613,38 @@ def test_a_check_of_the_merge_commit_that_is_newer_than_the_decision(kept: Pulls
     assert kept.kind() == WAITS
 
 
+def test_a_newer_check_that_runs_hides_no_failed_one_of_the_merge_commit(kept: Pulls) -> None:
+    kept.pull(1)
+    kept.merge_check()
+    kept.desk.execute("UPDATE hub.core_check SET name = 'lint', status = 'completed', conclusion = 'failure'")
+    kept.situation.hub.clock.advance(5)
+    kept.decide(1, "wait", "checks", words={"checks": "failure"})
+    assert kept.kind() == ("done", "pull_checks_red")
+    kept.situation.hub.clock.advance(5)
+    kept.merge_check()
+    assert kept.kind() == ("done", "pull_checks_red")
+    kept.desk.execute("UPDATE hub.core_check SET conclusion = 'success' WHERE name = 'lint'")
+    assert kept.kind() == ("done", "pull_checks_running")
+
+
 def test_the_decision_tells_a_failed_a_running_and_a_missing_check_apart(kept: Pulls) -> None:
     """The migrations of the head are judged apart from its checks: a failed judgement is no missing check."""
     kept.pull(1)
     for word, reason in (("failure", "red"), ("pending", "running"), ("missing", "missing")):
         kept.decide(1, "wait", "migrations", words={"migrations": word})
         assert kept.kind() == ("done", f"pull_checks_{reason}")
+
+
+def test_migrations_the_hub_could_not_read_are_no_failed_ones(kept: Pulls) -> None:
+    """The build keeps `failure` also for migrations it could not judge (`hubfacts.MIGRATIONS_UNREAD`): the hub waits
+    for GitHub then, and a person's merge never stands beside it."""
+    kept.pull(1)
+    kept.facts(1, migrations_unread=True)
+    for codes in (["migrations"], ["migrations", "protected_path"]):
+        kept.decide(1, "wait", *codes, words={"migrations": "failure"})
+        assert kept.kind() == ("done", "pull_undecided")
+    kept.facts(1)
+    assert kept.kind() == ("done", "pull_checks_red")
 
 
 @pytest.mark.parametrize("code", ["checks", "checks_without_ci"])
@@ -523,7 +664,10 @@ def test_a_light_check_that_is_missing_or_runs_is_no_failed_one(kept: Pulls, cod
     kept.desk.execute("UPDATE hub.core_check SET status = 'completed', conclusion = 'failure'")
     kept.decide(1, "wait", code, words={code: "failure"})
     assert kept.kind() == ("done", "pull_checks_red")
-    kept.desk.execute("UPDATE hub.core_check SET conclusion = 'success'")
+    # ... running while it is one that runs
+    kept.desk.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
+    assert kept.kind() == ("done", "pull_checks_running")
+    kept.desk.execute("UPDATE hub.core_check SET status = 'completed', conclusion = 'success'")
     assert kept.kind() == ("done", "pull_checks_missing")
 
 
@@ -651,6 +795,20 @@ def test_a_pull_request_outside_the_core_repositories_reads_its_review_records(
     record(OLD_HEAD, 2, 0)
     # the hub does not read the repository at GitHub
     assert kept.kind() == ("done", "pull_unread")
+    # a head that only takes the base branch in has the reviews carried over to it (ADR-2930)
+    taken_in = "4" * 40
+    kept.desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s", taken_in)
+    assert kept.kind() == ("done", "pull_review_missing")
+    kept.desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at,"
+        " run, passes, models, blockers, todos, hints, carried_from, carried_head, carried_proof)"
+        " SELECT gen_random_uuid(), org_id, wg_id, pull_id, number, 'carried_review', %s, session_id, task_id, at,"
+        " run, passes, models, blockers, todos, hints, id, head_sha, 'patch' FROM hub.pull_record WHERE head_sha = %s",
+        taken_in,
+        OLD_HEAD,
+    )
+    assert kept.kind() == ("done", "pull_unread")
+    kept.desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s", OLD_HEAD)
     kept.desk.execute(
         "UPDATE hub.pull_record_pull SET state = 'open', facts = %s, read_at = %s, merge_head = head_sha,"
         " merge_base = 'develop', merge_facts = '{}', merge_failure = 'held:not_admin'",
@@ -658,7 +816,30 @@ def test_a_pull_request_outside_the_core_repositories_reads_its_review_records(
         now,
     )
     assert kept.kind() == WAITS
-    kept.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = NULL, merge_asked = head_sha")
+
+    def seen(**facts: Any) -> None:
+        kept.desk.execute(
+            "UPDATE hub.pull_record_pull SET facts = %s WHERE number = 7",
+            Jsonb({**CLEAR, "head_sha": OLD_HEAD, **facts}),
+        )
+
+    # another base at the same head: the hold spoke of the earlier one
+    seen(base_ref="release")
+    assert kept.kind() == ("done", "pull_undecided")
+    # an earlier pull request its text names is open, was closed and is open again
+    seen(after_pulls=[6])
+    assert kept.kind() == WAITS
+    kept.desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at, state) SELECT %s, org_id, wg_id, repo, 6, head_sha, task_id, head_at, created_at, updated_at,"
+        " 'closed' FROM hub.pull_record_pull WHERE number = 7",
+        uuid7(),
+    )
+    assert kept.kind() == WAITS
+    kept.desk.execute("UPDATE hub.pull_record_pull SET state = 'open' WHERE number = 6")
+    assert kept.kind() == ("done", "pull_held")
+    seen()
+    kept.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = NULL, merge_asked = head_sha WHERE number = 7")
     kept.desk.execute(
         "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
         " idempotency_key, state, created_at, updated_at) VALUES (%s, %s, %s, %s, 7, 'develop', %s, 'hub',"
@@ -672,6 +853,17 @@ def test_a_pull_request_outside_the_core_repositories_reads_its_review_records(
         now,
     )
     assert kept.kind() == ("done", "pull_hub_merge")
+    kept.desk.execute("UPDATE hub.merge_request SET state = 'refused', ended_at = %s", now)
+    assert kept.kind() == WAITS
+    kept.desk.execute("UPDATE hub.merge_request SET blockers = '{changes_requested,fork}'")
+    assert kept.kind() == ("done", "pull_held")
+    # the refused request was one into the earlier base
+    seen(base_ref="release")
+    kept.desk.execute("UPDATE hub.pull_record_pull SET merge_base = 'release' WHERE number = 7")
+    assert kept.kind() == ("done", "pull_undecided")
+    # its next build passes, and the hub asks for a head once
+    kept.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:asked' WHERE number = 7")
+    assert kept.kind() == WAITS
     kept.desk.execute("UPDATE hub.pull_record_pull SET state = 'merged'")
     assert kept.kind() == ("done", "idle")
     # off: the hub keeps none of them
@@ -718,6 +910,7 @@ def test_the_hub_merges_a_finished_pull_request_itself(kept: Pulls, hub_merges: 
 def test_a_merge_order_of_a_person_lets_the_hub_merge(kept: Pulls) -> None:
     """An order lifts the verdict `person` of a feature head; without a merge account a person merges."""
     tag, now, writer = kept.pull(1), kept.situation.hub.clock(), kept.situation.scene.writer.id
+    kept.facts(1)
     kept.decide(1, "person")
     kept.enable(kept.account())
     assert kept.kind() == WAITS
@@ -889,16 +1082,19 @@ def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
         tasks.append(UUID(str(kept.task)))
         for number in range(place * 100 + 1, place * 100 + pulls.LINKS + 2):
             kept.pull(number)
-            # an open rule on the checks: the statement also looks for a failed check of the merge commit
-            kept.decide(number, "wait", "checks", words={"checks": "failure"})
+            kept.facts(number, merge_sha=MERGED_HEAD, migrations_unread=True)
+            # open rules on the checks: the statement also looks for every check of the merge commit
+            kept.decide(number, "wait", "checks", "migrations", words={"checks": "failure", "migrations": "failure"})
+        kept.situation.insert_record(kept.task, kept.desk.wg, kept.situation.scene.writer.id, WAITS, NOW)
     now = kept.situation.hub.clock()
     kept.desk.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, merge_sha,"
-        " built_at, source_read_at) SELECT repo_id, number, org_id, head_sha, 'develop', '{}', true, %s, %s, %s"
-        " FROM hub.core_pull",
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), %s, %s, %s, 'check_run', 'check ' || n, CASE n WHEN 1 THEN 'in_progress' ELSE"
+        " 'completed' END, CASE n WHEN 1 THEN NULL ELSE 'success' END, n, %s FROM generate_series(1, 30) n",
+        kept.desk.org,
+        kept.repo(),
         MERGED_HEAD,
-        now,
-        now,
+        now + timedelta(seconds=1),
     )
     kept.enable(kept.account())
     slowest = 0.0
@@ -908,7 +1104,7 @@ def test_the_statement_of_the_job_answers_within_the_bound(kept: Pulls) -> None:
             found = pulls.lacks_sent(connection, tasks, now, every=True)
             pages = found()
             slowest = max(slowest, time.perf_counter() - started)
-            assert pages == dict.fromkeys(tasks, "pull_checks_missing")
+            assert pages == dict.fromkeys(tasks, "pull_checks_running")
     print(f"ADR-1191 lacks_sent ({jobs.PULLED} tasks, {pulls.LINKS} links each): {slowest * 1000:.2f} ms")
     assert slowest < 0.1
 

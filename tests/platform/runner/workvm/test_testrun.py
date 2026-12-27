@@ -147,7 +147,7 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_tail_and_the_vm_goes(world: Wor
     # owner decision of 2026-12-12: the stored events carry no output; the session's answer keeps the tail
     assert all("tail" not in event for event in (running, final))
     assert "3 failed, 12 passed" not in json.dumps([running, final])
-    assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # a run VM is no work VM
+    assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # no VM writes one (ADR-3022)
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
 
 
@@ -200,6 +200,23 @@ def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: Wo
     missed = [5000, None, None, None, None, None]
     assert (item["peak_bytes"], item["oom_kills"], item["samples"][1]) == (4096, 1, missed)
     assert ("memory" in {command for _vm, command in world.shell_calls}) is True
+
+
+def test_the_disk_record_of_a_run_goes_along_while_the_hub_takes_it(world: World) -> None:
+    """JOB-DISK: the record is asked for with the run's timeline, before its VM goes."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    quiet = {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+    world.disk_record = {"flushes": quiet, "writes": quiet, "slow_seconds": 0, "stall_ms": 90, "stall_at_ms": 14_000}
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.reports_job_disk = lambda: True
+        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest -q"}))
+
+    world.run(body)
+    (item,) = world.reported
+    assert item["disk"] == world.disk_record
 
 
 def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> None:

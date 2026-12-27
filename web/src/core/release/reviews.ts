@@ -134,7 +134,8 @@ export async function loadReport(
   const { record_id, task } = review;
   if (record_id === null || task === null) return null;
   const record = await readRecord(context, org, record_id);
-  // the texts are looked for in the workgroup of the task the hub names, so the record must be that task's
-  if (record.release?.type !== review.type || record.number !== ref.number || record.task_id !== task.id) return null;
+  // the texts are looked for in the workgroup of the task the hub names, so the record must be that task's; its pull
+  // request may be another release of the same head, whose result counts for the commit
+  if (record.release?.type !== review.type || record.task_id !== task.id) return null;
   return reportOf(await readReleaseTexts(context, org, task.wg_id, ref.repo, record));
 }

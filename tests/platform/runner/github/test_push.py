@@ -242,6 +242,22 @@ def test_a_lost_race_on_update_and_other_refusals(store_dsn: str, tmp_path: Path
     mocked(store_dsn, tmp_path, handle, ("failed", "non_fast_forward"))
 
 
+def test_the_rule_of_a_branch_is_no_lost_race(store_dsn: str, tmp_path: Path) -> None:
+    """GitHub refuses the move by a rule while the branch stays where it was: its refusal is the answer, not
+    `non_fast_forward`, which would send the session into a rebase that changes nothing."""
+
+    def handle(request: httpx.Request) -> httpx.Response | None:
+        if request.url.path.endswith("/git/ref/heads/work"):
+            return ref_answer("b" * 40)
+        if "/compare/" in request.url.path:
+            return httpx.Response(200, json={"status": "ahead"})
+        if request.method == "PATCH":
+            return httpx.Response(422, json={"message": "Repository rule violations found"})
+        return None
+
+    mocked(store_dsn, tmp_path, handle, ("failed", "upstream_error"))
+
+
 @pytest.mark.parametrize(
     ("compare", "expect"),
     [

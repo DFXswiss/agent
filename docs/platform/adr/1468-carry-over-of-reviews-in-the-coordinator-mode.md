@@ -8,6 +8,8 @@ The device code `review_rule=review_head_mismatch` of section 6 remains only for
 Amended on 2026-12-24 by the owner's decision on #2429: while the switch `records_decide` is on, the candidates and the judgement come from the review records of the older head and their clear facts, and only a judgement of that source counts ([pull request records](../pull-request-records.md), "With the record deciding").
 A comment from before the activation is never carried, and after the way back a judgement that names a record counts no more.
 The coordinator counts a carried judgement as before, and section 6 is unchanged: auto-merge and `github.merge` count only a review of exactly the head, so the closing comment says that a person merges a carried head.
+Since [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (2026-12-26) the hub carries the review records themselves over to a head that only takes the base branch in, for every task and also for the merge; this carry stays for the working mode beside it.
+Since 2026-12-27 that holds too when the merge conflicted in nothing but CSV files.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -125,3 +127,8 @@ The decision, as the task's order states it:
 - **A table of its own for the records**: the driver state already keeps the head's state with its history; a table would add a migration and nothing the measurement needs.
 - **Blob SHAs of the changed files instead of patches**: the head's blobs alone do not prove the own diff unchanged after a base move inside a changed file, and the base's blobs need further reads; the patch-id is the owner's evidence.
 - **A carry-over comment on GitHub**: the hub's writes of D-1 (extended on 2026-12-21) hold no carry-over record, and a session posting an A38 record of a review it did not run would misstate who reviewed the head.
+
+## Amendment (2026-12-26): a head whose conflict resolution changed the own diff
+
+While the review records decide, "today's reduced review" of such a head is the one of [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md): Review 1 and Review 2 each read the conflict resolution and give a record of the new head.
+The carry-over itself does not change.

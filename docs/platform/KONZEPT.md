@@ -1065,7 +1065,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Reihe zwingen: Was ein Vorgang braucht, gehört zu ihm.
   So hat jedes Abo sein eigenes Postfach statt eines einzigen je
   Konto.
-- **Abgrenzung (Vorgabe des Owners vom 2026-12-24):** Die schweren Testläufe eines Pull Requests sind in diesem Sinn nicht unabhängig voneinander; was für sie gilt, steht allein in den [Harness-Regeln](../../images/harness/RULES.md), Abschnitt „What a pull request tests and measures“.
+- **Abgrenzung (Vorgabe des Owners vom 2026-12-24):** Die schweren Testläufe eines Pull Requests sind in diesem Sinn nicht unabhängig voneinander; was für sie gilt, steht allein in den Harness-Regeln, Thema [„What a pull request tests and measures“](../../images/harness/topics/tests.md).
 - **Wortlaut:** „agent sollte doch so augebaut sein dass es parallel solche dinge machen kann in parallellen sandboxen“
   (zur Anmeldung von fünf neuen Abos, die nur nacheinander ging, weil die Plattform nur ein Postfach je Konto hält)
 - **Bezug:** präzisiert [§16 Punkt 1](#k-16-b1) (Hunderte parallele Hauptagenten und temporäre Umgebungen) für die
@@ -1223,6 +1223,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
   immer; ein delegierter Agentenschlüssel übernimmt nie die Fernsteuerung
   ([ADR-563](adr/563-one-account-model.md) §10.5).
+  **Geändert am 2026-12-27** (Entscheid des Owners: „ich will es so haben wie ich definiert habe“, also „ich will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc“):
+  Der gekoppelte Agent einer Person öffnet ihr den Bildschirm vollständig, verbunden im VNC-Programm ihres Computers; sein Schlüssel hält dafür die Fernsteuerung der Bildschirme seines Nutzers.
+  Der Agent arbeitet selbst in der Sandbox („du sollst ihn auch bedienen, du bist hier zum arbeiten“); eine Prüfung für Menschen beantwortet weiterhin der Mensch, das ist seither eine Regel für den Agenten und keine technische Schranke ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3b).
 
 <a id="e-40"></a>
 
@@ -1927,7 +1930,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   WebAuthn-Zeremonien betreffen die Methode Passkey, nicht eine Art von Konto; ein neuer Hauptorchestrator braucht eine
   frische Bestätigung mit einer Anmeldemethode des Kontos, nie den delegierten Schlüssel allein; das Lösen einer
   Prüfung für Menschen nach [E-39](#e-39)); fasst [E-39](#e-39) als Regel über den handelnden Client (ein delegierter
-  Agentenschlüssel übernimmt nie die Fernsteuerung), nicht über die Art des Kontos; liest „Passkey-Freigabe“ in
+  Agentenschlüssel übernimmt nie die Fernsteuerung; geändert am 2026-12-27, siehe [E-39](#e-39)), nicht über die Art des Kontos; liest „Passkey-Freigabe“ in
   [Idee 34](#k-idee-34) und in [A3](#a-3) als Freigabe mit einer Anmeldemethode des Kontos; liest „richten einen
   Passkey ein“ in [§1 Punkt 3](#k-1-b3) und „Passkey-Login“ in [§2 Punkt 1](#k-2-b1) als die Anmeldemethode des
   Nutzers; beantwortet für Passwort, Passphrase und Schlüssel [§5 Punkt 5](#k-5-b5) (Schlüsselableitung) und folgt
@@ -2011,6 +2014,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
   einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
   nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster.
+  Seit dem 2026-12-26 nimmt derselbe Handler eine zweite Form an, den Link `dfx-agent://screen?…` des Buttons
+  „Bildschirm übernehmen“, und öffnet damit genau diesen einen Bildschirm in der Bildschirmfreigabe von macOS
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3a).
   Ist der Handler
   nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
   Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
@@ -2160,7 +2166,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zurückgehaltene Läufe von Forks bleiben.
   Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
   zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
-  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+  Geändert am 2026-12-24: Was ein Pull Request testet und misst, steht nur in [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
   Die Sätze oben zum ganzen Lauf beschreiben seither nur noch, was Guard und Plattform durchsetzen.
 - **Wortlaut:** „Ich bin der Meinung, muss so sein.
   Also nur wenn der Review 1 Comment fertig ist und das Ding
@@ -2223,6 +2229,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform.
   Das Label `ci` hebt diese Sperre nicht auf, ein
   neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt.
+  Wo Records entscheiden, genügt der Review-1-Record, auch der, den der Hub auf den neuen Head übernommen hat
+  ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
   Danach startet der Workflow `ci after
   review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
   dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
@@ -2282,7 +2290,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Release-Pull-Request `develop` → `staging` hat nur
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
-  Dazu braucht er seit 2026-12-24 in jedem Kern-Repository frische Ergebnisse der aufwendigen Tests, wie [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) sagt.
+  Dazu braucht er seit 2026-12-24 in jedem Kern-Repository frische Ergebnisse der aufwendigen Tests, wie [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) sagt.
   Die aufwendigen Plattform-Prüfungen des CI-Controllers startet der Controller dort seit 2026-12-21 selbst, aber nur für ein Repository, dessen Eintrag die Release-Regel `staging>main` nennt, also nie für `DFXswiss/agent` (ADR-1929 und ADR-2559, unten).
   Keine andere Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
@@ -2299,7 +2307,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
-  Was ein Pull Request testet und misst, steht seit 2026-12-24 nur in [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+  Was ein Pull Request testet und misst, steht seit 2026-12-24 nur in [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 - **Since 2026-12-24 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md) (amendment of 2026-12-24)**: the exception of the point above no longer applies.
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task.
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
@@ -2311,7 +2319,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
-  Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+  Was ein Pull Request testet und misst und was der Release nach `main` braucht, steht nur in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
   Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
   Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
   Release-Review und Cloudflare-Security-Review bleiben Pflicht.
@@ -2355,6 +2363,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Klassen-Regel vom 2026-12-15 hält einen Merge in eine erlaubte Basis damit nicht mehr zurück; die Klasse bleibt festgehaltene Information, und jede andere Bedingung gilt unverändert ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), „Amendment (2026-12-24)“).
   Einen fertigen Entwurf nimmt der Hub selbst aus dem Draft, sobald beide Reviews an seinem Head festgehalten sind und keine Session eines Tasks mehr daran arbeitet; ein neuer Commit beginnt die Bedingungen von vorn.
   Für Merges in `develop` von DFXswiss/agent genügen dabei Review 1 ohne Merge-Blocker und grüne Prüfungen am selben Head; Review 2 bleibt Pflicht und folgt dem Merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), „Amendment (2026-12-24)“).
+  Seit dem Entscheid vom 2026-12-27 hält ein Merge-Blocker, den irgendein Review am selben Head eingetragen hat, den Merge auch dort („Amendment (2026-12-27)“).
   Eine Person hält einen Merge weiter zurück: mit dem Freeze, mit „Aus“ beim Pull Request oder mit dem Draft-Hold.
   Das gilt, solange der Schalter `hub_self_merge` an ist ([Lebenslauf eines Pull Requests](../pull-request-lifecycle.md), „The hub merges by itself“).
 - **Nachtrag (Entscheid des Owners vom 2026-12-26):** Zum Satz „Einen Entwurf nimmt der Hub erst heraus, wenn keine Session mehr daran arbeitet“: „das ist falsch, sobald review 2 ohne merge blockierende mängel ist soll direkt gemerged werden, wenn der pr von mir kommt.“
@@ -2759,6 +2768,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Was eine Zeile enthielt, steht nach der Faltung in `hub.github_budget_hour`, `hub.github_limit_change`, `hub.github_call_hour`, `hub.github_task_hour` und im Mangelsignal (Zähler und Audit-Zeile `github.quota_wait`); ein Durchlauf, der scheitert, löscht nichts.
   - **Warum:** Dauerhaft behalten wäre jede Zeile eine Kopie des Gefalteten, etwa 8.640 Zeilen am Tag je aktivem Ausführer, 16 bis 70 MB am Tag und 6 bis 26 GB im Jahr; das erlaubt die Regel von `agent_hub.storage.bounds` nicht.
   - **Wo:** `agent_hub.github_budgets.store.FOLDED`, `agent_hub.storage.history.EXEMPT` (Klasse `owner-exception`), Migration `20261221151506_github_capacity` (der Writer darf auf dieser Tabelle löschen); erfasst unter [Offene Abweichungen](#d-offen).
+- **Ergänzt am 2026-12-26 – das Archiv entfernter Kontext-Chunks behält 72 Stunden, zwei Arten von Ereignissen bleiben 14 Tage, Arbeits-VMs schreiben keine Ereignisse:**
+  - **Anlass:** Die Datenbank der Produktion hatte am 2026-12-26 96 GB, und jeder Release sichert sie ganz; der Auftrag war, zu finden, was ohne Bedarf wächst, und es zu begrenzen ([ADR-3022](adr/3022-what-the-hub-stops-keeping.md)).
+  - **Was:** `hub.context_chunk_removed` behält einen Chunk 72 Stunden nach seinem Entfernen; danach löscht ihn der Job `storage.context_archive`.
+    Das ersetzt den Teil des Entscheids B vom 2026-12-14, nach dem der letzte Checkpoint jeder Session ohne Grenze im Archiv blieb.
+    Ereignisse der Arten `session.hook` und `platform.read` löscht der Job `storage.event_retention` 14 Tage nach dem Speichern, erst nachdem das Audit sie gezählt hat, und bucht sie in `hub.event_pruned`.
+    `workvm.run` und `workvm.state` schreibt kein Runner mehr, und der Hub speichert keine mehr; die gespeicherten bleiben, darüber ist nicht entschieden.
+  - **Warum:** Das Archiv verschob nur, was eine Aufbewahrungsregel entfernte, und machte weder die Datenbank noch ihre Sicherung kleiner; ausser dem Export einer Organisation liest es niemand.
+    Was von den beiden Ereignisarten bleiben muss, steht im Audit (`hook.denied`, `read.session.<tool>`).
+  - **Wo:** die Regeln stehen in der Datenbank (`hub.context_archive_expired`, `hub.event_expired`, Migration `20261226200100_bounded_retention`), die Jobs in `agent_hub.storage.jobs`.
+  - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes andere Ereignis und jede Audit-Zeile.
+  - **Zurück** nach diesen Fristen nur aus einem Backup.
 
 <a id="e-67"></a>
 
@@ -4242,8 +4262,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Schärft [E-49](#e-49) (ein Agent ist seinem Nutzer gleichgestellt) für die beiden Arten von Agenten eines Nutzers; die geschriebenen Ausnahmen von E-49 und [E-55](#e-55) gelten für beide Seiten gleich.
   Ergänzt [E-74](#e-74) (die gehostete Session erreicht, was die lokale erreicht) für den gehosteten Orchestrator und [E-81](#e-81) (Codex und weitere Agentenprogramme).
   Erweitert nicht, was der Agent einer Task-Session darf ([E-72](#e-72)).
-- **Umsetzung:** offen – [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (Regel, Geltungsbereich, Lücken G1 bis G7); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-91 Gleichstellung lokaler Agenten und des gehosteten Orchestrators“).
-  Point 4: partly – [ADR-2807](adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md); [orchestrator-mission.md](orchestrator-mission.md) names per duty what it needs and what is still open.
+- **Umsetzung:** offen – [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (Regel, Geltungsbereich, Lücken G1 bis G8); die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-91 Gleichstellung lokaler Agenten und des gehosteten Orchestrators“).
+  Point 4: built – [ADR-2807](adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md); [orchestrator-mission.md](orchestrator-mission.md) names per duty what it needs.
 
 <a id="e-92"></a>
 
@@ -4517,6 +4537,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
 - **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+- **Amendment of 2026-12-26:** Point 5 names no reason to ask any more: asking is forbidden for every session.
+  **Wortlaut:** „ja, rückfragen ganz verbieten, auch für den koordinator“ (Anweisung des Auftraggebers vom 2026-12-26.)
+  So neither the coordinator nor the session it gives its jobs asks: the work goes on by itself, and a running check or run of the pull request is no missing head.
+  A session with a recommendation carries it out and records the decision with its reason.
+  What only a person can do is an open step of that person (`person.request`), with what to do, why only a person can do it, and the link or command.
+  The list of point 5 names the reasons of such a step, with `security` for a security message; spending money and an irreversible or destructive act are `reserved_approval`.
+  A step with `reserved_approval` names the sentence of the rule that reserves it for a person; without such a sentence the session does it itself.
+  Each person sees their open steps of every organization in one list until each is closed.
+  A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 
 <a id="e-99"></a>
 
@@ -4577,6 +4606,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub hält sie, den Head und den Task im Klartext für jeden Pull Request, den ein Task über die Plattform anlegt oder pusht, aus den Registrierungen dieser Operationen.
   Ändert für die Aufrufe dieses Konzepts Abschnitt 6 von [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) und [E-87](#e-87): Statt Zahlen bei einem Volumen wie dem der Produktion zeigen die normalen Zeittests des Repositories die 100 ms, einmal vor der Umschaltung; die Grenze selbst bleibt.
   Hält [E-66](#e-66) und [E-67](#e-67).
+- **Ergänzt am 2026-12-26:** Ein Review bleibt gültig, wenn ein neuer Head nur den Ziel-Branch aufnimmt und die eigene Änderung des Pull Requests dieselbe bleibt; der Hub beweist das mit einem Vergleich, und nur die Checks müssen am neuen Head grün sein.
+  Das gilt für alle Repositories, mit denen die Plattform arbeitet, aus einer einzigen zentralen Definition und ohne einen Eintrag je Repository; auch der Merge der Plattform und Auto-Merge zählen den Review dann.
+  - **Umsetzung:** [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
 - **Umsetzung:** offen – Konzept in [pull-request-records.md](pull-request-records.md).
   Ausserhalb der Kern-Repositories liest der Hub die Pull Requests selbst und setzt Ready selbst, hinter dem Schalter `pull_records_outside_hub`, aus in jeder Umgebung (#2531, Abschnitt „The hub acts outside the core repositories“); kein Gerät liest oder schreibt dafür GitHub ([E-88](#e-88), [E-93](#e-93)).
   Den Start ihrer Light-Checks nach einem Review-1-Record ohne Merge-Blocker baut #2549 hinter demselben Schalter; der Merge solcher Pull Requests durch den Hub folgt in einem eigenen Pull Request.
@@ -4911,14 +4943,15 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` d5b9c6c): Der gehostete Orchestrator und ein lokal verbundener Agent desselben Nutzers sind noch nicht gleichgestellt.
     Der Hub verweigert ihm die Schritte von [ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md) Abschnitt 3, die ein lokaler Agent macht (`ORCHESTRATOR_EXCEPTIONS`), sein Werkzeug jeden Pfad einer Option (`PATH_OPTIONS`; die Datei selbst trägt der MCP-Aufruf, Lücke G2).
     Its session has only the operations of [ADR-2807](adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) section 2.
-    Point 4 (the same mission): the parts under `Open` of [orchestrator-mission.md](orchestrator-mission.md) are not built yet - the stored mission and state, the claim and the leads, the passes and wakes, and the start of workflows by the hub.
+    Point 4 (the same mission) is built: each duty of [orchestrator-mission.md](orchestrator-mission.md) has its rights.
     Der Text des Harness-Blocks „Hosted orchestrator“ beschreibt noch gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
     G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
-    Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation
+    Von G1 offen bleiben `recovery new`, `vnc` (öffnet das VNC-Programm auf dem Computer der Person, den eine Session nicht hat), die Befehle des KAS-Zugangs der Organisation
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
-  - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person; point 4: the pull requests [orchestrator-mission.md](orchestrator-mission.md) names
+    Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
+  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist; er ist in `dev`, `stg` und `prd` aus, und solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
@@ -4939,6 +4972,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
+    Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
+    `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen.
+    `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und kein Code erreicht den Hub.
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
@@ -4991,7 +5027,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
     [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
     Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_links_timing.py`, `test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
-    Ebenso `tests/platform/hub/attention/test_volume.py`, `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
+    Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
     Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`), `tests/platform/hub/stream/test_latency.py` (300 ms als p95) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
     Ebenso die End-to-End-Prüfungen `e2e/platform/perf/perf-03-event-latency.spec.ts` (300 ms als p95, `EVENT_LIMIT_MS`), `perf-03-reconnect-latency.spec.ts` (Nachholen nach dem Wiederverbinden in 5 s, `CATCH_UP_LIMIT_MS`), `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
@@ -5213,6 +5249,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
+    Ergänzt am 2026-12-26 ([E-66](#e-66), [ADR-3022](adr/3022-what-the-hub-stops-keeping.md)): `context_chunk_removed` behält 72 Stunden, die Ereignisse `session.hook` und `platform.read` bleiben 14 Tage; beides ist keine offene Abweichung, sondern in der Ergänzung vom 2026-12-26 geregelt.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
@@ -5250,6 +5287,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     scheitert das Fortsetzen einer Session, die schon gearbeitet hat, mit einem Grund, den der Runner selbst meldet, gibt der Hub sie keinem anderen Gerät und zählt es nicht;
     beendet dagegen der Watchdog des Hubs ein Fortsetzen, das nicht zurückkommt (`stalled`), geht der nächste Versuch an ein anderes Gerät, ohne dass es zählt ([ADR-371](adr/371-stuck-tasks-the-platform-repairs-itself.md), Nachtrag vom 2026-12-22, `health.STALLED_RESUME`)
     (sonst geht nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
+    dreizehn Merkmale meldet ein Runner nur unter einer Bedingung seines Geräts (Konfiguration, Anmeldeprogramm, CI-Bereich, Beleg des Golden Image), sie stehen mit Ziel und Paket in `tests/platform/runner_features/device_local.json`, und die Plattform-Übersicht nennt jedes abweichende Gerät (`feature_difference`);
     ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
     ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`);
     der gehostete Orchestrator bleibt auf seinem Gerät – seit dem Entscheid des Owners vom 2026-12-22 ([ADR-940 §7](adr/940-monitor-mode.md), Nachtrag) auch bis zu 24 Stunden nach dem Ende seiner Hauptsitzung,

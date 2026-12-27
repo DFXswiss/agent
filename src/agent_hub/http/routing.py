@@ -21,14 +21,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal, cast, get_args
 
 from fastapi import APIRouter
 from fastapi.routing import APIRoute, APIWebSocketRoute
+from starlette._utils import get_route_path
 from starlette.routing import BaseRoute, Match
-from starlette.types import Scope
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.config import LIMITS
@@ -268,11 +269,13 @@ def route_spec(route: BaseRoute) -> RouteSpec | None:
 
 @dataclass(frozen=True)
 class RouteMatch:
-    """The outcome of matching a request against the registered routes."""
+    """The outcome of matching a request against the registered routes; `child` is what the route's own matcher adds to
+    the scope (`RouteDispatch`)."""
 
     route: BaseRoute | None
     spec: RouteSpec | None
     path_params: dict[str, Any]
+    child: Mapping[str, Any] = field(default_factory=dict)
 
 
 def match_route(routes: Iterable[BaseRoute], scope: Scope) -> RouteMatch:
@@ -282,8 +285,108 @@ def match_route(routes: Iterable[BaseRoute], scope: Scope) -> RouteMatch:
             continue
         match, child = route.matches(scope)
         if match is Match.FULL:
-            return RouteMatch(route=route, spec=route_spec(route), path_params=dict(child.get("path_params", {})))
+            params = dict(child.get("path_params", {}))
+            return RouteMatch(route=route, spec=route_spec(route), path_params=params, child=child)
     return RouteMatch(route=None, spec=None, path_params={})
+
+
+class _Node:
+    """The routes whose path goes on from here: by the next segment's text, by any segment, or with any rest."""
+
+    __slots__ = ("any", "ends", "rest", "texts")
+
+    def __init__(self) -> None:
+        self.texts: dict[str, _Node] = {}
+        self.any: _Node | None = None
+        self.ends: list[int] = []
+        self.rest: list[int] = []
+
+
+class RouteIndex:
+    """The routes of the app by the segments of their paths (ADR-1191).
+
+    Trying one route after the other compared every request with hundreds of patterns. `candidates` names the few routes
+    a path can match, in the order they were registered; each is still asked itself (`match_route`), so the first match
+    is the one a walk over all routes finds. A segment with a parameter counts as any segment, a parameter that takes
+    slashes (`{name:path}`) as any rest, and a route without a path of its own is a candidate of every request. `routes`
+    is the app's own list: a route added later is indexed at the next request."""
+
+    def __init__(self, routes: list[BaseRoute]) -> None:
+        self.routes = routes
+        self._indexed: list[BaseRoute] = []
+        self._root = _Node()
+
+    def _build(self) -> None:
+        root, indexed = _Node(), list(self.routes)
+        for number, route in enumerate(indexed):
+            path = getattr(route, "path", None) if isinstance(route, APIRoute | APIWebSocketRoute) else None
+            node, rest = root, path is None
+            for segment in [] if path is None else str(path).split("/"):
+                if ":path}" in segment:
+                    rest = True
+                    break
+                if "{" in segment:
+                    node.any = node.any or _Node()
+                    node = node.any
+                else:
+                    node = node.texts.setdefault(segment, _Node())
+            (node.rest if rest else node.ends).append(number)
+        self._root, self._indexed = root, indexed
+
+    def candidates(self, path: str) -> list[BaseRoute]:
+        """The routes that can match `path`, in their order."""
+        if len(self._indexed) != len(self.routes):
+            self._build()
+        found: list[int] = []
+        nodes = [self._root]
+        # a pattern's end also matches before a last line break
+        for segment in path.removesuffix("\n").split("/"):
+            following: list[_Node] = []
+            for node in nodes:
+                found += node.rest
+                text = node.texts.get(segment)
+                if text is not None:
+                    following.append(text)
+                if node.any is not None:
+                    following.append(node.any)
+            nodes = following
+        for node in nodes:
+            found += node.rest
+            found += node.ends
+        return [self._indexed[number] for number in sorted(found)]
+
+    def match(self, scope: Scope) -> RouteMatch:
+        """`match_route` over the candidates of the request's path."""
+        return match_route(self.candidates(get_route_path(scope)), scope)
+
+
+MATCH_KEY = "agent_hub.route_match"
+"""The scope key of the route the request pipeline found for the request (`RouteMatch`)."""
+
+
+class RouteDispatch:
+    """Calls the route the pipeline found (`MATCH_KEY`) as the app's router calls the route it finds, without a second
+    search; a request without one goes to the router itself (`router`: its own answer for an unknown path or a method
+    the path does not have, and the lifespan)."""
+
+    def __init__(self, router: APIRouter, following: ASGIApp) -> None:
+        self.router = router
+        self.following = following
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        match = scope.pop(MATCH_KEY, None)
+        if not isinstance(match, RouteMatch) or match.route is None:
+            await self.following(scope, receive, send)
+            return
+        scope.setdefault("router", self.router)
+        scope.update(match.child)
+        await match.route.handle(scope, receive, send)
+
+
+def install_routes(router: APIRouter, routes: Iterable[BaseRoute]) -> None:
+    """Add the app's routes to its router, which then calls the route the pipeline found (`RouteDispatch`)."""
+    router.routes.extend(routes)
+    router.middleware_stack = RouteDispatch(router, router.middleware_stack)
 
 
 def off_parameters(route: BaseRoute, switches: Switches) -> frozenset[str]:

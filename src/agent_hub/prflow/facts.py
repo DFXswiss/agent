@@ -26,7 +26,9 @@ The mapping:
   (`_judged`); False where none holds as the Ready rule reads it, or the Ready rule had judged it (a session's own
   draft); None - no `draft_hold` is planned, a recorded one waits - for a person's Ready and whenever the newest event
   the timeline names is a draft although the pull request is out of draft: the Ready after it is missing, and may be a
-  person's. Ready and the merge read the hold as before.
+  person's. None as well while the hub's own records of the pull request (`hub.core_pull_change`) hold a draft or ready
+  change newer than the Ready the timeline names last (`_outdated`): the timeline then misses events, and the newest
+  one may be a person's Ready. Ready and the merge read the hold as before.
 - `waits`: the label `waits-for:<login>` or an earlier pull request of the line `Merge order` that is still open
   (`agent_hub.automerge.holds`, `conditions.waits`), read with the facts as they are now; it keeps Ready and the merge
   from being allowed and never sends a pull request back to draft either. One exception for both: a Ready of the hub
@@ -123,14 +125,14 @@ _RED = (
 def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
     """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
     them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
-    names none. The verdicts on A38, the hub's own status and the helper jobs are no checks here either."""
+    names none. The verdicts on A38, the hub's own statuses and the helper jobs are no checks here either."""
     details = kept.get(DETAILS)
     if not isinstance(details, Mapping):
         return ()
     limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
     if not limited:
         return ()
-    ignored = policy.own_verdicts(base) | {checks.HUB_STATUS} | {str(name) for name in details.get(HELPERS) or ()}
+    ignored = policy.own_verdicts(base) | checks.HUB_STATUSES | {str(name) for name in details.get(HELPERS) or ()}
     rows = connection.execute(_RED, (repo_id, head, list(checks.GOOD_CONCLUSIONS), list(checks.BAD_STATUSES)))
     red = [(str(row[0]), int(row[2])) for row in rows.fetchall() if row[1] not in ignored]
     if not red or any(kind != "check_run" or ident not in limited for kind, ident in red):
@@ -219,6 +221,26 @@ def _judged(connection: Any, pull: Pull, fact: Any, at: datetime) -> bool | None
     return {"none": False, "held": True}.get(str(held))
 
 
+DRAFT_CHANGES = (
+    "SELECT c.at, c.to_value FROM hub.core_pull_change c WHERE c.repo_id = %s AND c.number = %s AND c.kind = 'draft'"
+    " AND c.at >= %s AND NOT (c.to_value = 'true' AND c.at <= %s) ORDER BY c.at, c.id LIMIT 2"
+)
+"""The draft and ready changes the reader recorded of the pull request since a Ready, but the draft before it, by the
+partial index `core_pull_change_cycle`; two are enough to know that more than that Ready happened (`_outdated`)."""
+SHOWN_WITHIN = timedelta(minutes=10)
+"""How long after GitHub's time of a Ready the reader's record of it may come: by the delivery at once, else by the
+reconciliation of a repository, every 300 s at most (`pulls.github_app.SLOW_RECONCILE_SECONDS`), one round missed."""
+
+
+def _outdated(connection: Any, pull: Pull, at: datetime) -> bool:
+    """The hub's own records say that the Ready of the time `at` is not the pull request's newest draft or ready change,
+    although the timeline names none after it: it was set to draft since, or taken out of draft again - perhaps by a
+    person, whom a `draft_hold` never overrules. The one change those records may hold since then is that Ready itself,
+    recorded within `SHOWN_WITHIN`."""
+    rows = connection.execute(DRAFT_CHANGES, (pull.repo_id, pull.view.number, at - CLOCK_SKEW, at)).fetchall()
+    return len(rows) > 1 or any(row[1] == "true" or row[0] > at + SHOWN_WITHIN for row in rows)
+
+
 def assessment_of(
     facts: conditions.Facts, now: datetime, kept: Mapping[str, Any] | None = None, *, review2_after: bool = False
 ) -> Assessment:
@@ -285,11 +307,13 @@ class FactsAssessor:
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        after = selfmerge.review2_after(pull.full_name, pull.view.base)
+        after = selfmerge.review2_after(kept.facts, pull.view.base)
         found = assessment_of(facts, now, kept.facts, review2_after=after)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))
+        if found.send_back is True and event is not None and _outdated(connection, pull, event[1]):
+            found = replace(found, send_back=None)
         if found.light != "failed":
             return found
         limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept.facts)

@@ -606,46 +606,62 @@ def codex_turn_ended(lines_from_end: Iterable[bytes]) -> bool:
     return False
 
 
-def _owned_file(directory: int, name: str, uid: int) -> bool:
+def _owned_file(directory: int, name: str, uid: int, *, strict: bool) -> bool:
     try:
         info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
     except OSError:
+        if strict:
+            raise
         return False
     return stat.S_ISREG(info.st_mode) and info.st_uid == uid
 
 
-def _rollouts(directory: int, thread_id: str, uid: int, parts: list[str]) -> list[str]:
-    """The rollout files of ``thread_id`` below the open directory at ``sessions/<parts...>`` (module docstring)."""
+def _absent(error: FilesError | OSError) -> bool:
+    """``files.walk`` found that a directory is not there, instead of failing to tell."""
+    return isinstance(error, FilesError) and error.code == "not_found"
+
+
+def _rollouts(directory: int, thread_id: str, uid: int, parts: list[str], *, strict: bool) -> list[str]:
+    """The rollout files of ``thread_id`` below the open directory at ``sessions/<parts...>`` (module docstring);
+    ``strict`` as in ``rollout``."""
     found: list[str] = []
     for name in sorted(os.listdir(directory)):
         if len(parts) == len(_DATE_PARTS):
             match = _ROLLOUT_RE.fullmatch(name)
-            if match is not None and match["id"] == thread_id and _owned_file(directory, name, uid):
+            if match is not None and match["id"] == thread_id and _owned_file(directory, name, uid, strict=strict):
                 found.append("/".join([CODEX_TOP, *parts, name]))
             continue
         if not _DATE_PARTS[len(parts)].fullmatch(name):
             continue
         try:
             child = files.walk(directory, [name])
-        except (FilesError, OSError):
+        except (FilesError, OSError) as error:
+            if strict and not _absent(error):
+                raise
             continue  # a link or a file where a dated directory belongs: never followed
         try:
-            found.extend(_rollouts(child, thread_id, uid, [*parts, name]))
+            found.extend(_rollouts(child, thread_id, uid, [*parts, name], strict=strict))
         finally:
             os.close(child)
     return found
 
 
-def rollout(base: int, thread_id: str, uid: int) -> str | None:
+def rollout(base: int, thread_id: str, uid: int, *, strict: bool = False) -> str | None:
     """The rollout of the second program's thread ``thread_id`` in the session directory ``base`` relative to its
     state directory (``sessions/YYYY/MM/DD/rollout-...-<thread_id>.jsonl``), the newest when there are several; None
-    when there is none."""
+    when there is none. A directory of the search that is there but cannot be opened and a matching file that cannot
+    be looked at count as none as well, unless ``strict``: then the error is raised at every level, so None says for
+    certain that the thread has no rollout."""
     try:
         top = files.walk(base, [CODEX_STATE_DIR, CODEX_TOP])
-    except (FilesError, OSError):
+    except (FilesError, OSError) as error:
+        if strict and not _absent(error):
+            raise
         return None
     try:
-        found = _rollouts(top, thread_id, uid, [])
+        found = _rollouts(top, thread_id, uid, [], strict=strict)
     finally:
         os.close(top)
     return max(found) if found else None

@@ -2,9 +2,9 @@
 statement they run stays below 100 ms on a real PostgreSQL (docs/platform/pull-request-records.md, "How a release is
 recorded").
 
-Volume: `REVIEWS` finished and ended reviews of other release pull requests and `EARLIER` ones of the measured pull
-request at earlier heads, `GRANTS` merge grants of other persons; the running review whose state the page reads has
-`SUBAGENTS` subagents and `OPERATIONS` operations, beside `ELSEWHERE` operations of other tasks.
+Volume: `REVIEWS` reviews, `EARLIER` of them ended ones of the measured pull request at earlier heads and the others
+finished ones of other release pull requests; `GRANTS` merge grants of other persons; the running review whose state the
+page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside `ELSEWHERE` operations of other tasks.
 
 Measured, `CALLS` times each after `WARM`: `GET /v1/orgs/{org}/release-reviews` while both reviews run, and
 `POST /v1/tasks` with `release_review`, alternating a start after a replaced review and one that itself replaces a
@@ -45,10 +45,12 @@ JOB = "release.review_close"
 OWNERS = ROUTES | {f"job {JOB}"}
 VOLUME = f"""
 INSERT INTO hub.release_review_run (task_id, org_id, wg_id, repo_id, number, type, base, base_sha, head_sha, from_sha,
-  person_id, state, reason, created_at, updated_at)
+  person_id, state, reason, findings, record_id, created_at, updated_at)
 SELECT {V7}, %(org)s, %(wg)s, %(repo)s, CASE WHEN n <= %(earlier)s THEN %(number)s ELSE %(number)s + n %% 500 + 1 END,
   (ARRAY['release_review', 'security_review'])[1 + n %% 2], 'main', repeat('a', 40), lpad(to_hex(n), 40, '0'),
-  repeat('a', 40), %(user)s, 'ended', 'session_idle', %(now)s - make_interval(mins => n), %(now)s
+  repeat('a', 40), %(user)s, CASE WHEN n <= %(earlier)s THEN 'ended' WHEN n %% 4 < 2 THEN 'passed' ELSE 'failed' END,
+  CASE WHEN n <= %(earlier)s THEN 'session_idle' END, CASE WHEN n > %(earlier)s THEN (n %% 4) / 2 END,
+  CASE WHEN n > %(earlier)s THEN {V7} END, %(now)s - make_interval(mins => n), %(now)s
   FROM generate_series(1, %(reviews)s) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
 SELECT {V7}, %(org)s, %(wg)s, gen_random_uuid(), 'dfxswiss/agent', 'main', true, %(user)s, %(now)s
@@ -85,6 +87,8 @@ def _volume(page: Page, owner: psycopg.Connection[Any], session: str) -> None:
         "operations": OPERATIONS,
         "elsewhere": ELSEWHERE,
     }
+    # the finished reviews name release records that do not exist: no measured statement reads one
+    owner.execute("ALTER TABLE hub.release_review_run DROP CONSTRAINT release_review_run_record_id_fkey")
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
 

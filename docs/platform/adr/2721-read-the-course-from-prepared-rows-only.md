@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-24), the orchestrator's decision of 2026-12-24 (option A for the two open points of V11), reversible by the owner.
 Point 7 amended 2026-12-26 by #2897: the backfill of a token file checks its samples before it writes, and `prepared` is read before the rows; amended again by #2958: the check of the newest rows after a start.
+Points 10 and 11 added 2026-12-27 by #3134: the figures are ordered and their answer is fetched, and the course comes whole.
 Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 and 4 and [ADR-091](091-subscriptions-at-a-glance.md) §3c; builds on the step tables of #2448 and their backfill of #2458.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-30](../KONZEPT.md#e-30), [E-04](../KONZEPT.md#e-04)
@@ -9,7 +10,8 @@ Amends [ADR-2469](2469-page-the-course-of-the-subscription-summary.md) points 3 
 - Summary: Every value of the course of `GET /v1/me/subscriptions/summary` comes from a row written with the sample, never from a sample read in the request: the step rows, and after the newest sample of a subscription the stretches of its figure in `hub.subscription_newest` and `hub.operator_newest`.
   A span the kept steps do not hold is answered on the one they hold, and `history` names it.
   At its start the hub reads once what the summary reads, before it lends a connection.
-  After a restart of the database under a running hub one thread finds the broken connections and opens new ones, one at a time and without the warm-up; a single request then stays within 100 ms, some of six at once do not.
+  After a restart of the database under a running hub one thread finds the broken connections and opens new ones, one at a time and without the warm-up.
+  The request itself leaves an order and answers at once; one thread of the hub makes the answer, and the client fetches it.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -58,7 +60,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    The job `subscriptions.fill_steps` writes the newest rows of the samples kept before, after the steps: one sample per transaction, found by one probe of an index, backwards through the pairs of record and owner and then of device and token file, with a cursor moved in the same transaction.
    A transaction locks the row of one pair alone, so it never waits in a circle with a write that stores several samples.
    Its commit does not wait for the disk (`synchronous_commit` off for that transaction only), and neither does one of `subscriptions.fill_usage_hours`, whose commits took up to 103.8 ms: a crash of the database forgets such a step as a whole, and the job does it again.
-   It begins right after the hub's start.
+   It begins 5 to 10 seconds after the hub's start (since #3143; before, right after it).
    Until it is done a value may be missing, and the answer says so: `history_page.prepared` is false, the web and the agent tool name the course incomplete, and the card "Model availability" draws no past.
    The request never falls back to the samples.
    It reads whether the backfill is done before it reads the rows, so a backfill that ends in between never makes an incomplete page look prepared.
@@ -86,9 +88,44 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    psycopg_pool is pinned to 3.3.4 in the extras `hub` and `platform-test`, and `tests/platform/hub/db/test_opener.py` fails when the installed version is another one.
    The pool checks a connection itself before it lends it and gives a broken one back at once (`HubPool.getconn`).
    psycopg_pool's own check pauses the borrower one second after the first broken connection and twice as long after each further one, so the first borrower after a restart got no connection within 10 seconds, also before this change.
+10. **The figures are ordered, and their answer is fetched.**
+    The hub is one process per database and its interpreter runs one thread at a time, so summaries computed inside their requests wait for each other's processor time.
+    So the request computes nothing: it leaves an order and answers at once, as [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 ("accept and return") asks for longer work.
+    - A request without a kept `order` leaves one (`agent_hub.subscriptions.orders`) and answers with `order {id, state}` and without figures.
+      The client asks again with that ID and its other parameters unchanged until the answer holds the figures.
+    - One thread of the hub (`agent-hub-summary`) reads, computes and encodes the answers one after the other, outside every request.
+      The request that fetches one sends the prepared bytes.
+    - An order's work begins after the request that left it, and its figures are those of the time it begins, so no figure is older than its request.
+      A span without an end ends at that time as well.
+      Requests of one user for the same figures share an order that has not begun, and never one that has.
+      One lock holds the orders that wait and the one being made, so none changes between the two while a request shares or drops it, and the hub's stop finds the one being made.
+    - An order belongs to the user who left it; anybody else's request with its ID leaves an order of its own.
+    - An answer lies in the memory of the process for 60 seconds, at most 64 of them.
+      An order no longer kept, also after a restart of the hub, is an unknown one, and the request with it leaves a new one.
+    - No order is refused and none has a time limit.
+      A user with more than eight orders not begun loses the oldest of them; no client leaves that many.
+    - A failure of the work is the answer of the request that fetches it, so it stays visible.
+    - The course comes whole in one answer and no longer in pages, since no request waits for it.
+      The work still reads it `coursepages.PAGE` subscriptions at a time, so every statement stays small.
+      `history_page` keeps its fields: `next` is null, `counted` is `total` and `restarted` is false; `cursor` is accepted and ignored.
+    - An agent tool from before this change reports `response_invalid` for the summary until it is updated.
+      A second way that answers with the figures at once would keep the work inside the request, so there is none.
+11. **Less work per answer.**
+    - The verdict of a subscription of another owner reads the digest the database keeps of the record's stored bytes (`record_digest`, [ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 3) instead of the bytes, when the hub's process keeps the check of these bytes.
+      The kept check is found by the digest and the author's key; the key, the epochs, the owner and the kind are read at every verdict as before.
+      A record without a kept check is read and judged whole.
+    - The limits of all records are one read, a kind of row the caller has none of is not looked up further, and the transaction runs without JIT compilation from its first statement on.
+    - The connection is given back before the computation.
 
 Rejected:
 
+- A second process that answers: exactly one hub process serves a database ([spec-deviations.md](../spec-deviations.md)), and the orders, the kept checks and the streams live in its memory.
+- An answer kept for later requests: it would be a second source for its values, and every change of a record, a reading or a limit would have to void it.
+  The answer of an order is none: it was read after the request that left the order, and only its user fetches it.
+- Orders kept in the database with a job that works them off: a write and a read per request more, for an answer nobody needs after a restart; the client's next request leaves a new order.
+- The work inside the request, with at most one, two or three summaries at a time and the others waiting: with three, 16 of 240 requests went over 100 ms with six at once and 130 of 320 with eight ([F-PR3134](../hub-call-inventory/F-PR3134.md)).
+  The wait for a turn is part of the request, whatever the number.
+- More than one thread that makes the answers: the interpreter runs one at a time, so they are ready no sooner and take more of it from the requests beside them.
 - Writing the steps after the newest sample by a job: a row per subscription and step for every subscription nobody measures any more, and a value that is late by the job's interval.
 - A table of the samples' figures at now, renewed by a job: a second source for the value of the current step.
 - `pg_prewarm`: it reads whole tables of any size, needs an extension on every database and does not cover the catalog pages the statements need.
@@ -108,11 +145,13 @@ Rejected:
 - Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
-  Several pages of the summary at once go over 100 ms without a restart as well, from three at once on: one takes about 23 ms of processor time and the hub's one process computes them in turn (#2958, [V11](../hub-call-inventory/V11.md)).
+  That was measured before decision 10, with the work of the summary inside its requests.
+  With decision 10 none of 243 requests of the summary went over with six at once right after such a restart, at most 54.6 ms, and none of 5,345 without a restart with up to ten at once, at most 94.2 ms ([F-PR3134](../hub-call-inventory/F-PR3134.md)).
 - A push waits at most 4.0 ms for the device's row a step of the backfill holds ([F-PR2958](../hub-call-inventory/F-PR2958.md)).
 - A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
   The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.
   That too is a remaining violation of ADR-1191 and keeps V11 open; the disk is repaired in a task of its own, and until 2027-01-24 the red run `hub/models: subscriptions` is ignored ([ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)), by the owner's decision of 2026-12-26.
+- The figures appear after two requests at least, the second 0.1 seconds after the first; with several orders at once each waits for those before it, outside every request.
 - A request that comes while the database is down waits for it.
 - A database host that vanishes without closing its connections shows no sign on the sockets: a request on such a connection waits for the network, and an attempt to connect up to 10 seconds, as before.
 - An update of psycopg_pool is a change of its own: both pins, and the tests that name what the hub relies on.

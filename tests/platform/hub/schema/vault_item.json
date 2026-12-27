@@ -30,8 +30,14 @@
     ["vm_sessions", "ARRAY"],
     ["send_confirm_by", "uuid"]
   ],
+  "indexes": [
+    "(scope, scope_id, revoked_at)"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
+    "indexes": [
+      "migration 20261227070100_vault_item_counted: the figures of a collection (contracts/changes/LISTS-ACCOUNT.md)"
+    ],
     "columns": [
       "the items of the agent vault with their routing metadata (migration 20261210225037_vault_items, ADR-904 S1a)",
       "the owner's release into the VMs of a task (ADR-904 decision 3, migration 20261211035859_vault_vm_release)",

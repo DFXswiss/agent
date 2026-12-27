@@ -366,7 +366,7 @@
   },
   "label_forbidden": {
     "title": "The label ci is set only after Review 1",
-    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 counts for its current head, also one kept from an earlier head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
     "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
   },
   "last_admin": {
@@ -676,7 +676,7 @@
   },
   "question_needs_reason": {
     "title": "Not passed to a person",
-    "body": "A session asks a person only for what a person alone can do: a sign-in, a missing access, an approval the rules reserve for a person, or a conflict with an explicit order. This question named none of them, so the session decides it itself, consistent with what exists, and records the decision with its reason.",
+    "body": "A session does not interrupt its work with questions. It decides itself, consistent with what exists, and records the decision with its reason. What only a person can do it records as an open step with its reason; that step stands on this person's start page.",
     "action": "No action needed. The session goes on with its work."
   },
   "quota_exceeded": {

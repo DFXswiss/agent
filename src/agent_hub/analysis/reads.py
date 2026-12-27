@@ -23,7 +23,8 @@ may read the workgroup (ADR-089) and checks every row again. The hub only reads 
   entries (the most a session sees, ADR-097 section 3): first those of `FIRST_DETAIL_KEYS` (what the row is about),
   then the key the value of `reason` names when the detail has it (the fact a waiting `pr.auto_merge` row waits for,
   ADR-695 section 10 point 6), then the others by key order. `group_by=action`: the counts per action and result of
-  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`).
+  the filtered rows instead (largest first, at most `LIST_MAX` groups, `truncated`). Both read through the kept counts
+  of `agent_hub.audit.counts` (V54); only the counts of one task or session read its rows.
 - **Operations**: the operation rows of every task of the workgroup newest first (`created_at DESC, id DESC`),
   filtered by period, type and state (`operations_statement`); `group_by=type`: the counts per type, state and error
   code instead, from the kept counts per hour and day (`agent_hub.analysis.counts`, V54).
@@ -43,7 +44,7 @@ import psycopg
 
 from agent_hub import compat
 from agent_hub.analysis import counts, figures
-from agent_hub.audit import period as audit_period
+from agent_hub.audit import counts as audit_counts
 from agent_hub.audit import query as audit_query
 from agent_hub.audit.period import query_time
 from agent_hub.crypto.encoding import format_time
@@ -223,26 +224,28 @@ def audit(
     """The audit rows of the workgroup (module docstring); `filters` from `audit_query.parse_filters` without `wg` and
     `actor`; `grouped`: the counts per action and result instead."""
     org = _workgroup(connection, view, wg)
-    # never the spread rows of moves (`agent_hub.audit.query.HIDDEN`), in a count neither
-    clauses = ["org_id = %s", "wg_id = %s", audit_query.HIDDEN]
-    params = list[Any]([org, wg])
-    audit_period.bounds(when.since, when.until, clauses, params)
-    for name, value in filters.items():
-        if name == "action":
-            clauses.append("(action = %s OR left(action, %s) = %s)")
-            params.extend([value, len(value) + 1, value + "."])
-        else:
-            clauses.append(f"{name}_id = %s")
-            params.append(value)
+    action, task, session = (filters.get(name) for name in ("action", "task", "session"))
     if grouped:
-        return _groups(connection, "hub.audit", ("action", "result"), clauses, params)
-    if before is not None:
-        clauses.append("seq < %s")
-        params.append(audit_query.decode_before(before))
-    found = connection.execute(
-        f"SELECT {audit_query.COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+        since, until, most = when.since, when.until, LIST_MAX + 1
+        if task is None and session is None:
+            counted = audit_counts.grouped(connection, org, wg, since, until, action=action, limit=most)
+        else:
+            scope = {"task": task, "session": session}
+            counted = audit_counts.scoped(connection, org, wg, since, until, action=action, limit=most, **scope)
+        groups = [dict(zip(("action", "result", "count"), item, strict=True)) for item in counted[:LIST_MAX]]
+        return {"groups": groups, "truncated": len(counted) > LIST_MAX}
+    found = audit_counts.page(
+        connection,
+        org,
+        wg,
+        when.since,
+        when.until,
+        action=action,
+        task=task,
+        session=session,
+        before=None if before is None else audit_query.decode_before(before),
+        limit=limit + 1,
+    )
     rows = [audit_query.row(record) for record in found[:limit]]
     for row in rows:
         row["detail"] = detail_entries(row["detail"])
@@ -256,7 +259,9 @@ def operations_statement(*, op_type: str | None, state: str | None, cursor: str)
     """The statement of one page of operations. Each form reads its rows in the page's order from one index and stops at
     the page, so a type or state that is rare in the period, or does not occur, reads no other operation (V54): without
     a filter `operation_wg`, with a state alone `operation_wg_state`, with a type `operation_wg_type`, once per state of
-    `OPERATION_STATES` (or the one given), since that index orders the operations of a type within each state."""
+    `OPERATION_STATES` (or the one given), since that index orders the operations of a type within each state: the page
+    is chosen from the index alone and only its own rows are read from the table (with nine states those were up to nine
+    pages of rows, ADR-1191)."""
     order = "ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
     period = f"created_at >= %(since)s AND created_at < %(until)s{cursor}"
     columns = ", ".join(_OPERATION_COLUMNS)
@@ -265,9 +270,11 @@ def operations_statement(*, op_type: str | None, state: str | None, cursor: str)
         return f"SELECT {columns} FROM hub.operation WHERE wg_id = %(wg)s{only} AND {period} {order}"
     page = ", ".join(f"page.{name}" for name in _OPERATION_COLUMNS)
     return (
-        f"SELECT {page} FROM unnest(%(states)s::text[]) AS known (name) CROSS JOIN LATERAL (SELECT {columns}"
-        f" FROM hub.operation WHERE wg_id = %(wg)s AND type = %(type)s AND state = known.name AND {period} {order})"
-        " AS page ORDER BY page.created_at DESC, page.id DESC LIMIT %(limit)s"
+        f"SELECT {page} FROM (SELECT key.id FROM unnest(%(states)s::text[]) AS known (name) CROSS JOIN LATERAL"
+        " (SELECT created_at, id FROM hub.operation WHERE wg_id = %(wg)s AND type = %(type)s AND state = known.name"
+        f" AND {period} {order}) AS key ORDER BY key.created_at DESC, key.id DESC LIMIT %(limit)s) AS chosen"
+        f" CROSS JOIN LATERAL (SELECT {columns} FROM hub.operation WHERE id = chosen.id OFFSET 0) AS page"
+        " ORDER BY page.created_at DESC, page.id DESC"
     )
 
 

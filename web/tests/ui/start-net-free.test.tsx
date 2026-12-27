@@ -266,6 +266,8 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   switchTo(t, options.on ?? true);
+  // no open step waits (ADR-2911)
+  t.client.on('GET /v1/me/open-steps', () => ({ items: [], next_before: null, total: 0 }));
   const withHeadline = options.headline ?? true;
   const state = withHeadline ? USABLE : null;
   t.client.on(LIST, () => ({
@@ -386,7 +388,7 @@ describe('the start page of net free', () => {
     expect(await screen.findByTestId('subscriptions.overview.figure.free')).toHaveTextContent(/8,1\s%/);
     // the reads: those of "My subscriptions", the counters of the situation view of before and the hub's counters of
     // the organization card and the two cards of tasks, and the reader's open deploy requests (ADR-849 section 7), no
-    // other route of the organization
+    // other route of the organization (the reader's open steps are `/v1/me/open-steps`, ADR-2911)
     const reads = t.client.calls.map((call) => call.target.split('?')[0]!);
     const counts = `/v1/orgs/${t.org}/tasks/counts`;
     const deploys = `/v1/orgs/${t.org}/deploy-attention`;

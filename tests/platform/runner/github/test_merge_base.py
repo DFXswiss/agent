@@ -10,6 +10,9 @@ import copy
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agent_doubles.github.objects import TREE_MODE, Commit, Signature, TreeEntry
 from agent_guest.schema import SchemaSet
 from agent_runner.github import merge_prep
 from agent_runner.orgs.db import session as store_session
@@ -212,9 +215,12 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "README.md" in message
         assert "extra.txt" in message
         assert "discard: true" in message
-        # ADR-084, KOR-48: deleting uncommitted work needs the person's agreement, asked as a reserved approval
-        agreed = "only after the person agreed to drop them: ask with human.approval and the reason reserved_approval"
+        # ADR-084, KOR-48, ADR-2911: deleting uncommitted work waits for the written approval of a person; that a
+        # step was closed is none, since every writer of the workgroup may close it
+        agreed = "only after the person of an open step for it (person.request, reason reserved_approval) approved it"
         assert agreed in message
+        assert "in an entry never edited (updated_at equals created_at)" in message
+        assert "a closed step alone is no approval" in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})
         assert op.state == "succeeded", op.answer
@@ -550,5 +556,35 @@ def test_a_pushed_commit_the_head_moved_past_is_safe_to_replace(
         advance(github, "feature", {"other.txt": "someone else\n"})  # the head moves past the pushed commit
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
         assert op.state == "succeeded", op.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("ours", [False, True], ids=["the base", "both sides"])
+def test_a_merge_commit_keeps_the_empty_directories_of_the_merge(
+    store_dsn: str, start_github: Any, tmp_path: Path, ours: bool
+) -> None:
+    """An entry of an empty directory that the base added stands in the merge as in any merge of git's, also when both
+    sides hold the same ones."""
+    github = start_github(world=world())
+    advance(github, "main", {"docs/new.md": "new\n"})
+    found = repo(github)
+    empty = TreeEntry("void", TREE_MODE, found.objects.put_tree([]))
+    who = Signature("A", "a@example.com", 1)
+    for branch in ["main", "feature"][: 1 + ours]:
+        tip = found.refs[f"refs/heads/{branch}"]
+        tree = found.objects.put_tree([*found.objects.tree(found.objects.commit(tip).tree), empty])
+        found.refs[f"refs/heads/{branch}"] = found.objects.put_commit(Commit(tree, (tip,), who, who, "m", None))
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert op.state == "succeeded", op.answer
+        params = {"repo": REPO, "branch": "feature", "message": "Merge main into feature.", "merge": True}
+        op = await r.run(sid, "github.commit", params)
+        assert op.result is not None, op.answer
+        made = found.objects.commit(op.result["commit_sha"]).tree
+        assert [path for path, item in found.objects.walk(made) if item == empty] == ["void"]
+        assert "docs/new.md" in found.objects.files(made)
 
     run10(store_dsn, github, tmp_path, body)

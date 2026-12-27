@@ -595,7 +595,7 @@ packages that add them.
   - Where: reader of a deploy mailbox (`agent_hub.deploy.approval`, the agent tool's `deploy pending` and `deploy sign`, ADR-849 §3.4, §7)
   - Class: `input`
   - Why it is needed: the platform verifies only Ed25519 keys and approval passkeys itself; a signature of another key type cannot be checked before it is counted or made
-  - Handling: the step the platform starts (E-05): such a signature is not counted; `deploy sign` refuses and tells the person to sign with an Ed25519 key or with an approval passkey in the web client
+  - Handling: the step the platform starts (E-05): such a signature is not counted; `deploy sign` refuses and tells the person to sign with an Ed25519 key or with a passkey in the web client
   - Started by: person who holds the key
 - Code: `key_unknown`
   - Where: request authentication
@@ -1051,7 +1051,7 @@ packages that add them.
   - Where: operation
   - Class: `rights`
   - Why it is needed: the rights model of the concept (§8: reading and writing per workgroup; a subagent asks its main agent); for `web.request` and for `mail.find` on a mailbox with the provider's own sign-in (ADR-904 S1b, S2c) also an address that is not on the public internet (`third_party`: the executing device never reaches its own network, the hub or a metadata service)
-  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then asks a person with the right (`human.question`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
+  - Handling: the step the platform starts (E-05): the agent does the work that needs none of it first, then records an open step for a person with the right (`person.request`, reason `missing_access`); for an address the owner corrects the item or signs the mailbox in again with the provider's public addresses
   - Started by: agent
 - Code: `rotation_required`
   - Where: request
@@ -1373,13 +1373,13 @@ packages that add them.
   - Where: operation (GitHub)
   - Class: `third_party`
   - Why it is needed: merging the base would replace uncommitted or unpushed work of the session in the workspace directory (KOR-48, ADR-084 §4)
-  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person agreed to drop the changes, asked with `human.approval` and the reason `reserved_approval` (ADR-084, ADR-2194)
+  - Handling: the step the platform starts (E-05): the agent commits and pushes first and calls again, or calls with `discard: true` only after the person of an open step with the reason `reserved_approval` approved it in writing on the step's whiteboard, in an entry that was never edited (ADR-084, ADR-2911)
   - Started by: agent
 - Code: `question_needs_reason`
-  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the runner's pre-check of the rules area)
+  - Where: operation (`human.question`, `human.approval`, `person.request` of a main session; the hub's check H4a and the runner's pre-check of the rules area)
   - Class: `rights`
-  - Why it is needed: a person is asked only for what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` (ADR-2194, the switch `work_through`, contracts/changes/QUESTION-RULE.md)
-  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or asks again with the reason that applies
+  - Why it is needed: a session asks no question (ADR-2911, contracts/changes/OPEN-STEPS.md), and an open step of a person is only what a person alone can do, one of the closed list of the hub's question rule - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security` (ADR-2194, the switch `work_through`)
+  - Handling: the step the platform starts (E-05): the session evaluates how the repository and the platform already solve it, decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on, or records an open step with the reason that applies
   - Started by: agent
 - Code: `host_offline`
   - Where: operation (`host.exec`, `host.file`, `host.applescript`, `host.browser.*`; hub)
@@ -1460,4 +1460,70 @@ packages that add them.
   - Class: `input`
   - Why it is needed: conflict markers are left in a file of the merge commit (ADR-084 §4)
   - Handling: the step the platform starts (E-05): the agent removes the markers and commits again
+  - Started by: agent
+- Code: `not_permitted`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `rights`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the hub's reviewed list (`workflowruns/catalog.py`) does not hold this workflow, or not this action on this kind of branch; a workflow that deploys, releases or publishes is never on it
+  - Handling: the step the platform starts (E-05): nothing is sent; `workflow-run list` names what may start; a new entry of the list is a reviewed change
+  - Started by: agent, person
+- Code: `branch_unknown`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `technical`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the hub has not kept a head of develop, staging or main yet, so it cannot say what the run would test
+  - Handling: the step the platform starts (E-05): nothing is sent; the hub's reader keeps the head with its next read of the branch, and the agent asks again then
+  - Started by: hub, agent
+- Code: `fork_head`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `third_party`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the branch or the run lies in a fork, whose code must not run with the repository's secrets on the hub's word
+  - Handling: the step the platform starts (E-05): nothing is sent; a person starts the workflow at GitHub after looking at the fork's change
+  - Started by: person
+- Code: `several_pulls`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `technical`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: more than one open pull request of the repository has this head branch, so the review and the base that count are not decided
+  - Handling: the step the platform starts (E-05): nothing is sent; the agent closes the pull request that is not needed, or a person does, and asks again
+  - Started by: agent, person
+- Code: `not_the_head`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `third_party`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the run to repeat tested another commit than the reviewed head of the pull request, or the hub's two sources name different heads
+  - Handling: the step the platform starts (E-05): nothing is sent; the agent starts the workflow for the current head, or asks again once the hub has read it
+  - Started by: agent
+- Code: `inputs_unknown`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `technical`
+  - Why it is needed: a re-run keeps the inputs of its run, and GitHub does not name those of a run somebody else dispatched; the hub cannot check them
+  - Handling: the step the platform starts (E-05): nothing is sent; the agent starts the workflow anew, with the inputs of the hub's list
+  - Started by: agent
+- Code: `run_unknown`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `input`
+  - Why it is needed: a re-run names a run the hub does not keep for this repository, or keeps without its workflow, branch or commit
+  - Handling: the step the platform starts (E-05): nothing is sent; the agent takes the run's ID from `workflow-run list`, or starts the workflow anew
+  - Started by: agent
+- Code: `run_active`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `technical`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: one run at a time holds the slot of the branch, and for a heavy suite one heavy run; `run_id` or `request` names what holds it
+  - Handling: the step the platform starts (E-05): nothing is sent; the agent asks again once the named run or request has ended
+  - Started by: agent
+- Code: `run_held`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `third_party`
+  - Why it is needed: a re-run of a run that waits at GitHub for a person's approval (`action_required`) would go around that approval
+  - Handling: the step the platform starts (E-05): nothing is sent; a person approves or refuses the run at GitHub
+  - Started by: person
+- Code: `runs_unknown`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `technical`
+  - Why it is needed: a start or re-run of a GitHub workflow for a user's orchestrators: the hub's copy of GitHub's runs is switched off, behind or has an open gap, so a run that holds the slot could be missed
+  - Handling: the step the platform starts (E-05): nothing is sent; the hub's mirror catches up by itself, and the agent asks again then
+  - Started by: hub, agent
+- Code: `nothing_failed`
+  - Where: request (`409 conflict`, `detail.reason`), or the stored request ended `refused` (`agent_hub.workflowruns`, contracts/changes/WORKFLOW-RUNS.md)
+  - Class: `input`
+  - Why it is needed: a re-run of the failed jobs alone needs a run with a failed job; this one passed
+  - Handling: the step the platform starts (E-05): nothing is sent; the agent repeats every job with `--all`, or leaves the green run as it is
   - Started by: agent

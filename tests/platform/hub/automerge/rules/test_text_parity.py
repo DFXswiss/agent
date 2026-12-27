@@ -349,6 +349,8 @@ CONTRIBUTING_TEXTS: list[str | None] = [
     "No rule here.",
     (ROOT / "CONTRIBUTING.md").read_text("utf-8"),
     "Visible summary: at most one sentence of English, labeled `EN:` / `DE:` on their own lines.\n",
+    "Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:`"
+    " on their own lines.\nRequired summary: both `EN:` and `DE:`, in every pull request.\n",
 ]
 
 
@@ -381,6 +383,24 @@ PULLS: list[dict[str, Any]] = [
     {"title": "no prefix", "body": GOOD, "changed_files": 3},
     {"title": TITLE, "body": "EN:\nOnly a summary.", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nDocs.\n\nProduction impact: none - docs only", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nReview 1: no defects.\n\nDE:\nEins.\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nReview 1: no defects.\n\nDE:\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\n\nDE:\nEins.\n", "changed_files": 1},
+    {"title": TITLE, "body": "Early.\n\nEN:\nOne.\n\nDE:\n", "changed_files": 1},
+    {"title": TITLE, "body": "DE:\n\nEN:\nOne.\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n<span></span>&nbsp;\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n`---`\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n```\n\n```\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n~~~text\nEins <br>\n~~~\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n\n    ---\n", "changed_files": 1},
+    {"title": TITLE, "body": "DE:\nEins.\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\nEins.\n</details>\n", "changed_files": 1},
+    {"title": TITLE, "body": "<summary>A.</summary>\nEN:\nOne.\n\nDE:\nEins.\n<details>\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n\n</details>\nEins.\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n```\n```\n<details>\n", "changed_files": 1},
+    {"title": TITLE, "body": "<details>\nA.\n</details>\nEN:\nOne.\n\nDE:\nEins.\n<details>\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n<details>\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n<details>\nText.\n</details>\nA footer.\n", "changed_files": 1},
     {"title": 5, "body": None, "changed_files": 600},
     {
         "title": "Release",

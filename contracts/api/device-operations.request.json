@@ -772,10 +772,57 @@
           ],
           "additionalProperties": false
         },
+        "plain_comment": {
+          "type": "object",
+          "description": "for a github.comment that passed the local checks and whose text is a note of the session and nothing the platform or a check reads (no A38 review comment, no local CI report, no visual review comment, no release_record and no release record's marker, no command of the CI controller), only to a hub with limits.api >= 15 (ADR-2925): the issue or pull request it is posted on. For a pull request of a listed and coordinated core repository of the organization the registration is rejected with params_invalid and review_record {refused: note_instead}: the note goes to pull.note and no comment is posted; otherwise the hub ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
+        },
+        "pull_note": {
+          "type": "object",
+          "description": "for pull.note and pull.note_list (ADR-2925), exactly then: the clear fields the hub answers from - the pull request, for pull.note the class and optionally the head the note refers to (absent: the head the hub keeps), for pull.note_list optionally the note before which the page ends (the last id of the page before). The text of a note stays sealed in params_event, and the note's ID is the operation's ID",
+          "properties": {
+            "repo": {
+              "$ref": "../ops/objects.json#/$defs/repo"
+            },
+            "number": {
+              "$ref": "../ops/objects.json#/$defs/number"
+            },
+            "class": {
+              "$ref": "../ops/objects.json#/$defs/note_class"
+            },
+            "head_sha": {
+              "$ref": "../ops/objects.json#/$defs/sha"
+            },
+            "before": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "repo",
+            "number"
+          ],
+          "additionalProperties": false
+        },
         "mirror_target": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "for a github.get_pull_request, github.list_reviews, github.get_checks, github.get_job_logs (with number or ref) or github.list_pull_requests that passed the local checks, only to a hub with limits.api >= 15 (ADR-2032 S9): what the operation reads, as the SHA-256 in hex of the repository (owner/name) in lower case, a line feed, number, ref or repository, a line feed, and the number, the ref or nothing. The hub keeps it with the operation, and the routes GET /v1/device/github-mirror/... answer the operation for that alone; absent: they answer it nothing (reason access) and the device reads GitHub"
+          "description": "for a github.get_pull_request, github.list_reviews, github.get_checks, github.get_job_logs (with number or ref) or github.list_pull_requests that passed the local checks, only to a hub with limits.api >= 17 (ADR-2032 S9): what the operation reads, as the SHA-256 in hex of the repository (owner/name) in lower case, a line feed, number, ref or repository, a line feed, and the number, the ref or nothing. The hub keeps it with the operation, and the routes GET /v1/device/github-mirror/... answer the operation for that alone; absent: they answer it nothing (reason access) and the device reads GitHub"
         },
         "pull_page": {
           "type": "object",

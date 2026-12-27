@@ -22,6 +22,7 @@ from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import place, rules, store
+from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -173,7 +174,6 @@ def test_a_run_is_measured_and_entered_on_the_devices(scene: Moves) -> None:
         "cpus": 4,
         "timeout_seconds": 5280,
         "head": HEAD,
-        "url": f"https://codeload.github.com/{CORE}/tar.gz/{HEAD}",
         "rows": [{"list": "test-results", "entry": "other"}, {"list": "test-results", "entry": "unit"}],
         "results": [],
     }
@@ -422,13 +422,14 @@ def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
     assert start(scene, device, job, claim) == order  # its answer was lost; the VM may run already
 
 
-def test_a_held_placement_lock_leaves_the_jobs_to_the_next_pass(
-    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("key", [AUDIT_LOCK, occupancy.LOCK], ids=["audit", "placement"])
+def test_a_held_audit_or_placement_lock_leaves_the_jobs_to_the_next_pass(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, key: int
 ) -> None:
     monkeypatch.setattr(place, "RETRY_SECONDS", 0.05)
     run_of(scene, vm(4, UNIT))
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
-        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
         assert placed(scene) == 0
     assert placed(scene) == 1
 
@@ -473,8 +474,13 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
     assert not end(scene, device, job, rows=[line(UNIT)])
 
 
+def change(row: tuple[str, str]) -> dict[str, str]:
+    return {"list": row[0], "entry": row[1], "was": f"{row[1]},1", "becomes": f"{row[1]},2"}
+
+
 def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
-    """A run of 2,000 rows, as many per VM as one may have; a statement over 100 ms fails every hub test."""
+    """A run of 2,000 rows, as many per VM as one may have, measured and entered; a statement over
+    100 ms fails every hub test."""
     rows = [("response-times", f"GET /v1/{number}") for number in range(2000)]
     batches = [rows[at : at + rules.MAX_ROWS] for at in range(0, len(rows), rules.MAX_ROWS)]
     run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(batch)) for batch in batches))
@@ -485,7 +491,15 @@ def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
             measured = [(row["list"], row["entry"]) for row in start(scene, device, job)["rows"]]
             assert len(measured) == rules.MAX_ROWS
             assert end(scene, device, job, rows=[line(row) for row in measured])
-    assert placed(scene) == 1
-    device, job = host(scene)
-    assert len(start(scene, device, job)["results"]) == 2000
-    assert end(scene, device, job)
+    left = set(rows)
+    while placed(scene):
+        for device in (scene.short, scene.room):
+            for job in listed(scene, device):
+                entered = [
+                    (row["list"], row["line"].removeprefix("line of ")) for row in start(scene, device, job)["results"]
+                ]
+                assert len(entered) == rules.MAX_ROWS
+                assert end(scene, device, job, changes=[change(row) for row in entered])
+                left -= set(entered)
+    assert not left
+    assert scene.desk.rows("SELECT count(*) FROM hub.measuring_row WHERE was IS NOT NULL") == [(2000,)]

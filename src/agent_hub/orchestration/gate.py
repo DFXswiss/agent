@@ -21,10 +21,13 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from pydantic import ValidationError
 
 from agent_hub.http.context import HubContext
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Lead, Target, held, leads_of
+from agent_hub.workflowruns.models import RunRequest
+from agent_hub.workflowruns.target import pulls_of
 
 Connection = psycopg.Connection[Any]
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -118,6 +121,20 @@ def _body_pull(_connection: Connection, request: Request) -> list[Target]:
     return _pull(body.get("repo"), body.get("number")) if isinstance(body, dict) else []
 
 
+def _body_run(connection: Connection, request: Request) -> list[Target]:
+    """The open pull request whose branch a start names or the run of a re-run tested."""
+    org = _task(request[0].get("org"))
+    try:
+        body = RunRequest.model_validate(request[1])
+    except ValidationError:
+        return []
+    if not org or org[0].task is None:
+        return []
+    repo = body.repo.lower()
+    numbers = pulls_of(connection, org[0].task, repo, branch=body.branch, run_id=body.run_id)
+    return [target for number in numbers for target in _pull(repo, number)]
+
+
 def _body_task(_connection: Connection, request: Request) -> list[Target]:
     return _task(request[1].get("task_id")) if isinstance(request[1], dict) else []
 
@@ -169,6 +186,7 @@ GUARDED: Mapping[tuple[str, str], Named] = {
     ("POST", "/v1/tasks/{task}/worklogs"): _path_task,
     ("POST", "/v1/tasks/{task}/worklogs/{worklog}/void"): _path_task,
     ("PUT", "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix"): _path_pull,
+    ("POST", "/v1/orgs/{org}/workflow-run-requests"): _body_run,
     ("POST", "/v1/workgroups/{wg}/ci-starts"): _body_pull,
     ("POST", "/v1/workgroups/{wg}/merge-requests"): _body_pull,
     ("POST", "/v1/workgroups/{wg}/merge-requests/{request}/cancel"): _path_request,
@@ -195,6 +213,8 @@ EXEMPT: Mapping[tuple[str, str], str] = {
         "POST",
         "/v1/orgs/{org}/pulls/ignores",
     ): "the organization's list of what its pages leave out, not the pull request",
+    ("PUT", "/v1/orgs/{org}/measuring-setting"): "the organization's setting for its measuring runs, not the task",
+    ("POST", "/v1/vnc/{request}/passes"): "a pass to a screen, which only the person gets, never an orchestrator",
     ("POST", "/v1/orgs/{org}/topics/{topic}/keys/start"): "the numbering of a topic, not the task",
     ("POST", "/v1/workgroups/{wg}/pr-links/pulls"): "which pull request a link means, not an act on it",
     ("POST", "/v1/workgroups/{wg}/mac-booking"): "the workgroup's Mac, not the task",
@@ -210,9 +230,10 @@ def check(  # noqa: PLR0917 - one write, as the pipeline holds it
 ) -> None:
     """Refuse an orchestrator's write on a task or a pull request another orchestrator of the user leads."""
     try:
-        request: Request = (path, json.loads(body) if body else None)
+        parsed = json.loads(body) if body else None
     except (ValueError, RecursionError):
-        return  # the route refuses the body itself
+        parsed = None  # it names no target; the path still does, and a route without a body would not refuse this one
+    request: Request = (path, parsed)
     now = context.clock()
     with context.pool.connection() as connection:
         targets = GUARDED[route](connection, request)

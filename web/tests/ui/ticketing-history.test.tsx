@@ -21,6 +21,7 @@ import {
   TOPIC as WORK_TOPIC,
 } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
+import { reach } from './reach';
 import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
 
 const STRANGER_ID = '0190f000-0000-7000-8000-0000000000ee';
@@ -354,6 +355,30 @@ describe('the history tab', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByTestId('task.history.list')).toBeNull();
     expect(screen.queryByTestId('task.history.empty')).toBeNull();
+  });
+
+  it('opens at its head with more than 100 entries, and brings older ones only when the reader comes back', async () => {
+    const t = await world();
+    const rows = Array.from({ length: 130 }, (_, index) =>
+      row(
+        t,
+        0,
+        'task.fields',
+        { urgency: index % 2 === 0 ? 'high' : 'low' },
+        { at: new Date(Date.UTC(2026, 10, 21, 12, 0, 130 - index)).toISOString() },
+      ),
+    );
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getAllByTestId('task.history.entry')).toHaveLength(100));
+    const older = () => screen.getByTestId('task.history.list.older');
+    // the older end stands in view below the head of the card when the tab opens
+    reach(older());
+    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(100);
+    reach(older(), false);
+    reach(older());
+    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(130);
   });
 
   it('reads at most HISTORY_PAGES audit pages and says how far it read back', async () => {

@@ -426,6 +426,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: settings/personal-rules (remove the rules)
   - Command: `rules clear`
   - State: done
+- Action: mission-show
+  - Screen: – (agent only: the mission every orchestrator of the user shares is the agents' working document, read and written with the agent tool alone; settings/credentials lists its records with their size)
+  - Command: `mission show`, `mission history`
+  - State: done
+- Action: mission-change
+  - Screen: – (agent only, as mission-show; settings/credentials removes a record)
+  - Command: `mission set`, `mission repositories add`, `mission repositories remove`, `mission instructions add`
+  - State: done
 - Action: telegram-status
   - Screen: settings/telegram (the own Telegram bot of the hosted orchestrator, ADR-706: bot ID, username, the linked accounts with their link time, the time the notice on end-to-end encryption was confirmed, never the token; the state the platform reports, `GET /v1/me/telegram`)
   - Command: `telegram status`
@@ -512,12 +520,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `passkey remove --id`
   - State: done
 - Action: release-keys-list
-  - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821)
-  - Command: `release keys` (the registered release keys with the fingerprints and allowed-signers lines the tool computes as the client does, and whether the one key a release needs is there)
+  - Screen: screens/pulls (the card "Production release" of a person with a live release grant of DFXswiss/agent into main, ADR-1821: the first ten keys, and every key on its sub-page `/o/:org/w/:wg/pulls/release-keys`)
+  - Command: `release keys` (the sign-in passkeys and the dedicated release keys, each with its kind, the fingerprint and the allowed-signers line the tool computes as the client does, and whether the one key a release needs is there)
   - State: done
 - Action: release-keys-add
-  - Screen: screens/pulls (the key step in the card "Production release", ADR-1821 section 2), screens/github-pull (the same step and a further key in the release section of the release pull request) and screens/deploy (the two key steps on the approval page of a production deploy request while fewer than two approval keys are active, ADR-849 section 7)
-  - Command: (none: an approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
+  - Screen: screens/pulls (the card "Production release", ADR-1821 section 2), screens/github-pull (the release section of the release pull request) and screens/deploy (the approval page of a production deploy request, ADR-849 section 7): each offers a dedicated key as a quiet option beside a usable sign-in passkey and asks nobody to create one
+  - Command: (none: a dedicated approval key needs the person's authenticator and gesture, ADR-849 section 5, ADR-1528 section 3)
   - State: n/a
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
@@ -533,18 +541,18 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
-  - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
+  - Command: (none: an approval is the person's gesture with their own approval key, a sign-in passkey or a dedicated one, over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
 - Action: release-canary
   - Screen: screens/github-pull (the canary task of the release in the card "Production release": created right after the person's approval, a warning before it without a model access, a failed creation with its reason and "Try again", ADR-1821 section 13)
   - Command: (none: only a person whose approval counts creates it, and the tool cannot approve a release)
   - State: n/a
 - Action: deploy-request-show
-  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key)
+  - Screen: screens/deploy (the approval page `/deploy/:target/:request` of one production deploy request: the proposal opened with the reader key and checked as the gate checks it, the device's status, and the signatures on the platform counted by distinct key, ADR-849 section 7; its sub-page `.../keys` of every approval key with its allowed-signers line)
   - Command: `deploy pending --wg` (the open requests of every target the user reads, opened with the reader key and checked as the page of screens/deploy checks them, with the signatures on the platform counted by distinct key)
   - State: done
 - Action: deploy-approve
-  - Screen: screens/deploy (a signature with one approval passkey that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
+  - Screen: screens/deploy (a signature with one approval key, a sign-in passkey or a dedicated one, that has not signed, over exactly the shown text, sealed to the device and the reader and stored in the target's mailbox, ADR-849 section 7)
   - Command: `deploy sign --key --wg` (a signature with one Ed25519 SSH key that has not signed, over exactly the shown text, after the person's confirmation on a terminal, sealed to the device and the reader and stored, a store the person confirms with the passkey when the hub asks, ADR-1750; a passkey signature stays the person's gesture on the page, ADR-1528 section 3)
   - State: done
 - Action: deploy-targets-list
@@ -627,6 +635,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: home-overview
   - Screen: screens/home (the three numbers of the open tasks at the top of the start page over every organization: in progress, waiting for a question, no agent; contracts/changes/HOME-COUNTS.md; the tiles and their sum `open_total` over every organization as the hub sums them, contracts/changes/HOME-TOTALS.md)
   - Command: `status --overview --org`
+  - State: done
+- Action: open-steps
+  - Screen: screens/home (the steps that wait for the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
+  - Command: `status --steps`
   - State: done
 - Action: home-overview-list
   - Screen: screens/home (a number of the overview: exactly its tasks, `?show=working|waiting|no_agent`; the states `working`, `waiting`, `no-agent` of the tool)
@@ -952,11 +964,11 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `session show --session`
   - State: done
 - Action: session-workvm
-  - Screen: screens/session (work VM panel and runtime, KOR-29)
+  - Screen: screens/session (work VM panel and measured runtime, KOR-29, ADR-3022)
   - Command: `session workvm --session`
   - State: done
 - Action: task-workvm-items
-  - Screen: screens/task (work VM runs and states in the chat)
+  - Screen: screens/task (work VM runs and states in the chat, those stored before ADR-3022)
   - Command: `task show`, `task follow`
   - State: done
 - Action: test-runs
@@ -966,6 +978,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: platform-browser
   - Screen: screens/session (tab Browser: action record as text, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
   - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
+  - State: done
+- Action: screen-take-over
+  - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
+  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -1077,6 +1093,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
   - Command: `pr ci-starts --wg --before`
   - State: done
+- Action: workflow-run-start
+  - Screen: – (agent only: the hub starts or re-runs a permitted GitHub workflow for the user's local agent and hosted orchestrator, contracts/changes/WORKFLOW-RUNS.md; a person starts one on GitHub)
+  - Command: `workflow-run start --repo --workflow --branch --org --key`, `workflow-run rerun --repo --run --all --org --key`
+  - State: done
+- Action: workflow-run-view
+  - Screen: – (agent only: a request with its outcome, the permitted workflows and the newest runs the hub keeps of a repository)
+  - Command: `workflow-run show --org`, `workflow-run list --repo --branch --org`
+  - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": whose word lets the hub merge which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
   - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`
@@ -1171,7 +1195,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: community-moderate
   - Screen: screens/community (mute, unmute, muted users)
-  - Command: `community mutes`, `community mute|unmute --user`
+  - Command: `community mutes --before --limit`, `community mute|unmute --user`
   - State: done
 - Action: community-key
   - Screen: screens/community (key request, serving requests of others; background job)
@@ -1216,6 +1240,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: orchestrators-watch
   - Screen: – (agent only: the tasks the passes of the user's orchestrators watch, ADR-2807)
   - Command: `mission watch add|remove|list`
+  - State: done
+- Action: orchestrators-passes
+  - Screen: – (agent only: the passes the platform starts for the hosted orchestrator, ADR-2807)
+  - Command: `mission passes show|pause|resume`
   - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
@@ -1295,7 +1323,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: monitors-list
   - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, the figures `total` and `by_state`, and the monitor chip in the task list, ADR-940 §8)
-  - Command: `monitor list` (the same figures, total and by_state, in its first line, then each monitor with its state)
+  - Command: `monitor list --state --before --limit` (the same figures, total and by_state, in its first line, then each monitor with its state)
   - State: done
 - Action: monitor-view
   - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)
@@ -1476,6 +1504,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: pull-overview-setting
   - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
   - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
+  - State: done
+- Action: merge-rules
+  - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
+  - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
   - State: done
 - Action: measuring-runs
   - Screen: – (agent only until the page of the measuring runs: the runs of develop per repository with their state and counts, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)
@@ -1748,6 +1780,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: release-overview-show
 - Route: `POST /v1/workgroups/{wg}/release-approvals`
   - Actions: release-approve
+- Route: `POST /v1/vnc/{request}/passes`
+  - Actions: screen-take-over
 - Route: `DELETE /v1/me/registration`
   - Actions: register
 - Route: `PUT /v1/me/settings`
@@ -1828,6 +1862,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: attention-view, home-overview
 - Route: `GET /v1/orgs/{org}/deploy-attention`
   - Actions: deploy-pending
+- Route: `GET /v1/orgs/{org}/tasks`
+  - Actions: tasks-overview, tasks-dashboard
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `POST /v1/orgs/{org}/milestones`
@@ -1836,6 +1872,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestones-overview, milestones-all, milestones-home, task-milestones
 - Route: `GET /v1/orgs/{org}/milestones/{milestone}`
   - Actions: milestone-detail, milestone-edit
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/prs`
+  - Actions: milestone-detail
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/tasks`
+  - Actions: milestone-detail
+- Route: `GET /v1/orgs/{org}/milestones/{milestone}/items`
+  - Actions: milestone-detail
 - Route: `PUT /v1/orgs/{org}/milestones/{milestone}`
   - Actions: milestone-edit
 - Route: `POST /v1/orgs/{org}/milestones/{milestone}/cancel`
@@ -1856,6 +1898,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
+- Route: `GET /v1/me/open-steps`
+  - Actions: open-steps
 - Route: `GET /v1/me/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `GET /v1/orgs/{org}/people/agents`
@@ -2010,6 +2054,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pull-overview-setting
 - Route: `PUT /v1/orgs/{org}/pull-overview`
   - Actions: pull-overview-setting
+- Route: `GET /v1/orgs/{org}/merge-rules`
+  - Actions: merge-rules
+- Route: `PUT /v1/orgs/{org}/merge-rules`
+  - Actions: merge-rules
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
@@ -2321,7 +2369,7 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
-- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch
+- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch, orchestrators-passes
   - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
   - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
   - Reason: ADR-2807: one mission, never the same work twice or against each other
@@ -2340,7 +2388,7 @@ Every request is audited with its agent for its user.
   - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
-  - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
+  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's
 - Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while both `org_kas` and `org_subscriptions` are on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
   - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
   - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1)
@@ -2416,11 +2464,17 @@ persons.
 - Step: next:human_only
   - Way without a person: `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4)
   - Kind: outside
+- Step: action:screen-take-over
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b)
+  - Kind: outside
+- Step: next:screen_not_opened
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen; only the person's own click on the page makes a link that opens it, ADR-106 §3a)
+  - Kind: outside
 - Step: next:deploy_refused
   - Way without a person: `deploy pending` and `deploy sign` read and check every request without a person; the signature itself is made by a key the target's receiving device lists, which lies outside the platform by design, and a session or script never signs (ADR-849 sections 1 and 6)
   - Kind: outside
 - Step: next:vnc_target
-  - Way without a person: `vnc --login --session --task` names exactly one screen; taking a screen over by VNC is for the user's own identity by design, never a model (ADR-106 §1); without a person a login's check for humans is given up with `subscriptions check --relay`
+  - Way without a person: `vnc --login --session --task --mac` names exactly one screen, which opens for the person (ADR-106 §3b); without a person a login's check for humans is given up with `subscriptions check --relay`
   - Kind: outside
 - Step: action:github-accounts
   - Way without a person: `github connect --from-gh`, `github connect --token` (a further own account through an existing token; the device page needs a person at GitHub)
@@ -2563,4 +2617,10 @@ persons.
   - Kind: built
 - Step: next:mode_needs_instruction
   - Way without a person: `task mode on --task --mode` (the agent of an account outside a platform session, also of an account of an agent alone; a session switches a mode on with the operation task.mode and a quote of the instruction it was given, ADR-098 §3)
+  - Kind: built
+- Step: next:mission_base_stale
+  - Way without a person: `mission show --doc`, then `mission set --doc --base-version --base-record` (the agent reads the version another orchestrator or the user stored meanwhile and writes on it)
+  - Kind: built
+- Step: next:orchestrator_only
+  - Way without a person: `mission show`, `mission set` (a local agent of the user and the user's hosted orchestrator read and write the shared mission by themselves; the agent of a task's session works on its instruction and needs none of it)
   - Kind: built

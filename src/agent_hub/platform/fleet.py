@@ -7,7 +7,8 @@ Anyone else is `403 forbidden`. Every read is recorded by the pipeline (`read.pl
 
 **Operational data only.** IDs, kinds, states, sizes, presence, versions, samples and counts. Names of orgs,
 workgroups, members and device labels are sealed and stay with the clients (the web shows a name only where the admin
-decrypts it itself); `name_hint` is the hardware name the runner proposed. No title and no text of any org; a work VM
+decrypts it itself); `name_hint` is the hardware name the runner proposed and `host_name` the host name of a platform
+device (operational metadata, ADR-3033). No title and no text of any org; a work VM
 names the ID of its session's task and a CI VM the name of its check; the head commit, repository and pull request of
 that check go only to a reader who is an active member of the VM's org (`ci_pulls`, `ci_pulls_for`), never in the
 shared answer; the only text is the reason a platform operator wrote for the `pause` of a device.
@@ -30,11 +31,15 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   that gets no work, `agent_hub.device.runner_version.state_json`), `runner_commit` (the release commit its runner
   named on its last connection, null while it named none), `start_failures` (rule E-78 point 6, task
   01a29cae: the starts that failed there in the hub's window and whether they take it out of the placement,
-  `agent_hub.scheduler.health.state_json`), the capacity
+  `agent_hub.scheduler.health.state_json`), `feature_difference` (rule E-78: the features by which a platform device
+  differs from the common ones of the listed platform devices, `agent_hub.device.parity`; null for a device that does
+  not differ or is not compared), the capacity
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
-  `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
+  `capacity` is the number of CPUs), `name_hint` (absent while none is known), `host_name` (the host name of a platform
+  device, its own name for display, `agent_hub.device.host_name`, ADR-3033; absent while none is known and always for
+  an org device), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
@@ -134,8 +139,8 @@ import psycopg
 from agent_hub import vm_size
 from agent_hub.capacity import starts
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device import runner_version
-from agent_hub.device.features import CENTRAL_HOST
+from agent_hub.device import parity, runner_version
+from agent_hub.device.features import CENTRAL_HOST, central_host_sql
 from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.monitoring.read import (
@@ -216,12 +221,12 @@ KIND_SQL = (
 
 CENTRAL_HOSTS_MAX = paging.CAP_LARGE
 CENTRAL_HOSTS_SQL = (
-    "SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND (%s = ANY(d.features)"
-    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id)) ORDER BY d.id LIMIT %s"
+    f"SELECT d.id FROM hub.device d WHERE d.state <> 'removed' AND {central_host_sql('d')} ORDER BY d.id LIMIT %s"
 )
-"""The central executors' hosts (module docstring, "Runner devices only"): a device that announced
-`host.central_executor`, or that a central certificate names (a probe of the certificate's primary key, whose first
-column is the device). One small read per answer; the reads of the list then leave these IDs out by `NOT (d.id =
+"""The central executors' hosts (module docstring, "Runner devices only") that are not removed, by the shared rule
+`agent_hub.device.features.central_host_sql`: a device that announced `host.central_executor`, or that a central
+certificate names (a probe of the certificate's primary key, whose first column is the device). One small read per
+answer; the reads of the list then leave these IDs out by `NOT (d.id =
 ANY(...))` - an empty array while there is none - so their plans stay those of the reads without the rule (measured for
 #1945: the rule as a predicate per VM row took the summary's read over 100 ms)."""
 
@@ -509,8 +514,8 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_LOAD = 17
-"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 17 device columns."""
+_DEVICE_LOAD = 19
+"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 19 device columns."""
 DEVICE_KEYS_SQL = (
     "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
     " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s"
@@ -523,7 +528,7 @@ DEVICE_DETAILS_SQL = (
     " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
     " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
     f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-    f" d.runner_commit, {LOAD_COLUMNS}"
+    f" d.runner_commit, d.host_name, d.features, {LOAD_COLUMNS}"
     " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
     " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE d.state <> 'removed' ORDER BY k.n"
@@ -554,6 +559,8 @@ def _devices(
     # rule E-78 point 6, task 01a29cae: the start failures of the listed devices in one statement (`health.failures`)
     failed = health.failures(connection, now, ids)
     samples = newest_samples(connection, "device", ids)
+    # rule E-78: the platform's runner devices announce the same features; no statement of its own
+    apart = parity.differences({row[0]: row[18] for row in rows if parity.compared(row[1], row[2], row[18])})
     online = online_after(now, online_seconds)
     devices = []
     for row in rows:
@@ -581,8 +588,12 @@ def _devices(
                 "runner_commit": row[16],
                 # the starts that failed there in the window and whether they take it out of the placement
                 "start_failures": health.state_json(failed.get(row[0], 0)),
+                # the features by which the device differs from the other platform devices; None: it does not
+                "feature_difference": apart.get(row[0]),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
+                # ADR-3033: the host name of a platform device, its own name (absent while none is known)
+                **({} if row[17] is None else {"host_name": row[17]}),
                 "latest": sample,
                 "stale": is_stale(view(sample), now),
                 "cpu_share": cpu_share(view(sample), capacity),

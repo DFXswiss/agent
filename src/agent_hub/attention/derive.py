@@ -5,6 +5,13 @@ that an open question (rule 3a) comes before the record of every other rule but 
 `BEFORE_ANSWER` (`credit_empty`, `device_missing`, `quota_choice`) of any rule (ADR-076 addendum 2026-12-14):
 
 1. task `closed` → `done/closed`;
+1a. the task is an open step, a task a session captured with `person.request` (`Inputs.step_of`, ADR-2911) →
+   `needs_decision/assigned` (ref: the user it waits for) until it is closed, whatever else happens to it: also one
+   for the owner of the asking task, one the person began and one an agent works on or failed at. So it never
+   leaves its person's list before it is done, and its `since` stays the time it was recorded. When the other rules
+   give a record of `BEFORE_ANSWER`, the agent on the step waits for credit, a device or model quota: the record names
+   that reason beside its own (`Attention.need`), so the people who can help are told
+   (`agent_hub.attention.store`, step 4);
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
 2a. the main session is live (not `stopped`/`failed`) and waits:
    a. it is held by the urgency rule (ADR-1148 section 7: an open row of `hub.urgency_hold`, read only while the
@@ -112,7 +119,18 @@ from uuid import UUID
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 ASCENDING, DESCENDING = "since_asc", "since_desc"
+PULL_LATE = (
+    "pull_late_silent",
+    "pull_late_change_unread",
+    "pull_late_merge_unknown",
+    "pull_late_carry_pending",
+    "pull_late_light_missing",
+    "pull_late_review2_unread",
+)
+"""The hub did not start the review or the light checks of a pull request in time: one reason per cause of
+`agent_hub.coordinator.machine.LATE_CAUSES`, in the order of the steps to the merge."""
 PULL_LACKS = (
+    *PULL_LATE,
     "pull_draft",
     "pull_conflict",
     "pull_checks_red",
@@ -127,7 +145,9 @@ PULL_LACKS = (
     "pull_hub_merge",
 )
 """Rule 6: what an open pull request of an idle task lacks when it does not wait for a person's merge, the furthest
-from its merge first (`agent_hub.attention.pulls` finds the code): it is a draft, conflicts, has a failed check, a
+from its merge first (`agent_hub.attention.pulls` finds the code): the hub did not start its review or its light checks
+in time (an error of the hub, so it stands before everything the task's agent does), it is a draft, conflicts, has a
+failed check, a
 review with defects, a missing review, checks that did not run or still run, waits for a named person, is held by
 another condition, has no decision of the hub yet, is not read by the hub, or lacks nothing and the hub merges it."""
 CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
@@ -258,7 +278,7 @@ BEFORE_ANSWER = frozenset({"credit_empty", "device_missing", "quota_choice"})
 """Rule 3a (ADR-076 addendum 2026-12-14): the `needs_decision` reasons of every other rule that come before an open
 question - credit, a device, model quota: without them the answer cannot run."""
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
-"""Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
+"""Rules 1a (ADR-2911) and 6 (ADR-351): a task captured for a person waits for that person (ref kind `user`)."""
 IDLE = "idle"
 """Rule 6: the agent ended its turn and nothing is open."""
 UNSTARTED = "unstarted"
@@ -587,6 +607,9 @@ class Inputs:
     """The main session has an open hold of the urgency rule (ADR-1148; read only while its switch is on)."""
     assigned_to: UUID | None = None
     """The person a task with status `todo` is assigned to when that is not its owner (ADR-351), else None."""
+    step_of: UUID | None = None
+    """The person an open step waits for (ADR-2911): the assignee of a task a `person.request` captured, its owner
+    included and whatever its status, or its owner while nobody is assigned; None for every other task."""
     github_wait_until: datetime | None = None
     """The earliest end of the GitHub quota waits of the task's live sessions (HOT-52), else None."""
     retry_until: datetime | None = None
@@ -606,14 +629,15 @@ class Inputs:
 
 @dataclass(frozen=True)
 class Attention:
-    """A derived record: category, reason, the object the next action refers to and, for a quota wait, when the
-    task continues by itself."""
+    """A derived record: category, reason, the object the next action refers to, for a quota wait, when the task
+    continues by itself, and for an open step what the agent on it waits for (rule 1a)."""
 
     category: str
     reason: str
     ref_kind: str | None = None
     ref_id: UUID | None = None
     wait_until: datetime | None = None
+    need: str | None = None
 
 
 def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
@@ -710,7 +734,7 @@ def _idle(inputs: Inputs) -> Attention:
     credit = IDLE_REASONS.get(inputs.main_reason or "")
     if credit is not None:
         return _session(credit, inputs.main_id)
-    if inputs.main_id is None and inputs.assigned_to is not None:
+    if inputs.assigned_to is not None and inputs.main_id is None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
     held = _held_pulls(inputs)
     if held is not None:
@@ -765,7 +789,10 @@ def derive(inputs: Inputs) -> Attention:
     if inputs.task_state == "closed":
         return Attention(DONE, CLOSED)
     rest = _ended(inputs) or _last_turn(inputs) or _timed(inputs) or _by_state(inputs)
+    needed = rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER
+    if inputs.step_of is not None:
+        return Attention(*ASSIGNED, "user", inputs.step_of, need=rest.reason if needed else None)
     asked = _asked(inputs)
-    if asked is None or (rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER):
+    if asked is None or needed:
         return rest
     return asked

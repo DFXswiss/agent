@@ -1,6 +1,7 @@
-// U-WEB-ui-lists-scroll (06-web.md section 12.4): the form `byScroll` of the shared windowed list - rows come when an end
-// is near or the Tab key reaches it, one page at a time, within the bound of rows, without a control and without taking
-// the focus; a failed read keeps the rows and is repeated on request only.
+// U-WEB-ui-lists-scroll (06-web.md section 12.4): what a list page relies on (the lists of a GitHub owner first) - rows
+// come when an end is near or the Tab key reaches it, one page at a time, within the bound of rows and without a
+// control; a failed read keeps the rows and is repeated on request only. Where the focus goes is held by
+// `windowed-list.test.tsx`.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
@@ -32,7 +33,6 @@ const view = (props: Props) => (
       page={2}
       maxRows={6}
       testId="list"
-      byScroll
       {...props}
     />
   </I18nProvider>
@@ -96,13 +96,14 @@ describe('a list that brings rows while scrolling', () => {
 
   it('reads the next page once at the loaded end and shows it when it arrives', () => {
     const onLoadMore = vi.fn();
-    const paging = { hasMore: true, onLoadMore, loading: false };
+    const paging = { hasMore: true, onLoadMore, loading: false, failed: false };
     const list = render(view({ items: make(4), ...paging }));
     end('older');
     expect(onLoadMore).toHaveBeenCalledTimes(1);
     list.rerender(view({ items: make(4), ...paging, loading: true }));
     expect(screen.getByTestId('list.older')).toHaveTextContent('Loading…');
-    expect(end('older')).toBe(false);
+    end('older');
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
     list.rerender(view({ items: make(8), ...paging }));
     expect(shown()).toEqual(span(0, 6));
     expect(onLoadMore).toHaveBeenCalledTimes(1);
@@ -110,48 +111,51 @@ describe('a list that brings rows while scrolling', () => {
 
   it('says a failed read at its end, keeps the rows and reads again on request only', () => {
     const onLoadMore = vi.fn();
-    const paging = { hasMore: true, onLoadMore, loading: false };
-    const list = render(view({ items: make(9), ...paging, failed: true }));
+    const paging = { hasMore: true, onLoadMore, loading: false, failed: true };
+    const list = render(view({ items: make(9), ...paging }));
     // rows that are loaded still come, also for the Tab key: the end is no failed one yet
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('list.retry')).toBeNull();
     expect(screen.getByTestId('list.older')).toHaveAttribute('tabindex', '0');
     expect(screen.getByRole('group', { name: 'Loading…' })).toBe(screen.getByTestId('list.older'));
     act(() => screen.getByTestId('list.older').focus());
     expect(shown()).toEqual(span(0, 6));
     expect(onLoadMore).not.toHaveBeenCalled();
-    list.rerender(view({ items: make(4), ...paging, failed: true }));
-    expect(screen.getByRole('alert')).toHaveTextContent('The next entries could not be loaded.');
+    list.rerender(view({ items: make(4), ...paging }));
+    expect(screen.getByTestId('list.older')).toHaveTextContent('The next entries could not be loaded.');
     expect(shown()).toEqual(span(0, 4));
-    expect(end('older')).toBe(false);
+    end('older');
     act(() => screen.getByTestId('list.older').focus());
     expect(onLoadMore).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('list.retry'));
     expect(onLoadMore).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('list.older')).toHaveFocus();
   });
 
-  it('leaves the focus where it is, sends one that waits at the end to the first new row', () => {
-    render(view({ items: make(20) }));
-    act(() => screen.getAllByTestId('row')[3]!.focus());
-    end('older');
-    expect(screen.getAllByTestId('row')[3]).toHaveFocus();
-    // the Tab key reaches the end
+  it('sends the focus that waits at the end to the first row of the last page, also after a failed read', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false };
+    const list = render(view({ items: make(4), ...paging, failed: true }));
+    fireEvent.click(screen.getByTestId('list.retry'));
+    list.rerender(view({ items: make(4), ...paging, loading: true }));
+    // the focus stays at the row the page follows; the next Tab reaches the end and waits there
+    expect(document.activeElement).toHaveAttribute('data-key', 'r3');
     act(() => screen.getByTestId('list.older').focus());
-    expect(shown()).toEqual(span(2, 8));
-    expect(document.activeElement).toHaveAttribute('data-key', 'r6');
+    expect(screen.getByTestId('list.older')).toHaveFocus();
+    // the last page: nothing more can be read, and the end goes once the focus went on
+    list.rerender(view({ items: make(6), ...paging, hasMore: false }));
+    expect(shown()).toEqual(span(0, 6));
+    expect(document.activeElement).toHaveAttribute('data-key', 'r4');
+    expect(screen.queryByTestId('list.older')).toBeNull();
   });
 
-  it('moves the focus to the nearest row shown when the window drops its row', () => {
-    render(view({ items: make(20) }));
-    act(() => screen.getAllByTestId('row')[0]!.focus());
-    end('older');
-    end('older');
-    expect(shown()).toEqual(span(2, 8));
-    expect(document.activeElement).toHaveAttribute('data-key', 'r2');
-    act(() => screen.getAllByTestId('row')[5]!.focus());
-    end('newer');
-    expect(shown()).toEqual(span(0, 6));
-    expect(document.activeElement).toHaveAttribute('data-key', 'r5');
+  it('sends the focus to the last row when the last page brings none', () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const paging = { hasMore: true, onLoadMore: vi.fn(), loading: false };
+    const list = render(view({ items: make(4), ...paging }));
+    act(() => screen.getByTestId('list.older').focus());
+    list.rerender(view({ items: make(4), ...paging, loading: true }));
+    list.rerender(view({ items: make(4), ...paging, hasMore: false }));
+    expect(document.activeElement).toHaveAttribute('data-key', 'r3');
+    expect(screen.queryByTestId('list.older')).toBeNull();
   });
 
   it('reads on below the empty state, and works by keyboard without an observer', () => {

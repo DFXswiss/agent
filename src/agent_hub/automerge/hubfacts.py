@@ -154,6 +154,7 @@ from agent_hub.automerge import (
     declared,
     heldchecks,
     holds,
+    mergerules,
     release_hold,
     review_columns,
     selfmerge,
@@ -254,6 +255,10 @@ LIGHT_UNREAD = "light_unread"
 of the head or the merge commit, or the workflow runs while the lifecycle requires workflows. `light_missing` is false
 then as well, so the start of the light checks (`agent_hub.prflow.start`) tells unknown from not missing by this fact.
 No part of auto-merge's facts key or decision (`facts_of`)."""
+MIGRATIONS_UNREAD = "migrations_unread"
+"""The kept fact, only ever `True`, of a build whose `migrations` is `failure` because the checks of the head or the
+migration series of the base did not read, not because a migration failed: the status of a resting task
+(`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
 MEMO_S = 30
 """How long `AppRead` gives an answer again without asking GitHub, in seconds of the reader's clock (module docstring,
 "Read"): far shorter than any rebuild (`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long
@@ -904,10 +909,20 @@ def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
 def _without_hub_status(
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
-    """The lists without the hub's own status `HUB_STATUS`, which is no check of the head (its docstring)."""
+    """The lists without the hub's own statuses (`checks.HUB_STATUSES`: `HUB_STATUS` and the entry of the light checks),
+    which are no checks of the head (their docstrings)."""
     if lists is None:
         return None
-    return lists[0], [status for status in lists[1] if status.get("context") != HUB_STATUS]
+    return lists[0], [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
+
+
+def _mergeable(pull: Mapping[str, Any], lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None) -> bool:
+    """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses, which are no checks
+    (ADR-2915); `lists` are the head's check runs and statuses, None unread."""
+    if pull.get("mergeable") is not True:
+        return False
+    state = pull.get("mergeable_state")
+    return state == "clean" or (state == "unstable" and lists is not None and checks.only_hub_statuses_open(*lists))
 
 
 async def _check_facts(
@@ -915,30 +930,31 @@ async def _check_facts(
     config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
     files: list[dict[str, Any]] | None,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
-    """`checks`, `light_missing`, `red_checks`, `migrations` (the hub's own judgement of the changed `files`,
-    `rules.migrations.state`), what the lifecycle still waits for by name
+    """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
+    the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
     (`checks.LIFECYCLE_OPEN`, only when something is open), the checks the lifecycle ignores (`checks.IGNORED`, only
     when there are some, for the governed release alone) and what the link's named checks need (`Checked`:
     `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
-    name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
-    `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    name), and `LIGHT_UNREAD` and `MIGRATIONS_UNREAD` where they did not read; with `triage` (the pull request
+    of a task in the working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
-    head_lists = _without_hub_status(await check_lists(read, repo, head))
+    listed = await check_lists(read, repo, head)
+    head_lists = _without_hub_status(listed)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
-    both = None
-    if head_lists is not None and merge_lists is not None:
-        both = (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
+    both = (
+        None
+        if head_lists is None or merge_lists is None
+        else (head_lists[0] + merge_lists[0], head_lists[1] + merge_lists[1])
+    )
     try:
-        migrations = (
-            "failure"
-            if head_lists is None
-            else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
+        migrations: str | None = (
+            None if head_lists is None else await rules["migrations"].state(read, repo, base_ref, head_lists[1], files)
         )
     except GitHubAppError as error:
         _swallow(error)
-        migrations = "failure"
+        migrations = None
     checks_fact, light_missing, unread = "failure", False, both is None
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
@@ -984,8 +1000,10 @@ async def _check_facts(
         check_details.KEY: details,
         "checks": checks_fact,
         "light_missing": light_missing,
+        "mergeable": _mergeable(pull, listed),
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
-        "migrations": migrations,
+        "migrations": migrations or "failure",
+        **({MIGRATIONS_UNREAD: True} if migrations is None else {}),
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **(
@@ -1195,12 +1213,21 @@ SUMMARY_BOTH = "summary_both"
 its repository requires, the English and the German one (`rules.text.wording`). False holds Ready alone
 (`conditions.ready_wanted`, `agent_hub.operations.readying.refusal_of`); a merge never asks it, so it is no part of the
 facts key (`facts_of`). Kept facts built before it lack it, which holds nothing."""
+TEXT_VERSION = "summary-words"
+"""The version of the text check (`rules.text`): a new one has the title and text of every open pull request judged
+once more (`agent_hub.contexts.watch.text_mark`), so the task of one that breaks a new rule is told although nothing
+of the pull request moved (ADR-702, amendment of 2026-12-26)."""
+TEXT_CHECK = "text_check"
+"""The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
+request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
+decision (`UNKEYED`, `facts_of`)."""
 GITHUB_MERGE = "github_merge"
 """The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
 only for the governed release pull request `staging` -> `main` (`_github_merge`), whose page and executor name the true
 reason (ADR-1821 section 12, `release.merge_word`); the fact `mergeable` stays true for `clean` alone, as auto-merge
-asks. No part of auto-merge's facts key or decision (`facts_of`)."""
+asks, and for an `unstable` the hub's own statuses alone cause (`checks.only_hub_statuses_open`). No part of
+auto-merge's facts key or decision (`facts_of`)."""
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 REVIEWS_ON_HEAD = "reviews_on_head"
@@ -1338,10 +1365,10 @@ async def build(
         "base_default": base_ref == default,
         "base_excluded": base_ref in _listed(config.get("a38"), "exclude", ()),
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
-        "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
         **_github_merge(repo, base_ref, pull),
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
+        TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
@@ -1404,8 +1431,9 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at",)
-"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`)."""
+UNKEYED = ("head_at", TEXT_CHECK)
+"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), and the version of
+the text check says nothing of the pull request."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -1511,10 +1539,11 @@ builds them anyway, and the changes keep every build. One that cannot be merged 
 `REBUILD_UNMERGEABLE_S`: two minutes before."""
 _RENEWABLE = (
     "(p.review1_on_head AND p.review1_result = 'no_defect' AND ((p.review2_on_head AND p.review2_result = 'no_defect')"
-    " OR (lower(r.full_name) || ' ' || p.base) = ANY(%(review2_after)s::text[])) AND f.built_at < %(renew)s)"
+    " OR (%(self_merge)s AND " + mergerules.NAMED + ")) AND f.built_at < %(renew)s)"
 )
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`): both, or
-Review 1 alone where Review 2 follows the merge (`selfmerge.REVIEW2_AFTER`, `_params`). Whatever its checks say and
+Review 1 alone where the setting of the repository and the base names it (`mergerules.NAMED`, whoever's pull request
+it is; `_params`: only while the hub merges by itself). Whatever its checks say and
 whether it changed since, so its decision always names what holds it."""
 _RENEWAL_RANK = _RANK.replace(f" WHEN {_CHANGED} THEN 3", f" WHEN {_RENEWABLE} THEN 2.5 WHEN {_CHANGED} THEN 3", 1)
 """`_RANK` with the renewals (`_RENEWABLE`) right before the mere changes (rank 3), for a build on a renewal's turn
@@ -1653,10 +1682,10 @@ class Due:
 
 
 def _params(now: datetime) -> dict[str, Any]:
-    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and the repositories and bases whose Review 2
-    follows the merge (`selfmerge.review2_after`), none while its switch is off."""
+    """The times of `_STALE`, `_FAILED`, `_RETRYING` and `_RENEWABLE`, and whether the hub merges by itself, without
+    which no Review 2 follows a merge (`selfmerge.on`)."""
     return {
-        "review2_after": [f"{repo} {base}" for repo, base in sorted(selfmerge.REVIEW2_AFTER)] if selfmerge.on() else [],
+        "self_merge": selfmerge.on(),
         "stale": now - timedelta(seconds=REBUILD_S),
         "stale_unmergeable": now - timedelta(seconds=REBUILD_UNMERGEABLE_S),
         "retry": now - timedelta(seconds=FAILED_RETRY_S),
@@ -2472,9 +2501,11 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
-    for name in (*alone, checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS):
-        # the Ready rule's, the light start's, the release executor's, the tree's or the release page's alone: never
-        # part of auto-merge's key or decision; of the named earlier pull requests only `earlier_open` is
+    kept_apart = (checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS, mergerules.KEY)
+    for name in (*alone, MIGRATIONS_UNREAD, *kept_apart):
+        # the Ready rule's, the light start's, a resting task's, the release executor's, the tree's or the release
+        # page's alone: never part of auto-merge's key or decision; of the named earlier pull requests only
+        # `earlier_open` is, and the setting of the merge is a condition, no fact (`selfmerge.review2_after`)
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

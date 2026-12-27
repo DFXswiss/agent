@@ -12,7 +12,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -290,6 +290,7 @@ def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_se
     assert decide() >= 1
     assert statuses() == ["merge_allowed"]
     _deliver(owner, pull, "status", "agent/hub")
+    _deliver(owner, pull, "status", "agent/light-checks")
     assert facts.FactsAssessor().assess(owner, pull) is not None
     assert decide() == 0
     assert statuses() == ["merge_allowed"]
@@ -330,6 +331,12 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
         return str(found[0]), str(found[1]), found[2]
 
     before = row()
+    # the entry of the light checks (ADR-2915) is stored but is no part of the rollup, whatever it says
+    for seq, state in ((11, "pending"), (12, "failure"), (13, "success")):
+        deliver("agent/light-checks", state, seq)
+        assert row() == before
+    stored = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = 'agent/light-checks'").fetchall()
+    assert stored == [("success",)]
     # the first appearance of the hub's status (always `success`) changes the rollup once: counted as GitHub counts
     # it, and nothing moved
     deliver("agent/hub", "success", 1)
@@ -456,11 +463,11 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
-    assert "review" not in columns
+    assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
     assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
-    assert "review" not in off.split(" FROM ", 1)[0]
+    assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (
         on.replace(" " + review_columns.NAMED + ",", "").replace(
             ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"
@@ -476,7 +483,8 @@ def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts
 ) -> None:
     """Review 2 of #2296, defect 1: the review columns alone authorize nothing while the switch is on. A row whose
     columns the reader counted from comments before the switch reads as missing until a record of exactly the head
-    carries the run with the same result; a record of another head or of another result does not."""
+    carries the run with the same result; a record of another head does not. A record of the head with a merge blocker
+    holds whatever the columns say (ADR-1153, amendment of 2026-12-27)."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     owner.execute(RECORDED, (pull.repo_id,))
 
@@ -489,7 +497,7 @@ def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts
     record_reviews(owner, pull.repo_id, head="b" * 40)
     assert reviews() == ("missing", "missing")
     record_reviews(owner, pull.repo_id, results=("no_defect", "defects"))
-    assert reviews() == ("clean", "missing")
+    assert reviews() == ("clean", "defects")
 
 
 def test_the_default_assessor_follows_the_switch_of_the_process(
@@ -793,6 +801,95 @@ def test_the_hub_s_own_ready_is_undone_only_for_a_hold_its_request_had_not_judge
     assert rows == (1 if expected is True else 0,)
 
 
+def _changes(owner: psycopg.Connection[Any], pull: store.Pull, *changes: tuple[int, str]) -> None:
+    """The draft changes the reader recorded of the pull request, each `seconds` after `READY_AT` to the value."""
+    for seconds, value in changes:
+        owner.execute(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " VALUES (%s, %s, %s, 7, %s, 'draft', %s, %s, 'read')",
+            (
+                uuid7(),
+                ORG,
+                pull.repo_id,
+                READY_AT + timedelta(seconds=seconds),
+                "false" if value == "true" else "true",
+                value,
+            ),
+        )
+
+
+def _held_again(owner: psycopg.Connection[Any], by: str) -> store.Pull:
+    """A pull request out of draft whose timeline names a person's draft and, after it, a Ready of a bot or of the hub
+    at `READY_AT` as its newest event."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    events = draft_hold.ready_hold([_out(by), _draft(PERSON, -5)])
+    _facts_set(owner, [pull.repo_id], {"draft_hold": "held", hubfacts.READY_HOLD: events})
+    if by == "hub":
+        _hub_ready(owner, pull, -1, "claimed")
+    return pull
+
+
+@pytest.mark.parametrize("by", ["other", "hub"])
+def test_a_person_s_ready_the_timeline_misses_together_with_the_draft_before_it_is_never_undone(
+    owner: psycopg.Connection[Any], by: str
+) -> None:
+    """The to-do of #2801: GitHub's timeline names neither the draft set after the older Ready of a bot or the hub nor
+    the person's Ready after that. The reader recorded both, so who took the pull request out of draft is unknown: no
+    `draft_hold` is planned, and one recorded before waits without a claim."""
+    pull = _held_again(owner, by)
+    now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
+
+    def holds() -> int:
+        jobs.decide(
+            owner, pull.repo_id, 7, now=now, known=known, budget=10, assessor=facts.FactsAssessor(), mode=store.LIVE
+        )
+        rows = owner.execute(
+            "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'draft_hold'", (pull.repo_id,)
+        ).fetchone()
+        assert rows is not None
+        return int(rows[0])
+
+    row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "draft_hold", "recorded-before", {}, now)
+    owner.execute("UPDATE hub.core_pull SET node_id = 'PR_node' WHERE repo_id = %s", (pull.repo_id,))
+    found = live._revalidated(owner, row, facts.FactsAssessor(), now)
+    assert isinstance(found, live.Write)  # without the reader's changes the older Ready is the newest: held back
+    _changes(owner, pull, (2, "false"), (600, "true"), (900, "false"))
+    assessed = facts.FactsAssessor().assess(owner, pull)
+    assert assessed is not None
+    assert (assessed.holds, assessed.send_back) == (("draft_hold:held",), None)
+    assert live._revalidated(owner, row, facts.FactsAssessor(), now) == live.DEFERRED
+    assert holds() == 0
+
+
+@pytest.mark.parametrize("by", ["other", "hub"])
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ([], True),  # the reader recorded none yet: the timeline is all there is
+        ([(2, "false")], True),  # that Ready itself
+        ([(-3, "false")], True),  # by two clocks
+        ([(600, "false")], True),  # read by the reconciliation
+        ([(-300, "true"), (2, "false")], True),  # the draft the hold is about
+        ([(-3, "true"), (2, "false")], True),  # the same draft, set right before that Ready
+        ([(0, "true"), (2, "false")], True),
+        ([(-600, "false"), (-300, "true"), (2, "false")], True),  # older changes say nothing
+        ([(601, "false")], None),  # too late for that Ready: another one
+        ([(60, "true")], None),  # a draft since: the Ready after it is missing here as well
+        ([(2, "false"), (60, "true"), (90, "false")], None),
+        ([(2, "false"), (90, "false")], None),  # two Readies: a draft between them was not recorded
+    ],
+)
+def test_a_draft_or_ready_change_newer_than_the_newest_event_makes_the_answer_unknown(
+    owner: psycopg.Connection[Any], by: str, changes: list[tuple[int, str]], *, expected: bool | None
+) -> None:
+    pull = _held_again(owner, by)
+    _changes(owner, pull, *changes)
+    found = facts.FactsAssessor().assess(owner, pull)
+    assert found is not None
+    assert found.send_back is expected
+
+
 def test_the_assessment_carries_the_holds_of_the_ready_rule() -> None:
     """WP-29b (Review 1 of #1939, ADR-1905): the assessment carries the Ready rule's hold from the kept facts as built
     (read for a request by `draft_hold.hold_for`); kept facts that do not name it (built before it) read as unknown,
@@ -839,6 +936,7 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     _red_check(owner, pull, "unit 2", 41)
     _red_check(owner, pull, "cancel older runs", 43)
     _red_check(owner, pull, "agent/hub", 44, kind="status")
+    _red_check(owner, pull, "agent/light-checks", 46, kind="status")
     assert limited() == (41, 42)
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
@@ -889,3 +987,8 @@ def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -
     assert (after.review2, after.review2_after, after.merge_allowed) == ("missing", True, True)
     assert facts.assessment_of(replace(unreviewed, draft=True), NOW, review2_after=True).ready_allowed
     assert not facts.assessment_of(unreviewed, NOW).merge_allowed
+    # a merge blocker of a Review 2 that is there holds both (amendment of 2026-12-27)
+    blocked = facts.assessment_of(replace(unreviewed, review2="defects"), NOW, review2_after=True)
+    assert (blocked.merge_allowed, blocked.explanation) == (False, "review2")
+    draft = replace(unreviewed, review2="defects", draft=True)
+    assert not facts.assessment_of(draft, NOW, review2_after=True).ready_allowed

@@ -63,11 +63,19 @@
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
     },
+    "agent_guest.hublink": {
+      "CALL_TIMEOUT_S": "transport",
+      "ENROLL_DEADLINE_S": "transport",
+      "_retry_after": "format"
+    },
     "agent_guest.journal": {
       "MAX_WAIT_SECONDS": "transport"
     },
     "agent_guest.mcp_tools._forward.__init__": {
       "WORKVM_MARGIN_SECONDS": "transport"
+    },
+    "agent_guest.mcp_tools.get_reference": {
+      "READER_SECONDS": "transport"
     },
     "agent_guest.mcp_tools.request_operation": {
       "STEP_SECONDS": "transport"
@@ -96,6 +104,9 @@
     },
     "agent_guest.run_timeout": {
       "MAX_SECONDS": "format"
+    },
+    "agent_guest.rules_notice": {
+      "OUT_SECONDS": "transport"
     },
     "agent_guest.schema": {
       "_Walk.choice": "format"
@@ -163,6 +174,12 @@
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
     },
+    "agent_runner.ci.measuring": {
+      "RETRY_S": "transport"
+    },
+    "agent_runner.ci.measuring_program": {
+      "RESERVE_S": "transport"
+    },
     "agent_runner.ci.placed": {
       "CLAIM_RETRY_S": "transport"
     },
@@ -217,6 +234,8 @@
       "_common": "format"
     },
     "agent_runner.github.gitsend": {
+      "DROP_S": "transport",
+      "HELD_S": "transport",
       "STALE_MAX": "transport",
       "STALE_S": "transport"
     },
@@ -395,6 +414,9 @@
     "agent_runner.requests.service": {
       "RESPOND_DELAYS": "transport"
     },
+    "agent_runner.runplace.modelaccess": {
+      "SHELL_SECONDS": "transport"
+    },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
@@ -515,6 +537,10 @@
       "SELFTEST_TIMEOUT_S": "physics",
       "TUI_TIMEOUT_S": "physics"
     },
+    "agent_runner.vm.guest_hub": {
+      "LINK_S": "transport",
+      "READ_S": "transport"
+    },
     "agent_runner.vm.lifecycle": {
       "WG_WAIT_NOTED_S": "format"
     },
@@ -558,10 +584,14 @@
     },
     "agent_runner.workvm.jobmemory": {
       "CLOCK_SLACK": "format",
+      "DISK_MARGIN": "transport",
+      "DISK_SLOW_MS": "format",
+      "DISK_TIMEOUT": "transport",
       "FETCH_TIMEOUT": "transport",
       "MAX_INTERVAL_MS": "format",
       "MAX_STEP_MS": "format",
-      "MAX_TIME_MS": "format"
+      "MAX_TIME_MS": "format",
+      "SHELL_SLACK": "transport"
     },
     "agent_runner.workvm.journal": {
       "ANSWER_ATTEMPTS": "transport",
@@ -575,6 +605,7 @@
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
       "LINK_PHASE_SECONDS": "transport",
+      "POLL_AFTER_MIN": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",
@@ -601,7 +632,8 @@
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
-      "POLL_SECONDS": "transport"
+      "POLL_SECONDS": "transport",
+      "SETTLED_SECONDS": "transport"
     },
     "agent_runner.workvm.unsaved": {
       "FIND_TIMEOUT": "transport",
@@ -625,6 +657,9 @@
     },
     "agent_guest.codex_runtime": {
       "MCP_STARTUP_SECONDS": "transport"
+    },
+    "agent_guest.hook_addons.notice": {
+      "TOLD_SECONDS": "transport"
     },
     "agent_guest.relay_gateway": {
       "CONNECT_TIMEOUT": "transport",

@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["milestone_id", "uuid"],
+    ["link_id", "uuid"],
+    ["marked_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(milestone_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "writer": [
+      "a mark is inserted by the triggers of a kept state and removed by the job, never changed (ADR-1049 section 3,",
+      "migration 20261226105659_milestone_pr_state)"
+    ]
+  }
+}

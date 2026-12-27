@@ -39,7 +39,7 @@ The route adds no revoke or edit action; besides its read-log row it writes only
 ### 2. What counts
 
 - Accounts: every enabled current user member once, also one without any access; a disabled account is listed without figures and counts in no total, so no zero is made up for it.
-- Permanent access: sign-in passkeys that are not removed (an approval passkey of ADR-849 is no sign-in and never counts) plus agent pairings in state `active`, of the enabled accounts.
+- Permanent access: sign-in passkeys that are not removed (a dedicated approval passkey of ADR-849 is no sign-in and never counts; a sign-in passkey that also approves counts once, as a sign-in) plus agent pairings in state `active`, of the enabled accounts.
 - Browser sessions: not ended, not expired and signed in with a passkey that is not removed; they stand apart from the permanent access.
 - Removed passkeys and agent pairings that are not active (never claimed, or revoked) count only as inactive, never in an active figure.
 - Devices: the organization's active device members by kind (`org`, `platform`); they are the workspace's devices and are never attributed to a person, and the platform's root is no member at all.
@@ -73,7 +73,7 @@ The first page asks for them (`hub.org_access_totals.requested_at`, at most once
 The job `orgs.access_totals` counts every organization asked for in the last ten minutes whose totals are missing or older than a minute, in steps of at most 200 members, each a transaction of its own under the organization's advisory lock (`agent_hub.orgs.access_totals`).
 The route answers the stored totals with the time of their count and says whether a count runs or is due (`counting`); before the first count the page says it counts.
 A partial index `browser_session_live` on `(user_id, expires_at) WHERE ended_at IS NULL` keeps the read of the valid sessions from growing with the sessions the hub keeps forever (E-66).
-Measured at 1,000 members with their history on a work VM with 1 core: the slowest call 37.4 ms, the slowest statement 8.0 ms, the slowest step of the job 13.3 ms (hub-call inventory M66).
+Measured at 1,000 members with their history on a work VM with 1 core: the slowest call 37.4 ms, the slowest statement 8.0 ms, the slowest step of the job 13.3 ms (hub-call inventory V-PR3143, until #3143 M66).
 
 ## Consequences
 

@@ -74,7 +74,7 @@ Status: Accepted (2026-12-26).
     Text above it belongs into a topic or an entry, and a number follows a text that shrank by more than 1500 bytes.
     The personal rules and the organization's skills are not counted: they are not the platform's text.
 
-The sizes of this step, the most of any combination of the switches, in lines / bytes:
+The sizes of the first step, the most of any combination of the switches, in lines / bytes:
 
 | Role | Before | After |
 | --- | --- | --- |
@@ -83,6 +83,55 @@ The sizes of this step, the most of any combination of the switches, in lines / 
 | `analysis` | 1951 / 160801 | 1303 / 99779 |
 | `hosted` | 1951 / 162165 | 1407 / 111457 |
 | `orchestrator` | 1951 / 161191 | 1310 / 101423 |
+
+## Addendum: the sections for one kind of work or one role are topics (#3125)
+
+- The sections on the work VM, the dedicated Mac, the platform browser and the migrations, those of the working modes `test`, `monitor` and `coordinator`, and those of the process analysis, the hosted orchestrator and the orchestrator session of a task are topics.
+  What a session can break before it reads a topic stays in the core in one or two sentences.
+  [session-rules-mapping.md](../session-rules-mapping.md) names for every statement where it stands now, or why it was deleted; every later step extends it.
+- After the rules `agent_guest.harness.render` writes `## Topics`: one line per topic the session can read, with its `when` line, by the same filter as the answer of `get_reference`.
+  A session cannot ask for a topic it does not know, so the index is part of the prompt.
+- The three briefs at the end of the context (process analysis, hosted orchestrator, orchestrator session) are gone: the core holds a block for each of these roles, so a role is told once.
+- The line of the runner keeps naming the sections `Working mode: <name>`; the section "Working modes" of the core maps each name to its topic, and the section of `auto_merge` stays for now.
+
+The size now also counts the lines the runner adds to the context of a session, in their longest form for each session: the working modes, the rights profile, the size of the work VMs and, for a subagent, its own line.
+`tests/platform/images/test_harness_reference.py` takes them from the runner's own functions, so a longer line there counts as well.
+
+The sizes with this step, with the index and without the briefs, both columns with the lines of the runner, in lines / bytes:
+
+| Role | Before | After |
+| --- | --- | --- |
+| `main` | 1266 / 100418 | 996 / 81545 |
+| `subagent` | 1267 / 100825 | 984 / 80670 |
+| `analysis` | 1299 / 101305 | 944 / 76761 |
+| `hosted` | 1403 / 112779 | 968 / 78604 |
+| `orchestrator` | 1306 / 103132 | 967 / 78679 |
+
+## Addendum: the small core
+
+- `RULES.md` is the core of point 1: the first section says how a session works its task through, what it decides itself and the five reasons a person is needed for.
+  The sections after it say who instructs a session, where work happens, what holds for secrets and production, what holds for a change of a repository and its tests and what ends a turn.
+  What a session can break without reading a topic stays, for every role it holds for; [session-rules-mapping.md](../session-rules-mapping.md), "Step 4", names where every other statement went.
+- After the rules `agent_guest.harness.rules_text` writes `## Operations`, the types the session may request, from the files of the reference, and `## Topics`.
+  The types stand grouped by their area, and topics that one moment calls for share one line of the index.
+  The list of the platform tools is gone: every tool carries its description and its schema.
+  A resumed conversation is handed the same text (ADR-3132); it is at most 12 900 bytes, within the 24 000 bytes that notice hands over.
+- The lines the runner adds are short for a guest with the contract change `HARNESS-CORE` (`contracts/changes/HARNESS-CORE.md`); an older guest gets the former ones, whose words its rules refer to.
+- The bound of point 1 replaces the sizes of point 10: 200 lines, 24 000 bytes and 120 characters in a line, the same for every role, profile and combination of the switches, also for a session that was restarted or starts without its saved state.
+  The test takes the lines of the runner from the runner's own functions, and its message sends new text into a topic.
+
+The sizes with this step, both columns with the lines of the runner, in lines / bytes:
+
+| Role | Before | After |
+| --- | --- | --- |
+| `main` | 473 / 37169 | 183 / 13828 |
+| `subagent` | 458 / 36021 | 156 / 11422 |
+| `analysis` | 409 / 31574 | 154 / 10705 |
+| `hosted` | 427 / 32962 | 160 / 11099 |
+| `orchestrator` | 439 / 33840 | 173 / 12467 |
+
+A restarted session reads one line and 121 bytes more.
+One that starts without its earlier conversation or saved state reads at most three lines and 349 bytes more; the runner says there what happened and where to go on, in half the lines it took before.
 
 ## Consequences
 

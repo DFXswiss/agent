@@ -26,7 +26,8 @@ from agent_hub.monitoring.read import STALE_SECONDS
 from agent_hub.platform import fleet, fleet_store, routes
 from agent_hub.scheduler.core import LOAD_KEYS
 from agent_hub.scheduler.load import OCCUPYING
-from tests.platform.hub.conftest import start_hub
+from agent_runner.sync import ws as runner_ws
+from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -1043,6 +1044,38 @@ def test_the_first_read_after_a_pause_says_outdated_and_the_next_read_is_current
     assert (fresh["outdated"], fresh["built_at"]) == (False, format_time(watch.hub.clock()))
 
 
+def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, migrated_db: HubDatabase) -> None:
+    """`fleet_store.Copies`: a process's copy names its answer by `seq` and `built_at` together. When the row of
+    `hub.fleet_answer` is deleted and written anew, `seq` starts again; once it reaches the number of the copy with
+    another answer, the next read gets that answer, never the copy (matched by the number alone, it was served)."""
+    reader = admin(watch)
+    before = read(reader)
+    settled(reader)
+    app: Any = reader.browser.base.app
+    held = fleet_store.copies_of(app.state).copy
+    assert held is not None
+    assert before["devices"]
+    built_at = held.built_at + timedelta(seconds=1)
+    with migrated_db.admin() as connection, connection.transaction():
+        found = connection.execute("SELECT overview, checks::text, marks::text FROM hub.fleet_answer").fetchone()
+        assert found is not None
+        other = json.loads(bytes(found[0]))
+        other["devices"] = []
+        connection.execute("DELETE FROM hub.fleet_answer")
+        # the row as the builders write it anew, once its number has counted up again to the one of the copy
+        connection.execute(
+            "INSERT INTO hub.fleet_answer (id, seq, began_at, wanted, built_at, overview, checks, marks)"
+            " VALUES (1, %s, now(), false, %s, %s, %s::jsonb, %s::jsonb)",
+            (held.seq, built_at, fleet.encode(other), found[1], found[2]),
+        )
+    response = reader.browser.get(ROUTE)
+    assert response.status_code == 200, response.text
+    assert (response.json()["devices"], response.json()["built_at"]) == ([], format_time(built_at))
+    copy = fleet_store.copies_of(app.state).copy
+    assert copy is not None
+    assert (copy.seq, copy.built_at) == (held.seq, built_at)
+
+
 async def kept(builder: fleet_store.Builds, seconds: float) -> None:
     """A read on `builder`'s own event loop, then `seconds` of its span, then its stop."""
     builder.ask()
@@ -1510,6 +1543,44 @@ def test_a_device_named_after_its_hardware(watch: Watch) -> None:
     devices = {item["device_id"]: item for item in read(reader)["devices"]}
     assert devices[watch.own.id]["name_hint"] == "Mac Studio M5 Ultra"
     assert "name_hint" not in devices[watch.shared.id]
+
+
+def test_a_platform_device_named_by_its_host_name(watch: Watch) -> None:
+    """ADR-3033: `host_name` of a platform device beside its hardware name; absent while none is known and for an
+    organization's own device, for which `hub.device.host_name` stays empty."""
+    reader = admin(watch)
+    watch.desk.execute("UPDATE hub.device SET host_name = 'runner-07' WHERE id = %s", watch.shared.id)
+    devices = {item["device_id"]: item for item in read(reader)["devices"]}
+    assert devices[watch.shared.id]["host_name"] == "runner-07"
+    assert "host_name" not in devices[watch.own.id]
+
+
+def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) -> None:
+    """Rule E-78 (contracts/changes/FEATURE-DIFFERENCE.md): one platform device announces the CI features beside others
+    that do not, one lacks a common feature; an organization's device and one that never connected are not compared."""
+    common = (*runner_ws.FEATURES, *runner_ws.CENTRAL_FEATURES)
+    reader = admin(watch)
+    pool = [watch.world.device("platform").id for _ in range(3)]
+    silent = watch.world.device("platform").id
+
+    def announce(device: str, *features: str) -> None:
+        watch.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", list(features), device)
+
+    def shown() -> dict[str, Any]:
+        return {item["device_id"]: item["feature_difference"] for item in read(reader)["devices"]}
+
+    watch.desk.execute("UPDATE hub.device SET features = %s WHERE kind = 'platform'", list(common))
+    watch.desk.execute("UPDATE hub.device SET state = 'active' WHERE kind = 'platform'")
+    announce(silent)
+    announce(watch.own.id, "vnc")
+    assert set(shown().values()) == {None}
+    announce(pool[0], *common, runner_ws.CI_CHECKS)
+    announce(pool[1], *common[1:])
+    found = shown()
+    assert found.pop(pool[0]) == {"extra": [runner_ws.CI_CHECKS], "missing": []}
+    assert found.pop(pool[1]) == {"extra": [], "missing": [common[0]]}
+    assert {pool[2], silent, watch.own.id} <= set(found)
+    assert set(found.values()) == {None}
 
 
 def test_an_empty_platform(hub: Any) -> None:

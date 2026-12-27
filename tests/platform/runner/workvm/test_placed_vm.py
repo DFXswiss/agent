@@ -159,7 +159,6 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
     assert vm.id not in vms.placed_jobs
-    assert vm.id not in vms.requested
 
 
 @pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
@@ -411,6 +410,38 @@ def test_an_idle_vm_stops_starts_at_the_next_call_and_goes_after_its_keep_time(w
 
     world.run(body)
     assert world.events == []
+
+
+def test_a_placed_vm_whose_end_was_not_confirmed_starts_again_at_the_next_call(world: World) -> None:
+    """Review 1 of #3189: left `stopping`, it was reported gone. The next call ends it, and is refused while that
+    fails."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+
+        async def state() -> str:
+            found = await records.get(vms.deps.db, vm.id)
+            assert found is not None
+            return found.state
+
+        await records.update(vms.deps.db, vm.id, state="stopping")
+        world.fail = {"halt"}
+        with pytest.raises(remote.CallFailed):
+            await version(shell)
+        assert await state() == "stopping"
+        world.fail = set()
+        assert await version(shell) == jobs.HELPER_VERSION
+        assert await state() == "running"
+        assert [name for name, _ in world.calls].count("halt") == 2
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
 
 
 def test_the_vm_of_a_closed_task_ends_its_placement(world: World) -> None:

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the measuring run is the one start of heavy tests without a person's order for each time; no push, pull request, label or workflow starts one.
-Built in steps: the state of a run, its start and stop by hand, the placement of its VMs and the program they run are there; the pull request, the page and the nightly start follow in pull requests of their own.
+Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run and its pull request and the nightly start are there; the entries of the repositories and the page follow in pull requests of their own.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -22,10 +22,13 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 1. A run belongs to one core repository and one commit: the head of develop at the start, as the hub last read it together with its two lists.
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
    At most one run per repository is under way; a second start joins it.
-2. The hub's clock starts at most one run per repository and night, a person any number after each other.
-3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and a last one enters the results.
+2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
+   It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute.
+   A hub that restarts at that hour, as during a release, starts the run when it is back, and a change of the clocks gives neither two runs nor none.
+   Only the hub of production has a night: one fixed line of the code names the environment, no switch.
+3. A run is a list of jobs, and a job is one VM: one per test run, one per batch of endpoints, and the last ones enter the results.
    The hub plans them from the two lists of develop it holds itself ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)), so no VM reads a list.
-   One VM renews at most 200 rows, so that its report stays below 100 ms ([E-87](../KONZEPT.md#e-87)).
+   One VM renews or enters at most 200 rows, so that its report stays below 100 ms ([E-87](../KONZEPT.md#e-87)).
    The VM that enters the results is placed first, then the longest job.
 4. The repository's own scripts run, measure and enter.
    The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.
@@ -33,12 +36,17 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 6. A red test run and an endpoint over 100 ms are results and are never repeated.
    A VM the platform lost gave no result for its open rows: its job is placed once more for them, and after a second loss they stay as they were and are named as not finished.
    A VM a device refused before it existed ran nothing, so it costs no repetition.
-7. A run with at least one result opens a pull request; a run without any fails and opens none.
+7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then, fails and opens none.
+   It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.
+   A repository has one branch for it, `measuring/results`, and at most one open pull request.
+   While one is open, the next run writes a new commit to it that merges develop, never by force, and it then holds the newest result per row of its last five runs.
 8. The hub keeps the names, results and times of the rows, and never a file or an output.
    They are the next values of exactly the two lists the owner's exception to [E-67](../KONZEPT.md#e-67) covers ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 6).
-   The list files with the results entered never reach the hub; how they get into the commit comes with the pull request's part.
+   The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
+   A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
+   The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
-   No other environment gets a real credential for it: there a run goes up to the finished commit and text against the stand-in for GitHub.
+   No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.
 10. A repository joins by its entry in `src/agent_hub/measuring/repositories.json` and by nothing else.
     The file is empty until the VMs of a run are built, so that no run starts that cannot end.
 11. An administrator of the organization starts a run for one repository or for all, and stops one; every member reads the runs.
@@ -51,6 +59,26 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
     The order carries no command; the repository describes at the commit how a row is measured and entered.
 14. A VM that measures endpoints is the only measuring VM of its device and goes to a device with a low load.
     The device stays open to the work of people, so the VM checks itself for a disturbance and reports a disturbed row as not finished.
+15. The hub writes the commit and the pull request itself, with DFX Agent's App and the operation `measuring.results` ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
+    The operation can write only the two list files, only to the branch of point 7 and only a pull request from there into develop.
+    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`).
+    The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
+    A pass that fails is repeated; six hours after its last VM the run fails with the reason, and at once when no further pass could change it.
+16. A person merges the pull request.
+    The hub orders no review and no fix for it, never takes it out of draft and never asks for its merge, because those need a model or a person's decision (`agent_hub.prflow.measured`).
+    It knows the pull request by its own row of the finished run alone: repository, number and head.
+    No title, label, branch or author makes another pull request one, and a commit somebody adds ends the exemption.
+17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
+    That holds for checks that are workflows on GitHub.
+    The platform's own CI checks of a repository (`.agent/ci.json`) belong to pull requests of a session, so this pull request gets none of them.
+    Such a repository needs no exemption: GitHub demands none of these checks for a merge, and the person who merges sees the results in the text.
+18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
+19. A VM downloads its source itself: the measured commit and, when it measures, the repositories its entry names in `beside`, each at the head of develop at the start of the run.
+    Those stand in directories of their own at the root of the VM, `/<alias>` or `/<name>`, so a page can be measured with the backend it calls.
+    The device asks for the links once the VM is there, and a job of the hub gets them from GitHub with the App's operation `measuring.source`, which only reads: no request waits for GitHub, and no link is old when the VM uses it.
+    This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish`: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
+    A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
+    A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
 
 ## Consequences
 

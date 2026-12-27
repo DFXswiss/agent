@@ -379,5 +379,17 @@ describe('the token use per hour', () => {
     expect(await within(section).findByTestId('uplot')).toHaveTextContent(
       'Tokenverbrauch pro Stunde: DFX Workspace · Claude | 2 Mrd.',
     );
+    expect(within(section).queryByTestId('subscriptions.hours.incomplete')).toBeNull();
+  });
+
+  it('names the bars incomplete while the hub still sums hours of the range', async () => {
+    const t = await world();
+    t.client.on(HOURS, () => ({ ...hours(), prepared: false }));
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions', 'de');
+    const section = await screen.findByTestId('subscriptions.hours');
+    expect(await within(section).findByTestId('subscriptions.hours.incomplete')).toHaveTextContent(
+      'Der Tokenverbrauch wird noch zusammengezählt: Ältere Stunden können fehlen.',
+    );
+    expect(within(section).getByTestId('uplot')).toBeInTheDocument();
   });
 });

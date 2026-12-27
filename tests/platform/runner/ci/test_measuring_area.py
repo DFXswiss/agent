@@ -12,9 +12,19 @@ from typing import Any
 import pytest
 
 from agent_runner.ci import area as ci_area
-from agent_runner.ci.area import MEASURING_COMMAND, MEASURING_DIR, MEASURING_PROGRAM, SECONDS_ENV, Area, Check, owner_of
+from agent_runner.ci.area import (
+    BESIDE_SCRIPT,
+    MEASURING_COMMAND,
+    MEASURING_DIR,
+    MEASURING_PROGRAM,
+    SECONDS_ENV,
+    Area,
+    Check,
+    Source,
+    owner_of,
+)
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm.jobs import ShellResult
+from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
 
 from ..workvm.kit import FakeHelper, World
@@ -22,6 +32,7 @@ from .kit import ORG, PR_SESSION, PR_TASK, WG
 from .test_placed_area import FILES, URL, head_archive
 
 ORDER = b'{"kind": "test"}'
+BESIDE = "https://codeload.github.com/invented-org/api/legacy.tar.gz/abc?token=t"
 REPORT = json.dumps({"outcome": "done", "reason": None, "rows": []}).encode()
 
 
@@ -33,8 +44,13 @@ class Vm(FakeHelper):
         self.report = report
         self.put: dict[str, bytes] = {}
         self.refuses: str | None = None
+        self.made: list[str] = []
+        """The directories of the repositories beside the measured one."""
 
     async def __call__(self, vm: Any, argv: Sequence[str], **kwargs: Any) -> ShellResult:
+        if BESIDE_SCRIPT in argv:
+            self.made.append(argv[-1])
+            return ShellResult(int(argv[-1] == self.refuses), b"", False)
         name = argv[-1].removeprefix(MEASURING_DIR + "/")
         if argv[2] != "/bin/sh" or name == argv[-1]:
             return await super().__call__(vm, argv, **kwargs)
@@ -50,7 +66,7 @@ def world(runner_dsn: str, tmp_path: Path) -> World:
     assert migrate(runner_dsn).status == "applied"
     found = World(dsn=runner_dsn, tmp=tmp_path)
     found.scripts[MEASURING_COMMAND] = (b"", "exited", 0)
-    found.browser.codeload[URL] = head_archive()
+    found.browser.codeload[URL] = found.browser.codeload[BESIDE] = head_archive()
     return found
 
 
@@ -58,13 +74,23 @@ async def _no_audit(item: Mapping[str, Any]) -> None:
     del item
 
 
-def _measure(world: World, vm: Vm, *, cancelled: bool = False) -> Check | None:
+def _measure(
+    world: World,
+    vm: Vm,
+    links: Sequence[Source] | None = ((None, URL),),
+    *,
+    cancelled: bool = False,
+) -> Check | None:
     world.helper = vm
+
+    async def sources() -> list[Source] | None:
+        assert world.instances  # asked once the VM is there, so the links are fresh
+        return None if links is None else list(links)
 
     async def main(workvms: WorkVms) -> Check | None:
         area = Area(workvms, _no_audit, world.logs.append, poll_s=0.0)
         owner = owner_of({"org_id": ORG, "wg_id": WG, "task_id": PR_TASK, "session_id": PR_SESSION})
-        task = asyncio.ensure_future(area.measure(owner, URL, cpus=4, timeout_seconds=600, order=ORDER))
+        task = asyncio.ensure_future(area.measure(owner, sources, cpus=4, timeout_seconds=600, order=ORDER))
         if cancelled:
             while not world.started:
                 await asyncio.sleep(0)
@@ -98,6 +124,18 @@ def test_a_report_that_is_missing_or_too_large_is_none(world: World, answer: She
     assert (found.state, found.report) == ("passed", None)
 
 
+def test_a_vm_that_does_not_give_its_report_has_none(world: World) -> None:
+    class Silent(Vm):
+        async def __call__(self, vm: Any, argv: Sequence[str], **kwargs: Any) -> ShellResult:
+            if argv[-1].endswith("/report.json"):
+                raise WorkVmError("workvm_unresponsive")
+            return await super().__call__(vm, argv, **kwargs)
+
+    found = _measure(world, Silent(world, ShellResult(0, REPORT, False)))
+    assert found is not None
+    assert (found.state, found.report) == ("passed", None)
+
+
 def test_a_program_that_failed_leaves_no_report(world: World) -> None:
     world.scripts[MEASURING_COMMAND] = (b"", "exited", 1)
     found = _measure(world, Vm(world, ShellResult(0, REPORT, False)))
@@ -111,6 +149,32 @@ def test_a_vm_that_takes_no_order_starts_nothing(world: World) -> None:
     found = _measure(world, vm)
     assert found is not None
     assert (found.state, found.reason, found.report) == ("error", "transfer_failed", None)
+    assert world.started == []
+
+
+def test_the_repositories_beside_the_measured_one_get_directories_of_their_own(world: World) -> None:
+    vm = Vm(world, ShellResult(0, REPORT, False))
+    found = _measure(world, vm, [(None, URL), ("api", BESIDE)])
+    assert found is not None
+    assert (found.state, vm.made) == ("passed", ["/api"])
+    assert world.browser.uploads == [(WORKSPACE, FILES), ("/api", FILES)]
+    assert not any("token=t" in line for line in world.logs)
+
+
+def test_a_directory_the_vm_has_already_takes_no_repository(world: World) -> None:
+    vm = Vm(world, ShellResult(0, REPORT, False))
+    vm.refuses = "/usr"
+    found = _measure(world, vm, [(None, URL), ("usr", BESIDE)])
+    assert found is not None
+    assert (found.state, found.reason) == ("error", "transfer_failed")
+    assert world.browser.uploads == [(WORKSPACE, FILES)]
+    assert world.started == []
+
+
+def test_a_vm_without_a_source_starts_nothing(world: World) -> None:
+    found = _measure(world, Vm(world, ShellResult(0, REPORT, False)), None)
+    assert found is not None
+    assert (found.state, found.reason, found.report) == ("error", "no_source", None)
     assert world.started == []
 
 

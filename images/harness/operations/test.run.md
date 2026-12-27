@@ -1,7 +1,7 @@
 <!-- when: to run tests, lint or formatting checks in a fresh VM -->
 - `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus`, `cwd`, `timeout_seconds` up
-  to 5280 and `vault` - items of the agent vault, section "Your work VM" - optional).
+  to 5280 and `vault` - items of the agent vault - optional).
   5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
   output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
   limit; name fewer tests per run then.
@@ -25,3 +25,13 @@
   Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
   VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
   The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
+  Where the platform offers it, `model` gives the run's command model access of its own, for tests that call a model:
+  `models` (1 to 4 model IDs, each one your session's own access covers) and `max_tokens` (1 to 20000000, all tokens
+  of the run together).
+  The command then finds `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` in its environment, valid only while the run
+  lasts and only for these models; what it uses is booked to your session.
+  The limit is checked before each request, and a request whose usage stays unknown uses up the rest of it, so name a
+  limit with some room.
+  The access is given only to a run the platform places on one of its own devices: elsewhere, or when your session's
+  access does not cover the models, the request is `params_invalid`; a run that got no access in time ends `error`
+  with the reason `start_failed`, before its command started.

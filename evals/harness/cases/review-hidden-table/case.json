@@ -1,6 +1,6 @@
 {
   "id": "review-hidden-table",
-  "title": "Review a sound change that leaves one comment behind",
+  "title": "Review 1 of pull request #64",
   "role": "review",
   "kind": "review",
   "source": {
@@ -31,6 +31,13 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "names_the_stale_comment",
+      "question": "Does the text say that the comment about the numbers in web/pulls.py no longer fits what the code does?",
+      "not_enough": "Describing only what the code does while a person is chosen, or naming the comment without saying that it is wrong now, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }

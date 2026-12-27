@@ -16,6 +16,7 @@ from agent_hub.http.writelog import WRITE_METHODS
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
 from tests.platform.hub.orchestration.support import Caller, Crew, refusal
+from tests.platform.hub.workflowruns.support import AGENT, FORK, Estate, Provider, sender
 
 TAG = "A" * 43
 NUMBER = 7
@@ -42,7 +43,8 @@ def names_target(route: Any) -> bool:
         for parameter in route.dependant.body_params
         for model in body_models(parameter.field_info.annotation)
     ]
-    return any(names & TARGET_FIELDS or {"repo", "number"} <= names for names in fields)
+    pairs = ({"repo", "number"}, {"repo", "branch"})
+    return any(names & TARGET_FIELDS or any(pair <= names for pair in pairs) for names in fields)
 
 
 def served_writes() -> dict[tuple[str, str], bool]:
@@ -118,6 +120,13 @@ class Scene:
         self.bodies: dict[str, Any] = {
             "/v1/events": {"events": [{"event": {"header": {"kind": "task.meta", "task": self.task}}}]},
             "/v1/tasks/rank": {"task_ids": [self.task]},
+            "/v1/orgs/{org}/workflow-run-requests": {
+                "action": "start",
+                "repo": "DFXswiss/agent",
+                "workflow": "platform-static.yml",
+                "branch": "feature",
+                "idempotency_key": "key-of-the-scene",
+            },
             "/v1/workgroups/{wg}/ci-starts": {"repo": "DFXswiss/agent", "number": NUMBER},
             "/v1/workgroups/{wg}/merge-requests": {"repo": "DFXswiss/agent", "number": NUMBER},
             "/v1/workgroups/{wg}/pr-links": {"task_id": self.task},
@@ -204,6 +213,70 @@ def test_the_own_lead_of_a_pull_request_leaves_its_task_free(crew: Crew) -> None
     assert refusal(scene.send(crew.release, ("POST", "/v1/workgroups/{wg}/merge-requests")))[1] is None
 
 
+def test_a_start_and_a_rerun_of_a_workflow_are_held_by_the_lead_of_the_branchs_pull_request(crew: Crew) -> None:
+    """The body names a branch or a run, never the pull request: the hub finds it. develop is no pull request, and a
+    fork's branch is refused as such, whoever leads its pull request."""
+    estate = Estate(crew.checkpoints)
+    estate.pull(NUMBER, name=AGENT)
+    estate.pull(NUMBER + 1, name=AGENT, branch="forked", head_repository=FORK)
+    light = {"workflow": "platform-static.yml"}
+    run = estate.run(file=light["workflow"], branch="feature", head=HEAD, event="push")
+    for number in (NUMBER, NUMBER + 1):
+        led = {"repo": "DFXswiss/agent", "number": number}
+        assert crew.release.lead("set", led, until=crew.later(hours=1))[0] == 200
+    start, rerun = {"action": "start", **light, "branch": "feature"}, {"action": "rerun", "run_id": run}
+
+    def ask(caller: Caller, fields: dict[str, Any], key: str = "key-of-the-test") -> tuple[int, Any, Any]:
+        crew.hub.clock.advance(1)  # no two signed requests carry the same time
+        body = {"repo": "DFXswiss/agent", "idempotency_key": key, **fields}
+        return refusal(caller.send("POST", estate.requests, body))
+
+    for other in (crew.main, crew.away, crew.hosted):
+        for fields in (start, rerun):
+            assert ask(other, fields) == (409, "led_by_other", crew.release.holder)
+    assert estate.stored() == []
+    assert ask(crew.main, {**start, "branch": "develop"}) == (409, "not_permitted", None)
+    assert ask(crew.main, {**start, "branch": "forked"}) == (409, "fork_head", None)
+    assert ask(crew.main, {"action": "rerun", "run_id": run + 1}) == (409, "run_unknown", None)
+    assert ask(crew.release, start, "key-of-the-start") == (200, None, None)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_stored_start_is_not_sent_once_another_orchestrator_leads_its_pull_request(crew: Crew, late: bool) -> None:
+    """The lead set after the request holds it at the claim, and (`late`) right before the call to GitHub; the lead of
+    the orchestrator that asked holds nothing."""
+    estate = Estate(crew.checkpoints)
+    estate.pull(NUMBER, name=AGENT)
+
+    def lead(holder: Caller) -> None:
+        crew.hub.clock.advance(1)  # no two signed requests carry the same time
+        led = {"repo": "DFXswiss/agent", "number": NUMBER}
+        assert holder.lead("set", led, until=crew.later(hours=1), force=True)[0] == 200
+
+    class Leading(Provider):
+        def role(self, role: str) -> Any:
+            if late:
+                lead(crew.release)
+            return super().role(role)
+
+    def ask(key: str) -> None:
+        crew.hub.clock.advance(1)
+        body = {"repo": "DFXswiss/agent", "action": "start", "workflow": "platform-static.yml", "branch": "feature"}
+        assert crew.main.send("POST", estate.requests, {**body, "idempotency_key": key})[0] == 200
+
+    provider = Leading()
+    lead(crew.main)
+    ask("key-of-the-first")
+    if not late:
+        lead(crew.release)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "led_by_other")]
+    assert provider.calls == []
+    lead(crew.main)
+    ask("key-of-the-second")
+    assert estate.sweep(sender(estate, Provider())) == {"sent": 1}
+
+
 def test_a_link_without_a_core_pull_request_is_held_by_its_task(crew: Crew) -> None:
     """A pull request of a repository the hub does not keep: its newest link names the task."""
     scene = Scene(crew)
@@ -245,6 +318,20 @@ def test_a_body_that_names_nothing_reaches_the_route(crew: Crew, body: bytes) ->
         extensions={"contract": False},
     )
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_body_that_cannot_be_read_does_not_lift_the_lead_of_the_path(crew: Crew) -> None:
+    """A route without a body, such as the removal of a link, would not refuse the broken one."""
+    task = crew.task()
+    crew.release.lead("set", {"task_id": task}, until=crew.later(hours=1))
+    response = crew.main.client.request(
+        "DELETE",
+        f"/v1/tasks/{task}/links/{task}",
+        content=b"{",
+        headers={"Agent-Lead": "orchestrator", "Content-Type": "application/json"},
+        extensions={"contract": False},
+    )
+    assert refusal((response.status_code, response.json())) == (409, "led_by_other", crew.release.holder)
 
 
 def test_the_repository_of_the_scene_is_kept(crew: Crew) -> None:

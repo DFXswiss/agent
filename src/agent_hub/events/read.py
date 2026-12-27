@@ -320,8 +320,8 @@ def _by_kind(search: _Search) -> _Finder:
     (module docstring, "Segments"). The kind of a search is a subselect, so its value never chooses the plan: a partial
     index of one kind (`event_task_prompt_seq`) holds no epoch and would read the row of each older event it passes.
     `BETWEEN` that same kind adds nothing to the search, but the planner then expects few events of it whatever the
-    statistics say. Without it a table of few kinds made an index without the kind (`event_task`, `event_session_seq`,
-    the primary key) look as cheap, and each kind the task has no event of walked the whole task: 197 ms for a page
+    statistics say. Without it a table of few kinds made an index without the kind (`event_task`, the primary
+    key) look as cheap, and each kind the task has no event of walked the whole task: 197 ms for a page
     over 40,000 events.
 
     The limits count rows, and `DISTINCT` follows them. In a scope, and so for a task, a position is one row. A

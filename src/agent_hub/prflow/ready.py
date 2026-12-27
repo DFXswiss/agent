@@ -35,12 +35,13 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
    `draft_hold`: a draft already), is `stale`; for a `ready` the hub's facts of exactly that head
    (`facts.FactsAssessor`) are asked again and must still allow Ready (`readying.refusal_of`: no person's hold - for a
    session's intent read for the account the session acts as, `detail.actor` -, Review 1 and a clean Review 2) - a
-   refusal is `stale`; no fresh facts, a hold that did not read yet, no node ID or no writer of the organization leave
-   it for the next pass. A `draft_hold` is `stale` when the reader saw a draft change of the pull request at or after
-   the intent was recorded, or when the new head got its own clean reviews, and it waits without the facts of exactly
-   the current head; it is written back only when the kept timeline names the coordinator role's App within the
-   readied Ready's own write and no other hub Ready after its claim (`_reviewed`, `_hub_wrote`: a person's, a
-   session's or another hub Ready is never undone, also when GitHub answered the readied Ready with the newer head).
+   refusal is `stale`; no fresh facts, a hold that did not read yet, no node ID, no writer of the organization or one
+   that cannot say yet whether it reaches the repository (`live.OrgWriters.decides`) leave it for the next pass. A
+   `draft_hold` is `stale` when the reader saw a draft change of the pull request at or after the intent was recorded,
+   or when the new head got its own clean reviews, and it waits without the facts of exactly the current head;
+   it is written back only when the kept timeline names the coordinator role's App within the readied Ready's own write
+   and no other hub Ready after its claim (`_reviewed`, `_hub_wrote`: a person's, a session's or another hub Ready is
+   never undone, also when GitHub answered the readied Ready with the newer head).
    Then it is claimed.
 2. Outside every transaction the organization's writer writes it (`Writer.write` of a `live.Write` with the node ID in
    its detail): no call holds a row or a lock a request waits for (ADR-1191 section 3).
@@ -49,7 +50,13 @@ as `prflow.live` carries out its writes (its lock class `live.LOCK`, its rows `l
 
 A Ready that ends without the write - `stale`, `refused:<code>`, `failed`, or never run within `store.LIVE_WINDOW` -
 is told to the task and wanted again by auto-merge (`agent_hub.operations.readying.failed`,
-`agent_hub.automerge.store._ready_failed`), never lost silently.
+`agent_hub.automerge.store._ready_failed`), never lost silently. One whose write provably never left the hub
+(`refused:unsent_<code>`) uses up none of the attempts of its head and is wanted again after a growing wait. While the
+provider waits out a rate limit, an intent waits without a claim only with the full writer, which says so
+(`full_writer.FullWriter.paused`, `OrgWriters.waits`); the Ready-only writer (`ready_writer.ReadyWriter`) does not, so
+the intent is claimed and ends `refused:unsent_throttled`. A Ready that timed out after it was sent is recorded
+`refused:timeout`: it counts as an attempt and gets no compensation, although GitHub may have carried it out
+(`unclear`).
 
 Where the organization has no writer of the coordinator role (`live.WRITER` registers none for it), nothing is written
 and the registration refuses Ready with `hub_writer_unavailable` before (`readying.writes_for`), so no session waits
@@ -68,6 +75,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 
@@ -370,15 +378,18 @@ def _reviewed(connection: Any, pull: store.Pull, row: Sequence[Any]) -> str | No
 
 def _decided(connection: Any, pull: store.Pull, row: Sequence[Any], writers: live.OrgWriters) -> str | None:
     """The revalidation of an intent the reader's row allows (steps 0 and 1): the node ID the reader keeps; `DEFERRED`
-    while the facts, the node ID or the organization's writer are missing for now; `stale` when the facts refuse a
-    Ready or no longer call for its compensation (`_reviewed`)."""
+    while the facts, the node ID or the organization's writer (`OrgWriters.decides`) are missing for now; `stale` when
+    the facts refuse a Ready or no longer call for its compensation (`_reviewed`)."""
     refused = _refusal_of(connection, pull, _own(row)) if row[4] == READY else _reviewed(connection, pull, row)
     if refused is not None:
         return refused
     named = connection.execute(NODE, (row[1], int(row[2]))).fetchone()
     node = None if named is None else named[0]
-    if not isinstance(node, str) or writers.writer_of(cast(UUID, row[0])) is None:
-        return live.DEFERRED  # the reader has not read the node ID yet, or the organization has no writer now
+    org = cast(UUID, row[0])
+    if not isinstance(node, str) or not writers.decides(org, pull.full_name) or writers.waits(org):
+        # the reader has not read the node ID yet, the organization has no writer now or one that waits out a rate
+        # limit, or GitHub did not answer yet whether it reaches the repository: the intent keeps its one claim
+        return live.DEFERRED
     return node
 
 
@@ -429,11 +440,13 @@ def _claim(
 
 def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | None]:
     """Step 2, outside every transaction: the outcome of the one write through the organization's writer, and the head
-    GitHub answered for a Ready (`live._READY`; None for every other write or an answer without it)."""
+    GitHub answered for a Ready (`live._READY`; None for every other write or an answer without it). A write that
+    provably never left the hub (`WriteRefused.unsent`) is `refused:unsent_<code>`, as in `prflow.live`: it is no
+    attempt of the head (`readying.MAX_ATTEMPTS`) and never `unclear`."""
     try:
         answered = writers.write(write)
     except live.WriteRefused as refused:
-        return _refused(refused.code), None
+        return _refused(f"unsent_{refused.code}" if refused.unsent else refused.code), None
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.ready repo=%s number=%d org=%s failed", write.repo, write.number, write.org)
         return "failed", None
@@ -441,8 +454,10 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
 
 
 def unclear(outcome: str) -> bool:
-    """An outcome after which GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298): `failed` (a timeout
-    or transport error after the POST) or `refused:github_5xx` (a gateway status after the mutation)."""
+    """An outcome that is compensated because GitHub may have carried out the Ready (Review 1 of 72ab7f8, ADR-1298):
+    `failed` (an error the writer did not name) or `refused:github_5xx` (a gateway status after the mutation). The
+    provider names what else can happen after the POST, so `refused:timeout`, `refused:unreachable` (the connection
+    broke) and `refused:invalid_answer` (an answer it could not read) are not among them."""
     return outcome == "failed" or outcome.startswith("refused:github_5")
 
 
@@ -536,8 +551,10 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
     outside every transaction while GitHub answers; no request waits for it): while a process is still writing, its
     lock is held, so a later pass never closes that claim as stuck (`_unsettled`). The lock ends with the write, or
     with the connection's backend when the process stops or the connection breaks (`_KEEPALIVE` bounds that to
-    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): it is
-    logged, the pool discards the broken connection, and the result is returned and recorded."""
+    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): a failed
+    unlock - an error or `false` - closes the connection (`agent_hub.db.advisory.unlock`), so the lock ends with its
+    backend and never stays on a pooled connection, it is logged at error level, and the result is returned and
+    recorded."""
     key = str(row[5])
     with pool.connection() as held:
         for setting in _KEEPALIVE:
@@ -547,13 +564,14 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
         try:
             return _written(writers, write)
         finally:
-            try:
-                held.execute(_FREE, (live.LOCK, key))
-                for setting in _PLAIN:
-                    held.execute(setting)
-                held.commit()
-            except Exception:  # the result of the write stays; the lock ends with the broken backend
-                LOG.exception("prflow.ready unlock key=%s failed", key)
+            # a failed unlock closes the connection, so the lock never stays on a pooled one
+            if advisory.unlock(held, _FREE, (live.LOCK, key), key=(live.LOCK, key), owner="prflow.ready"):
+                try:
+                    for setting in _PLAIN:
+                        held.execute(setting)
+                    held.commit()
+                except Exception:  # the result of the write stays; the pool discards a broken connection
+                    LOG.exception("prflow.ready reset of the keepalive key=%s failed", key)
 
 
 SLICE = 200

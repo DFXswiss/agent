@@ -44,8 +44,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'that file) and the release pull requests between them, and the organisations of the user (a handful)',
   },
   'src/ui/screens/github-owner/holds.tsx': {
-    count: 1,
-    reason: 'what holds one release pull request: the kinds of the hub (closed) and items of its gate (a handful)',
+    count: 2,
+    reason:
+      'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
+      'gate (a handful)',
   },
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
@@ -592,6 +594,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
+  'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form of one rule: the coordinated core repositories (a handful, at most 100), the two ' +
+      'times of the merge and the two choices of whose pull requests; the rules themselves are a ' +
+      'ResponsiveTable of ten and the windowed list `merge-rules`',
+  },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,
@@ -781,6 +790,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/records/PullNotes.tsx': {
+    count: 2,
+    reason:
+      'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
+      'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
   },
   'src/ui/release/ReleaseReviews.tsx': {
     count: 1,

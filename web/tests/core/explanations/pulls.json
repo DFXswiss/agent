@@ -4,6 +4,7 @@
   "texts": {
     "github-owner.entries.no-repo": "empty",
     "github-owner.entries.old": "error",
+    "github-owner.failed": "error",
     "github-owner.failed.kept": "error",
     "github-owner.file.failed": "error",
     "github-owner.file.refused": "error",
@@ -152,6 +153,9 @@
     "repos.read.error.not_installed": "error",
     "repos.reader.note.not_configured": "error",
     "repos.reader.note.throttled": "state",
+    "repos.rules.none": "empty",
+    "repos.rules.readonly": "state",
+    "repos.rules.saved": "state",
     "repos.setting.invalid": "error",
     "repos.setting.readonly": "state",
     "repos.setting.saved": "state"

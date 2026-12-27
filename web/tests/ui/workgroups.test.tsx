@@ -167,6 +167,20 @@ describe('workgroup screen', () => {
     expect(explained('workgroups.placement.info')).toBe('Die Plattform wählt das Gerät für jede Aufgabe.');
   });
 
+  it('warns of nothing in German while no old default device is stored', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/workgroups/${w.world.defaultWg}`, () => ({ devices: [], placement: null }));
+    w.client.on(`GET /v1/workgroups/${one}`, () => ({ devices: [], placement: null, default_stale: false }));
+    names(w, {}, { [one]: 'One' });
+    mount(w, at, `/o/${w.org}/workgroups`, {}, 'de');
+    const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    fireEvent.click(within(opened(row)).getByTestId('workgroups.placement.open'));
+    // the dialog has read the workgroup
+    expect(await screen.findByTestId('workgroups.placement.vm_per_task')).toBeVisible();
+    expect(screen.queryByTestId('workgroups.placement.clears')).toBeNull();
+    expect(screen.getByTestId('workgroups.placement')).not.toHaveTextContent('altes Standardgerät');
+  });
+
   it('shows the placement the hub serves, also one that names a device (CONTRIBUTING, database truth)', async () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;
@@ -257,6 +271,8 @@ describe('workgroup screen', () => {
     fireEvent.click(within(opened(row())).getByTestId('workgroups.placement.open'));
     const select = await screen.findByTestId<HTMLSelectElement>('workgroups.placement.session-vm-cpus');
     expect(select.value).toBe('4');
+    // the package and what the size applies to, behind the (i) of the label
+    expect(explained('workgroups.placement.session-vm-cpus.info')).toMatch(/^Package: 1 CPU core.*replaced\.$/);
     // chosen and chosen back: the size the hub has, so nothing of it is sent
     fireEvent.change(select, { target: { value: '8' } });
     fireEvent.change(select, { target: { value: '4' } });
@@ -467,7 +483,8 @@ describe('workgroup screen', () => {
       [
         'Session 000000a1 has work git does not hold',
         'A commit does not save files outside a repository: move them into one first, or delete them.',
-        'when the session ends, everything that is not pushed is lost for good, also the files outside a repository',
+        'when the session ends, everything that is only in its workspace is lost for good, also the files outside a',
+        'A commit that is not pushed is on GitHub already, but no branch names it, so it is not safe for good.',
       ],
       'or end the session',
     ],
@@ -476,7 +493,8 @@ describe('workgroup screen', () => {
       [
         'Session 000000a1 hat Arbeit, die Git nicht hält',
         'Dateien ausserhalb eines Repositorys sichert ein Commit nicht: Lege sie vorher in ein Repository oder lösche sie.',
-        'Endet die Session, ist alles für immer verloren, was nicht gepusht ist, auch die Dateien ausserhalb eines',
+        'Endet die Session, ist alles für immer verloren, was nur in ihrem Arbeitsverzeichnis steht, auch die Dateien',
+        'Ein Commit ohne Push liegt schon bei GitHub, aber kein Branch nennt ihn, darum ist er nicht dauerhaft gesichert.',
       ],
       'oder beende die Session',
     ],

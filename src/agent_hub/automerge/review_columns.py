@@ -14,14 +14,20 @@ assessor (`agent_hub.mergepolicy.engine.HubAssessor`) and auto-merge's decision 
 The columns alone are not trusted: until the reader's next pass rewrites them, a row may still hold a run the reader
 counted from a comment before the switch. `COLUMNS` therefore reads a run as on the head only while a review record of
 exactly that head and run has a review row of the same result (`pull_record_review` and `core_review_record`, two
-unique keys per run): a run without such a record reads as `missing`, whatever the columns say.
+unique keys per run): a run without such a record reads as `missing`, whatever the columns say. The other way round a
+record of exactly the head that names a merge blocker reads as `defects`, whatever the columns say (`_BLOCKED1`,
+`_BLOCKED2`): the columns count a Review 2 only of the policy's model, but a blocker holds whoever recorded it.
 
-The one carry is the visual baseline carry of ADR-1525 by the visual review records (`_CARRIED`,
+A review stays valid at a head that only takes the base branch in (ADR-2930): the hub proved that the pull request's own
+change is the same and stored a record of the review at that head (`agent_hub.pulls.review_carry`). Such a record is a
+review record of exactly the head here, and a review of the head itself counts instead of it (`records.lists.DECIDING`).
+
+The other carry is the visual baseline carry of ADR-1525 by the visual review records (`_CARRIED`,
 `agent_hub.automerge.visual_carry`): a run without defects of a reviewed head counts for the head while the kept facts
 of exactly the head name that reviewed head with the visual record that decided it and that record is still the newest
 of the two heads, so a later rejection withdraws it at once.
 
-Apart from that carry only a review of exactly the head counts, and nothing stands for a missing Review 2:
+Apart from these two only a review of exactly the head counts, and nothing stands for a missing Review 2:
 `one_review_authors` waives no Review 2 for a merge (ADR-1153, `agent_hub.automerge.conditions`), and none for
 the approval of a fork's held runs (`prflow.facts.fork_approval_allowed`).
 
@@ -63,21 +69,32 @@ from typing import Any
 from agent_hub.automerge.conditions import Facts
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.features import RECORDS_DECIDE
-from agent_hub.records.lists import AUTOMERGE_CLASSES
+from agent_hub.records.lists import AUTOMERGE_CLASSES, DECIDING
 
 _RECORD_OF_HEAD = (
     " EXISTS (SELECT 1 FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = p.repo_id"
-    " AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'review'"
+    " AND x.number = p.number AND x.head_sha = p.head_sha AND " + DECIDING
 )
-"""The start of the test whether a review record of exactly the head of `p` carries a run (module docstring)."""
+"""The start of the test whether the review record that decides a run at exactly the head of `p` carries it (module
+docstring)."""
 RECORDED = (
     "(SELECT true FROM hub.pull_record x WHERE x.repo_id = p.repo_id AND x.number = p.number"
-    " AND x.head_sha = p.head_sha AND x.kind = 'review' LIMIT 1) IS NOT NULL"
+    " AND x.head_sha = p.head_sha AND x.kind IN ('review', 'carried_review') LIMIT 1) IS NOT NULL"
 )
-"""A review record of exactly the head of `p` exists (docs/platform/pull-request-records.md; at most two rows of the
-unique index `pull_record_review`), a scalar probe of that head: an `EXISTS` beside the other conditions of an `OR`
-became a hashed subplan that read every review record of the hub (ADR-1191). The due facts builds take it only while
-the switch is on (`agent_hub.automerge.hubfacts._RECORDED`, DFXswiss/agent#2501)."""
+"""A review record of exactly the head of `p` exists, its own or one carried over to it
+(docs/platform/pull-request-records.md; at most four rows of the index `pull_record_head`), a scalar probe of that head:
+an `EXISTS` beside the other conditions of an `OR` became a hashed subplan that read every review record of the hub
+(ADR-1191). The due facts builds take it only while the switch is on (`agent_hub.automerge.hubfacts._RECORDED`,
+DFXswiss/agent#2501)."""
+_BLOCKED = (
+    "(SELECT true FROM hub.pull_record x WHERE x.repo_id = p.repo_id AND x.number = p.number"
+    " AND x.head_sha = p.head_sha AND x.kind = 'review' AND x.blockers > 0"
+)
+_BLOCKED1 = _BLOCKED + " AND x.run = 1) IS NOT NULL"
+_BLOCKED2 = _BLOCKED + " AND x.run = 2) IS NOT NULL"
+"""The review record of a run at exactly the head of `p` names a merge blocker (one row at most of the unique index
+`pull_record_review`, a scalar probe as `RECORDED`): it holds whoever reviewed, also a Review 2 of another model than
+the policy's, which the review columns leave out and which would read as `missing`."""
 _ON_HEAD1 = "(p.review1_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 1 AND v.result = p.review1_result))"
 _ON_HEAD2 = "(p.review2_on_head AND" + _RECORD_OF_HEAD + " AND x.run = 2 AND v.result = p.review2_result))"
 _CARRIED = (
@@ -98,19 +115,19 @@ _CARRIED1 = "(" + _CARRIED + " AND x.run = 1))"
 _CARRIED2 = "(" + _CARRIED + " AND x.run = 2))"
 CARRIED = _CARRIED1
 """Whether the carry keeps Review 1 without defects for the head of `p` (`agent_hub.automerge.heldchecks`)."""
-_RESULT1 = "CASE WHEN " + _ON_HEAD1 + " THEN p.review1_result WHEN " + _CARRIED1 + " THEN 'no_defect'"
-_RESULT1 = _RESULT1 + " ELSE p.review1_result END"
-_RESULT2 = "CASE WHEN " + _ON_HEAD2 + " THEN p.review2_result WHEN " + _CARRIED2 + " THEN 'no_defect'"
-_RESULT2 = _RESULT2 + " ELSE p.review2_result END"
-_HELD1 = "(" + _ON_HEAD1 + " OR " + _CARRIED1 + ")"
-_HELD2 = "(" + _ON_HEAD2 + " OR " + _CARRIED2 + ")"
+_RESULT1 = "CASE WHEN " + _BLOCKED1 + " THEN 'defects' WHEN " + _ON_HEAD1 + " THEN p.review1_result"
+_RESULT1 = _RESULT1 + " WHEN " + _CARRIED1 + " THEN 'no_defect' ELSE p.review1_result END"
+_RESULT2 = "CASE WHEN " + _BLOCKED2 + " THEN 'defects' WHEN " + _ON_HEAD2 + " THEN p.review2_result"
+_RESULT2 = _RESULT2 + " WHEN " + _CARRIED2 + " THEN 'no_defect' ELSE p.review2_result END"
+_HELD1 = "(" + _BLOCKED1 + " OR " + _ON_HEAD1 + " OR " + _CARRIED1 + ")"
+_HELD2 = "(" + _BLOCKED2 + " OR " + _ON_HEAD2 + " OR " + _CARRIED2 + ")"
 _OWN_CLASS = (
     "(SELECT x.automerge_class FROM hub.pull_record x JOIN hub.core_review v ON v.record_id = x.id"
-    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.head_sha = p.head_sha AND x.kind = 'review'"
+    " WHERE x.repo_id = p.repo_id AND x.number = p.number AND x.head_sha = p.head_sha AND " + DECIDING
 )
-"""The start of the class of the review record of exactly the head of `p` that `_ON_HEAD1` or `_ON_HEAD2` counts: one
-row at most (`pull_record_review` on `repo_id, number, head_sha, run` where `kind = 'review'`, and `core_review_record`
-by the record)."""
+"""The start of the class of the review record at exactly the head of `p` that `_ON_HEAD1` or `_ON_HEAD2` counts: one
+row at most per run (`records.lists.DECIDING`, and `core_review_record` by the record); a record carried over has the
+class of the review it comes from, whose own change is the same."""
 _OWN_CLASS1 = _OWN_CLASS + " AND x.run = 1 AND v.result = p.review1_result)"
 _OWN_CLASS2 = _OWN_CLASS + " AND x.run = 2 AND v.result = p.review2_result)"
 _ONE_CLASS = (
@@ -129,15 +146,18 @@ _CLASS2 = _CLASS2 + " WHEN " + _CARRIED2 + " THEN " + _CARRIED_CLASS2 + " END"
 """The auto-merge class each run's counted record confirms (module docstring): of the record of exactly the head while
 it counts the run (`_ON_HEAD1`, `_ON_HEAD2`), else of the carried records while the carry counts it (`_CARRIED1`,
 `_CARRIED2`), else NULL - the same records, in the same order, as `_HELD1` and `_HELD2`."""
-_RECORD1_AT = "CASE WHEN p.review1_on_head THEN " + _OWN_CLASS.replace("SELECT x.automerge_class", "SELECT x.at", 1)
+_REVIEWED_AT = "SELECT COALESCE((SELECT s.at FROM hub.pull_record s WHERE s.id = x.carried_from), x.at)"
+_RECORD1_AT = "CASE WHEN p.review1_on_head THEN " + _OWN_CLASS.replace("SELECT x.automerge_class", _REVIEWED_AT, 1)
 _RECORD1_AT = _RECORD1_AT + " AND x.run = 1 AND v.result = p.review1_result) END"
-"""The time of the Review 1 record of exactly the head while it counts the run (the test of `_ON_HEAD1`, one row at
-most by the same two unique keys), else NULL; never a carried record: it ends a person's draft hold as the newer
-Review 1 comment of the head did (`released`)."""
+"""The time of the review behind the Review 1 record of exactly the head while it counts the run (the test of
+`_ON_HEAD1`, one row at most by the same keys), else NULL; never a record of the visual carry: it ends a person's draft
+hold as the newer Review 1 comment of the head did (`released`). Of a record carried over it is the time of the review
+it comes from (`carried_from`, primary key), so a hold a person set after that review stays."""
 COLUMNS = _RESULT1 + ", " + _HELD1 + ", " + _RESULT2 + ", " + _HELD2 + ", " + _CLASS1 + ", " + _CLASS2
 COLUMNS = COLUMNS + ", " + _RECORD1_AT
 """The seven values `words`, `confirmations` and `released` take, in their order: each run's result, and its `on_head`
-only while a review record of exactly the head and run has a review row of that result, or while the visual baseline
+only while a review record of exactly the head and run has a review row of that result or names a merge blocker
+(`_BLOCKED1`, `_BLOCKED2`), or while the visual baseline
 carry by the records keeps a run without defects of a reviewed head for it (`_CARRIED`, ADR-1525); then the class each
 run's counted record confirms (`_CLASS1`, `_CLASS2`); then the time of the Review 1 record of exactly the head
 (`_RECORD1_AT`)."""

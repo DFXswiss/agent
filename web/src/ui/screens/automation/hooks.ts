@@ -122,7 +122,7 @@ export function useLaterPages<T>(first: Paged<T> | null, read: (before: string) 
   };
 }
 
-/** The archived rules after the first page of a full list (`first`): "Load more" reads the next page. */
+/** The archived rules after the first page of a full list (`first`), read page by page as it is scrolled. */
 export function useMoreRules(org: string, topic: string | undefined, first: Paged<Rule> | null) {
   const { app } = useAppEnv();
   const more = useLaterPages(first, (before) => readRulesPage(app.tasks, org, { topic, archived: true, before }));

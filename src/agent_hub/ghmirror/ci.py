@@ -23,9 +23,11 @@ GitHub Actions run (App `github-actions`, whose suite always belongs to a workfl
 mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held, and so does one
 whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
 `path` as none), until a workflow run of the suite with a file is held; a run of
-another App has no workflow, as the pull reader keeps it too. A run's result is its conclusion and none
-before it completed, a status's its state and none while `pending`. The state is `success`, `failure` or
-`pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the lists then empty:
+another App has no workflow, as the pull reader keeps it too. The hub's own entry of the light checks is in the list
+of the statuses and never counts, as the pull reader leaves it out (`derive.counts_as_check`, ADR-2915). A run's
+result is its conclusion and none before it completed, a status's its state and none while `pending`. The state is
+`success`, `failure` or `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the
+lists then empty:
 
 - `switch_off`: the switches `github_mirror` and `github_mirror_checks_model` are not both on (`enabled`, `enabled_in`);
 - `not_projected`: S4's events were not projected over the whole stored range - the projector took a delivery with the
@@ -41,7 +43,7 @@ before it completed, a status's its state and none while `pending`. The state is
 - `moved`: the projector's position changed visibly between its two reads, so the rows may mix two states (`AGAIN`);
   a consumer reads again;
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
-- `not_held`: no check run and no status of that commit was delivered through the owner's hooks;
+- `not_held`: no check run and no counted status of that commit was delivered through the owner's hooks;
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
@@ -269,10 +271,11 @@ def head_checks(
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)
+    counted = [row for row in newest_statuses.values() if derive.counts_as_check("status", row[1])]
     # no workflow run of the suite held (NULL), or one held without a readable file (`''`): either way the workflow
     # the pull reader's rule needs is unknown
     flow_missing = any(row[2] == ACTIONS_SLUG and not row[9] for row in runs)
-    times = [row[7] for row in runs] + [row[4] for row in newest_statuses.values()]
+    times = [row[7] for row in runs] + [row[4] for row in counted]
     unsettled = unheld or flow_missing or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
     reasons = [
         reason
@@ -282,7 +285,7 @@ def head_checks(
             ("rebuilding", bool(rebuilding)),
             ("moved", moved),
             ("projector_behind", waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)),
-            ("not_held", not runs and not statuses),
+            ("not_held", not runs and not counted),
             ("unsettled", bool(unsettled)),
             ("too_many", max(len(runs), len(statuses), len(flows)) > MAX_ROWS),
         )
@@ -293,7 +296,8 @@ def head_checks(
         return HeadChecks(UNKNOWN, as_of, reasons=tuple(reasons))
     # The pull reader's rule supersedes only a check run by a check run (`derive._superseded`), so only the runs go
     # through it (`counted_runs`, the same results in linear time); a status counts once per context at its newest, as
-    # read above. A commit with a run or a status (no `not_held`) has a result: `success`, `failure` or `pending`.
+    # read above. A commit with a run or a counted status (no `not_held`) has a result: `success`, `failure` or
+    # `pending`.
     results = counted_runs(
         [
             derive.CheckRow(
@@ -302,7 +306,7 @@ def head_checks(
             for row in runs
         ]
     )
-    results += [None if row[2] == "pending" else row[2] for row in newest_statuses.values()]
+    results += [None if row[2] == "pending" else row[2] for row in counted]
     state, counts = derive.rollup(results)
     return HeadChecks(
         state,

@@ -5,6 +5,7 @@ Status: Accepted (2026-12-01); amended by [ADR-636](636-the-agent-acts-as-the-ag
 owner and the owner is the one a request may not name; the person of the turn is named in the audit only.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §5 and the consequences - with the last steps of P7 the text of `person.request` is sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks it and writes the `task.meta` event; the runner device no longer seals or signs it (§4a).
 Until then this decision holds as written.
+Amended by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): a request of a session is the open step of a person, may also name the task owner, and its task waits for that person until it is closed, whatever its status (sections 1 and 5).
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-26](../KONZEPT.md#e-26), [§12](../KONZEPT.md#k-12)
 - Deviates from DESIGN.md: no

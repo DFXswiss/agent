@@ -33,17 +33,19 @@ def facts(
     *,
     wording: bool | None = True,
     summary_both: bool | None = True,
+    text_check: str | None = hubfacts.TEXT_VERSION,
     **columns: Any,
 ) -> None:
     """The kept facts of the scene's pull request, built now for its head and base, with `columns` changed; None for
-    `summary_both` leaves the fact out, as a hub before it built them."""
+    `summary_both` or `text_check` leaves the fact out, as a hub before it built them."""
     now = checkpoints.outbox.hub.clock()
     row = {"head_sha": HEAD, "base_ref": "develop", "failure": None, "built_at": now, "source_read_at": now, **columns}
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
         " built_at, source_read_at) VALUES (%s, %s, %s, %s, %s, jsonb_build_object('wording', %s::boolean) ||"
-        " jsonb_strip_nulls(jsonb_build_object('summary_both', %s::boolean)), true, %s,"
+        " jsonb_strip_nulls(jsonb_build_object('summary_both', %s::boolean, 'text_check', %s::text)),"
+        " true, %s,"
         " %s, %s) ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
         " base_ref = EXCLUDED.base_ref, failure = EXCLUDED.failure, built_at = EXCLUDED.built_at,"
         " source_read_at = EXCLUDED.source_read_at",
@@ -54,6 +56,7 @@ def facts(
         row["base_ref"],
         wording,
         summary_both,
+        text_check,
         row["failure"],
         row["built_at"],
         row["source_read_at"],
@@ -110,7 +113,16 @@ def test_a_broken_text_and_a_failed_build_ask_the_device(
 
 @without_auto_fix
 @pytest.mark.parametrize(
-    "columns", [{"head_sha": OTHER}, {"base_ref": "staging"}, {"wording": None}, {"summary_both": None}]
+    "columns",
+    [
+        {"head_sha": OTHER},
+        {"base_ref": "staging"},
+        {"wording": None},
+        {"summary_both": None},
+        {"text_check": None},  # judged before the check had a version
+        {"text_check": "earlier"},
+        {"text_check": "earlier", "wording": False},
+    ],
 )
 def test_facts_of_another_state_are_awaited_for_a_bounded_time_then_the_device_judges(
     checkpoints: Checkpoints, core_org: CoreOrg, columns: dict[str, Any]

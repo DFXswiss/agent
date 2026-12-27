@@ -207,7 +207,40 @@ def test_a_missing_german_block_is_its_own_fact_and_leaves_the_wording(label: st
 
     assert facts(GOOD) == (True, False)
     assert facts("EN:\nOnly a summary.") == (False, False)
+    assert facts("") == (False, False)
+    assert facts(GOOD[GOOD.index("## Production impact") :]) == (True, False)
+    assert facts(GOOD.replace("\n\n## Production impact", "\n\nDE:\n\n## Production impact", 1)) == (True, False)
     both = GOOD.replace(
         "\n\n## Production impact", f"\n\n{label}Der Hub lehnt solche Texte ab.\n\n## Production impact", 1
     )
     assert facts(both) == (True, True)
+    # a text that reports review results holds the merge, and Ready as well while a block is missing beside it
+    reports = "The hub refuses texts that break the rule."
+    assert facts(GOOD.replace(reports, "Review 1: no defects.")) == (False, False)
+    assert facts(both.replace(reports, "Review 1: no defects.")) == (False, True)
+    # so does a text whose labels are misplaced, also one that reports review results before them
+    for early in ("Early.\n\n", "Review 1: no defects.\n\n"):
+        assert facts(early + GOOD) == (False, False)
+        assert facts(early + both) == (False, True)
+    # and one with an unclosed <details>
+    assert facts(GOOD + "\n<details>\n") == (False, False)
+    assert facts(both + "\n<details>\n") == (False, True)
+    # a block without a word is missing
+    assert facts(both.replace("Der Hub lehnt solche Texte ab.", "<span></span>")) == (True, False)
+
+
+@pytest.mark.parametrize(
+    ("body", "both"),
+    [
+        ("EN:\nReview 1: no defects.\n\nDE:\nEins.\n", False),
+        ("EN:\nOne.\n\nDE:\n", False),
+        ("", False),
+        ("EN:\nOne.\n\nDE:\nEins.\n", True),
+    ],
+)
+def test_a_repository_that_requires_only_the_summary_holds_no_merge(body: str, both: bool) -> None:
+    """ADR-702, amendment of 2026-12-26: there no text holds a merge (`wording`), and a broken one holds Ready."""
+    fake = world(contents(CONTRIBUTING_TEXTS[4] or ""), [entry("a.py")])
+    pull = {"title": "A title", "body": body, "changed_files": 1}
+    assert agree(fake, pull) is True
+    assert asyncio.run(text.wording(Read(fake), "o/r", 1, pull)) == (True, both)
