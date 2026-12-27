@@ -2967,8 +2967,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   log line (`workspace_incomplete`, `checkpoint_due`, ...; ADR-093 section 1): the task stays where its files are.
   A subagent has no checkpoint: while one of the task that worked on this device has not ended, the answer is `busy` with `subagent_files`, without an export.
   Under the locks the runner looks at both again, without an export: a turn that ended since the checkpoint made a new one due (`checkpoint_due`).
-  A checkpoint that failed and waits for its next try is not tried earlier for a request (`checkpoint_due`), so requests never use up its attempts.
-  After such a `busy` the hub's job asks a waiting session of a short device again after 5 minutes at the earliest (`marks.BUSY_WAIT`), its balancing step after the cooldown of a move (ADR-1452); a prompt, the end of a turn that waits for its move and a waiting work start ask at once.
+  A checkpoint that failed and waits for its next try is not tried earlier for a request (`checkpoint_due`), so requests never use up its attempts; that holds for a cut too.
+  What a cut turn writes in the seconds between that export and the locks (at most 5 s for the question for running jobs)
+  is not looked for: an export under the locks would hold them for seconds, and the next session gets the turn's prompt again.
+  A subagent on another device is the hub's to know: while one that worked has not ended, the hub does not ask for a release or a cut at all (`marks.remote_child_busy`).
+  After such a `busy` the hub's job asks a waiting session of a short device again 5 minutes after the answer at the earliest (`marks.BUSY_WAIT`), its balancing step after the cooldown of a move (ADR-1452); a prompt, the end of a turn that waits for its move and a waiting work start ask at once.
 - **The locks.**
   The device decides under, in this order, the `Deliverer.lock` of the main session, the `Turns.lock` of
   every live subagent of the task and the per-VM lock of every work VM of the task (`WorkVms.vm_lock`), never under

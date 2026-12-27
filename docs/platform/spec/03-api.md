@@ -2056,10 +2056,10 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 **A task that moves off a device short of room (ADR-631 §§3, 4, and the queue rule of ADR-953 decision 4, `agent_hub.capacity.stuck`, §4.6.2; always, no gate since ADR-1284).**
 A task
 whose
-device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, no
+device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no subagent on another device that worked and has not ended, no open operation, no
 dedicated Mac, not the main orchestrator's; a device chosen by hand binds nothing (rule E-78) - while another device has room is released: the job
 `capacity.rebalance` (every 15 s, in turn: never asked first, then asked longest ago, then longest unused; at most `REBALANCE_PER_ROUND` = 2 per short device and round,
-not again within `MOVE_COOLDOWN` = 30 min after a move) or at once a prompt to such a task sets the mark
+not again within `MOVE_COOLDOWN` = 30 min after a move, nor within `BUSY_WAIT` = 5 min after the session answered `busy`, unless its task waits for its move after a turn) or at once a prompt to such a task sets the mark
 `release_requested` with the chosen target and lists `release {reason: "device_short", within_s: RELEASE_TIMEOUT,
 cut: false, requested_at}` on the session in the device state (`RELEASE_TIMEOUT` 60 s; `requested_at` is the hub time
 and identity of the request, new for every new request).

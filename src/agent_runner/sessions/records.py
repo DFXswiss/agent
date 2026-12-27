@@ -200,13 +200,18 @@ async def get(conn: AsyncConnection[Any], session_id: str, *, lock: bool = False
     return None if row is None else LocalSession(**row)
 
 
-async def listed(conn: AsyncConnection[Any], *, vm_id: str | None = None) -> list[LocalSession]:
-    """Sessions that have not ended (only those of `vm_id` when given), oldest first."""
+async def listed(
+    conn: AsyncConnection[Any], *, vm_id: str | None = None, task_id: str | None = None
+) -> list[LocalSession]:
+    """Sessions that have not ended (only those of `vm_id` or `task_id` when given), oldest first."""
     query = f"SELECT {COLUMNS} FROM runner.session WHERE state <> ALL(%s)"
     params: list[object] = [sorted(FINAL)]
     if vm_id is not None:
         query += " AND vm_id = %s"
         params.append(vm_id)
+    if task_id is not None:
+        query += " AND task_id = %s"
+        params.append(task_id)
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(query + " ORDER BY created_at, id", params)
     return [LocalSession(**row) for row in await cursor.fetchall()]

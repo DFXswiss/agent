@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T00:02:27Z,219.312,4,pass,
+hub/capacity,2026-12-27T01:31:04Z,311.359,2,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
@@ -301,7 +301,7 @@ runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
 runner/ci,2026-12-27T01:22:40Z,91.352,2,pass,
 
-runner/contexts,2026-12-26T21:32:24Z,171.506,4,pass,
+runner/contexts,2026-12-27T01:34:12Z,103.544,2,pass,
 
 runner/credentials,2026-12-26T23:50:22Z,76.262,2,pass,
 
@@ -343,7 +343,7 @@ runner/operations,2026-12-27T00:22:50Z,90.395,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-26T20:14:05Z,86.957,4,pass,
+runner/prompts,2026-12-27T01:35:19Z,88.480,2,pass,
 
 runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
@@ -351,7 +351,7 @@ runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
 runner/requests and reviews,2026-12-26T19:44:09Z,84.721,4,pass,
 
-runner/sessions,2026-12-24T13:34:30Z,163.356,4,pass,
+runner/sessions,2026-12-27T01:36:16Z,66.843,2,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
