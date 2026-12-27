@@ -312,10 +312,11 @@ def test_every_merge_writes_its_merged_audit_row(
 
 @pytest.mark.parametrize("review2", ["waived", "missing", "defects"])
 def test_a_head_without_a_clean_review_2_is_never_told_finished(checkpoints: Checkpoints, review2: str) -> None:
-    """The notices `merged`, `readied` and `waiting` say that Review 1 and Review 2 were clean: the hub tells them only
-    for a head whose Review 2 is `clean` (`store.finished_reviews`). `waived`, the word of an older runner for an opener
-    of `one_review_authors`, is no clean Review 2 (ADR-1153): a red guard - a reason the hub tells, checked before
-    Review 2 - is told for a head with both reviews clean, and for no other head; the head is never marked ready."""
+    """The notices `merged`, `readied` and `waiting` say that no review holds the head: where Review 2 does not follow
+    the merge the hub tells them only for a head whose Review 2 is `clean` (`store.finished_reviews`). `waived`, the
+    word of an older runner for an opener of `one_review_authors`, is no clean Review 2 (ADR-1153): a red guard - a
+    reason the hub tells, checked before Review 2 - is told for a head with both reviews clean, and for no other head;
+    the head is never marked ready."""
     ready(checkpoints)
     red = {"guard": "failure", "review1": "clean", "red_checks": True}
     [held_head] = full(checkpoints, merge_item(test_decision.facts(**red, review2=review2)))
