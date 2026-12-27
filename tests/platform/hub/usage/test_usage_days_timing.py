@@ -149,24 +149,24 @@ def _read(
                 assert answer.get("prepared") is ((span <= whole) if partial else None)
 
 
-def _old(meter: Meter) -> None:
-    """Use of the two days before the past the job summed, reported only now: 11,520 rows of each source."""
+def _old(meter: Meter, database: HubDatabase) -> None:
+    """Use of the two days before the past the job summed, reported only now: 11,520 rows of each source, written at
+    once as the seed is, on no connection of the hub, which writes them in its small pushes."""
     writer = meter.scene.writer
     record = meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s ORDER BY id LIMIT 1", writer.id)[0][0]
-    for table, keys, values in (
-        ("token_usage", "access, model_id", ("pool", "model")),
-        ("subscription_usage", "credential_id, owner_id", (record, writer.id)),
-    ):
-        meter.execute(
-            f"INSERT INTO hub.{table} (slot, session_id, org_id, user_id, {keys}, requests, input_tokens,"
-            " output_tokens, cache_read_tokens, cache_write_tokens) SELECT %s::timestamptz - s * interval '5 minutes',"
-            " gen_random_uuid(), %s, %s, %s, %s, 1, 1, 1, 1, 1 FROM generate_series(0, 2 * 288 - 1) s,"
-            " generate_series(1, 20) k",
-            slot_of(meter.hub.clock()) - timedelta(days=DAYS, hours=1),
-            meter.desk.org,
-            writer.id,
-            *values,
-        )
+    begins = slot_of(meter.hub.clock()) - timedelta(days=DAYS, hours=1)
+    with database.admin() as admin, admin.transaction():
+        for table, keys, values in (
+            ("token_usage", "access, model_id", ("pool", "model")),
+            ("subscription_usage", "credential_id, owner_id", (record, writer.id)),
+        ):
+            admin.execute(
+                f"INSERT INTO hub.{table} (slot, session_id, org_id, user_id, {keys}, requests, input_tokens,"
+                " output_tokens, cache_read_tokens, cache_write_tokens)"
+                " SELECT %s::timestamptz - s * interval '5 minutes', gen_random_uuid(), %s, %s, %s, %s, 1, 1, 1, 1, 1"
+                " FROM generate_series(0, 2 * 288 - 1) s, generate_series(1, 20) k",
+                (begins, meter.desk.org, writer.id, *values),
+            )
 
 
 @pytest.mark.timing
@@ -190,7 +190,7 @@ def test_the_bar_charts_stay_below_100_ms_for_every_span(
     print(f"\nthe job's longest step {step:.1f} ms, the longest write of a summed slot {late:.1f} ms")
     measured("all summed, late rows")
     measured("the same without `partial`", partial=False)
-    _old(meter)
+    _old(meter, migrated_db)
     measured("old use reported late", further=(LONGEST,))
     assert max(step, late) <= BOUND_MS
 
