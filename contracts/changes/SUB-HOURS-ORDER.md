@@ -13,7 +13,8 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - `api/subscriptions-usage-hours.response.json` and `api/org-usage-hours.response.json`: two distinct shapes.
   `pending` has `order` `{id, state}` and no figures yet: every field of figures is null, `prepared` is absent, and `state` is `waiting` or `working`.
   `complete` has every figure and no `order`; `prepared` may be absent, so the answers of an older hub are valid.
-  `since`, `until` and `minute` of a pending answer are those of the request that left the order; for a span without `until`, `until` is the time that request came, also in the answer of another request that shares the order.
+  `since`, `until` and `minute` of a pending answer are the checked span: for a request that names a kept order the one that order was left with, for every other request its own, also when it shares an order that waits.
+  For a span without `until`, `until` is the time of that check; the figures end when the work begins (below).
 - A request without `order` leaves an order and answers at once.
   The client asks again with `order` and its other parameters unchanged until the answer holds the figures.
 - A request with an order the hub does not keep leaves a new one, and its answer names it: the client goes on with that one.
