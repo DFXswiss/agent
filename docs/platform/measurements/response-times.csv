@@ -607,7 +607,7 @@ GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T0
 
 GET /v1/device/workgroups/{wg}/metrics,5.7,2026-12-26T10:17:00.011Z,
 
-GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z,2027-01-24T00:00:00Z
+GET /v1/device/workgroups/{wg}/operations,12.4,2026-12-26T20:42:53.113Z,
 
 GET /v1/device/workgroups/{wg}/tasks,6.1,2026-12-25T07:39:10.490Z,
 
@@ -973,9 +973,9 @@ POST /v1/orgs/{org}/pulls/ignores,4.6,2026-12-26T10:17:59.271Z,
 
 POST /v1/orgs/{org}/pulls/ignores/{id}/remove,2.6,2026-12-26T09:30:42.682Z,
 
-GET /v1/orgs/{org}/pulls/open-all,3.6,2026-12-26T10:18:20.823Z,
+GET /v1/orgs/{org}/pulls/open-all,9.3,2026-12-27T00:39:31.247Z,
 
-GET /v1/orgs/{org}/pulls/open-counts,12.5,2026-12-26T11:02:42.442Z,
+GET /v1/orgs/{org}/pulls/open-counts,9.1,2026-12-27T00:39:54.429Z,
 
 GET /v1/orgs/{org}/pulls/open-history,5.1,2026-12-26T10:18:44.751Z,
 
