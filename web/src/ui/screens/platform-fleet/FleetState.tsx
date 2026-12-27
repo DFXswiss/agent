@@ -61,7 +61,8 @@ const DEVICE_STATES: readonly string[] = ['pending_certification', 'decertified'
  *  lies behind it where the hub serves it (`device`):
  *
  *  - `capacity_low` names what is short in the words of the capacity badge of the devices pages (`useCapacityText`: the
- *    memory or the slots of the host, all VM places promised, the VMs queued with their number), else its plain words;
+ *    memory of the host, all memory for VMs promised, the VMs queued with their number, free memory not reported),
+ *    else its plain words;
  *  - `start_failures` names the failed starts, the window they were counted in and what that means for the placement,
  *    in the words of the devices pages' "Starts failing" (`device-card.start-failing.detail`), while the hub takes the
  *    device out of the placement for them;

@@ -438,7 +438,7 @@ describe('platform overview: the landing page', () => {
     expect(status).toHaveAttribute(
       'title',
       expect.stringMatching(
-        /^The device does not report to the hub · Paused for new sessions, since .+ · Its device state is not active: Waiting for certification · Capacity low: VM places$/,
+        /^The device does not report to the hub · Paused for new sessions, since .+ · Its device state is not active: Waiting for certification · Free memory not reported$/,
       ),
     );
     expect(within(other).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
