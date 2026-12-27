@@ -101,11 +101,14 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
         // section 6c): written in the background, only while this load is still the newest of the page; a write the
         // hub refused as stale (a login stored a newer version meanwhile) loads the page again, every other record that
         // was not stored is shown with why and its step (`AddressOutcomes`)
-        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then((outcomes) => {
-          if (!live) return;
-          setAddresses(outcomes);
-          if (reloadAfter(outcomes)) reload();
-        });
+        void syncOwnAddresses(app.tasks, list, found, versions, () => live).then(
+          (outcomes) => {
+            if (!live) return;
+            setAddresses(outcomes);
+            if (reloadAfter(outcomes)) reload();
+          },
+          () => undefined,
+        );
         run.answer(() => ({ list, rows: found }));
       },
       (failure: unknown) => live && run.refuse(requestErrorCode(failure)),
