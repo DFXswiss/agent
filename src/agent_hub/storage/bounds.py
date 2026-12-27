@@ -14,7 +14,8 @@ of four kinds:
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that no reader loads, removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
+that no reader loads. The chunks of `context_chunk_removed` go after 72 hours (`agent_hub.storage.archive`, ADR-3022);
+every other one is removed only by hand with `agent-hub storage-cleanup` (#1127) where a class names the table,
 and for the six archives `20261215011719_empty_six_archives` names (not `context_object_removed`,
 `attachment_object_removed`) once by it, so the bounds above are bounds on what the readers load. Decision B
 of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
@@ -40,8 +41,9 @@ _EMPTIED = "once by 20261215011719_empty_six_archives"
 _ARCHIVE_REMOVAL = {
     "context_object": "never removed",
     "context_chunk": (
-        "removed only by hand by the class checkpoint-superseded (#1127) and the classes checkpoint-oversized-archive"
-        f" and log-archive (owner decision of 2026-12-15), and {_EMPTIED}"
+        "removed 72 hours after they came (storage.context_archive, ADR-3022); earlier only by hand by the classes"
+        " checkpoint-superseded (#1127), checkpoint-oversized-archive and log-archive (owner decision of 2026-12-15),"
+        f" and {_EMPTIED}"
     ),
     "attachment_object": "never removed",
     "attachment_chunk": f"removed only {_EMPTIED}; no class removes them",
@@ -78,9 +80,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
             " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
             " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
-            " tool, file and run bodies capped at the source; the rest is the task's conversation",
+            " session.hook and platform.read: 14 days (storage.event_retention, ADR-3022); workvm.run and workvm.state:"
+            " no new ones (ADR-3022); tool, file and run bodies capped at the source; the rest is the task's"
+            " conversation",
         ),
-        "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
+        "event_pruned": ("latest", "one row per scope: what the cleanup and the retention removed from it"),
         "event_removed": (
             "record",
             "one placeholder per event the class event-contents-2026-12 removed (owner's decision of 2026-12-15), only"
@@ -326,6 +330,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per source (two): which hours of the token use are in the day sums (20261226115432_usage_day)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
+        "audit_count": (
+            "latest",
+            "one row per workgroup, organization, ten minutes and UTC day, action and result with audit rows: their"
+            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+        ),
+        "audit_prefix_count": (
+            "latest",
+            "one row per workgroup, organization, prefix of an action, ten minutes and UTC day with audit rows: their"
+            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+        ),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
@@ -622,6 +637,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -941,6 +957,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
+        "run_relay_ask": ("record", "one per test run that asked for model access, never deleted (ADR-2970)"),
+        "run_relay_key": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
+        "run_relay_grant": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"

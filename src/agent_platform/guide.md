@@ -1043,7 +1043,7 @@ agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your
 agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
-agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
+agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
@@ -1100,6 +1100,8 @@ waiting, and the window says that).
 button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
 `dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
 nothing.
+The same handler serves the button "Bildschirm übernehmen" of an open platform browser (tab "Browser" of a session): your user presses it, signed in on the web as usual, macOS Screen Sharing opens, and your user types the one-time password shown beside the button.
+You cannot take a screen over, and you never ask your user for that password.
 `window log <task_id>` shows the text log.
 Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
@@ -1233,7 +1235,7 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record (the reason as `reason`) with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state`, `agent_reason` and `next_action`.
-A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
+No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
 While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
@@ -1248,6 +1250,7 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
@@ -1263,13 +1266,13 @@ timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available b
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none).
 `test show j-…` shows a work VM
-command (`job`, from `session workvm`) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
+command (`job`; only one stored before work VMs stopped being logged, ADR-3022) or the job of a CI check (named by its audit row `ci.job`) with its timeline the
 same way.
 `test log` decrypts the complete output:
 a window of `--limit` bytes from `--offset` (`next_offset` goes on; `truncated` means only the last `stored_bytes` of
 `bytes` were kept), or with `--output FILE` the whole kept log.
-It also reads the full output of a long work VM command
-(its `j-…` job id from `session workvm`).
+It also reads the full output of a long work VM command (`j-…`) of before 2026-12-12.
+A work VM writes no record of its commands (ADR-3022), so nothing lists newer ones.
 A log that does not match its run is refused (`hub_refused`).
 
 A session that needs real Apple hardware orders a **dedicated Mac** (operation `mac.request`, ADR-325): a whole Mac mini
@@ -1278,8 +1281,7 @@ of the device's stock, only for its task, erased completely before another task 
 session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` and `reason`, `assigned` with `box`,
 `model`, `chip` and `until`, or `released` with `reason` and `runtime_ms`) and the runtime of the session's and the
 task's Macs.
-Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
-`mac_id`).
+Commands on the Mac are not recorded, like those in a work VM (ADR-3022).
 Where the platform books Macs per workgroup (ADR-1106; the hub switch `mac_booking`), the Mac belongs to the
 workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), charged for at least 24 hours to the
 organization, held by one agent of the workgroup at a time.
@@ -1556,7 +1558,8 @@ same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
 or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
-asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
+records an open step of your user (`person.request`, reason `order_conflict`) only when a resolution would change the
+core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -2519,9 +2522,8 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
-agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens the screen by VNC for the user by itself
-agent-platform vnc --login <request_id>   # the user takes the screen of a check for humans over (Screen Sharing on macOS; never a model)
-agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # only a tool signed in as the user itself (a pairing from before ADR-082): a check for humans opens its screen
+agent-platform vnc --session <session_id>   # or --task <task_id>: opens the page of an open platform browser, where its task owner presses "Bildschirm übernehmen" (Screen Sharing on macOS; never a model)
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -2633,7 +2635,9 @@ The two charts of the monitoring page take the ranges `1h`, `5h`, `24h`, `7d`, `
 the hub has them switched on: `monitoring --capacity` gives the free device capacity in percent per step (`points`),
 the devices counted per step (`available`) and per device its own free percent (`devices`, `devices_truncated` when the
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
-device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
+device's `points` then empty, `total_missing` null or why a total is missing: the steps without one, `all` when no step
+has one, and up to 10 devices without a figure with their reason `no_cores` or `no_measurement`; the central executor's
+host is never a device of this chart); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
 While the hub's rollup pass lags more than an hour, `pending` names the span (`from`, `to`) it has not computed yet:
 the use of that span is in no figure of the answer; `pending` is null when the figures count the whole range.
@@ -3237,13 +3241,27 @@ through this tool and the platform's API; never look for another way around its 
 Where your user is needed (the situation view of the web client's home):
 
 ```sh
-agent-platform status --attention [--org <org_id>]        # counters, decisions with their questions, stuck tasks
+agent-platform status --steps                            # your user's open steps, over all organizations
+agent-platform status --attention [--org <org_id>]        # counters, decisions, stuck tasks
 agent-platform status --overview [--org <org_id>]         # the start page's tiles and open_total, all organizations
 agent-platform task list --org <org_id> --state needs-decision [--mine]   # also blocked, working, done
-agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question
+agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answer a question asked before the ban
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
+
+**Open steps.**
+A session asks no question while it works: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
+What only a person can do - a merge into `main`, a login or second factor, a missing right or secret, spending money, a step that cannot be undone, a contradiction to an explicit order, a security message - it records as an open step with `person.request`, after it finished everything else.
+An open step is a task assigned to that person; its title names the action, and its description says what is to be done, why only a person can do it and the link or command.
+`status --steps` lists the open steps of your user over every organization, the most urgent first and within an urgency the longest waiting first, with every task a colleague assigned to them.
+`task show --task <task_id>` prints the description.
+A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
+When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
+When your user approves an action the session then carries out, or does not want it, write exactly that on its whiteboard first (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts, and a closed step alone is no approval.
+Write it as an entry of its own and never edit it: every writer of the workgroup may edit an entry, so an edited one approves nothing.
+Never close a step your user did not decide, and never carry out a step for them that only they may do.
+Tell your user about a step of the urgency `high` or `urgent` at once.
 
 While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), it shows the numbers of
 the situations without their tasks, each a link to the list of its situation; the rest of its situation view is

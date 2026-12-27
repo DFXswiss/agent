@@ -69,7 +69,7 @@ ANNOUNCED = (
 `wait.self_pull`: ADR-1191;
 `github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
 `task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912;
-`model.admin_private`: ADR-1907;
+`model.admin_private`: ADR-1907; `model.program_records`: ADR-1882; `mac.refusal`: ADR-1106;
 `model.relay`: ADR-538 section 3a; `profile.tools`: ADR-1012; `mac.booking`:
 ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-1145; `subagent.retry`: the owner's
 order of 2026-12-15, SUBAGENT-RETRY)."""
