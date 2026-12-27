@@ -261,7 +261,7 @@ def access(connection: Connection, user: UUID, org: UUID, now: datetime) -> bool
     limit that is used up right now, and nothing of one device: that the access decision answers at the start."""
     walked = reach.preference(connection, None, user)
     if walked is not None:
-        found = reach.subscriptions(connection, org, user, auto=walked == reach.AUTO)
+        found = reach.subscriptions(connection, org, user, reach.Walk(walked))
         return bool(found.owners()) or (walked == reach.AUTO and not credit.exhausted(connection, org, now))
     if connection.execute(
         "SELECT 1 FROM hub.user_settings WHERE user_id = %s AND model_access = 'api_key'", (user,)

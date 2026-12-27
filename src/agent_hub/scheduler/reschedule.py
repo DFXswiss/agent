@@ -384,7 +384,8 @@ def _one(
     # parent's device, only on a device that runs its own program when it has one (a review child of ADR-1882 on a
     # first-program task, whose task's runtime above names none), and only a placement
     # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task. Task 01a29cae: both choices below go only
-    # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`)
+    # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`), judged by
+    # the session's own combination when it has one
     child: list[Candidate] | None
     if waiting_child is not None:
         child = child_retry.waiting_candidates(connection, waiting_child, running, now)
@@ -403,6 +404,7 @@ def _one(
                 task=task_id,
                 now=now,
                 avoid=health.avoided_child(connection, session_id),
+                session=session_id,
             )
             if child
             else load.without_device(connection, wg)
@@ -427,7 +429,15 @@ def _one(
         decision = load.no_runtime(cast(str, runtime))
     elif pick:
         decision = load.choose_reaching(
-            connection, pick, wg, task.owner_id, task=task_id, now=now, preferred=preferred, avoid=avoid
+            connection,
+            pick,
+            wg,
+            task.owner_id,
+            task=task_id,
+            now=now,
+            preferred=preferred,
+            avoid=avoid,
+            session=session_id,
         )
     else:
         decision = load.without_device(connection, wg)
