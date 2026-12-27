@@ -771,7 +771,7 @@ GET /v1/me/subscriptions/summary,4.0,2026-12-27T04:22:06.530Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
-GET /v1/me/subscriptions/usage/hours,7.9,2026-12-27T04:22:33.338Z,
+GET /v1/me/subscriptions/usage/hours,12.2,2026-12-27T06:31:43.073Z,
 
 GET /v1/me/tasks/counts,12.2,2026-12-26T11:00:03.492Z,
 
@@ -1097,7 +1097,7 @@ POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.1
 
 PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,
 
-GET /v1/orgs/{org}/usage/hours,14.7,2026-12-27T02:53:31.134Z,
+GET /v1/orgs/{org}/usage/hours,14.1,2026-12-27T06:31:01.789Z,
 
 GET /v1/orgs/{org}/workflows,5.3,2026-12-26T11:03:30.655Z,
 
