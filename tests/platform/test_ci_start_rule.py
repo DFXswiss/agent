@@ -161,7 +161,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "dfa26c60b13560f732b1cb335d1d40c19e22aaf1bd6748064353bc4cbc770783",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "32f72faae5d23548c972498a0120e1f8d88f26e42ad7f9f6334f6bb4c079b590",
+    RELEASE_GATE_FILE: "1418bd30a2b94dba88756f67d9f408e707b10f64fa7f2bc72bf165202ce73e08",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
