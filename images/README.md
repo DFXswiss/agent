@@ -22,6 +22,9 @@ its input.
   - Content: Fragments the installer merges: fstab line of `/srv/sessions`, TEST_MODE nftables rule
 - Path: `mcp.json`, `harness/RULES.md`
   - Content: Installed to `/opt/agent-guest/`
+- Path: `harness/topics/<topic>.md`, `harness/operations/<operation type>.md`
+  - Content: The reference of the rules (ADR-2944), installed beside `RULES.md`; a session reads one file at a time with the platform tool `get_reference`.
+    Each file starts with the line `<!-- when: ... -->`, which says when to read it.
 - Path: `mcp-orchestrator.json`
   - Content: The second MCP server of the main orchestrator's session (`/mcp-orchestrator`), installed to `/opt/agent-guest/`; the guest adds it to that session only after the claim (05-runner.md §17.5)
 - Path: `orchestrator/agent-platform`

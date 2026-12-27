@@ -294,7 +294,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=release` for the release ones), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
     - the limit of ten and these list pages come with the pull request of this area (§12.3c)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, what it filters behind the i symbol beside it (C15); directly below it the chart; while no person is chosen each person's open and old pull requests (`#people`); the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
-    - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
+    - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
     - nothing matches: one sentence with "Show all" directly below the chart, from the hub's answers alone, which sets both filters to `all` in one entry of the history
     - then the first ten repositories of the setting with "Open on GitHub, repositories of the setting", and behind the i symbol beside it why it may differ from the workgroup's "Open, linked to tasks" (C15)
@@ -1488,7 +1488,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the situations with their numbers on their sub-page `/o/:org/situation?show=<tile>`, their one place, linked by "Situations", whose way back "Home" leads to `/o/:org`;
   - "By person" on "Tasks" (§5.1a), its sub-page with the way back "All tasks" to `/o/:org/tasks`;
   - the link to "My subscriptions": its navigation entry;
-  - what each situation means (`attention.overview.hint.<tile>`), beside each situation below "More situations" of the sub-page and below the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.hint`), through the component of the situation view (`TileHint`);
+  - what each situation means (`attention.overview.hint.<tile>`), behind the i symbol beside "More situations" of the sub-page (`overview.more.info`, one paragraph per situation) and behind the one of the heading of the sub-page `/o/:org/situation?show=<tile>` (`home.situation.info`), both through `tileHint`;
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
@@ -1789,10 +1789,11 @@ Its summary shows five figures, each the hub's counter over every organization o
 user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
 filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters).
 One quiet control, "Situation"
-(`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
-its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
-in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
-the link reads "Show all" only while the hub has not delivered it.
+(`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
+With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
+first ten entries and without "Show all".
+Present state: its "Load more" reads the hub's next page.
+Target (§12.3c C4): the next page comes by itself while scrolling.
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
@@ -2837,7 +2838,7 @@ The task list links here
 - From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
-  What a value means (a company account, a private organization, an analysis task's profile) is its tooltip, never a sentence below it.
+  What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
 - The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
@@ -3388,7 +3389,7 @@ The Browser tab of the session detail (§5.5) shows:
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`), the newest ten beside the live view; "Show all" leads to the list page of
-  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords), URL, title, result or error and notice, as
+  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
   text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
   `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);
@@ -3809,7 +3810,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
-  A live frame reads as many rows again as are shown.
+  A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
+  A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
+  A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
@@ -3817,7 +3821,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
 - Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`), `github-owner.entry` (`data-state`).
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`).
 
 ## 6. Whiteboards and notifications
 
@@ -4501,7 +4505,7 @@ private organization, where a line says that commits, pushes, pull requests and 
 released own account.
 The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+behind the (i) of its title (no sentence below the value, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636).
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per
@@ -4686,7 +4690,7 @@ The full list is a route only then: `/subscriptions/access/kas` is a route of `o
 so with either switch off its address is the not-found page and its chunk is never loaded.
 The open cards join the section's refresh (`useFreshReload`: the interval of the subscription list, the return to the page and every reconnect of the live channel) and read their record again; the full list refreshes its open cards alike.
 The organization is named from its verified log, a private organization marked as the user's private one.
-The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
+The card says that every active admin can store, show and delete the login; its explanation stands behind the (i) beside its heading (ADR-796 C6).
 - Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
   - "Loading the KAS login…";
   - "No KAS login is stored.";
@@ -5572,6 +5576,14 @@ The long-task monitor
    current epoch; every epoch of a workgroup for an admin reading it by inheritance, ADR-058 §2) and, until every
    runner verifies ADR-058, never wraps a workgroup key for a device when the user reads that workgroup only by
    inheritance and did not create the epoch (`compatSkip`).
+   An admin's browser also wraps the organization's own credential key, in every epoch it opens, for the admins
+   of the verified log and their agents without one, never for a device (`orgCredWraps`, ADR-1892, KM-35).
+   The wraps go out one request after another, at most 20 each, so the hub answers each within 100 ms (ADR-1191).
+   Right before each request, a run checks that the identity, the organization's verified log and the platform log are
+   still the ones it confirmed the wraps with; when one changed meanwhile it sends no more of them and starts again with
+   a new offer, at most three runs in all.
+   The logs of the user's other organizations start no run again: they count for the user's own `cred` slots alone, which
+   are confirmed once more with the logs of that moment.
 4. **Pending rotations:** if `rotation_pending` is non-empty and the user is admin (or wg writer for wg scopes):
    build and send the rotation batch automatically and silently (no notice, ADR-058 §3).
 5. **Credential re-wrap:** when a device becomes eligible for the user's `CK` (new assignment in a workgroup where the
@@ -6958,6 +6970,11 @@ For C9 the sentences of `C9_ACCEPTED` there may show one full ID (ADR-796 §4, A
 package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packages.md)).
 The list only shrinks: a
 listed route that passes fails the run and is removed in the change that made it pass, and no entry is added.
+The unit test `web/tests/core/explanations.test.ts` guards C15 on the catalogs of the client in German and English, the error catalog left out, without opening a page.
+It fails on a sentence of `web/src/ui/` that stands in no catalog.
+It also fails on a catalog text that may explain something (a sentence of six words or more, or any text of ten words or more), that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
+Each entry of these files names why its text is visible; `open` marks an explanation that still has to move, and the number of these only goes down.
+Whether the named reason is right is for the review to judge.
 Reviews
 check the rule for every change of the web client (REVIEW.md "Calm pages").
 A change that converts a page lists every

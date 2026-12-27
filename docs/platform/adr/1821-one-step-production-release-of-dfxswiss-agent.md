@@ -495,7 +495,12 @@ There is no feature switch.
   Every slot the installed wrapper names and every account the boundary blocks must answer with its UID, because a lookup that fails looks like a missing account; else the update refuses with `workvm_slots_busy` and `unknown`.
   More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
-  The release command, which an operator runs, takes it from the release's directory as before.
+  The release command, which an operator runs, takes it from the release's directory as before, and runs it before the new runner starts, because it may change the number of slots.
+- **A device proves that it starts work VMs.**
+  A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.
+  So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a real work VM starts and answers, and the boundary holds beside it (`agent-runner workvm prove`).
+  Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
+  The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
   It does so also when the hub names no order any more, because the service may have started or refused it just before.
