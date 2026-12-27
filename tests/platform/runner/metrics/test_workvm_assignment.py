@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner import sealfile
 from agent_runner.ci.area import Check, Owner, Spec, assignment_of
 from agent_runner.metrics import outbox
 from agent_runner.metrics import vm as metrics_vm
@@ -86,8 +87,8 @@ def holding(plain: Any, asked: asyncio.Event, release: asyncio.Event) -> Any:
             if "version" in argv:
                 asked.set()
                 await release.wait()
-            if "start" in argv:  # the calls' server hands the input over as a file, the kit's helper reads bytes
-                kwargs["stdin"] = kwargs["stdin"].read_bytes()
+            if "start" in argv:  # the calls' server hands the input over as a sealed file, the kit's helper reads bytes
+                kwargs["stdin"] = sealfile.read_bytes(kwargs["stdin"])
             answer: jobs.ShellResult = await plain(found)(argv, **kwargs)
             return answer
 
