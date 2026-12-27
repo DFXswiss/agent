@@ -60,6 +60,7 @@ def test_a_device_with_work_vms_drives_the_login_in_a_login_vm(
     tmp_path: Path,
     doubles: Callable[..., Login],
     monkeypatch: pytest.MonkeyPatch,
+    *,
     provider: Provider,
     case: tuple[Exception, str],
 ) -> None:

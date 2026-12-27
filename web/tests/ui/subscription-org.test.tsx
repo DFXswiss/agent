@@ -622,7 +622,7 @@ describe('moving a subscription', () => {
     await fill(w);
     let saved = 0;
     const show = (stored: boolean) =>
-      mount(w.t, [{ path: '/a', element: <ProgramSubscription stored={stored} onSaved={() => (saved += 1)} /> }], '/a');
+      mount(w.t, [{ path: '/a', element: <ProgramSubscription stored={stored} automatic={false} onSaved={() => (saved += 1)} /> }], '/a');
     show(false);
     expect(screen.queryByTestId('openai-subscription.move')).toBeNull();
     cleanup();
@@ -657,7 +657,7 @@ describe('moving a subscription', () => {
       return (
         <>
           <button type="button" data-testid="reread" onClick={() => setStored(false)} />
-          <ProgramSubscription stored={stored} onSaved={() => (saved += 1)} />
+          <ProgramSubscription stored={stored} automatic={false} onSaved={() => (saved += 1)} />
         </>
       );
     };

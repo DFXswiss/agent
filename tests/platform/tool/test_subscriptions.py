@@ -135,8 +135,10 @@ def test_add_and_login_send_the_subscription_to_a_capable_device(
         ("add", "--name", "x", "--wait", "700"),
     ):
         assert tool.run("subscriptions", *argv, *program.flag)[1]["error"] == "invalid_argument", argv
-    for argv in ((), ("--id", record_id, "--code"), ("--id", record_id, "--request", uuid7())):
-        assert tool.run("subscriptions", "login", *argv)[1]["reason"] == "login_target", argv
+    by_id = ("--id", record_id)
+    targets: tuple[tuple[str, ...], ...] = ((), (*by_id, "--code"), (*by_id, "--request", uuid7()))
+    for target in targets:
+        assert tool.run("subscriptions", "login", *target)[1]["reason"] == "login_target", target
     assert tool.run("subscriptions", "login", "--id", uuid7())[1]["error"] == "not_found"
 
 

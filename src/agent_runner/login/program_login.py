@@ -315,6 +315,7 @@ async def _confirm(
     login: ProgramLogin,
     shown: tuple[str, str],
     plan: Plan,
+    *,
     opts: LoginOptions,
     target: Mapping[str, object],
 ) -> str | None:
@@ -345,7 +346,7 @@ async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], 
     plan = await _plan(flow, target) if automatic else None
     shown = await login.start(opts.url_wait)
     _line(flow, f"started kind={KIND}" + (" mode=automatic" if automatic else ""))
-    reason = None if plan is None else await _confirm(flow, login, shown, plan, opts, target)
+    reason = None if plan is None else await _confirm(flow, login, shown, plan, opts=opts, target=target)
     if plan is None and automatic:
         _line(flow, "automation_failed reason=disabled")
         reason = "disabled"

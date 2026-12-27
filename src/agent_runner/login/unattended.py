@@ -118,6 +118,7 @@ async def _drive(
     item: Subscription,
     job: Job,
     drive: Callable[..., Awaitable[str]],
+    *,
     url: str,
     plan: Plan,
     workdir: Path,
@@ -153,7 +154,9 @@ async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None
     session = LoginSession(config.tmp_dir, job.id, argv, context.host.env.get("PATH", ""), full=True)
     try:
         url = await session.start(opts)
-        code = await _drive(context, item, job, automation.authorize, url, plan, session.workdir)
+        code = await _drive(
+            context, item, job, automation.authorize, url=url, plan=plan, workdir=session.workdir
+        )
         done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
@@ -172,7 +175,7 @@ async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> Non
     try:
         url, code = await login.start(opts.url_wait)
         confirm = partial(automation.confirm, device=DeviceCode(code, login.ended))
-        await _drive(context, item, job, confirm, url, plan, login.workdir)
+        await _drive(context, item, job, confirm, url=url, plan=plan, workdir=login.workdir)
         fields = await login.finish(opts.token_wait, time.time(), plan.email)
         try:
             await program_records.store_login(context, item.owner, item.id, fields, None)

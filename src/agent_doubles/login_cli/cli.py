@@ -504,7 +504,7 @@ def main(
         print(f"login double: {exc}", file=sys.stderr)
         return EXIT_USAGE
     if args.device_auth:
-        return device_login(args, auth_url, context, stream, env, urlopen, clock, sleep)
+        return device_login(args, auth_url, context, stream, env=env, urlopen=urlopen, clock=clock, sleep=sleep)
     args.stdin_fd = stdin_fd
     config_dir = env.get("CLAUDE_CONFIG_DIR")
     if config_dir:
@@ -555,6 +555,7 @@ def device_login(
     auth_url: str,
     context: ssl.SSLContext | None,
     stream: TextIO,
+    *,
     env: Mapping[str, str],
     urlopen: Callable[..., Any],
     clock: Callable[[], float],

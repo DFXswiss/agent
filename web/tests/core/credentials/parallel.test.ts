@@ -361,7 +361,10 @@ describe.each(PROGRAMS)('the parallel login (%s)', (program) => {
     expect(hub.rows.size).toBe(second ? 0 : 2);
     // once the dialog is closed (`active` false) no further login starts
     let open = true;
-    const entries = [{ ...of, record: { name: 'A' } }, { ...of, record: { name: 'B' } }];
+    const entries = [
+      { ...of, record: { name: 'A' } },
+      { ...of, record: { name: 'B' } },
+    ];
     const posted = t.client.of('POST /v1/device-requests').length;
     const stopped = await addSubscriptions(t.context, t.device.id, entries, {
       wait: async () => undefined,

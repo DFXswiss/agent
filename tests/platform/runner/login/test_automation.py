@@ -208,7 +208,7 @@ BOX = (112, 112)
 
 
 def _auto(
-    store_dsn: str, tmp_path: Path, login: Login, provider: Provider, body: dict[str, Any], check: Any, **kw: Any
+    store_dsn: str, tmp_path: Path, login: Login, provider: Provider, body: dict[str, Any], *, check: Any, **kw: Any
 ) -> None:
     kw.setdefault("records", {"mailbox": mailbox_body(login)})
     kw.update(provider.primary(login))
@@ -235,7 +235,7 @@ def test_an_extended_client_learns_why_the_automation_gave_up_and_no_sandbox_mea
         login,
         provider,
         EXTENDED,
-        check,
+        check=check,
         config={"login_sandbox": "vm"},
         before=lambda env: setattr(env.context, ABSENT_ATTRIBUTE, True),
     )
@@ -253,7 +253,7 @@ def test_the_code_of_the_mail_signs_in_when_the_mail_has_no_link(
         assert bodies[-1] == {"step": "done", "email": USER}
         assert login.auth.state()["done"] is True
 
-    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check)
+    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check=check)
 
 
 def test_a_client_without_extended_never_sees_the_new_stages(
@@ -266,7 +266,7 @@ def test_a_client_without_extended_never_sees_the_new_stages(
         assert progress(run.bodies()) == ["browser_started", "email_entered", "authorized"]
         assert run.bodies()[-1] == {"step": "done", "email": USER}
 
-    _auto(store_dsn, tmp_path, login, provider, AUTOMATIC, check)
+    _auto(store_dsn, tmp_path, login, provider, AUTOMATIC, check=check)
 
 
 ACCOUNT = {"name": "Ada Example", "birth_date": "1990-04-01", "consents": ["terms", "age"]}
@@ -293,7 +293,7 @@ def test_a_new_address_is_registered_with_the_given_consents_only(
         assert (state["done"], state["failures"]) == (True, [])
         run.secrets_absent("Ada Example", "1990-04-01")
 
-    _auto(store_dsn, tmp_path, login, provider, {**EXTENDED, "account": ACCOUNT}, check)
+    _auto(store_dsn, tmp_path, login, provider, {**EXTENDED, "account": ACCOUNT}, check=check)
 
 
 @pytest.mark.parametrize(
@@ -309,6 +309,7 @@ def test_a_registration_without_the_data_or_a_consent_falls_back_to_the_relay(
     tmp_path: Path,
     doubles: Callable[..., Login],
     provider: Provider,
+    *,
     account: dict[str, Any] | None,
     reason: str,
 ) -> None:
@@ -320,7 +321,7 @@ def test_a_registration_without_the_data_or_a_consent_falls_back_to_the_relay(
         assert login.auth.state()["registered"] == {}
 
     body = dict(EXTENDED) if account is None else {**EXTENDED, "account": account}
-    _auto(store_dsn, tmp_path, login, provider, body, check)
+    _auto(store_dsn, tmp_path, login, provider, body, check=check)
 
 
 def test_the_owner_passes_the_check_for_humans_with_a_click_into_the_picture(
@@ -349,7 +350,8 @@ def test_the_owner_passes_the_check_for_humans_with_a_click_into_the_picture(
         assert "challenge_passed" in login.auth.state()["milestones"]
         assert "runner.login verify_passed" in run.env.log()
 
-    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check, opts=dataclasses.replace(FAST, verify_settle=0.5))
+    opts = dataclasses.replace(FAST, verify_settle=0.5)
+    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check=check, opts=opts)
 
 
 def test_the_owner_hands_the_check_over_to_the_relay(
@@ -365,7 +367,7 @@ def test_the_owner_hands_the_check_over_to_the_relay(
         login.auth.set_scenario(Scenario())
         await provider.by_hand(run, login, bodies[-1])
 
-    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check)
+    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check=check)
 
 
 def test_without_a_click_the_check_ends_in_the_relay(
@@ -380,7 +382,7 @@ def test_without_a_click_the_check_ends_in_the_relay(
         assert "automation_failed reason=human_check" in run.env.log()
 
     opts = dataclasses.replace(FAST, verify_wait=1.0, verify_tick=0.2)
-    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check, opts=opts)
+    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check=check, opts=opts)
 
 
 def test_a_page_that_asks_for_a_password_is_left_for_the_code_by_mail(
@@ -395,7 +397,7 @@ def test_a_page_that_asks_for_a_password_is_left_for_the_code_by_mail(
         assert run.bodies()[-1] == {"step": "done", "email": USER}
         assert login.mail.store.counts()[USER]["INBOX"] == 1  # one mail, sent by that button
 
-    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check)
+    _auto(store_dsn, tmp_path, login, provider, EXTENDED, check=check)
 
 
 def test_an_account_that_allows_no_one_time_code_is_named_and_left_to_its_holder(
@@ -413,4 +415,4 @@ def test_an_account_that_allows_no_one_time_code_is_named_and_left_to_its_holder
         login.auth.set_scenario(Scenario())  # the holder turned the setting on
         await SECOND.by_hand(run, login, bodies[-1])
 
-    _auto(store_dsn, tmp_path, login, SECOND, EXTENDED, check)
+    _auto(store_dsn, tmp_path, login, SECOND, EXTENDED, check=check)

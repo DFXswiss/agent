@@ -865,20 +865,20 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
     return {"step": "verify", "frame": found["frame"]} if found["step"] == "verify" else found
 
 
+def _approve(prepared: dict[str, Any], found: dict[str, Any]) -> str:
+    """What follows `authorize`: the first program's code goes back; the second one ends by itself once its user
+    confirmed."""
+    command = f"agent-platform subscriptions login --request {prepared['id']}"
+    if prepared["kind"] != PROGRAM_LOGIN:
+        return f"the user opens {found['url']} and approves; then `{command} --code` with the shown code on stdin"
+    code = f", enters the code {found['user_code']}" if "user_code" in found else ""
+    return f"the user opens {found['url']}{code} and approves; then `{command} --wait 120`"
+
+
 def _next(prepared: dict[str, Any], found: dict[str, Any]) -> str | None:
     request_id = prepared["id"]
-    if found["step"] == "authorize" and prepared["kind"] == PROGRAM_LOGIN:
-        code = f", enters the code {found['user_code']}" if "user_code" in found else ""
-        # the program ends by itself once its user confirmed: nothing goes back from here
-        return (
-            f"the user opens {found['url']}{code} and approves; then "
-            f"`agent-platform subscriptions login --request {request_id} --wait 120`"
-        )
     if found["step"] == "authorize":
-        return (
-            f"the user opens {found['url']} and approves; then "
-            f"`agent-platform subscriptions login --request {request_id} --code` with the shown code on stdin"
-        )
+        return _approve(prepared, found)
     if found["step"] == "verify":
         return (
             f"a check for humans: a person looks at the picture of `agent-platform subscriptions check --request "

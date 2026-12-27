@@ -82,7 +82,7 @@ def test_add_with_mailbox_use_and_registration(tool: Tool, hub: HubFake, account
     record_id = added["subscription_id"]
     person = {"name": "Ada Example", "birth_date": "1990-04-01", "consents": ["terms", "age"]}
     kept = {"name": "Ada", "note": "team", "mailbox": BOX}
-    named = {} if program.written_first else kept
+    named: Json = {} if program.written_first else kept
     root = program.root(record_id, mode="automatic", account=person, **named)
     assert opened(hub, added["request_id"]) == root
     if program.written_first:
@@ -280,7 +280,7 @@ def test_add_many_starts_every_login_then_follows_them(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, program: Program
 ) -> None:
     parallel_device(tool, hub, account)
-    entries = [
+    entries: list[Json] = [
         {"name": "Done", "automatic": True},
         {"name": "Check", "mailbox": {k: v for k, v in BOX.items() if k != "imap_port"}, "orgs": [ORG]},
         {"name": "Link", "account": {"name": "Ann"}, "email": "ann@example.com"},
@@ -477,8 +477,8 @@ def test_add_many_refuses_an_unreadable_or_too_large_file(
 
 
 @BOTH
-def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(  # noqa: PLR0915 - one login, step by step
-    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: Program
+def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, program: Program
 ) -> None:
     parallel_device(tool, hub, account)
     relay(hub).script[program.request] = [[(VERIFY, False)]]

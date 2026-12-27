@@ -419,7 +419,17 @@ async def authorize(
 ) -> str:
     """Drive the pages in `sandbox` (module docstring); the authorization code. `budget` bounds the whole run in
     seconds, `clock` is the wall clock the mail's date is compared with."""
-    return await _drive(url, plan, None, sandbox, opts, progress, human, budget, clock)
+    return await _drive(
+        url,
+        plan,
+        device=None,
+        sandbox=sandbox,
+        opts=opts,
+        progress=progress,
+        human=human,
+        budget=budget,
+        clock=clock,
+    )
 
 
 async def confirm(
@@ -436,12 +446,23 @@ async def confirm(
 ) -> str:
     """Drive the pages of a device-code login until its program ends (module docstring), as `authorize`; no code comes
     back."""
-    return await _drive(url, plan, device, sandbox, opts, progress, human, budget, clock)
+    return await _drive(
+        url,
+        plan,
+        device=device,
+        sandbox=sandbox,
+        opts=opts,
+        progress=progress,
+        human=human,
+        budget=budget,
+        clock=clock,
+    )
 
 
 async def _drive(
     url: str,
     plan: Plan,
+    *,
     device: DeviceCode | None,
     sandbox: Sandbox,
     opts: LoginOptions,

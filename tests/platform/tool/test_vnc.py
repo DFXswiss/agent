@@ -187,12 +187,13 @@ def viewer(seen: list[bytes], password: str = PASSWORD) -> vnc.Opener:
 
 
 @BOTH
-def test_vnc_takes_the_login_screen_over_through_the_tunnel(  # noqa: PLR0913
+def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     tool: Tool,
     hub: HubFake,
     account: User,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    *,
     program: Program,
 ) -> None:
     screen_device(tool, hub, account)
