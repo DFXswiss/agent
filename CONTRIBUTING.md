@@ -51,6 +51,8 @@ The review does not change files.
   Today's runner with its PostgreSQL on macOS is the state [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes, never the target.
   Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own.
   Never tie work to a device: sessions, tests, CI checks and image builds run on any of them.
+  Every runner device announces the same features: `tests/platform/test_runner_features.py` fails on every feature the runner announces only under a condition of its device and `tests/platform/runner_features/device_local.json` does not name, and that list only shrinks (`tests/platform/test_runner_features_ceiling.py`).
+  The hub compares what the devices announce and names a device that differs in the platform overview (`feature_difference`, `agent_hub.device.parity`).
   Every VM is interchangeable ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): it must not matter at all on which device a VM runs, and no start of a session, work, test, CI or browser VM or child session is bound to the device its session already runs on.
   Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized?
   If not, the rule is broken.

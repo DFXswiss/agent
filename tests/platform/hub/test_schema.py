@@ -244,6 +244,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the differences of the computed costs and the sum of whole numbers (ADR-1010 section 4a, migration
+            # 20261226115850_cost_day)
+            ("cost_day_delta",),
+            ("sum_bigint",),
             # the packed steps of a course: the newer sample per step wins, and what a write changes (ADR-3046,
             # migration 20261226203500_subscription_course)
             ("course_changes",),
@@ -264,6 +268,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
+            # the links of the open merge obligations (ADR-1191, migration 20261226171500_merge_obligation_open)
+            ("merge_obligation_open",),
             # the kept state of a pull request of a milestone (ADR-1049 section 3, migration
             # 20261226105659_milestone_pr_state)
             ("milestone_pr_state",),
@@ -339,6 +345,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_count_writer",),
             ("task_key_assign",),
             ("task_level",),
+            # the workgroup of a mode, set from its task (ADR-1191, migration 20261227070500_task_mode_wg)
+            ("task_mode_wg",),
             ("task_number",),
             # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: the head of a value, the
             # value of a head, the rank of every insert from its organization's source, the status a task stands in on
@@ -687,6 +695,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "milestone_pr_state_new",
         "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
         "session_children_device",
+        "merge_obligation_open",  # migration 20261226171500_merge_obligation_open
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )
