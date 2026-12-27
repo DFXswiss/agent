@@ -16,8 +16,7 @@
  },
  "constants": {
   "src/agent_hub/jobs/runner.py": {
-   "JOB_WORKERS_MAX": "rate",
-   "OFFSET_MAX_SECONDS": "time"
+   "JOB_WORKERS_MAX": "rate"
   },
   "src/agent_hub/capacity/held.py": {
    "MESSAGE_MAX": "size"
@@ -2789,6 +2788,18 @@
   "src/agent_hub/automerge/holds.py": {
    "ANSWER_MAX": "size",
    "NUMBERS_MAX": "size"
+  },
+  "src/agent_hub/automerge/mirrored.py": {
+   "DRAFTS_MAX": "size",
+   "PAGES_MAX": "size"
+  },
+  "src/agent_hub/automerge/unchanged.py": {
+   "SEEN_MAX": "size"
+  },
+  "src/agent_hub/automerge/standing.py": {
+   "ANSWERS_MAX": "size",
+   "ANSWERS_MAX_BYTES": "size",
+   "BRANCHES_MAX": "size"
   },
   "src/agent_hub/automerge/hubfacts.py": {
    "MAX_AGE_S": "time",
