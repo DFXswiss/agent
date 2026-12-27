@@ -3,7 +3,7 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-27T00:52:08Z,109.890,4,fail,2027-01-10T00:00:00Z
+guest/basics,2026-12-27T02:16:54Z,103.276,4,fail,2027-01-10T00:00:00Z
 
 guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
@@ -363,7 +363,7 @@ runner/telegram,2026-12-26T22:15:51Z,125.701,2,pass,
 
 runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
-runner/vm,2026-12-27T00:48:54Z,76.999,4,pass,
+runner/vm,2026-12-27T02:15:53Z,82.150,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 

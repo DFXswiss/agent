@@ -2095,9 +2095,6 @@
    "LINKS_MAX": "answer",
    "own_ask_max_s": "time"
   },
-  "src/agent_guest/hublink.py": {
-   "REPORT_S_MAX": "integer"
-  },
   "src/agent_runner/workvm/unsaved.py": {
    "LEFT_LIMIT": "size"
   },

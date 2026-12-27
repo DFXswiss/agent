@@ -48,9 +48,11 @@ class Hub:
     def __init__(self, *answers: Answer) -> None:
         self.answers = list(answers)
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.timeouts: list[float] = []
 
-    def post(self, url: str, body: dict[str, Any]) -> Answer:
+    def post(self, url: str, body: dict[str, Any], timeout: float) -> Answer:
         self.calls.append((url, body))
+        self.timeouts.append(timeout)
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
 
@@ -139,9 +141,75 @@ def test_another_refusal_keeps_the_link() -> None:
     assert link.link == LINK
 
 
-def test_a_report_s_outside_the_contract_keeps_the_figure_held() -> None:
-    link = _enrolled(Hub(Answer(200, {"link": LINK, "report_s": 0})))
-    assert link.report_s == hublink.REPORT_S
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"link": LINK},  # no report_s
+        {"link": LINK, "report_s": 0},
+        {"link": LINK, "report_s": 60},  # inside the old 1..3600, outside the contract's 30
+        {"link": LINK, "report_s": 30.0},
+        {"link": LINK, "report_s": True},
+        {"link": LINK, "report_s": "30"},
+        {"link": "not-a-uuid", "report_s": 30},
+        {"link": LINK.upper(), "report_s": 30},
+        {"link": LINK, "report_s": 30, "extra": 1},
+        {"report_s": 30},
+        None,
+    ],
+)
+def test_an_enrollment_answer_outside_the_contract_installs_nothing(
+    body: dict[str, Any] | None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    link = _link(Hub(Answer(200, body)))
+    assert not link.enroll(_code(), HUB, link.monotonic() + 5)
+    assert (link.link, link.report_s, link.report()) == (None, None, None)
+    assert "error=answer_invalid cause=decision_missing" in capsys.readouterr().err
+
+
+def test_a_report_answer_outside_the_contract_changes_nothing(capsys: pytest.CaptureFixture[str]) -> None:
+    outside = (Answer(200, {"report_s": 60}), Answer(200, {"report_s": 30, "extra": 1}))
+    link = _enrolled(Hub(OK, *outside, Answer(200, {"report_s": 30})))
+    assert [link.report() for _ in range(3)] == [200, 200, 200]
+    assert link.report_s == 30
+    assert capsys.readouterr().err.count("report_s_unreadable cause=decision_missing") == 2
+
+
+def test_the_reports_start_with_the_first_link_the_route_installs() -> None:
+    refused, taken = _link(Hub(Answer(200, {"link": LINK}))), _link(Hub(OK))
+    for made in (refused, taken):
+        made.take(_code(), HUB, NOW + 600).join(5)
+    assert (refused._reporter, taken._reporter is not None, taken.report_s) == (None, True, 30)
+    taken.stop()
+
+
+def test_a_429_without_a_readable_retry_after_is_no_instruction(capsys: pytest.CaptureFixture[str]) -> None:
+    hub = Hub(Answer(429, {"error": "rate_limited"}, None), OK)
+    link = _link(hub)
+    assert not link.enroll(_code(), HUB, link.monotonic() + 5)
+    assert (len(hub.calls), link.link) == (1, None)
+    assert "status=429 error=retry_after_unreadable cause=decision_missing" in capsys.readouterr().err
+
+
+def test_every_call_of_a_sign_in_is_bounded_by_the_time_left_and_a_late_answer_installs_nothing() -> None:
+    clock = {"now": 100.0}
+    hub = Hub(OK)
+
+    def late(url: str, body: dict[str, Any], timeout: float) -> Answer:
+        answer = hub.post(url, body, timeout)
+        clock["now"] += timeout  # the answer comes at the end of the call's time limit
+        return answer
+
+    link = HubLink(
+        lambda: True, post=late, new_key=Ed25519PrivateKey.generate, wall=lambda: NOW, monotonic=lambda: clock["now"]
+    )
+    assert not link.enroll(_code(), HUB, 102.0)
+    assert (hub.timeouts, link.link) == ([2.0], None)
+    in_time = Hub(OK)
+    fresh = HubLink(lambda: True, post=in_time.post, new_key=Ed25519PrivateKey.generate, monotonic=lambda: 100.0)
+    assert fresh.enroll(_code(), HUB, 200.0)
+    assert in_time.timeouts == [hublink.CALL_TIMEOUT_S]
+    assert not fresh.enroll(_code(), HUB, 100.0)  # no time left: nothing is sent
+    assert len(in_time.calls) == 1
 
 
 def test_a_code_that_ended_is_refused() -> None:
@@ -253,7 +321,8 @@ def test_the_reported_health_is_the_runners_own_check(control_client: ControlCli
 
 def test_a_retry_after_and_a_body_that_cannot_be_read_are_none() -> None:
     assert hublink._retry_after("soon") is None
-    assert hublink._retry_after("-3") == 0.0
+    assert [hublink._retry_after(text) for text in ("-3", "1.5", "nan", "inf", "", "\u0663", None)] == [None] * 7
+    assert (hublink._retry_after(" 7 "), hublink._retry_after("0")) == (7.0, 0.0)
     assert hublink._parsed(b"not json") is None
     assert hublink._parsed(b"[1]") is None
 
@@ -271,7 +340,7 @@ def test_key_revoked_for_a_link_replaced_meanwhile_keeps_the_new_one() -> None:
     hub = Hub(OK)
     link = _enrolled(hub)
 
-    def post(url: str, body: dict[str, Any]) -> Answer:
+    def post(url: str, body: dict[str, Any], timeout: float) -> Answer:
         hub.calls.append((url, body))
         if url.endswith("/v1/guest/enroll"):
             return Answer(200, {"link": other, "report_s": 30})
@@ -287,7 +356,7 @@ def test_a_failed_report_never_ends_the_reports(capsys: pytest.CaptureFixture[st
     failed = threading.Event()
     reports: list[str] = []
 
-    def post(url: str, body: dict[str, Any]) -> Answer:
+    def post(url: str, body: dict[str, Any], timeout: float) -> Answer:
         if url.endswith("/v1/guest/enroll"):
             return OK
         reports.append(url)

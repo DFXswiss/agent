@@ -6,10 +6,14 @@ The runner hands the control process the single-use code of the VM's link once (
 
 1. **Sign-in.** It creates an Ed25519 key of its own (``bootkey.ed25519_key``, the pinned library of the boot key) and
    signs in with the code (``POST /v1/guest/enroll``, a proof over ``agent-guest-enroll/v1``, the code and the key),
-   within ``ENROLL_DEADLINE_S`` and before the code ends; a ``429`` is sent again after its ``Retry-After`` within that
-   deadline. The sign-in runs in a thread of its own beside the route's answer, so the runner never waits for the hub;
-   it learns the outcome from the hub (``enrolled``). A new link replaces the kept one only once its sign-in succeeded.
-2. **Reports.** Every ``report_s`` seconds (the hub's figure, ``REPORT_S`` until it names one) it reports the VM's
+   within ``ENROLL_DEADLINE_S`` and before the code ends: every call is bounded by the time left, and a ``429`` is sent
+   again after its ``Retry-After`` (whole seconds) within that deadline. Only an answer inside its contract
+   (``guest-enroll.response.json``: the link and ``report_s`` 30) that arrives before the deadline installs the link;
+   any other answer, and a ``429`` without a readable ``Retry-After``, installs nothing and is no instruction
+   (``decision_missing``); the runner hands a new code. The sign-in runs in a thread of its own beside the route's
+   answer, so the runner never waits for the hub; it learns the outcome from the hub (``enrolled``). A new link
+   replaces the kept one only once its sign-in succeeded.
+2. **Reports.** From the first installed link on, every ``report_s`` seconds (the hub's figure) it reports the VM's
    health signed with the key (``POST /v1/guest/health``): ``helper_ok`` while the VM is not broken and assigned (a
    session VM has no job helper; its control process answers for it with the runner's own check), ``jobs_running``
    0, its uptime, numbered by ``seq``. A report the hub answers ``401 key_revoked`` drops the link while it is still
@@ -25,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import sys
 import threading
 import time
@@ -42,16 +47,21 @@ ENROLL_CONTEXT = "agent-guest-enroll/v1"
 HEALTH_CONTEXT = "agent-guest-health/v1"
 """The contexts of the two signed texts (`agent_hub.guestlink.store.enroll_text` and `health_text`)."""
 ENROLL_DEADLINE_S = 8.0
-"""The one deadline of a sign-in, its retries after `429` included (the work image's `ENROLL_DEADLINE_S`)."""
+"""The one deadline of a sign-in, every call and its retries after `429` included (the work image's
+`ENROLL_DEADLINE_S`)."""
 CALL_TIMEOUT_S = 5.0
 """The time limit of one call to the hub."""
-REPORT_S = 30
-"""How often the guest reports until the hub names its figure (`agent_hub.guestlink.store.REPORT_S`)."""
-REPORT_S_MAX = 3600
+REPORT_FORM = 30
+"""The one `report_s` the contracts allow in the hub's answers (`guest-enroll.response.json`,
+`guest-health.response.json`: `const`); an answer naming another installs nothing and changes nothing."""
+ENROLL_FIELDS = frozenset({"link", "report_s"})
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
+"""`common.json#/$defs/uuid`, the form of the enrollment's `link`."""
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 UPTIME_FILE = "/proc/uptime"
 
-Post = Callable[[str, dict[str, Any]], "Answer"]
+Post = Callable[[str, dict[str, Any], float], "Answer"]
+"""One call to the hub: its URL, its body and its time limit in seconds."""
 
 
 @dataclass(frozen=True)
@@ -68,10 +78,20 @@ class Answer:
 
 
 def _retry_after(value: str | None) -> float | None:
-    try:
-        return None if value is None else max(0.0, float(value))
-    except ValueError:
+    """The delay in seconds of a `Retry-After` of whole seconds (RFC 9110 `delay-seconds`); None for anything else - a
+    negative, fractional or unreadable value is no instruction of the hub."""
+    text = None if value is None else value.strip()
+    return float(text) if text and text.isascii() and text.isdigit() else None
+
+
+def enrolled_answer(body: dict[str, Any] | None) -> tuple[str, int] | None:
+    """The link and period of an enrollment answer exactly as `guest-enroll.response.json` allows it, else None."""
+    if body is None or set(body) != ENROLL_FIELDS:
         return None
+    link, report_s = body["link"], body["report_s"]
+    if not isinstance(link, str) or UUID_RE.fullmatch(link) is None or type(report_s) is not int:
+        return None
+    return (link, report_s) if report_s == REPORT_FORM else None
 
 
 def _parsed(raw: bytes) -> dict[str, Any] | None:
@@ -82,14 +102,14 @@ def _parsed(raw: bytes) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def http_post(url: str, body: dict[str, Any]) -> Answer:
-    """One JSON `POST` to the hub within `CALL_TIMEOUT_S`, without a proxy of the environment; a failure of the network
+def http_post(url: str, body: dict[str, Any], timeout: float = CALL_TIMEOUT_S) -> Answer:
+    """One JSON `POST` to the hub within `timeout` seconds, without a proxy of the environment; a failure of the network
     is status 0."""
     data = json.dumps(body, separators=(",", ":")).encode("ascii")
     request = urllib.request.Request(url, data=data, method="POST", headers={"Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(request, timeout=CALL_TIMEOUT_S) as response:
+        with opener.open(request, timeout=timeout) as response:
             return Answer(response.status, _parsed(response.read()))
     except urllib.error.HTTPError as error:
         retry = _retry_after(error.headers.get("Retry-After") if error.headers is not None else None)
@@ -151,11 +171,15 @@ class HubLink:
         self.wall = wall
         self.monotonic = monotonic
         self.uptime = uptime
-        self.report_s = REPORT_S
+        self.report_s: int | None = None
+        """The hub's period, named by the enrollment answer that installed the kept link; None before."""
         self._lock = threading.Lock()
         self._kept: _Link | None = None
         self._stopped = threading.Event()
         self._reporter: threading.Thread | None = None
+        self._reports = False
+        """Whether a link installed starts the reports: set by `take`, the route's way in (a bare `enroll` reports
+        only when asked)."""
 
     @property
     def link(self) -> str | None:
@@ -164,49 +188,69 @@ class HubLink:
             return None if self._kept is None else self._kept.link
 
     def take(self, code: str, hub: str, expires_at: float) -> threading.Thread:
-        """Sign in with `code` at `hub` in a thread of its own (module docstring, point 1) and start the reports once;
-        `ValueError` for a code that ended already."""
+        """Sign in with `code` at `hub` in a thread of its own (module docstring, point 1); the reports start with the
+        first link installed. `ValueError` for a code that ended already."""
         remaining = expires_at - self.wall()
         if remaining <= 0:
             raise ValueError("code_expired")
         deadline = self.monotonic() + min(ENROLL_DEADLINE_S, remaining)
+        self._reports = True
         thread = threading.Thread(target=self.enroll, args=(code, hub, deadline), name="agent-guest-hublink-enroll")
         thread.daemon = True
         thread.start()
-        with self._lock:
-            if self._reporter is None and not self._stopped.is_set():
-                self._reporter = threading.Thread(target=self._report_loop, name="agent-guest-hublink-report")
-                self._reporter.daemon = True
-                self._reporter.start()
         return thread
 
     def enroll(self, code: str, hub: str, deadline: float) -> bool:
-        """One sign-in, sent again after a `429` within `deadline` (monotonic seconds); True once the hub took it."""
+        """One sign-in within `deadline` (monotonic seconds): every call is bounded by the time left, a `429` is sent
+        again after its `Retry-After` while it fits, and only an answer inside the contract that arrives before the
+        deadline installs the link; True once it did."""
         key = self.new_key()
         public = b64u(key.public_key().public_bytes_raw())
         proof = b64u(key.sign(f"{ENROLL_CONTEXT}\n{code}\n{public}".encode("ascii")))
         body = {"schema": "guest-enroll/v1", "code": code, "public_key": public, "proof": proof}
         while not self._stopped.is_set():
-            answer = self.post(f"{hub}/v1/guest/enroll", body)
-            link = None if answer.body is None else answer.body.get("link")
-            if answer.status == 200 and isinstance(link, str):
-                with self._lock:
-                    self._kept = _Link(hub=hub, link=link, key=key)
-                self._take_period(answer.body)
-                _log(f"enrolled link={link}")
-                return True
+            left = deadline - self.monotonic()
+            if left <= 0:
+                _log("enroll_failed status=0 error=deadline")
+                return False
+            answer = self.post(f"{hub}/v1/guest/enroll", body, min(CALL_TIMEOUT_S, left))
+            if self.monotonic() >= deadline:
+                _log(f"enroll_failed status={answer.status} error=deadline")  # a late answer installs nothing
+                return False
+            if answer.status == 200:
+                return self._install(hub, key, enrolled_answer(answer.body))
             wait = answer.retry_after
+            if answer.status == 429 and wait is None:
+                _log("enroll_failed status=429 error=retry_after_unreadable cause=decision_missing")
+                return False
             if answer.status != 429 or wait is None or self.monotonic() + wait >= deadline:
                 _log(f"enroll_failed status={answer.status} error={answer.error or '-'}")
                 return False
             self._stopped.wait(wait)
         return False
 
+    def _install(self, hub: str, key: Any, taken: tuple[str, int] | None) -> bool:
+        """Keep the link of an enrollment answer inside its contract and start the reports once; an answer outside it
+        installs nothing (`decision_missing`)."""
+        if taken is None:
+            _log("enroll_failed status=200 error=answer_invalid cause=decision_missing")
+            return False
+        link, report_s = taken
+        with self._lock:
+            self._kept = _Link(hub=hub, link=link, key=key)
+            self.report_s = report_s
+            if self._reports and self._reporter is None and not self._stopped.is_set():
+                self._reporter = threading.Thread(target=self._report_loop, name="agent-guest-hublink-report")
+                self._reporter.daemon = True
+                self._reporter.start()
+        _log(f"enrolled link={link}")
+        return True
+
     def _take_period(self, body: dict[str, Any] | None) -> None:
-        """The hub's `report_s` when it names a valid one; else the figure held stays (logged)."""
-        value = None if body is None else body.get("report_s")
-        if type(value) is int and 1 <= value <= REPORT_S_MAX:
-            self.report_s = value
+        """A report's answer names the contract's `report_s` again; any other answer changes nothing (logged)."""
+        value = None if body is None or set(body) != {"report_s"} else body["report_s"]
+        if type(value) is int and value == REPORT_FORM:
+            self.report_s = REPORT_FORM
             return
         _log("report_s_unreadable cause=decision_missing")
 
@@ -231,7 +275,7 @@ class HubLink:
             "jobs_running": 0,
             "sig": b64u(kept.key.sign("\n".join(lines).encode("ascii"))),
         }
-        answer = self.post(f"{kept.hub}/v1/guest/health", body)
+        answer = self.post(f"{kept.hub}/v1/guest/health", body, CALL_TIMEOUT_S)
         if answer.status == 200:
             self._take_period(answer.body)
         elif answer.status == 401 and answer.error == "key_revoked":

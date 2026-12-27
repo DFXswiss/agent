@@ -22,7 +22,9 @@ device applies what the hub's answers name and decides nothing of its own:
   are asked in work of their own (`want`, `_work`), never awaited by the health pass: one VM at a time, as the hub makes
   a device's links one after the other, each VM queued once, at most `LINKS_MAX`, a deleted VM's dropped (`end`); the
   round stops at the first refusal or failure, and the rest is queued again by the next pass (as the work VM part's
-  link phase, `workvm.manager.WorkVms._link_phase`);
+  link phase, `workvm.manager.WorkVms._link_phase`). A read that finds `guest_links` withdrawn or the route off drops
+  the queued codes and cancels the one asked (`_withdraw`), and the hub's current instruction is checked again before a
+  code is asked and before it is handed (`_instructed`), so no code is asked or handed after a withdrawal;
 - a refusal of a code holds only what the hub names in it: its `Retry-After` holds this VM's codes for a `404` (the hub
   does not place the VM on the device yet, `store.UNPLACED_AFTER_S`) and every new code of the device for any other
   refusal (`429`, `link_after`). A refusal that names no delay (a hub of the previous release answers `400`, a route
@@ -233,13 +235,18 @@ class SessionLinks:
         self.without_change &= running
         self.no_code &= running
         self._no_route = False
-        if not named(self.desired()) or not running:
+        if not named(self.desired()):
+            self._withdraw()
+            return None
+        if not running:
             return None
         try:
             async with asyncio.timeout(READ_S):
                 states = states_of(await self.request("GET", STATES_TARGET, None))
         except HubRefusal as error:
             self._no_route = error.status == 404
+            if self._no_route:
+                self._withdraw()  # the hub's route is off: it asks for no code now
             self.log("vm.guest_states_unread", {"cause": _cause(error)})
             return None
         except Exception as error:  # the hub's state only spares asks: without it every VM is asked
@@ -247,6 +254,18 @@ class SessionLinks:
             return None
         self._own_ask_report(states)
         return states
+
+    def _withdraw(self) -> None:
+        """The hub withdrew the links (`guest_links` no longer named, or its route off): the queued codes are dropped
+        and the code asked now is cancelled, so no code is asked or handed after the withdrawal."""
+        self.queue.clear()
+        if self.current is not None and self.worker is not None:
+            self.worker.cancel()
+
+    def _instructed(self) -> bool:
+        """The hub's current instruction still asks for codes: the device state names `guest_links` and the last read
+        did not find the route off."""
+        return named(self.desired()) and not self._no_route
 
     def _own_ask_report(self, states: States) -> None:
         """Each change of how the hub's read names `own_ask_max_s` is logged once; a missing or unreadable figure as
@@ -344,12 +363,21 @@ class SessionLinks:
         if not holds:
             self.without_change.add(vm_id)  # a running VM keeps its golden: its record is not read again
             return True
-        if self._no_route or vm_id in self.no_code or (self.link_after is not None and self.now() < self.link_after):
+        held = self.link_after is not None and self.now() < self.link_after
+        if not self._instructed() or vm_id in self.no_code or held:
             return False
         code = await self._code(vm_id)
         if code is None:
             return False
         self.code_until[vm_id] = code.expires_at
+        return await self._hand(vm_id, client, code)
+
+    async def _hand(self, vm_id: str, client: GuestClient, code: Code) -> bool:
+        """Hand the code to the VM's guest while the hub still asks for codes; withdrawn while it was asked, it is not
+        handed (logged) and the round ends."""
+        if not self._instructed():
+            self.log("vm.guest_link_unhanded", {"vm_id": vm_id, "cause": "withdrawn"})
+            return False
         try:
             await client.hub_link(code.code, code.hub, code.expires_text, timeout=LINK_S)
         except GuestError as error:

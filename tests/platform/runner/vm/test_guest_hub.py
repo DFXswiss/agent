@@ -862,3 +862,70 @@ def test_a_client_that_cannot_be_opened_is_logged_and_the_round_goes_on() -> Non
     asyncio.run(main())
     assert logs[0] == ("vm.guest_link_unhanded", {"vm_id": VM_A, "cause": "error=GuestError"})
     assert hub.posts() == [{"vm_kind": "session", "vm_id": VM_B}]
+
+
+# -- the hub's withdrawal ends the work of the codes (Review 2 of #2885 at c0c70e16, finding 1) ----------------------
+
+
+@pytest.mark.parametrize("withdrawn", ["switch", "route"])
+def test_a_withdrawal_drops_the_queued_codes_and_cancels_the_one_asked(withdrawn: str) -> None:
+    """The next read finds `guest_links` withdrawn (or its route off): no queued code is asked any more, and the code
+    asked now is cancelled."""
+    hub = Hub()
+    logs: Logs = []
+    state: dict[str, Any] = {"guest_links": True}
+
+    async def main() -> tuple[int, bool]:
+        links = unit_links(hub, logs)
+        links.desired = lambda: state
+        asking = blocking(hub, asyncio.Event())
+        links.request = asking
+        links.want(VM_A, opener)
+        links.want(VM_B, opener)
+        for _ in range(3):
+            await asyncio.sleep(0)  # VM_A is asked, VM_B waits
+        worker = links.worker
+        if withdrawn == "switch":
+            state["guest_links"] = False
+        else:
+
+            async def off(method: str, target: str, body: Mapping[str, Any] | None) -> Mapping[str, Any]:
+                if method == "GET":
+                    raise HubRefusal(404, "not_found")
+                return cast(Mapping[str, Any], await asking(method, target, body))
+
+            links.request = off
+        assert await links.read({VM_A, VM_B}) is None
+        await settled(links)
+        return len(links.queue), worker is not None and worker.cancelled()
+
+    assert asyncio.run(main()) == (0, True)
+    assert hub.posts() == [{"vm_kind": "session", "vm_id": VM_A}]
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_no_code_is_asked_or_handed_once_the_hub_withdrew_the_links(before: bool) -> None:
+    """The hub's current instruction is checked before the code is asked and again before it is handed."""
+    hub = Hub()
+    logs: Logs = []
+    state: dict[str, Any] = {"guest_links": True}
+    guest = Guest()
+
+    async def request(method: str, target: str, body: Mapping[str, Any] | None) -> Mapping[str, Any]:
+        answer = await hub(method, target, body)
+        state["guest_links"] = False  # withdrawn while the code was asked
+        return answer
+
+    async def main() -> bool:
+        links = unit_links(hub, logs)
+        links.desired = lambda: state
+        if before:
+            state["guest_links"] = False
+        else:
+            links.request = request
+        return await links.link(VM_A, cast(Any, guest))
+
+    assert asyncio.run(main()) is False
+    assert guest.handed == []
+    assert hub.posts() == ([] if before else [{"vm_kind": "session", "vm_id": VM_A}])
+    assert logs == ([] if before else [("vm.guest_link_unhanded", {"vm_id": VM_A, "cause": "withdrawn"})])

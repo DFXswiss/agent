@@ -66,8 +66,6 @@
     "agent_guest.hublink": {
       "CALL_TIMEOUT_S": "transport",
       "ENROLL_DEADLINE_S": "transport",
-      "REPORT_S": "transport",
-      "REPORT_S_MAX": "format",
       "_retry_after": "format"
     },
     "agent_guest.journal": {
