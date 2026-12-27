@@ -3,13 +3,13 @@ doubles/github and mail,2026-12-26T10:56:06Z,46.383,1,pass,
 
 doubles/model and login,2026-12-24T20:42:49Z,70.953,1,pass,
 
-guest/basics,2026-12-26T21:20:38Z,72.445,2,pass,
+guest/basics,2026-12-27T03:11:10Z,90.610,2,fail,2027-01-10T00:00:00Z
 
 guest/gateway and capture,2026-12-26T17:07:38Z,59.591,4,pass,
 
 guest/hooks and tools,2026-12-27T01:48:04Z,140.314,4,pass,
 
-guest/sessions,2026-12-27T01:31:15Z,44.360,4,pass,
+guest/sessions,2026-12-27T03:12:18Z,33.717,2,pass,
 
 hostchrome/actions,2026-12-24T20:48:23Z,204.291,1,pass,
 
