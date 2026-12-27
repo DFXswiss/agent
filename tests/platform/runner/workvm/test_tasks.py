@@ -11,7 +11,7 @@ import pytest
 
 from agent_runner.failplace import PassAlarm
 from agent_runner.registry import TaskSpec
-from agent_runner.workvm import tasks
+from agent_runner.workvm import proof, tasks
 
 ROUND = [
     "volume_pass",
@@ -135,6 +135,7 @@ def test_task_is_registered() -> None:
         TaskSpec("workvm_health", tasks.run_workvm_health),
         TaskSpec("workvm_disk", tasks.run_workvm_disk),
         TaskSpec("workvm_placed", tasks.run_workvm_placed),
+        TaskSpec("workvm_proof", tasks.run_workvm_proof),
     ] == tasks.TASKS
 
 
@@ -145,6 +146,7 @@ def test_without_work_vms_the_task_ends_at_once(monkeypatch: pytest.MonkeyPatch)
     assert asyncio.run(tasks.run_workvm_health(context)) is None
     assert asyncio.run(tasks.run_workvm_disk(context)) is None
     assert asyncio.run(tasks.run_workvm_placed(context)) is None
+    assert asyncio.run(tasks.run_workvm_proof(context)) is None
     # work VMs without the hub's placements (a standalone harness): nothing to hold against its word
     monkeypatch.setattr(tasks, "workvms_for", lambda context: SimpleNamespace(deps=SimpleNamespace(placed=None)))
     assert asyncio.run(tasks.run_workvm_placed(context)) is None
@@ -409,5 +411,29 @@ def test_the_disk_task_asks_the_wrappers_every_interval_until_stopping(monkeypat
         monkeypatch.setattr(tasks, "workvms_for", lambda context: Disk())
         await asyncio.wait_for(tasks.run_workvm_disk(SimpleNamespace(stopping=stopping)), 5)
         return len(passes)
+
+    assert asyncio.run(run()) == 3
+
+
+def test_the_proof_task_answers_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tasks, "PROOF_INTERVAL", 0.01)
+
+    async def run() -> int:
+        stopping = asyncio.Event()
+        workvms = SimpleNamespace(deps=SimpleNamespace(log=print), alarm=PassAlarm(print, "workvm"))
+        asked: list[Any] = []
+
+        async def answer(found: Any) -> None:
+            asked.append(found)
+            if len(asked) == 3:
+                stopping.set()
+            if len(asked) == 1:
+                raise OSError("the first pass fails; the task goes on")
+
+        monkeypatch.setattr(proof, "answer", answer)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        await asyncio.wait_for(tasks.run_workvm_proof(SimpleNamespace(stopping=stopping)), 5)
+        assert asked == [workvms] * 3
+        return len(asked)
 
     assert asyncio.run(run()) == 3

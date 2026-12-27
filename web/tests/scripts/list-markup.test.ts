@@ -783,7 +783,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/release/ReleaseReviews.tsx': {
     count: 1,
-    reason: 'the reviews of one release, one row per type (exactly 2: RELEASE_TYPES of src/core/records/model.ts)',
+    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,
