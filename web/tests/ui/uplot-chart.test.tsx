@@ -497,6 +497,16 @@ describe('what the chart draws and names', () => {
     }
   });
 
+  it('draws no legend when its page asks for none, and is built again when that changes', () => {
+    plots.length = 0;
+    const view = render(<UPlotChart {...props(data([0, 60]))} legend={false} />);
+    expect((plots[0]!.options as unknown as Options).legend.show).toBe(false);
+    view.rerender(<UPlotChart {...props(data([0, 60]))} />);
+    expect(plots[0]!.gone).toBe(true);
+    expect((plots[1]!.options as unknown as Options).legend.show).toBe(true);
+    view.unmount();
+  });
+
   it('lists every series once in the legend, without values, and hides its foreseen part with it', () => {
     plots.length = 0;
     const view = render(<UPlotChart {...props(data([0, 60, 120]), ahead(60))} />);
@@ -609,7 +619,7 @@ describe('what the chart draws and names', () => {
 
 interface Options {
   height: number;
-  legend: { live: boolean; markers: { fill: (plot: unknown, index: number) => string } };
+  legend: { show: boolean; live: boolean; markers: { fill: (plot: unknown, index: number) => string } };
   plugins: { hooks: Record<string, unknown> }[];
   scales: {
     x: { range: (plot: unknown, min: number, max: number) => [number, number] };

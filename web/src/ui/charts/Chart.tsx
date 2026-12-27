@@ -42,6 +42,7 @@ export interface ChartEmpty {
 export function Chart({
   info,
   quietTable = false,
+  compact = false,
   empty: emptyText,
   ...props
 }: ChartProps & {
@@ -52,6 +53,9 @@ export function Chart({
    *  reach it as always) or the table is open (then it stays visible, so the mouse closes it again): the start page of
    *  net free (ADR-1189). */
   readonly quietTable?: boolean;
+  /** A card with less room around and between its parts (a chart beside others at the top of a page, the platform
+   *  overview); the control "Data table" keeps its full touch target. */
+  readonly compact?: boolean;
   /** The sentence in place of the drawing when no series has a value (the capacity chart names why its total is
    *  missing); absent, "No data in this time range". */
   readonly empty?: ChartEmpty | undefined;
@@ -63,7 +67,7 @@ export function Chart({
   const empty = !hasData(props.data);
   return (
     <section
-      className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
+      className={`flex flex-col rounded-lg border border-gray-200 ${compact ? 'gap-1 p-3' : 'gap-2 p-4'}`}
       aria-labelledby={titleId}
       data-testid="monitoring.chart"
       data-chart={props.id}

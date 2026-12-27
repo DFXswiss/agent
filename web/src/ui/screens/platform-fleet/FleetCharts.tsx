@@ -7,8 +7,8 @@
 //   carries in CPU core hours;
 // - on the page of one device (`DeviceCharts`) its load, CPU, memory and disk in percent over time.
 //
-// Both use the shared chart (`ui/charts/Chart`: legend, data table, a sparkline on a phone, "No data" for an answer
-// without a figure) and the range switch of the monitoring page's capacity charts, one switch for all charts of a page,
+// Both use the shared chart (`ui/charts/Chart`: legend - none on the overview's compact cards -, data table, a
+// sparkline on a phone, "No data" for an answer without a figure) and the range switch of the monitoring page's capacity charts, one switch for all charts of a page,
 // kept in the address (`fleet_range`). A step without a figure is a gap; loading and a failed read are the shared read
 // state with "Reload" (`ReadState`). Every figure is the hub's (rule E-58): the page only formats it.
 import '../../../core/i18n/lazy/monitoring';
@@ -56,10 +56,14 @@ function useTimes() {
   };
 }
 
-/** The height of the plots of the overview on the wide screens: lower than the shared chart's `HEIGHT`, so the two
- *  charts open at load keep the landing page within its height (06-web.md section 12.3c C2); a phone draws its small
- *  sparklines. */
-export const OVERVIEW_HEIGHT = 120;
+/** The height of the plots of the overview on the wide screens, the time axis below them included: lower than the
+ *  shared chart's `HEIGHT`, so the two charts open at load keep the landing page within its height (06-web.md section
+ *  12.3c C2, measured with drawn charts in the volume check); a phone draws its small sparklines. Together with it the
+ *  overview's cards are compact and draw no legend: each has one line, whose name repeats the card's title. */
+export const OVERVIEW_HEIGHT = 80;
+
+/** What the two charts of the overview share: the plot's height, the compact card and no legend (`OVERVIEW_HEIGHT`). */
+const OVERVIEW = { height: OVERVIEW_HEIGHT, compact: true, legend: false } as const;
 
 /** The range switch of the platform's charts, on the line of their heading while they are open (`PlatformChartsSection`). */
 export function PlatformRange() {
@@ -95,7 +99,7 @@ export function PlatformCharts() {
             format={(value) => formatPercent(value / TOP, locale)}
             yMax={TOP}
             axis={{ span: charts.span }}
-            height={OVERVIEW_HEIGHT}
+            {...OVERVIEW}
             columns={[
               {
                 label: t('platform-fleet.charts.devices.reporting'),
@@ -117,7 +121,7 @@ export function PlatformCharts() {
             labels={[t('platform-fleet.charts.work.core-hours')]}
             format={(value) => coreHours(value * 3600)}
             axis={{ span: charts.span }}
-            height={OVERVIEW_HEIGHT}
+            {...OVERVIEW}
             {...times}
           />
         </div>

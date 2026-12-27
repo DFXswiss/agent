@@ -40,6 +40,9 @@ export interface ChartProps {
   /** The height of the plot on the wide screens in CSS pixels (a compact chart beside others, the platform overview);
    *  absent, `HEIGHT` of the uPlot chart. The sparkline of a phone keeps its own size. */
   readonly height?: number | undefined;
+  /** false: the wide chart draws no legend below its plot (a chart of one line whose name repeats its title, the
+   *  platform overview; the tooltip and the data table still name the line); absent, the legend. */
+  readonly legend?: boolean | undefined;
   /** Figures of the hub per point the data table names after the series (and after `totals`), each with its own
    *  format, without a line in the drawing (the devices behind the platform's load); absent, none. */
   readonly columns?: readonly ChartColumn[] | undefined;

@@ -2,7 +2,8 @@
 // the platform role inviter (a platform admin), over every device of the volume hub – the landing page with one row
 // per device, every device on its full list, every device with central work starts, and one device with its VMs in
 // groups.
-import { test } from './fixtures.ts';
+import type { Locator } from '@playwright/test';
+import { expect, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 
 export const COVERS = [
@@ -31,14 +32,26 @@ test('route:/platform/fleet/work-starts', async ({ volume }, info) => {
   });
 });
 
+/** The drawing of a chart: the uPlot canvas on a wide screen, the sparkline on a phone. */
+const DRAWING = '[data-testid="monitoring.chart.canvas"] canvas, [data-testid="monitoring.chart.sparkline"]';
+
+/** The charts of `section` that are drawn (not "No data", not loading). */
+const drawn = (section: Locator) =>
+  section.getByTestId('monitoring.chart').filter({ has: section.page().locator(DRAWING) });
+
 test('route:/platform/fleet', async ({ volume }, info) => {
+  // the page is measured with its two charts drawn from the hub's fleet steps (the volume hub stores a day of them),
+  // open at load (the C6 exception of 2026-12-26): the height of the calm-page guard (C2) is that of the drawn charts
   await openView(volume, info, {
     id: 'route:/platform/fleet',
     path: '/platform/fleet',
-    ready: (page) => page.getByTestId('platform-fleet.tiles'),
+    ready: (page) => drawn(page.getByTestId('platform-fleet.charts')).nth(1),
     // the account entry of the header: the category "Platform" (ADR-765) is hidden on the phone project
     primary: (page) => page.getByTestId('shell.settings'),
   });
+  const charts = volume.page.getByTestId('platform-fleet.charts');
+  await expect(drawn(charts)).toHaveCount(2);
+  await expect(charts.getByTestId('monitoring.chart.empty')).toHaveCount(0);
 });
 
 test('route:/platform/fleet/all', async ({ volume }, info) => {
@@ -78,4 +91,8 @@ test('route:/platform/fleet/:device', async ({ volume }, info) => {
     ready: () => agents.getByTestId('platform-fleet.vm').first(),
     primary: () => agents.getByTestId('platform-fleet.group.vms.toggle'),
   });
+  // the device's chart, closed until asked for (C6): drawn from its own fleet steps once open
+  await page.getByTestId('platform-fleet.device.charts.disclosure.toggle').click({ timeout: 30_000 });
+  await expect(drawn(page.getByTestId('platform-fleet.device.charts'))).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.getByTestId('platform-fleet.device.charts').getByTestId('monitoring.chart.empty')).toHaveCount(0);
 });

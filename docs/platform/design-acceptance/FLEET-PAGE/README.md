@@ -15,6 +15,7 @@ Since the owner's order of 2026-12-26 ("Here I miss the charts", an exception to
 The charts on the page of one device stay closed by default; `02-device` shows them opened through the address.
 The pictures `01-overview` were taken once more after Review 1 of `01999b3e`, which asked the page with its charts open to keep calm-page rule C2.
 They show the overview as it is since: two compact charts with plots 120 px high, the range switch on the line of the heading, the device counts in the data table of the load chart, and the first five devices with "Show all 7".
+They were taken a third time after Review 1 of `6daf47da`, which asked for the page with drawn charts to keep C2: the plots are 80 px high with their time axis, the cards compact and without a legend (each chart has one line, named by its title); on the desktop the block of the charts went from 288 to 206 px and the page from 1 281 to 1 199 px, on the phone the page from 2 375 to 2 343 px.
 The pictures `02-device` are unchanged.
 The theme was set to light or dark on the document's root.
 Desktop: 1440 CSS px wide.

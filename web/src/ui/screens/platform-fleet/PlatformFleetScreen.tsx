@@ -408,14 +408,15 @@ export function HardwareTotals({ total }: { readonly total: HardwareTotal | null
 }
 
 /** Where the values of the device lists come from (08-monitoring.md section 1.2): the state, notice and bars of a row
- *  are its host's, measured by its runner; a VM's own values are on the page of its device. Below it the installed
- *  hardware of the listed devices (`HardwareTotals`), which the page shows in no row or tile of its own. */
-function HostSource({ total }: { readonly total: HardwareTotal | null }) {
+ *  are its host's, measured by its runner; a VM's own values are on the page of its device. On the landing page below
+ *  it the installed hardware of the listed devices (`HardwareTotals`, `total`), which the page shows in no row or tile
+ *  of its own; the full list names the source alone, so each sum stands in one place only (rule E-61). */
+function HostSource({ total }: { readonly total?: HardwareTotal | null }) {
   const { t } = useI18n();
   return (
     <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
-      <HardwareTotals total={total} />
+      {total !== undefined && <HardwareTotals total={total} />}
     </Info>
   );
 }
@@ -648,9 +649,9 @@ const stateTileTone = (state: HubState, count: number | null): Tone =>
 export const LANDING_ROWS = 5;
 
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (the
- *  devices per state, active sessions, VMs), the charts of the platform (closed until asked for), the filters (search,
- *  sort, state, kind - each applies on change to the rows the page has, without a count of them), the card table of
- *  the devices (name with its model, one state, one load figure, last seen, active work, VMs), "Show all" with the
+ *  devices per state, active sessions, VMs), the charts of the platform (open at load, the C6 exception of the owner's
+ *  order of 2026-12-26; a click closes them, kept in the address), the filters (search, sort, state, kind - each
+ *  applies on change to the rows the page has, without a count of them), the card table of the devices (name with its model, one state, one load figure, last seen, active work, VMs), "Show all" with the
  *  hub's number of devices, and the work starts. */
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
@@ -708,7 +709,9 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       id: 'state',
       header: t('platform-fleet.col.state'),
       kind: 'status',
-      cell: (item) => <StateOf status={item.device.status} testId="platform-fleet.device.status" />,
+      cell: (item) => (
+        <StateOf status={item.device.status} capacity={item.device} testId="platform-fleet.device.status" />
+      ),
       sortable: true,
     },
     {
@@ -1151,7 +1154,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
   return (
     <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,2fr)_minmax(7rem,2fr)_minmax(0,3fr)_minmax(0,3fr)]">
       <DeviceName item={item} />
-      <StateOf status={device.status} testId="platform-fleet.device.status" />
+      <StateOf status={device.status} capacity={device} testId="platform-fleet.device.status" />
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('platform-fleet.col.load')}
         <LoadOf device={device} name={item.name} />
@@ -1174,11 +1177,28 @@ const matchesDevice = (item: DeviceItem, values: Readonly<Record<string, string>
   (values.state === '' || item.device.status?.state === values.state) &&
   (values.kind === '' || item.device.kind === values.kind);
 
+/** The keys of an older address of the full list: its filter `online` (online, offline or paused) became the filter of
+ *  the one state (`state`). */
+const OLDER_KEYS = ['online', 'state'];
+
+/** An older address of the full list (`?online=offline`, a bookmark or a link from before the one state) opens with the
+ *  matching filter of the one state; the old key leaves the address. */
+function useOlderAddress(): void {
+  const { values, write } = useUrlFilters(OLDER_KEYS);
+  const older = values.online!;
+  useEffect(() => {
+    if (older === '') return;
+    const state = STATES.find((shown) => shown === older);
+    write({ online: null, ...(values.state === '' && state !== undefined && { state }) }, 'effect');
+  }, [older, values.state, write]);
+}
+
 export function PlatformFleetAllScreen() {
   const { t, locale } = useI18n();
   const page = useFleetPage();
   const { fleet } = page;
   const items = useDeviceItems(fleet, page.names);
+  useOlderAddress();
   const sorts = useMemo<readonly SortDef<DeviceItem>[]>(
     () => [
       // the default (ADR-796 C4, 06-web.md section 7.6): the hub's order, the newest enrolment first, as it is
@@ -1219,7 +1239,8 @@ export function PlatformFleetAllScreen() {
   return (
     <FullListPage<DeviceItem>
       title={t('platform-fleet.all.title')}
-      info={<HostSource total={fleet?.hardware_total ?? null} />}
+      // the source alone: the hardware totals stand in the landing page's (i) only (rule E-61)
+      info={<HostSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet"
       items={items}
@@ -1780,7 +1801,7 @@ function DeviceDetail({
             {t(`platform-fleet.kind.${device.kind}`)}
           </span>
           {/* the one state of the hub; its reasons stand in words below (`DeviceResources`) */}
-          <StateOf status={device.status} testId="platform-fleet.device.status" />
+          <StateOf status={device.status} capacity={device} testId="platform-fleet.device.status" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
         {/* the details the overview leaves out: the reasons of the state, the load with what binds, CPU, memory and

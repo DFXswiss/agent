@@ -437,7 +437,7 @@ describe('platform overview: the landing page', () => {
     expect(status).toHaveAttribute(
       'title',
       expect.stringMatching(
-        /^The device does not report to the hub · Paused for new sessions, since .+ · Its device state is not active · Little room left for new VMs$/,
+        /^The device does not report to the hub · Paused for new sessions, since .+ · Its device state is not active · Capacity low: VM places$/,
       ),
     );
     expect(within(other).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
@@ -1423,11 +1423,9 @@ describe('platform overview: one device', () => {
     const view = mount(w, at, '/platform/fleet');
     await waitFor(() => expect(devices()).toHaveLength(2));
     const [m6, other] = devices() as [HTMLElement, HTMLElement];
-    // low capacity is a reason of the one state, no badge of its own and no tile
+    // low capacity is a reason of the one state, no badge of its own and no tile; its words name what is short
     expect(within(m6).getByTestId('platform-fleet.device.status.label')).toHaveTextContent(/^Restricted$/);
-    expect(within(m6).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
-      /^: Little room left for new VMs$/,
-    );
+    expect(within(m6).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(/^: VM starts queued: 2$/);
     expect(screen.queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.tile.low')).toBeNull();
     expect(tile('restricted')).toHaveTextContent(/^Restricted2$/);
@@ -1446,9 +1444,8 @@ describe('platform overview: one device', () => {
     void view.router.navigate(`/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
     expect(within(device).queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
-    expect(within(device).getByTestId('platform-fleet.device.reasons')).toHaveTextContent(
-      /^Little room left for new VMs$/,
-    );
+    // the page of the device names what is short in the same words
+    expect(within(device).getByTestId('platform-fleet.device.reasons')).toHaveTextContent(/^VM starts queued: 2$/);
     // the hub counts VMs set aside it did not list: the group needs attention and is open
     expect(within(group('broken')).getByTestId('platform-fleet.group.vms')).toHaveAttribute('data-open', 'true');
     expect(within(group('broken')).getByTestId('platform-fleet.group.none')).toBeVisible();
@@ -3126,7 +3123,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     ]);
     // the host under pressure with calm guests: its low capacity is the reason of its state, and the tile counts it
     expect(within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
-      'Little room left for new VMs',
+      /^: Capacity low: memory$/,
     );
     expect(within(rowOf(OTHER_DEVICE)).queryByTestId('platform-fleet.device.capacity-low')).toBeNull();
     expect(tile('restricted')).toHaveTextContent(/^Restricted1$/);
@@ -3425,7 +3422,7 @@ describe('platform overview: device monitoring judges the physical host only (08
       /^Eingeschränkt$/,
     );
     expect(within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
-      /^: Wenig Platz für neue VMs$/,
+      /^: Kapazität knapp: Arbeitsspeicher$/,
     );
     expect(infoTexts('platform-fleet.devices.info')).toEqual([
       expect.stringMatching(/^Jede Zeile ist ein physischer Host mit seinem einen Zustand und seiner Auslastung/),
@@ -3525,7 +3522,7 @@ describe('platform overview: the installed hardware in the information of the de
     return shown;
   }
 
-  it('names the hub\'s cores, RAM and free disk with "reported by n of m", beside the heading and on the full list', async () => {
+  it('names the hub\'s cores, RAM and free disk with "reported by n of m" beside the heading of the landing page only', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => fleetBody(w, { hardware_total: TOTAL }));
     const view = mount(w, at, '/platform/fleet');
@@ -3539,10 +3536,14 @@ describe('platform overview: the installed hardware in the information of the de
     // every device reported its RAM: no count beside it
     expect(shown.lines.ram).toBe('192 GiB RAM');
     expect(shown.lines.disk).toMatch(/^1(\.0)? TiB free of 4(\.0)? TiB disk \(reported by 2 of 3 devices\)$/);
-    // the full list names the same sums
+    // the full list names the source of the values alone: each sum stands in one place only (rule E-61)
     await act(() => view.router.navigate('/platform/fleet/all'));
-    await screen.findByTestId('platform-fleet.devices.info');
-    expect(totals().lines.cores).toBe('48 logical CPU cores (reported by 2 of 3 devices)');
+    fireEvent.click(await screen.findByTestId('platform-fleet.devices.info'));
+    const text = screen.getByTestId('platform-fleet.devices.info.text');
+    expect(text).toHaveTextContent(/Each row is a physical host with its one state and its load, .* of its device\.$/);
+    expect(text).not.toHaveTextContent('Installed hardware');
+    expect(within(text).queryByTestId('platform-fleet.total')).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
   });
 
   it("speaks German, leaves out a sum no device reported and shows nothing without the hub's sums", async () => {

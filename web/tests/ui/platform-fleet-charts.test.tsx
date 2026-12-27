@@ -4,7 +4,7 @@
 // overview on the heading's line while open), two compact charts on the overview with the devices behind the load in
 // the data table of the load chart,
 // loading, "No data", a failed read with "Reload" and a step without a figure as a gap; and the one state of a device
-// for every state and reason the hub sends, an older hub's missing state and load as "not known", and a runner below
+// for every state and reason the hub sends, what is short behind a low capacity in words (EN, DE), an older hub's missing state and load as "not known", and a runner below
 // the minimum version on the device's page - in jsdom against the org world.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -31,10 +31,12 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
     labels: readonly string[];
     data: { series: { values: (number | null)[] }[] };
     height?: number;
+    legend?: boolean;
   }) => (
     <p
       data-testid="uplot"
       data-height={String(props.height ?? '')}
+      data-legend={String(props.legend ?? '')}
       data-labels={JSON.stringify(props.labels)}
       data-values={JSON.stringify(props.data.series.map((line) => line.values))}
     >
@@ -169,8 +171,11 @@ describe('the charts of the platform overview', () => {
     expect(JSON.parse(work.dataset.labels!)).toEqual(['Core hours']);
     // two compact charts: lower than a chart of the monitoring page, so the overview keeps its height (C2)
     expect([load.dataset.height, work.dataset.height]).toEqual([String(OVERVIEW_HEIGHT), String(OVERVIEW_HEIGHT)]);
+    // one line each, whose name repeats the title: no legend, and compact cards
+    expect([load.dataset.legend, work.dataset.legend]).toEqual(['false', 'false']);
     const charts = screen.getAllByTestId('monitoring.chart');
     expect(charts.map((chart) => chart.dataset.chart)).toEqual(['platform-fleet-load', 'platform-fleet-work']);
+    for (const chart of charts) expect(chart).toHaveClass('p-3', 'gap-1');
     // the devices behind the load stand in its data table: a device without a figure is told, never hidden in the
     // line of the load; newest step first
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
@@ -270,6 +275,9 @@ describe('the charts of one device', () => {
     expect(w.client.of(DEVICE_SERIES)).toHaveLength(0);
     fireEvent.click(toggle);
     const chart = await screen.findByTestId('uplot');
+    // four lines: the chart of the monitoring page's size, with its legend
+    expect([chart.dataset.height, chart.dataset.legend]).toEqual(['', '']);
+    expect(screen.getByTestId('monitoring.chart')).toHaveClass('p-4', 'gap-2');
     expect(w.client.of(DEVICE_SERIES).at(-1)!.target).toBe(`/v1/platform/fleet/${DEVICE}/series?range=24h`);
     expect(JSON.parse(chart.dataset.labels!)).toEqual(['Load', 'CPU', 'memory', 'disk']);
     expect(JSON.parse(chart.dataset.values!)).toEqual([
@@ -330,6 +338,63 @@ describe('the one state of a device', () => {
     }
   });
 
+  it('names what is short behind a low capacity in the hint and on the page of the device, in English and German', async () => {
+    // the hub's capacity reasons (CAPACITY-STATE) with the number of queued VMs, and an older hub that names none
+    const low = {
+      status: statusJson('restricted', ['capacity_low']),
+      capacity_low: true,
+      capacity_reasons: ['memory', 'slots', 'promised', 'queued'],
+      capacity: {
+        vm_memory_budget_mib: 1,
+        vm_memory_used_mib: 0,
+        vm_slots_total: 4,
+        vm_slots_free: 0,
+        pool_ready: 0,
+        cpus: 24,
+        vms_queued: 3,
+      },
+    };
+    for (const [locale, words, plain] of [
+      [
+        'en',
+        'Capacity low: memory and VM places · All VM places promised · VM starts queued: 3',
+        'Little room left for new VMs',
+      ],
+      [
+        'de',
+        'Kapazität knapp: Arbeitsspeicher und VM-Plätze · Alle VM-Plätze zugesagt · VM-Starts in der Warteschlange: 3',
+        'Wenig Platz für neue VMs',
+      ],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld(() =>
+        fleetBody(
+          [
+            { device_id: DEVICE, ...low },
+            { ...low, capacity_reasons: undefined },
+          ],
+          { offline: 0, paused: 0, restricted: 2, online: 0 },
+        ),
+      );
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(2));
+      const hints = screen.getAllByTestId('platform-fleet.device.status.hint').map((hint) => hint.textContent);
+      expect(hints.sort()).toEqual([`: ${words}`, `: ${plain}`].sort());
+      const titles = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.title);
+      expect(titles.sort()).toEqual([words, plain].sort());
+      // the page of the device says the same in words
+      await act(async () => {
+        await router.navigate(`/platform/fleet/${DEVICE}`);
+      });
+      const reasons = await screen.findByTestId('platform-fleet.device.reasons');
+      expect(
+        within(reasons)
+          .getAllByRole('listitem')
+          .map((item) => item.textContent),
+      ).toEqual([words]);
+    }
+  });
+
   it('counts the tiles from the hub and filters to exactly one of its four states', async () => {
     const w = await adminWorld(() =>
       fleetBody(
@@ -359,6 +424,35 @@ describe('the one state of a device', () => {
       const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
       expect(shown).toEqual([state]);
     }
+  });
+
+  it('opens an older address of the full list (?online=) with the matching filter of the one state', async () => {
+    const body = () =>
+      fleetBody(
+        [
+          { status: statusJson('offline', ['offline']) },
+          { status: statusJson('paused', ['paused']) },
+          { status: statusJson('online') },
+        ],
+        { offline: 1, paused: 1, restricted: 0, online: 1 },
+      );
+    for (const state of ['online', 'offline', 'paused'] as const) {
+      cleanup();
+      const w = await adminWorld(body);
+      const { router } = mount(w, at, `/platform/fleet/all?online=${state}`);
+      await waitFor(() => expect(router.state.location.search).toBe(`?state=${state}`));
+      await waitFor(() =>
+        expect(screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state)).toEqual([
+          state,
+        ]),
+      );
+    }
+    // a word the old filter did not have only leaves the address
+    cleanup();
+    const w = await adminWorld(body);
+    const { router } = mount(w, at, '/platform/fleet/all?online=limited');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(3));
   });
 
   it('reads "not known" and a dash from an older hub that sends no state, no load and no counts', async () => {

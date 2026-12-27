@@ -39,7 +39,8 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    On the overview the charts stand open at load, by the owner's order of 2026-12-26 ("Here I miss the charts"): an exception to calm-page rule C6 (06-web.md section 12.3c), as on "My subscriptions".
    A person can close them; the address keeps that choice (`?charts=0`, `?charts=1` opens) and the padlock holds it.
    The page keeps calm-page rule C2 with the charts open, without an exception.
-   It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 120 px high (`OVERVIEW_HEIGHT`).
+   It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
+   Their cards are compact and draw no legend: each chart has one line, whose name repeats the card's title, and the tooltip and the data table still name it.
    The range switch stands on the line of the section's heading while the charts are open.
    The device counts of each step stand in the data table of the load chart, as columns without a line.
    The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
@@ -50,10 +51,13 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    | develop `32c791ac`, without charts, ten rows | 1 390 px, over C2 | 2 229 px | `tr-428f500dcffb` |
    | develop `99722cfa`, without charts, ten rows | 1 358 px | 2 229 px | `tr-d599b37ef9eb` |
    | this change before the compaction, charts open, ten rows | 1 572 px, over C2 | 2 369 px | `tr-428f500dcffb` |
-   | this change, charts open, five rows | 1 292 px | 2 369 px | `tr-ec8c104a354f`, `tr-d599b37ef9eb` |
+   | this change, charts open, five rows, the volume hub without steps ("No data") | 1 292 px | 2 369 px | `tr-ec8c104a354f`, `tr-d599b37ef9eb` |
+   | this change, drawn charts, plots 96 px, compact cards without legend, five rows | 1 356 px | 2 385 px | `tr-7958f8556d4a` |
+   | this change, drawn charts, plots 80 px, compact cards without legend, five rows | 1 340 px | 2 385 px | `tr-8fd0cb603556` |
 
-   The volume hub holds no steps, so its charts read "No data"; drawn charts add about 105 px on the desktop, about 1 397 px with these volume data.
-   With the seven devices of the pictures of `design-acceptance/FLEET-PAGE` and drawn charts the page is 1 281 px high on the desktop without the app shell, about 1 374 px with it.
+   Since Review 1 of `6daf47da` the volume data hold a day of fleet steps of 300 seconds for every device and the platform (`scripts/hub_test_volume.py`), and `web/e2e/volume/platform-fleet.spec.ts` measures only once both charts are drawn and asserts that none reads "No data".
+   The page of one device measures 1 348 px on the desktop and 1 934 px on the phone with its charts closed as at load (C6); the test then opens them and asserts that its chart is drawn from the device steps (`tr-8fd0cb603556`).
+   With the seven devices of the pictures of `design-acceptance/FLEET-PAGE` and drawn charts the page is 1 199 px high on the desktop without the app shell.
 5. **Charts of a device.**
    `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
    On the device's page they stay in a disclosure closed by default (C6).

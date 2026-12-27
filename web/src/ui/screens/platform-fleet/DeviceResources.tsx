@@ -50,7 +50,8 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
       <h2 id={headingId} className="font-semibold">
         {t('platform-fleet.resources')}
       </h2>
-      <StateReasons status={device.status} />
+      {/* a low capacity names what is short (the memory or slots of the host, all VM places promised, the VMs queued) */}
+      <StateReasons status={device.status} capacity={device} />
       <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
         <Metric label={t('platform-fleet.col.load')} testId="platform-fleet.device.load">
           {load === null ? (

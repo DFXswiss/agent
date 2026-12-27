@@ -4,7 +4,8 @@
 //
 // - the state (`StateOf`): exactly one label in words from the hub's `status.state` - online, restricted, paused or
 //   offline -, never a second label beside it; what made it so (paused by an operator, the runner below the minimum
-//   version, its starts failing, a device state other than active, the capacity, not reachable) and since when are
+//   version, its starts failing, a device state other than active, the capacity with what is short in the words of the
+//   devices pages' capacity badge, not reachable) and since when are
 //   the hint of the label (its title, read by a screen reader after it) and the words of the page of one device (`StateReasons`);
 // - the load (`LoadOf`): the hub's `load_use` as one percentage with one bar, the resource that binds in its hint,
 //   greyed as the last report while the measurement is not current or the device is offline (as the host values are).
@@ -21,6 +22,7 @@ import { Meter } from '../../calm/Meter';
 import { StateLabel } from '../../calm/StateLabel';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
+import { useCapacityText } from '../devices/CapacityBadge';
 import { useSecond } from '../monitoring/clock';
 
 /** The tone of each state: online calm, restricted and paused a warning, offline bad. */
@@ -43,26 +45,38 @@ export const REASONS: readonly string[] = [
   'not_reachable',
 ];
 
-/** The words of the reasons with their time ("Paused by an operator, since 08:00"), in the hub's order. */
-export function useReasonTexts(): (reasons: readonly StateReason[]) => string[] {
+/** What the hub found short on the host of a device (`capacity_reasons`, CAPACITY-STATE) with its capacity figures:
+ *  the words of the reason `capacity_low`. */
+export type CapacityOf = Pick<FleetDevice, 'capacity' | 'capacity_reasons'>;
+
+/** The words of the reasons with their time ("Paused by an operator, since 08:00"), in the hub's order. The reason
+ *  `capacity_low` names what is short in the words of the capacity badge of the devices pages (`useCapacityText`:
+ *  the memory or the slots of the host, all VM places promised, the VMs queued with their number) when the hub names it
+ *  (`capacity`), else its plain words. */
+export function useReasonTexts(): (reasons: readonly StateReason[], capacity?: CapacityOf) => string[] {
   const { t, locale } = useI18n();
-  return (reasons) =>
+  const capacityText = useCapacityText();
+  return (reasons, capacity) =>
     reasons.map((reason) => {
-      const words = t(
-        REASONS.includes(reason.code) ? `platform-fleet.reason.${reason.code}` : 'platform-fleet.reason.other',
-      );
+      const words =
+        reason.code === 'capacity_low' && capacity !== undefined
+          ? capacityText(capacity.capacity, capacity.capacity_reasons, 'platform-fleet.reason.capacity_low')
+          : t(REASONS.includes(reason.code) ? `platform-fleet.reason.${reason.code}` : 'platform-fleet.reason.other');
       if (reason.since === null) return words;
       const since = logTime(Date.parse(reason.since), { locale, timeZone: localTimeZone(), now: Date.now() });
       return t('platform-fleet.reason.since', { reason: words, since });
     });
 }
 
-/** The one state of a device: its label, its reasons as the label's hint. */
+/** The one state of a device: its label, its reasons as the label's hint (a low capacity with what is short,
+ *  `capacity`). */
 export function StateOf({
   status,
+  capacity,
   testId,
 }: {
   readonly status: DeviceStatus | null | undefined;
+  readonly capacity?: CapacityOf;
   readonly testId: string;
 }) {
   const { t } = useI18n();
@@ -74,7 +88,7 @@ export function StateOf({
       </span>
     );
   }
-  const hint = texts(status.reasons).join(' · ');
+  const hint = texts(status.reasons, capacity).join(' · ');
   return (
     <span
       className="inline-flex min-w-0 items-center"
@@ -98,12 +112,19 @@ export function StateOf({
   );
 }
 
-/** The reasons of a device's state in words, one per line, each with since when (the page of one device). */
-export function StateReasons({ status }: { readonly status: DeviceStatus | null | undefined }) {
+/** The reasons of a device's state in words, one per line, each with since when (the page of one device; a low
+ *  capacity with what is short, `capacity`). */
+export function StateReasons({
+  status,
+  capacity,
+}: {
+  readonly status: DeviceStatus | null | undefined;
+  readonly capacity?: CapacityOf;
+}) {
   const { t } = useI18n();
   const texts = useReasonTexts();
   if (status == null) return null;
-  const lines = texts(status.reasons);
+  const lines = texts(status.reasons, capacity);
   if (lines.length === 0) return null;
   return (
     <ul
