@@ -721,6 +721,20 @@ def test_a_pull_request_outside_the_core_repositories_reads_its_review_records(
     record(OLD_HEAD, 2, 0)
     # the hub does not read the repository at GitHub
     assert kept.kind() == ("done", "pull_unread")
+    # a head that only takes the base branch in has the reviews carried over to it (ADR-2930)
+    taken_in = "4" * 40
+    kept.desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s", taken_in)
+    assert kept.kind() == ("done", "pull_review_missing")
+    kept.desk.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at,"
+        " run, passes, models, blockers, todos, hints, carried_from, carried_head, carried_proof)"
+        " SELECT gen_random_uuid(), org_id, wg_id, pull_id, number, 'carried_review', %s, session_id, task_id, at,"
+        " run, passes, models, blockers, todos, hints, id, head_sha, 'patch' FROM hub.pull_record WHERE head_sha = %s",
+        taken_in,
+        OLD_HEAD,
+    )
+    assert kept.kind() == ("done", "pull_unread")
+    kept.desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s", OLD_HEAD)
     kept.desk.execute(
         "UPDATE hub.pull_record_pull SET state = 'open', facts = %s, read_at = %s, merge_head = head_sha,"
         " merge_base = 'develop', merge_facts = '{}', merge_failure = 'held:not_admin'",
