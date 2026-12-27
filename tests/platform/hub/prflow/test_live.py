@@ -28,9 +28,10 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.mergepolicy import inputs
-from agent_hub.prflow import jobs, live, store
+from agent_hub.prflow import jobs, live, plan, store
 from agent_hub.prflow.live import GitHubWriter, OrgWriters, Unconfigured, Write, WriteRefused, state_of
 from agent_hub.prflow.plan import Assessment
+from agent_hub.prflow.routes import Chain
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
 REPO = "invented-org/invented-core"
@@ -184,7 +185,7 @@ def test_a_refusal_never_stops_the_other_runs_and_an_ended_run_is_done() -> None
             ("POST", cancel.format(3)): (500, {}),
         }
     )
-    with pytest.raises(WriteRefused, match="github_403"):
+    with pytest.raises(WriteRefused, match="github_500"):  # the one that passes by itself names the write
         GitHubWriter(fake, {}).write(write)
     assert _posts(fake) == [cancel.format(index) for index in (1, 2, 3, 4)]
     ended = Fake({("POST", cancel.format(1)): (409, {})})
@@ -213,23 +214,57 @@ def _calls(*answers: Any) -> tuple[list[str], live.Call]:
 
 
 @pytest.mark.parametrize(
-    ("answers", "sent", "code", "unsent", "limited"),
+    ("answers", "sent", "code", "unsent", "limited", "passes"),
     [
-        ((WriteRefused("timeout"), 201, 403), 3, "timeout", False, False),
-        ((WriteRefused("timeout", unsent=True), 201, 201), 3, "timeout", False, False),  # two of three were sent
-        ((WriteRefused("timeout", unsent=True),) * 3, 3, "timeout", True, False),
-        ((WriteRefused("throttled", unsent=True, limited=True),), 1, "throttled", True, True),
-        ((201, WriteRefused("throttled", unsent=True, limited=True)), 2, "throttled", False, True),
-        ((403, WriteRefused("github_429", limited=True)), 2, "github_403", False, True),
+        ((WriteRefused("timeout"), 201, 403), 3, "timeout", False, False, True),
+        ((WriteRefused("timeout", unsent=True), 201, 201), 3, "timeout", False, False, True),  # two of three were sent
+        ((WriteRefused("timeout", unsent=True),) * 3, 3, "timeout", True, False, True),
+        ((WriteRefused("throttled", unsent=True, limited=True),), 1, "throttled", True, True, True),
+        ((201, WriteRefused("throttled", unsent=True, limited=True)), 2, "throttled", False, True, True),
+        # what passes names the write, also after a refusal that does not: the run behind it is reached later
+        ((403, WriteRefused("github_429", limited=True)), 2, "github_429", False, True, True),
+        ((403, 502, 201), 3, "github_502", False, False, True),
+        ((403, 201, 422), 3, "github_403", False, False, False),
+        ((WriteRefused("not_granted"), 201, 201), 3, "not_granted", False, False, False),
     ],
 )
 def test_a_post_the_provider_refuses_never_stops_the_others_and_only_a_rate_limit_does(
-    answers: tuple[Any, ...], sent: int, code: str, *, unsent: bool, limited: bool
+    answers: tuple[Any, ...], sent: int, code: str, *, unsent: bool, limited: bool, passes: bool
 ) -> None:
     asked, call = _calls(*answers)
     with pytest.raises(WriteRefused, match=f"^{code}$") as raised:
         GitHubWriter(call, {}).write(dataclasses.replace(_write("ci_cancel"), runs=(1, 2, 3)))
     assert (len(asked), raised.value.unsent, raised.value.limited) == (sent, unsent, limited)
+    assert raised.value.passes is passes
+    assert raised.value.partly is (passes and not unsent)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "passes"),
+    [
+        *((WriteRefused(code), True) for code in sorted(live.PASSING)),
+        (WriteRefused("github_500"), True),
+        (WriteRefused("github_504"), True),
+        (WriteRefused("github_403", limited=True), True),  # GitHub's secondary limit
+        (WriteRefused("run_starter", partly=True), True),
+        *((WriteRefused(code), False) for code in ("github_403", "github_404", "github_422", "graphql_error")),
+        *((WriteRefused(code), False) for code in ("not_granted", "manual_retry", live.PLATFORM_CI, live.NO_LIGHT)),
+    ],
+)
+def test_which_refusals_pass_by_themselves(refusal: WriteRefused, *, passes: bool) -> None:
+    assert refusal.passes is passes
+
+
+def test_a_start_leaves_out_the_workflows_that_begun_and_is_paced_without_them() -> None:
+    files = ("pr-check.yml", "static.yml")
+    write = dataclasses.replace(_write("ci_dispatch"), workflows=files, begun=("pr-check.yml",))
+    fake = Fake()
+    GitHubWriter(fake, {REPO: files}).write(write)
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/static.yml/dispatches"]
+    assert live.requests_of(write) == 1
+    nothing = Fake()
+    GitHubWriter(nothing, {REPO: files}).write(dataclasses.replace(write, begun=files))
+    assert nothing.calls == []
 
 
 def test_an_approval_names_why_a_held_run_was_left_out_after_the_proven_ones() -> None:
@@ -328,7 +363,11 @@ ALLOWING = Assessment(
     merge_allowed=False,
     holds=("draft_hold:held",),
 )
-"""An assessment that allows every write decided on it except a re-run (`light` is `missing`)."""
+"""An assessment that allows a hold and a start of the light checks."""
+RED = dataclasses.replace(ALLOWING, light="failed", holds=())
+"""One that allows a re-run."""
+RELEASING = dataclasses.replace(ALLOWING, fork_approval_allowed=True, holds=())
+"""One that allows the approval of a fork's held runs."""
 
 
 class Assessing:
@@ -385,9 +424,12 @@ def _intent(
     mode: str = "live",
     org: UUID = ORG,
     reason: str | None = None,
+    records: bool = False,
+    cycle: str | None = None,
 ) -> str:
     key = UUID(str(uuid7())).hex * 2
-    detail = {"description": "review1_missing", **({} if reason is None else {"reason": reason})}
+    marks = {"reason": reason, "records": "true" if records else None, "cycle": cycle}
+    detail = {"description": "review1_missing", **{name: mark for name, mark in marks.items() if mark is not None}}
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
         " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
@@ -559,16 +601,30 @@ def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
         ("ci_dispatch", dataclasses.replace(ALLOWING, light="pending")),
         ("ci_recover", dataclasses.replace(ALLOWING, review1="defects")),
         ("ci_recover", dataclasses.replace(ALLOWING, light="passed")),
-        ("ci_rerun", ALLOWING),
-        ("ci_approve", ALLOWING),
+        ("ci_rerun", dataclasses.replace(RED, light="missing")),
+        ("ci_rerun", dataclasses.replace(RED, light="passed")),
+        ("ci_rerun", dataclasses.replace(RED, light_rerunnable=False)),
+        ("ci_rerun", dataclasses.replace(RED, review1="missing")),
+        ("ci_rerun", dataclasses.replace(RED, review1="defects")),
+        ("ci_rerun", dataclasses.replace(RED, holds=("draft_hold:held",))),
+        ("ci_approve", dataclasses.replace(RELEASING, fork_approval_allowed=False)),
+        ("ci_approve", dataclasses.replace(RELEASING, holds=("draft_hold:held",))),
     ],
 )
 def test_a_write_the_assessment_no_longer_allows_is_stale(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, kind: str, refusing: Assessment
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    kind: str,
+    refusing: Assessment,
 ) -> None:
-    """The assessment moved since the plan (a person held the head, the light checks came, a re-run turned green):
-    the write it was decided on is not made."""
+    """The assessment moved since the plan (a person held the head, a Review 1 found defects, the light checks came, a
+    re-run turned green): the write it was decided on is not made, although the mirror has a run for it."""
     repo = _seed(owner, draft=False)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch, _run(1, "completed", "action_required" if kind == "ci_approve" else "failure"))
     key = _intent(owner, repo, kind, clock() - EARLIER)
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(refusing)) == {"stale": 1}
@@ -584,8 +640,7 @@ def test_a_rerun_the_assessment_still_allows_is_written(
     _kept(monkeypatch, _run(1, "completed", "failure"), heavy, _run(3, "completed", "failure", attempt=2))
     key = _intent(owner, repo, "ci_rerun", clock())
     writer = Recording()
-    assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
-    assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(RED)) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_rerun"])
     assert writer.writes[0].runs == (1,)  # neither a heavy suite nor a run someone re-ran already
 
@@ -593,12 +648,12 @@ def test_a_rerun_the_assessment_still_allows_is_written(
 def test_an_approval_the_assessment_still_allows_is_written(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A `ci_approve` is rechecked on the fresh assessment right before the approval: `fork_approval_allowed`."""
+    """A `ci_approve` is rechecked on the fresh assessment right before the approval (`RECHECK`)."""
     repo = _seed(owner)
     _kept(monkeypatch, _run(1, "completed", "action_required"), _run(2, "completed", "success"))
     key = _intent(owner, repo, "ci_approve", clock())
     writer = Recording()
-    assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
+    assessor = Assessing(RELEASING)
     assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"done": 1}
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_approve"])
     assert assessor.asked == 1
@@ -766,15 +821,14 @@ def test_a_refusal_of_github_is_recorded_once_with_its_status(
 
 
 def test_a_refusal_and_an_error_are_recorded_and_the_pass_goes_on(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     repo = _seed(owner, draft=False)
-    _kept(monkeypatch, _run(1, "completed", "action_required"))
+    _trusted(owner, repo, "pr-check.yml")
     refused = _intent(owner, repo, "draft_hold", clock())
-    failed = _intent(owner, repo, "ci_approve", clock())
+    failed = _intent(owner, repo, "ci_dispatch", clock() - EARLIER)
     done = _intent(owner, repo, "status", clock())
-    assessor = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
-    assert live.run_pass(hub_pool, clock(), _org(Recording(refuse="draft_hold", fail="ci_approve")), assessor) == {
+    assert live.run_pass(hub_pool, clock(), _org(Recording(refuse="draft_hold", fail="ci_dispatch")), Assessing()) == {
         "done": 1,
         "failed": 1,
         "refused:not_now": 1,
@@ -926,8 +980,8 @@ def test_a_draft_hold_waits_for_the_node_id_and_is_stale_for_a_draft(
     ("kind", "assessment"),
     [
         ("ci_cancel", ALLOWING),
-        ("ci_rerun", dataclasses.replace(ALLOWING, light="failed")),
-        ("ci_approve", dataclasses.replace(ALLOWING, fork_approval_allowed=True)),
+        ("ci_rerun", RED),
+        ("ci_approve", RELEASING),
     ],
 )
 def test_a_write_of_runs_waits_while_the_mirror_does_not_answer(
@@ -952,11 +1006,11 @@ def test_a_write_of_runs_waits_while_the_mirror_holds_none_of_the_head(
     _trusted(owner, repo, "pr-check.yml")
     _kept(monkeypatch)
     _intent(owner, repo, kind, clock())
-    assessor = Assessing(dataclasses.replace(ALLOWING, light="failed", fork_approval_allowed=True))
+    assessor = Assessing(dataclasses.replace(RED, fork_approval_allowed=True))
     assert live.run_pass(hub_pool, clock(), _org(Recording()), assessor) == {"deferred": 1}
 
 
-APPROVING = Assessing(dataclasses.replace(ALLOWING, fork_approval_allowed=True))
+APPROVING = Assessing(RELEASING)
 
 
 def _unlinked(ident: int = 1) -> mirror_runs.Run:
@@ -1018,6 +1072,154 @@ def test_an_approval_waits_while_the_mirror_and_the_reader_disagree(
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), APPROVING) == {"deferred": 1}
     assert (_runs(owner), writer.writes) == ({}, [])
+
+
+def _reopened(owner: psycopg.Connection[Any], repo: UUID, at: datetime) -> None:
+    """The reader saw the pull request closed and opened again at the same head (`View.cycle`)."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'reopened', 'open', 'reconcile')",
+        (uuid7(), ORG, repo, at),
+    )
+
+
+def test_an_approval_of_an_earlier_open_cycle_is_stale(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closed and reopened at the same commit after the plan: the new cycle gets an approval of its own."""
+    repo = _seed(owner)
+    _kept(monkeypatch, _run(1, "completed", "action_required"))
+    planned = _intent(owner, repo, "ci_approve", clock(), cycle="0")
+    _reopened(owner, repo, clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), APPROVING) == {"stale": 1}
+    assert (_runs(owner), _claims(owner), writer.writes) == ({planned: "stale"}, set(), [])
+    _intent(owner, repo, "ci_approve", clock(), cycle="1")
+    assert live.run_pass(hub_pool, clock(), _org(writer), APPROVING) == {"done": 1}
+
+
+def test_after_a_reopening_at_the_same_commit_only_the_linked_run_of_the_new_cycle_is_approved(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both runs name this pull request, its head and its base; the first one was made before the reopening."""
+    repo = _seed(owner)
+    reopened = RUN_AT + timedelta(minutes=5)
+    _reopened(owner, repo, reopened)
+    again = _run(2, "completed", "action_required", created_at=reopened + timedelta(seconds=2))
+    _kept(monkeypatch, _run(1, "completed", "action_required"), again, changed_at=reopened)
+    _intent(owner, repo, "ci_approve", clock(), cycle="1")
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {}))
+    assert live.run_pass(hub_pool, clock(), writer, APPROVING) == {"refused:run_before_cycle": 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/runs/2/approve"]
+
+
+# --- one owner of the re-run of a red head ---------------------------------------------------------------------------
+
+
+def _driven(owner: psycopg.Connection[Any], repo: UUID, state: Mapping[str, Any], now: datetime) -> UUID:
+    """A task with the working mode `coordinator` and the driver state `state`, linked to the pull request."""
+    task = UUID(str(uuid7()))
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+        (task, ORG, uuid7(), uuid7(), now, now, now),
+    )
+    owner.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, %s)",
+        (task, uuid7(), now, json.dumps(state)),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, 7, %s, 'title', %s)",
+        (uuid7(), ORG, repo, task, now),
+    )
+    return task
+
+
+ORDERED = {"head": HEAD, "reran": [[1, 1]]}
+"""The part of a driver state that says a session got the job `rerun` of the head (`machine.ordered_rerun`)."""
+
+
+@pytest.mark.parametrize(
+    ("state", "outcome"),
+    [
+        (ORDERED, "stale"),
+        ({"head": NEXT, "reran": [], "others": {"invented-org/other#6": ORDERED}}, "stale"),
+        ({**ORDERED, "rerun_since": "2026-11-21T10:00:00.000Z"}, "done"),  # the coordinator left it to the hub
+        ({**ORDERED, "head": NEXT}, "done"),  # the job of an earlier head
+        ({"head": HEAD, "reran": []}, "done"),
+    ],
+)
+def test_a_red_head_whose_re_run_the_coordinator_ordered_is_not_re_run_by_the_hub_too(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    state: dict[str, Any],
+    outcome: str,
+) -> None:
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch, _run(1, "completed", "failure"))
+    _driven(owner, repo, state, clock())
+    key = _intent(owner, repo, "ci_rerun", clock())
+    fake = Fake()
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), Assessing(RED)) == {outcome: 1}
+    assert (_runs(owner), len(fake.calls)) == ({key: outcome}, int(outcome == "done"))
+
+
+def test_a_re_run_waits_while_a_decision_of_the_coordinator_holds_its_state(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    migrated_db: HubDatabase,
+) -> None:
+    """Of a decision that may order the job and the claim only one can come first: the hub waits for the decision."""
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch, _run(1, "completed", "failure"))
+    task = _driven(owner, repo, {"head": HEAD, "reran": []}, clock())
+    _intent(owner, repo, "ci_rerun", clock())
+    writer = Recording()
+    with migrated_db.connect(migrated_db.owner_role) as deciding, deciding.transaction():
+        deciding.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+        assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(RED)) == {"deferred": 1}
+        deciding.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", (json.dumps(ORDERED), task))
+    assert (_claims(owner), writer.writes) == (set(), [])
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(RED)) == {"stale": 1}
+    assert writer.writes == []
+
+
+def test_the_hub_says_when_it_re_ran_a_head_itself(owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    """`reran_at`: the newest claim of a re-run that may have reached GitHub, whatever its outcome."""
+    repo = _seed(owner)
+    assert live.reran_at(owner, repo, 7, HEAD) is None
+    _intent(owner, repo, "ci_rerun", clock())  # planned, not carried out
+    _ran(owner, _intent(owner, repo, "ci_dispatch", clock()), "done", clock())
+    _ran(owner, _intent(owner, repo, "ci_rerun", clock()), "refused:unsent_timeout", clock())
+    owner.execute(live._RUN, (uuid7(), ORG, _intent(owner, repo, "ci_rerun", clock()), "stale", clock()))
+    assert live.reran_at(owner, repo, 7, HEAD) is None
+    _ran(owner, _intent(owner, repo, "ci_rerun", clock()), "refused:again_timeout", clock())
+    owner.execute(live._RUN, (uuid7(), ORG, _intent(owner, repo, "ci_rerun", clock()), "claimed", clock() + EARLIER))
+    assert live.reran_at(owner, repo, 7, HEAD) == clock() + EARLIER
+    assert live.reran_at(owner, repo, 7, NEXT) is None
+
+
+def test_the_hub_owns_the_re_run_only_with_both_switches_and_a_registered_writer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    both = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    assert not live.reruns(both, ORG)  # the shipped writer registers no organization
+    monkeypatch.setattr(live, "WRITER", [_org(Resting())])
+    assert live.reruns(both, ORG)  # registered, not ready: its writes wait and none is lost
+    assert not live.reruns(both, OTHER_ORG)
+    for on in (frozenset(), frozenset({features.HUB_PR_ORCHESTRATION}), frozenset({features.HUB_PR_LIVE})):
+        assert not live.reruns(features.Switches("dev", on), ORG)
+    assert not live.reruns(None, ORG)
 
 
 # --- the CI gate, and a writer that is not ready ---------------------------------------------------------------------
@@ -1092,8 +1294,7 @@ def test_a_write_waits_visibly_while_the_hub_knows_no_light_workflow(
     repo = _seed(owner, head=NEXT if kind == "ci_cancel" else HEAD)
     _kept(monkeypatch, _run(1, "in_progress"), _run(2, "completed", "failure"))
     _intent(owner, repo, kind, clock() - EARLIER)
-    light = "failed" if kind == "ci_rerun" else "missing"
-    assessor = Assessing(dataclasses.replace(ALLOWING, light=light))  # type: ignore[arg-type]
+    assessor = Assessing(RED if kind == "ci_rerun" else ALLOWING)
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), _org(writer), assessor) == {"held:no_light_workflows": 1}
     assert (_runs(owner), _claims(owner), writer.writes) == ({}, set(), [])
@@ -1108,7 +1309,7 @@ def test_the_trusted_file_goes_before_the_hub_s_own_list_for_a_rerun(
     repo = _seed(owner, name="dfxswiss/app")
     own = _run(1, "completed", "failure", workflow_file=".github/workflows/pr.yml")
     _kept(monkeypatch, own, _run(2, "completed", "failure"))
-    assessor = Assessing(dataclasses.replace(ALLOWING, light="failed"))
+    assessor = Assessing(RED)
     writer = Recording()
     _intent(owner, repo, "ci_rerun", clock() - timedelta(minutes=1))
     live.run_pass(hub_pool, clock(), _org(writer), assessor)
@@ -1217,21 +1418,19 @@ class Refusing(Recording):
 
 
 @pytest.mark.parametrize(
-    ("refusal", "outcome", "lost"),
+    ("refusal", "outcome"),
     [
-        (WriteRefused("throttled", unsent=True, limited=True), "refused:unsent_throttled", True),
-        (WriteRefused("timeout", unsent=True), "refused:unsent_timeout", True),
-        (WriteRefused("github_429", limited=True), "refused:github_429", False),
+        (WriteRefused("throttled", unsent=True, limited=True), "refused:unsent_throttled"),
+        (WriteRefused("timeout", unsent=True), "refused:unsent_timeout"),
+        (WriteRefused("github_429", limited=True), "refused:again_github_429"),
     ],
 )
-def test_the_pass_ends_at_a_rate_limit_or_an_unsent_write_and_only_the_unsent_one_is_planned_again(
+def test_the_pass_ends_at_a_rate_limit_or_an_unsent_write_and_that_write_is_planned_again(
     hub_pool: Pool,
     owner: psycopg.Connection[Any],
     clock: FixedClock,
     refusal: WriteRefused,
     outcome: str,
-    *,
-    lost: bool,
 ) -> None:
     first, second = _seed(owner), _seed(owner, name="invented-org/second")
     spent = _intent(owner, first, "status", clock() - timedelta(minutes=1))
@@ -1246,23 +1445,306 @@ def test_the_pass_ends_at_a_rate_limit_or_an_unsent_write_and_only_the_unsent_on
     pull = store.read_pull(owner, first, 7)
     assert pull is not None
     done = store.read_done(owner, pull, clock(), live=True)
-    assert (done.lost, done.status, done.status_writes) == (
-        (frozenset({spent}), None, 1) if lost else (frozenset(), "review1_missing", 1)
-    )
+    assert (done.lost, done.status, done.status_writes) == (frozenset({spent}), None, 1)
 
 
-def test_a_timeout_of_the_write_itself_is_spent(
+# --- a write that may have reached GitHub ----------------------------------------------------------------------------
+
+
+def _ran(owner: psycopg.Connection[Any], key: str, outcome: str, at: datetime) -> None:
+    """The claim and the outcome of `key`, both at `at`."""
+    for found in ("claimed", outcome):
+        owner.execute(live._RUN, (uuid7(), ORG, key, found, at))
+
+
+def _done(owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> Any:
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    return store.read_done(owner, pull, now, live=True)
+
+
+@pytest.mark.parametrize("code", ["timeout", "github_502"])
+def test_a_write_whose_result_is_unknown_is_planned_again_a_few_times_after_a_wait(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, code: str
+) -> None:
+    """Each attempt is an intent of its own that runs once; the one after `AGAIN_TRIES` in a row is spent."""
+    repo = _seed(owner)
+    keys: list[str] = []
+    writer = Refusing(WriteRefused(code), times=plan.AGAIN_TRIES + 1)
+    for attempt in range(1, plan.AGAIN_TRIES + 2):
+        keys.append(_intent(owner, repo, "status", clock()))
+        assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {f"refused:again_{code}": 1}
+        assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {}  # never the same key again
+        done = _done(owner, repo, clock())
+        lost = frozenset(keys[: plan.AGAIN_TRIES])
+        assert (done.lost, done.unsent) == (lost, frozenset())
+        until = done.waits.get((HEAD, "status"))
+        if attempt <= plan.AGAIN_TRIES:
+            assert (until, done.status) == (clock() + plan.unsent_wait(attempt), None)
+        else:
+            assert (until, done.status) == (None, "review1_missing")  # spent like any other refusal
+        clock.advance(60)
+    # while the hub does not write, and for a write that was carried out in between, nothing is carried over
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert store.read_done(owner, pull, clock()).lost == frozenset()
+    _ran(owner, _intent(owner, repo, "status", clock()), "done", clock())
+    clock.advance(1)
+    anew = _intent(owner, repo, "status", clock())
+    _ran(owner, anew, "refused:again_timeout", clock())
+    assert anew in _done(owner, repo, clock()).lost
+
+
+def test_a_refusal_that_does_not_pass_is_spent_at_once(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     repo = _seed(owner)
     key = _intent(owner, repo, "status", clock())
-    assert live.run_pass(hub_pool, clock(), _org(Refusing(WriteRefused("timeout")))) == {"refused:timeout": 1}
+    refused = _org(Refusing(WriteRefused("github_403")))
+    assert live.run_pass(hub_pool, clock(), refused, Assessing()) == {"refused:github_403": 1}
+    done = _done(owner, repo, clock())
+    assert (_runs(owner), done.lost, done.waits) == ({key: "refused:github_403"}, frozenset(), {})
+
+
+@pytest.mark.parametrize(
+    ("kind", "assessment", "state", "left"),
+    [
+        ("ci_cancel", ALLOWING, ("in_progress", None), ("completed", "cancelled")),
+        ("ci_rerun", RED, ("completed", "failure"), ("queued", None)),
+        ("ci_approve", RELEASING, ("completed", "action_required"), ("queued", None)),
+    ],
+)
+def test_a_write_sent_in_part_goes_on_with_the_runs_it_did_not_reach(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    kind: str,
+    assessment: Assessment,
+    state: tuple[str, str | None],
+    left: tuple[str, str | None],
+) -> None:
+    """The next attempt waits until the mirror knows what the last one did, and then names only the run whose request
+    GitHub did not take."""
+    head = NEXT if kind == "ci_cancel" else HEAD
+    repo = _seed(owner, head=head)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch, _run(1, *state), _run(2, *state), head_sha=head)
+    key = _intent(owner, repo, kind, clock())
+    path = f"/repos/{REPO}/actions/runs/{{}}/{VERBS[kind]}"
+    down = Fake({("POST", path.format(2)): (502, {})})
+    assessing = Assessing(assessment)
+    assert live.run_pass(hub_pool, clock(), _org(GitHubWriter(down, {})), assessing) == {"refused:again_github_502": 1}
+    assert _posts(down) == [path.format(1), path.format(2)]
     pull = store.read_pull(owner, repo, 7)
     assert pull is not None
-    assert (_runs(owner), store.read_done(owner, pull, clock(), live=True).lost) == (
-        {key: "refused:timeout"},
-        frozenset(),
+    moved = dataclasses.replace(pull, view=dataclasses.replace(pull.view, previous_head=HEAD, head_sha=NEXT))
+    done = store.read_done(owner, moved if kind == "ci_cancel" else pull, clock(), live=True)
+    assert (key in done.lost, (HEAD, kind) in done.waits, done.rerun_at) == (True, True, None)
+    _intent(owner, repo, kind, clock())
+    up = Fake()
+    writer = _org(GitHubWriter(up, {}))
+    attempt = 2 if kind == "ci_rerun" else 1
+    _kept(monkeypatch, _run(1, *left, attempt=attempt), _run(2, *state), head_sha=head)
+    soon = clock() + timedelta(seconds=120)
+    assert live.run_pass(hub_pool, soon, writer, assessing) == {"deferred": 1}
+    assert live.run_pass(hub_pool, soon + timedelta(seconds=1), writer, assessing) == {"done": 1}
+    assert _posts(up) == [path.format(2)]
+
+
+def test_a_repeated_approval_keeps_every_proof(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The base was rewritten after the first attempt: the second one approves nothing."""
+    repo = _seed(owner)
+    _branch(owner, repo, pushed=HEAD, linear_since=RUN_AT - timedelta(minutes=1))
+    _kept(monkeypatch, _unlinked())
+    _intent(owner, repo, "ci_approve", clock())
+    path = f"/repos/{REPO}/actions/runs/1/approve"
+    down = _org(GitHubWriter(Fake({("POST", path): (503, {})}), {}))
+    assert live.run_pass(hub_pool, clock(), down, APPROVING) == {"refused:again_github_503": 1}
+    owner.execute("UPDATE hub.core_branch SET linear_since = %s", (clock(),))
+    _intent(owner, repo, "ci_approve", clock())
+    up, later = Fake(), clock() + timedelta(seconds=121)
+    assert live.run_pass(hub_pool, later, _org(GitHubWriter(up, {})), APPROVING) == {"refused:base_history": 1}
+    assert up.calls == []
+    refusing = Assessing(ALLOWING)  # the reviews of the head no longer allow it
+    _intent(owner, repo, "ci_approve", clock())
+    assert live.run_pass(hub_pool, later, _org(GitHubWriter(up, {})), refusing) == {"stale": 1}
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
+@pytest.mark.parametrize(
+    ("seen", "sent"),
+    [
+        ((), ("pr-check.yml", "static.yml")),  # the mirror shows that nothing started
+        (("pr-check.yml",), ("static.yml",)),
+        (("pr-check.yml", "static.yml"), ()),
+    ],
+)
+def test_a_start_whose_result_is_unknown_is_repeated_only_where_the_mirror_shows_no_run(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    kind: str,
+    seen: tuple[str, ...],
+    sent: tuple[str, ...],
+) -> None:
+    files = ("pr-check.yml", "static.yml")
+    repo = _seed(owner)
+    _trusted(owner, repo, *files)
+    begun = clock() - EARLIER
+    _ran(owner, _intent(owner, repo, kind, begun), "refused:again_timeout", clock())
+    # an older run of another start, a held run of the fork's event and one beside: none is this start's
+    others = (
+        _dispatched(8, begun - timedelta(hours=1)),
+        _run(9, "completed", "success", created_at=clock()),
     )
+    started = [
+        _dispatched(ident, clock() + timedelta(seconds=2))._replace(workflow_file=f".github/workflows/{name}")
+        for ident, name in enumerate(seen, start=1)
+    ]
+    _kept(monkeypatch, *others, *started)
+    key = _intent(owner, repo, kind, begun)
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock() + timedelta(seconds=120), _org(writer), Assessing()) == {"deferred": 1}
+    later = clock() + timedelta(seconds=121)
+    fake = Fake()
+    call = GitHubWriter(fake, {REPO: files})
+    with monkeypatch.context() as silent:
+        silent.setattr(mirror_runs, "pull_runs", lambda *_args, **_kwargs: None)
+        assert live.run_pass(hub_pool, later, _org(call), Assessing()) == {"deferred": 1}  # nothing is proven
+    assert live.run_pass(hub_pool, later, _org(call), Assessing()) == {"done": 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/{name}/dispatches" for name in sent]
+    # carried out: the normal wait for the light checks follows, whether or not this attempt sent anything
+    done = _done(owner, repo, later)
+    assert (_runs(owner)[key], done.dispatched_at) == ("done", later)
+
+
+def test_a_recovery_counts_the_unclear_dispatch_of_its_head_and_open_cycle(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It sends the same requests as the dispatch, so it starts only what the mirror shows no run of."""
+    files = ("pr-check.yml", "static.yml")
+    repo = _seed(owner)
+    _reopened(owner, repo, clock())
+    _trusted(owner, repo, *files)
+    _ran(owner, _intent(owner, repo, "ci_dispatch", clock(), cycle="1"), "refused:again_timeout", clock())
+    _kept(monkeypatch, _dispatched(1, clock() + timedelta(seconds=2)))
+    key = _intent(owner, repo, "ci_recover", clock(), cycle="1")
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {REPO: files}))
+    soon, later = clock() + timedelta(seconds=120), clock() + timedelta(seconds=121)
+    assert live.run_pass(hub_pool, soon, writer, Assessing()) == {"deferred": 1}
+    with monkeypatch.context() as silent:
+        silent.setattr(mirror_runs, "pull_runs", lambda *_args, **_kwargs: None)
+        assert live.run_pass(hub_pool, later, writer, Assessing()) == {"deferred": 1}
+    assert (fake.calls, key in _claims(owner)) == ([], False)
+    assert live.run_pass(hub_pool, later, writer, Assessing()) == {"done": 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/static.yml/dispatches"]
+
+
+@pytest.mark.parametrize(("head", "cycle"), [(HEAD, "0"), (NEXT, "1")], ids=["cycle", "head"])
+def test_a_recovery_counts_no_unclear_dispatch_of_another_cycle_or_head(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    head: str,
+    cycle: str,
+) -> None:
+    repo = _seed(owner)
+    _reopened(owner, repo, clock())
+    _trusted(owner, repo, "pr-check.yml")
+    unclear = _intent(owner, repo, "ci_dispatch", clock(), head=head, cycle=cycle)
+    _ran(owner, unclear, "refused:again_timeout", clock())
+    _kept(monkeypatch, _dispatched(1, clock()))
+    _intent(owner, repo, "ci_recover", clock(), cycle="1")
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {REPO: ("pr-check.yml",)}))
+    assert live.run_pass(hub_pool, clock(), writer, Assessing()) == {"done": 1}
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/pr-check.yml/dispatches"]
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
+def test_a_pending_retry_of_a_start_is_stale_once_the_pull_request_was_reopened(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Closed and reopened at the same commit while the retry waits: the planner plans the dispatch of the new cycle,
+    and that one alone is sent."""
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    owner.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": false}' WHERE repo_id = %s", (repo,))
+    _kept(monkeypatch)  # the mirror shows no run, so nothing but the cycle holds the retry back
+    unclear = _intent(owner, repo, kind, clock() - EARLIER, cycle="0")
+    _ran(owner, unclear, "refused:again_timeout", clock())
+    retry = _intent(owner, repo, kind, clock(), cycle="0")
+    _reopened(owner, repo, clock())
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    missing = dataclasses.replace(ALLOWING, holds=())
+    chain = Chain.of(["develop", "staging", "main"])
+    planned = plan.plan(pull.view, missing, chain, _done(owner, repo, clock()), now=clock(), budget=10)
+    starts = [intent for intent in planned.intents if intent.kind in live.START_KINDS]
+    assert [(start.kind, start.detail["cycle"]) for start in starts] == [("ci_dispatch", "1")]
+    store.record_new(owner, pull, starts, clock(), store.LIVE)
+    fake = Fake()
+    writer = _org(GitHubWriter(fake, {REPO: ("pr-check.yml",)}))
+    later = clock() + timedelta(seconds=121)
+    found = live.run_pass(hub_pool, later, writer, Assessing(missing))
+    assert _posts(fake) == [f"/repos/{REPO}/actions/workflows/pr-check.yml/dispatches"]
+    assert found == {"stale": 1, "done": 1}
+    assert _runs(owner) == {unclear: "refused:again_timeout", retry: "stale", starts[0].key: "done"}
+    assert _claims(owner) == {unclear, starts[0].key}  # refused before its claim
+
+
+def test_a_start_that_may_be_repeated_starts_no_wait_for_its_run_and_names_no_recovery(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml")
+    _kept(monkeypatch)  # the mirror shows no run, so the recovery sends its request once it knows that
+    later = clock() + timedelta(seconds=121)
+    for kind, now in (("ci_dispatch", clock()), ("ci_recover", later)):
+        _intent(owner, repo, kind, clock() - EARLIER)
+        assert live.run_pass(hub_pool, now, _org(Refusing(WriteRefused("timeout"))), Assessing()) == {
+            "refused:again_timeout": 1
+        }
+    done = _done(owner, repo, later)
+    assert (done.dispatched_at, done.recovered, len(done.lost)) == (None, False, 2)
+
+
+@pytest.mark.parametrize("refusal", [WriteRefused("timeout"), WriteRefused("github_429", limited=True)])
+def test_a_marked_start_is_never_repeated_by_this_rule(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, refusal: WriteRefused
+) -> None:
+    """`prflow.dispatch` carries it out through `live._one`, and its recovery follows a rule of its own."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ci_dispatch", clock(), records=True)
+    row = (ORG, repo, 7, HEAD, "ci_dispatch", key, {"records": "true"}, clock(), uuid7())
+    found = live._one(hub_pool, row, clock(), _org(Refusing(refusal)), Assessing())
+    assert (found, _runs(owner)) == (f"refused:{refusal.code}", {key: f"refused:{refusal.code}"})
+    assert _done(owner, repo, clock()).lost == frozenset()
+
+
+def test_a_hold_that_may_have_arrived_is_repeated_only_while_the_pull_request_is_out_of_draft(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner, draft=False)
+    _intent(owner, repo, "draft_hold", clock())
+    down = _org(Refusing(WriteRefused("timeout")))
+    assert live.run_pass(hub_pool, clock(), down, Assessing()) == {"refused:again_timeout": 1}
+    done = _done(owner, repo, clock())
+    assert (done.last_transition, done.transitions) == (None, 1)  # the planner plans the next one
+    _intent(owner, repo, "draft_hold", clock())
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s", (repo,))
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"stale": 1}
+    assert writer.writes == []
 
 
 def test_each_intent_is_judged_and_recorded_at_its_own_time(
@@ -1342,40 +1824,23 @@ def _dispatched(ident: int, at: datetime) -> mirror_runs.Run:
     return _run(ident, "in_progress", event="workflow_dispatch", created_at=at, **unlinked)
 
 
-def test_a_cancellation_takes_a_dispatched_run_only_when_the_hub_recorded_its_start(
+def test_a_cancellation_leaves_every_dispatched_run_also_beside_a_recorded_start_of_the_hub(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A person may start the same workflow in the same seconds as the hub, and nothing kept tells the two runs apart:
+    the refusal is recorded and no run is stopped."""
     begun = clock() - timedelta(minutes=20)
-    outcomes = {}
     for name, started in (("hub", True), ("person", False)):
         repo = _seed(owner, head=NEXT, name=f"invented-org/{name}")
         _trusted(owner, repo, "pr-check.yml")
         if started:
-            key = _intent(owner, repo, "ci_dispatch", begun)
-            for outcome in ("claimed", "done"):
-                owner.execute(live._RUN, (uuid7(), ORG, key, outcome, begun))
+            _ran(owner, _intent(owner, repo, "ci_dispatch", begun), "done", begun)
         _kept(monkeypatch, _dispatched(1, begun + timedelta(seconds=3)), head_sha=NEXT)
-        _intent(owner, repo, "ci_cancel", clock())
+        cancel = _intent(owner, repo, "ci_cancel", clock())
         fake = Fake()
-        outcomes[name] = (live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), Assessing()), len(fake.calls))
-    assert outcomes == {"hub": ({"done": 1}, 1), "person": ({"refused:run_starter": 1}, 0)}
-
-
-def test_a_cancellation_waits_until_the_mirror_knows_the_hub_s_newest_start(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    repo = _seed(owner, head=NEXT)
-    _trusted(owner, repo, "pr-check.yml")
-    key = _intent(owner, repo, "ci_dispatch", clock())
-    for outcome in ("claimed", "done"):
-        owner.execute(live._RUN, (uuid7(), ORG, key, outcome, clock()))
-    _kept(monkeypatch, _dispatched(1, clock()), head_sha=NEXT)
-    _intent(owner, repo, "ci_cancel", clock())
-    writer = Recording()
-    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"deferred": 1}
-    later = clock() + timedelta(seconds=121)
-    assert live.run_pass(hub_pool, later, _org(writer), Assessing()) == {"done": 1}
-    assert writer.writes[0].runs == (1,)
+        found = live.run_pass(hub_pool, clock(), _org(GitHubWriter(fake, {})), Assessing())
+        assert (found, fake.calls) == ({"refused:run_starter": 1}, [])
+        assert _runs(owner)[cancel] == "refused:run_starter"
 
 
 class Limited(Recording):
@@ -1391,14 +1856,15 @@ class Limited(Recording):
         raise WriteRefused("github_429")  # a writer that names no limit: the provider's guard still holds the rest
 
 
-def test_after_a_rate_limit_only_the_write_it_answered_is_spent(
+def test_after_a_rate_limit_the_writes_behind_the_one_it_answered_wait_unclaimed(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
     first, second = _seed(owner), _seed(owner, name="invented-org/second")
-    spent = _intent(owner, first, "status", clock() - timedelta(minutes=1))
+    limited = _intent(owner, first, "status", clock() - timedelta(minutes=1))
     waiting = _intent(owner, second, "status", clock())
     writer = Limited()
-    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing()) == {"deferred": 1, "refused:github_429": 1}
-    assert _claims(owner) == {spent}
+    found = live.run_pass(hub_pool, clock(), _org(writer), Assessing())
+    assert found == {"deferred": 1, "refused:again_github_429": 1}
+    assert _claims(owner) == {limited}
     assert live.run_pass(hub_pool, clock(), _org(Recording()), Assessing()) == {"done": 1}
-    assert _runs(owner) == {spent: "refused:github_429", waiting: "done"}
+    assert _runs(owner) == {limited: "refused:again_github_429", waiting: "done"}
