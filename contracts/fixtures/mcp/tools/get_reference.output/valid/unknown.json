@@ -1,0 +1,9 @@
+{
+  "found": false,
+  "entries": [
+    {
+      "name": "github.commit",
+      "when": "to commit workspace files"
+    }
+  ]
+}
