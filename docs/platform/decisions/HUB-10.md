@@ -42,9 +42,8 @@ ADR-030 (receipts, handler chains).
    A reseal before an early item rolls the early items and the call back together, and the push then runs as before: events first.
    Amended by #2706 (ADR-1191): what the `runtime` items of a push read of their sessions, of the device's class and of the market prices is read once per push before this call (`agent_hub.outbox.runtime`).
    Since #2742 these three reads go out in one pipeline behind the lock of the device's stream row (`agent_hub.outbox.process._position`): the row stays the first lock of a push, the reads lock nothing, and the server runs them once the lock is held.
-   Their rows of `reservation_counter`, `cost_hour` and `unheld_cost_hour` are written once per push, summed per key and in key order, after the receipts and the audit rows of refused items (`ItemContext.together`), so a push that needs the audit lock for a refused item has it before it writes a consumption row.
+   Their rows of `reservation_counter`, `cost_hour` and `unheld_cost_hour` are written once per push, summed per key and in key order, after the receipts and the audit rows of refused items (`ItemContext.together`), so a push that needs the audit lock has it before it writes a consumption row.
    When the database refuses one of these rows as data, the push is rolled back and runs once more with every item writing its own rows in its savepoint, so only the item at fault is rejected (decision 8).
-   Amended by #3450: that second run writes these rows before its receipts and audit rows, so it takes the audit lock before its first item (`agent_hub.outbox.process.process`).
    Amended by #2742 (ADR-1191): a push whose items take no lock another push waits for only checks its events first and stores them last (`agent_hub.outbox.process.takes_heads_last`).
    Its items are events of `BATCHED_KINDS`, `metrics` items, `runtime` items that run no statement and `usage` items that book no charge.
    The first statement of its last pipeline takes the scope heads and inserts the events; the receipts, the audit rows of refused items and the common rows follow in the same pipeline, then the commit.
@@ -53,9 +52,7 @@ ADR-030 (receipts, handler chains).
    Amended by #3075 (ADR-1191), which replaces the one call of this decision and the early items of #2616: a push runs in consecutive parts, in request order, each complete in one transaction with its events, items, receipts and stream position (`agent_hub.outbox.process.part_of`).
    An event never shares a part with an item that may wait for a lock in its handler, so a push never waits for the audit lock of all scopes while it holds a head.
    One wait under a head is left: the common rows of `runtime` and `usage` items are written behind it in the last pipeline (`_write_together`), and a push of another device may hold the same row, for example of `cost_hour`, until it commits.
-   Such a wait closes no cycle with the scope heads or the audit lock, because no push that holds such a row waits for a head or for the audit lock.
-   Until #3450 the run item by item waited for the audit lock while it held such rows, so three transactions could form a cycle: that run, an audited append that held the audit lock and waited for the head, and a push that held the head and waited for the row.
-   A cycle among such rows alone stays possible, because the run item by item writes them in the order of its items; PostgreSQL ends it, and the route runs the part once more.
+   Such a wait cannot become a deadlock, because no push that holds such a row waits for a scope head.
    An event is stored exactly when its receipt is, and nothing behind the item a push ends at is stored: the order check and the claim of the work VMs come before the writes of each part.
    A part acknowledges no item behind it, also when another push of the device stored that `origin_seq` meanwhile: only the part that takes the item compares its text with the receipt.
    A failure of the first part fails the push; a later one ends it at the part before, and so do more than 4 parts, answered as after a reseal.
