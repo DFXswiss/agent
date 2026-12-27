@@ -7,15 +7,16 @@ ADR-1137 with `AGENT_HUB_GITHUB_APP_*`; its own client and its own event loop in
 reader keeps one) outside any transaction, then decides every next row in one transaction (`store.decide`) and tells
 each executor and device whose orders changed to read its desired state (`reconcile`). Without a client every read
 gives `not_configured`; a read GitHub refused or that did not reach it gives GitHub's code, message and HTTP
-status (`agent_hub.pulls.github_app.GitHubAppError`) with the App account's quota (`RateGuard`), a branch that does
-not exist `not_found` - each recorded for the rule and shown, never a silent wait (ADR-1316 section 4). Nothing is
-read while no rule is in force.
+status (`agent_hub.pulls.github_app.GitHubAppError`) with the tightest live window of the
+installation's quotas (`RateGuard.tightest`), a branch that does not exist `not_found` - each recorded for the rule and
+shown, never a silent wait (ADR-1316 section 4). Nothing is read while no rule is in force.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import quote
@@ -79,15 +80,15 @@ class Heads:
             app = found
             answer = await app.rest(path)
         except GitHubAppError as error:
-            guard = app.guard
+            reading = app.guard.tightest(time.time())
             return store.Read(
                 None,
                 error.code,
                 error.message,
                 status=error.status,
-                remaining=guard.remaining,
-                limit=guard.limit,
-                reset=error.reset_at if error.reset_at is not None else guard.reset_at,
+                remaining=reading.remaining,
+                limit=reading.limit,
+                reset=error.reset_at if error.reset_at is not None else reading.reset_at,
             )
         sha = answer.data.get("commit", {}).get("sha") if isinstance(answer.data, dict) else None
         if not isinstance(sha, str) or len(sha) != 40:
