@@ -35,6 +35,7 @@ import json
 import mmap
 import multiprocessing
 import os
+import platform
 import re
 import shutil
 import signal
@@ -53,7 +54,7 @@ WAYS = ("cached_small", "cached_large", "direct_large", "direct_small")
 SYNC = re.compile(r"^(\d\d:\d\d:\d\d\.\d+)\s+(sync)\s+.*?(\d+\.\d+)\s+W?\s*(\S+)\s*$")
 
 
-def way(name: str, directory: Path, seconds: float, size: int, resident: int, out: Path) -> None:
+def way(name: str, directory: Path, seconds: float, *, size: int, resident: int, out: Path) -> None:
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     large = name.endswith("large")
     written = resident if large else 64 * MIB
@@ -117,7 +118,7 @@ def main() -> int:
     parser.add_argument("--resident", type=int, default=768, help="MiB written into each large file")
     parser.add_argument("--out", type=Path, required=True)
     options = parser.parse_args()
-    if sys.platform != "darwin" or os.geteuid() != 0:
+    if platform.system() != "Darwin" or os.geteuid() != 0:
         parser.error("run it as root on macOS")
     if shutil.disk_usage(options.directory).free < 20 * 1024**3:
         parser.error("less than 20 GiB free")
@@ -127,14 +128,20 @@ def main() -> int:
         workers = [
             multiprocessing.Process(
                 target=way,
-                args=(name, directory, options.seconds, options.gib * 1024**3, options.resident * MIB,
-                      directory / f"{name}.json"),
+                args=(name, directory, options.seconds),
+                kwargs={
+                    "size": options.gib * 1024**3,
+                    "resident": options.resident * MIB,
+                    "out": directory / f"{name}.json",
+                },
             )
             for name in WAYS
-        ]  # fmt: skip
+        ]
         with (directory / "usage").open("wb") as file:
             usage = subprocess.Popen(["/usr/bin/fs_usage", "-w", "-f", "filesys"], stdout=subprocess.PIPE)
-            keep = subprocess.Popen(["/usr/bin/grep", "--line-buffered", "-E", " sync  "], stdin=usage.stdout, stdout=file)
+            keep = subprocess.Popen(
+                ["/usr/bin/grep", "--line-buffered", "-E", " sync  "], stdin=usage.stdout, stdout=file
+            )
             for worker in workers:
                 worker.start()
             for worker in workers:
@@ -147,7 +154,7 @@ def main() -> int:
                 ["/usr/sbin/sysctl", "-n", "hw.model", "hw.ncpu", "hw.memsize", "kern.osproductversion"],
                 capture_output=True, text=True, check=False,
             ).stdout.split(),
-            "utc_offset_s": datetime.datetime.now().astimezone().utcoffset().total_seconds(),  # type: ignore[union-attr]
+            "utc_offset_s": time.localtime().tm_gmtoff,
             "vms": subprocess.run(
                 ["/usr/bin/pgrep", "-f", "com.apple.Virtualization.VirtualMachine"],
                 capture_output=True, text=True, check=False,
@@ -159,9 +166,9 @@ def main() -> int:
         options.out.write_text(json.dumps(report, indent=1), encoding="utf-8")
         print(json.dumps(report, indent=1))
     finally:
-        for worker in multiprocessing.active_children():
-            worker.terminate()
-            worker.join()
+        for child in multiprocessing.active_children():
+            child.terminate()
+            child.join()
         if usage is not None and usage.poll() is None:
             usage.kill()
         shutil.rmtree(directory, ignore_errors=True)

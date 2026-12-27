@@ -32,6 +32,24 @@ Test VM, 2 cores, 30 GiB disk, no load, 900 s per row (run `tr-fd9569c6ab91`):
 
 The three values over 100 ms are one stall, at 14:30:28; the request of the virtual disk took 107.0 ms.
 
+The same kind of test VM with 10 MiB/s written beside the measurement, 900 s per row (run `tr-610f95e4f459`):
+
+| Measured | Count | p50 ms | p99 ms | Slowest ms | Over 100 ms |
+|---|---|---|---|---|---|
+| Task volume, no database | 153,481 | 0.497 | 1.223 | 153.7 | 4 |
+| Root file system, no database | 163,714 | 0.139 | 0.320 | 154.4 | 4 |
+| `/boot`, no database | 163,739 | 0.137 | 0.312 | 153.2 | 4 |
+| COMMIT, database on the task volume | 90,157 | 0.708 | 1.710 | 144.7 | 2 |
+| COMMIT, database on the root file system | 90,024 | 0.319 | 0.624 | 144.1 | 5 |
+
+The four values of each of the first three rows are the same four stalls.
+Without a load no COMMIT took over 100 ms, with it seven did; moving the database to the root file system does not help.
+Each of the seven waited for the virtual disk, and all seven lie at the seconds :28 or :58 to :59 of the 30 s grid.
+
+Production hub, about two hours from 13:38:59 (read from its log by an operator): three COMMITs over 100 ms, 110.9, 110.4 and 106.7 ms.
+What they waited for was not traced.
+Production does have slow commits, so a test database without durability or in memory could hide a real one.
+
 Work VM, 1 core, 15 GiB disk, 10 MiB/s written beside the measurement:
 
 | Measured | Slowest ms | Over 100 ms |

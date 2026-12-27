@@ -45,12 +45,12 @@ def test_the_trace_is_read_and_a_slow_value_names_only_what_ran_during_it(tmp_pa
         f"disk {10 * MS} {117 * MS} 253:0 WS 8192 -\n"
         f"sync {9 * MS} {119 * MS} - - 0 python3\n"
         f"journal {500 * MS} {600 * MS} 253:1 - 0 jbd2/vda1-8\n"
-        "\n@requests[253, WS]: 7\ndisk is a word of another line\n",
+        "\n@requests[253, WS]: 7\ndisk is a word of some other line\n",
         encoding="utf-8",
     )
     events, rest = vm.traced(trace)
     assert [event["kind"] for event in events] == ["disk", "sync", "journal"]
-    assert rest == ["@requests[253, WS]: 7", "disk is a word of another line"]
+    assert rest == ["@requests[253, WS]: 7", "disk is a word of some other line"]
     assert vm.explained((9 * MS, 120 * MS), events) == [
         "sync 110.0 ms - - 0 B python3",
         "disk 107.0 ms 253:0 WS 8192 B -",
@@ -73,7 +73,10 @@ def test_a_gap_of_the_sleeping_process_is_a_pause(tmp_path: Path, monkeypatch: p
     monotonic = iter([0.0, 0.0, 0.0, 2.0])
     clock = iter([0, 2 * MS, 52 * MS])
     fake = SimpleNamespace(
-        monotonic=lambda: next(monotonic), clock_gettime_ns=lambda _: next(clock), sleep=lambda _: None, CLOCK_BOOTTIME=7
+        monotonic=lambda: next(monotonic),
+        clock_gettime_ns=lambda _: next(clock),
+        sleep=lambda _: None,
+        CLOCK_BOOTTIME=7,
     )
     monkeypatch.setattr(vm, "time", fake)
     vm.pauses(1, tmp_path / "out")
@@ -145,7 +148,7 @@ def test_only_the_direct_ways_leave_the_page_cache(name: str, tmp_path: Path, mo
     monkeypatch.setattr("probe_host_disk.fcntl.fcntl", control)
     monkeypatch.setattr("probe_host_disk.signal.signal", lambda *_: None)
     size = 256 * host.MIB
-    host.way(name, tmp_path, 0.05, size, host.MIB, tmp_path / "out")
+    host.way(name, tmp_path, 0.05, size=size, resident=host.MIB, out=tmp_path / "out")
     assert json.loads((tmp_path / "out").read_text(encoding="utf-8"))
     assert asked == ([(48, 1)] if name.startswith("direct") else [])
     assert (tmp_path / name).stat().st_size == (size if name.endswith("large") else 64 * host.MIB)
@@ -154,7 +157,7 @@ def test_only_the_direct_ways_leave_the_page_cache(name: str, tmp_path: Path, mo
 def test_the_host_probe_starts_nothing_elsewhere_than_as_root_on_macos(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("probe_host_disk.platform.system", lambda: "Linux")
     monkeypatch.setattr(sys, "argv", ["probe", "--directory", str(tmp_path), "--out", str(tmp_path / "out")])
     with pytest.raises(SystemExit) as stopped:
         host.main()

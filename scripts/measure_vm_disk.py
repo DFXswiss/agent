@@ -177,7 +177,8 @@ def traced(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
     events, rest = [], []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []:
         part = line.split(None, 6)
-        if len(part) == 7 and part[0] in ("disk", "queue", "journal", "sync", "syncall"):
+        numbers = len(part) == 7 and all(part[at].isdigit() for at in (1, 2, 5))
+        if numbers and part[0] in ("disk", "queue", "journal", "sync", "syncall"):
             events.append(
                 {"kind": part[0], "began": int(part[1]), "ended": int(part[2]), "device": part[3], "flags": part[4],
                  "bytes": int(part[5]), "by": part[6]}
@@ -219,10 +220,9 @@ class Cluster:
     def __init__(self, directory: Path) -> None:
         self.data = directory / "disk-measure-pg"
 
-    def run(self, *argv: str, **options: Any) -> str:
+    def run(self, *argv: str) -> str:
         command = ["runuser", "-u", "postgres", "--", *argv]
-        done = subprocess.run(command, check=True, capture_output=True, text=True, cwd="/", **options)
-        return done.stdout
+        return subprocess.run(command, check=True, capture_output=True, text=True, cwd="/").stdout
 
     def __enter__(self) -> Cluster:
         shutil.rmtree(self.data, ignore_errors=True)
@@ -300,7 +300,9 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     if cluster:
         found["COMMIT"] = commits
     gaps = json.loads((out / f"{name}.pause.json").read_text(encoding="utf-8"))
-    print(f"== {name}: {seconds:.0f} s from {moment(started)} UTC, load {options.load} MiB/s, {settings or 'no database'}")
+    print(
+        f"== {name}: {seconds:.0f} s from {moment(started)} UTC, load {options.load} MiB/s, {settings or 'no database'}"
+    )
     print(f"   steal {stolen} ticks, pressure {pressure()}")
     slow = 0
     report: dict[str, Any] = {"name": name, "settings": settings, "load": options.load, "targets": {}}
@@ -313,7 +315,9 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         }
         print(f"   {target}: {figures(values)}")
         for value in over:
-            print(f"     {moment(value[0])} {(value[1] - value[0]) / 1e6:.1f} ms: {explained(value, events) or 'nothing'}")
+            print(
+                f"     {moment(value[0])} {(value[1] - value[0]) / 1e6:.1f} ms: {explained(value, events) or 'nothing'}"
+            )
     print(f"   pause: {len(gaps)} gaps over 20 ms, longest {max([(b - a) / 1e6 for a, b in gaps], default=0):.1f} ms")
     disk = [event for event in events if event["kind"] == "disk"]
     report["disk_over_trace_ms"] = [
