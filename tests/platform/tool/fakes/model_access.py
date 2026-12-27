@@ -1,7 +1,7 @@
 """Model access routes of the hub fake as the hub runs them (ADR-081 sections 5 and 6, ADR-641, 03-api.md):
 
 - `GET /v1/orgs/{org}/quotas` (`org:member`, else `404 not_found`): the answer stored for the org in
-  `ModelAccess.quotas`, by default nothing readable, no operator subscriptions and no DFX access;
+  `ModelAccess.quotas`, by default nothing readable, no shared subscriptions released and no DFX access;
 - `POST /v1/tasks/{task}/model-consent` (writers of the task's workgroup, unknown or not writable `404`): records the
   consent in `ModelAccess.consents` and answers `{task_id, model_consent: true}`;
 - `PUT /v1/tasks/{task}/model {model_id}` in the order of `agent_hub.models.choice.set_task_model`: an unknown task
@@ -23,7 +23,7 @@ from ..hubfake import HubFake, Json, Request
 
 EMPTY: Json = {
     "own": {"windows": [], "unreadable": None, "limited": None},
-    "operator": {"granted": False, "subscriptions": []},
+    "operator": {"granted": False},
     "platform": {"available": False},
 }
 NO_MODELS: Json = {"default": {"model_access": "subscription", "model_id": None}, "models": [], "withheld": []}

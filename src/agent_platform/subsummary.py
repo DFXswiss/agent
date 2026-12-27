@@ -80,6 +80,9 @@ def now_ms() -> int:
 ROUTE = "/v1/me/subscriptions/summary"
 SHARED = "shared"
 """The source of a subscription of another owner the user's sessions may use (ADR-703)."""
+TOKEN_FILE = "operator"
+"""The source of a token file of a platform device, which only an older hub still lists: it is no subscription, so the
+tool names none (`_shown`), as the page; the hub's counts and figures stay as they are."""
 PROGRAM = "program"
 """The source of the user's own subscription login of the second agent program (while the hub has `multi_agent` on)."""
 SORTS = ("name", "least-free", "usable-again")
@@ -377,6 +380,11 @@ def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dic
     return found
 
 
+def _shown(keys: list[str], items: dict[str, dict[str, Any]]) -> list[str]:
+    """The keys the tool names: every one but an older hub's token files (`TOKEN_FILE`)."""
+    return [key for key in keys if items.get(key, {}).get("source") != TOKEN_FILE]
+
+
 def _not_recovering(
     held: list[dict[str, Any]], items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]
 ) -> list[Json]:
@@ -390,7 +398,7 @@ def _not_recovering(
         if keys is not None:
             if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys):
                 raise unverified("response_invalid")
-            shown["subscriptions"] = [_held_one(key, items, entries) for key in keys]
+            shown["subscriptions"] = [_held_one(key, items, entries) for key in _shown(keys, items)]
         found.append(shown)
     return found
 
@@ -417,7 +425,7 @@ def _owner_requests(
     # the keys are texts and `count` is their number, as the page's parser requires (`asking` of `summary.ts`)
     if not all(isinstance(key, str) for key in keys) or count != len(keys):
         raise unverified("response_invalid")
-    return {"count": count, "subscriptions": [_held_one(key, items, entries) for key in keys]}
+    return {"count": count, "subscriptions": [_held_one(key, items, entries) for key in _shown(keys, items)]}
 
 
 def _asking_line(found: Json) -> str:
@@ -498,7 +506,8 @@ def overview(
     items = {item["key"]: item for item in variant["subscriptions"]}
     categories = []
     for section in variant["sections"]:
-        keys = _order([part["key"] for part in section["subscriptions"]], variant, sort, by_id)
+        keys = _shown([part["key"] for part in section["subscriptions"]], items)
+        keys = _order(keys, variant, sort, by_id)
         headline = section["headline"]
         # every line of the category's preview, one per provider: none is left out, none stands for the category
         lines = [_preview_line(line, items, by_id) for line in _preview_lines(variant, section["category"])]
