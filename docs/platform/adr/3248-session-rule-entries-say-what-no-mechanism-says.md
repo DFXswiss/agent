@@ -51,6 +51,7 @@ Status: Accepted (2026-12-27).
 - A session that sends a mail or acts on the laptop reads one text more before its first request.
 - No contract and no switch changes; the new text is active with the next image of the guest.
 - The core calls a notice in front of an instruction real for a program without hooks, so the runner marks an instruction that copies one ([ADR-083](083-who-speaks-in-a-shared-session.md), decision "Line"); that part is active with the next release of the runner.
+  So the runner is released before the image of the guest, and a rollback goes the other way round.
 
 ## Alternatives considered
 
