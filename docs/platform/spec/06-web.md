@@ -2749,7 +2749,7 @@ The task list links here
   with the task's list (`ui/records/TodoList.tsx`), read from `GET /v1/tasks/{task}/todos` at every visit, by position,
   each to-do with its text, its origin (a pull request the hub names without its repository by its number, without a
   link), its state in words, for a done one the pull request that did it, and when it changed.
-  The answer is `{todos, next_after, open_todos}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
+  The answer is `{todos, next_after, open_todos, total}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
   hub's `open_todos`, from the list and from every write's answer, never a count of the loaded rows.
   The text is read from the workgroup's events (`kinds=task.todo,operation.params&task=…`) into the event reader and
   opened there, only from the writer that created the to-do: a person's to-do the event `task.todo` whose `ref` is the
@@ -2762,9 +2762,8 @@ The task list links here
   A session's to-do is named by its operation and an order's by its event, so the event found is its text; a person's
   to-do names no event, so its text opens only after the walk over the task's events reached their start (bounded; at
   the bound or on a failure it stays unopened).
-  The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
-  {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
-  (`todos.overview.remainder`) - to the task's full list.
+  The card is the compact overview of the list (calm pages C3): the first ten (`limit=10`), then "Show all {n}"
+  (`todos.overview.show-all`) with the hub's `total` to the task's full list.
   The full list is the sub-page `/o/:org/t/:task/todos` (`ui/screens/task/todos/TodosScreen.tsx`, calm pages C4), a route
   of the switch `task_todos` (`TODOS_ROUTE`; off, the address is the not-found page): the shared sub-page shell with the
   list `task.todos`, the way back to the task, the search over the opened texts, origins and states (`#q=`), the orders
