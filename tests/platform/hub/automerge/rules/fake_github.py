@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
 
 
 @dataclass
@@ -29,6 +30,9 @@ class FakeGitHub:
 
     answers: dict[str, Any] = field(default_factory=dict)
     lists: dict[str, list[Any]] = field(default_factory=dict)
+    cache_key: str = "parity"
+    cache: ResponseCache = field(default_factory=ResponseCache)
+    """What the device keeps of missing files (`agent_runner.github.absent`), new with every double."""
 
     async def request(self, method: str, path: str, **_: Any) -> Answer:
         if path not in self.answers:
