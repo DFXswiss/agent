@@ -494,7 +494,7 @@ def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any
     with studio.hub.pool.connection() as connection:
         assert shared.usable_by(connection, UUID(uuid7()), None) == []
         found = shared.usable_by(connection, UUID(studio.scene.writer.id), None)
-    assert [(str(item.id), item.family) for item in found if item.family is not None] == [(record_id, "openai")]
+    assert [(str(item.id), item.kind) for item in found] == [(record_id, "openai_subscription")]
 
 
 def test_the_families_of_the_shared_list_are_those_of_the_store() -> None:

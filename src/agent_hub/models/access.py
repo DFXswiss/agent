@@ -963,7 +963,7 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
         owners |= dict.fromkeys(shared_rule.org_further(connection, scope.org, kind), scope.org)
         for org, records in shared_rule.admin_further(connection, scope.org, scope.admin, kind).items():
             owners |= dict.fromkeys(records, UUID(org))
-    releases = [Release(record, org, (str(org),), ()) for record, org in owners.items()]
+    releases = [Release(record, org, (str(org),), (), kind) for record, org in owners.items()]
     keys = [str(release.id) for release in releases]
     by_family = {str(record): limits.own_key(org, family) for record, org in unnamed.items()}
     found = limits.active(connection, [*keys, *by_family.values()], scope.now)
@@ -1057,7 +1057,7 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
             windows, scope.now, limited=exhausted, until=end if exhausted else None, family=scope.family
         )
         # the row of "My subscriptions" is made only for the log of a candidate that ends up excluded (`_figure`)
-        row = partial(_shared_row, release, verdict, reading, limit, scope.now, program=scope.program)
+        row = partial(_shared_row, release, verdict, reading, limit, scope.now)
         reason = _first(
             # a record the hub's verdict does not verify is in no figure of "My subscriptions", nor here
             (verdict != summary.VERIFIED or release.owner not in eligible, NOT_ELIGIBLE),
@@ -1080,13 +1080,9 @@ def _shared_row(
     reading: dict[str, Any] | None,
     limit: limits.Limit | None,
     now: datetime,
-    *,
-    program: str | None,
 ) -> summary.Row:
-    """The row of "My subscriptions" of a released subscription (`Draft.row`); `program`: the provider family of the
-    second agent program for a record of it, None for the first program."""
-    shared = Shared(release.id, release.owner, bool(release.pooled), release.named, family=program)
-    return summary.shared_row(shared, verdict, reading, limit, now)
+    """The row of "My subscriptions" of a released subscription (`Draft.row`)."""
+    return summary.shared_row(Shared.of(release), verdict, reading, limit, now)
 
 
 def recheck(now: datetime, span: timedelta, waiting: datetime | None = None) -> datetime:
