@@ -35,11 +35,11 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T00:17:08Z,522.915,4,fail,2027-01-10T00:00:00Z
+hub/automerge,2026-12-27T01:26:25Z,610.416,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T00:12:29Z,420.715,4,fail,2027-01-10T00:00:00Z
+hub/automerge: decisions of the hub,2026-12-27T01:13:52Z,379.867,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -85,11 +85,11 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
-hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
+hub/coordinator,2026-12-26T23:46:48Z,670.934,4,fail,2027-01-10T00:00:00Z
 
 hub/core,2026-12-27T00:23:32Z,475.646,4,fail,2027-01-10T00:00:00Z
 
-hub/credentials,2026-12-26T18:07:13Z,124.653,2,fail,2027-01-10T00:00:00Z
+hub/credentials,2026-12-26T20:46:55Z,84.486,4,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -133,7 +133,7 @@ hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
-hub/models,2026-12-26T18:08:42Z,331.091,2,fail,2027-01-10T00:00:00Z
+hub/models,2026-12-26T23:37:38Z,418.779,4,fail,2027-01-10T00:00:00Z
 
 hub/models: access,2026-12-26T09:07:37Z,180.209,4,fail,2027-01-24T00:00:00Z
 
@@ -141,7 +141,7 @@ hub/models: organization programs,2026-12-24T20:45:20Z,576.170,1,pass,
 
 hub/models: private admin access,2026-12-26T20:33:24Z,258.960,2,fail,2027-01-10T00:00:00Z
 
-hub/models: program limits and quotas,2026-12-25T05:22:44Z,247.515,4,fail,2027-01-24T00:00:00Z
+hub/models: program limits and quotas,2026-12-26T23:59:32Z,334.506,4,fail,2027-01-24T00:00:00Z
 
 hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
@@ -371,7 +371,7 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T01:33:34Z,297.430,4,pass,
+runner/workvm,2026-12-27T02:23:24Z,337.810,4,pass,
 
 runner/workvm: browser,2026-12-26T20:13:43Z,70.098,4,pass,
 
@@ -443,11 +443,11 @@ web e2e devices/basics,2026-12-19T07:28:51Z,225.351,4,pass,2027-01-24T00:00:00Z
 
 web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24T00:00:00Z
 
-web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,2027-01-10T00:00:00Z
+web e2e devices/dashboard and home,2026-12-26T21:31:14Z,176.370,4,pass,
 
 web e2e devices/github and pulls,2026-12-27T00:00:41Z,63.496,4,pass,
 
-web e2e devices/models and subscriptions,2026-12-26T23:54:46Z,399.656,4,pass,2027-01-10T00:00:00Z
+web e2e devices/models and subscriptions,2026-12-27T02:14:09Z,420.051,4,pass,
 
 web e2e devices/orchestrator,2026-12-26T19:09:02Z,68.934,4,pass,
 
@@ -459,7 +459,7 @@ web e2e volume/automation and boards,2026-12-26T18:29:25Z,203.522,4,pass,
 
 web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
-web e2e volume/costs and subscriptions,2026-12-25T10:40:06Z,744.825,2,pass,2027-01-10T00:00:00Z
+web e2e volume/costs and subscriptions,2026-12-26T20:33:49Z,711.895,4,pass,
 
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-01-24T00:00:00Z
 
@@ -489,7 +489,7 @@ web e2e/pages of visitors,2026-12-25T11:43:21Z,224.914,2,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-27T01:49:22Z,207.036,4,pass,
+web e2e/release and devices,2026-12-27T02:34:21Z,220.768,4,pass,
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
@@ -499,7 +499,7 @@ web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
 web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
-web ui/agents and chat,2026-12-26T22:28:49Z,18.604,4,pass,
+web ui/agents and chat,2026-12-26T23:39:02Z,20.160,4,pass,
 
 web ui/basics,2026-12-27T01:48:33Z,88.876,4,pass,
 
