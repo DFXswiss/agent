@@ -443,11 +443,11 @@ web e2e devices/basics,2026-12-19T07:28:51Z,225.351,4,pass,2027-01-24T00:00:00Z
 
 web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24T00:00:00Z
 
-web e2e devices/dashboard and home,2026-12-26T16:12:20Z,131.222,4,pass,2027-01-10T00:00:00Z
+web e2e devices/dashboard and home,2026-12-26T21:31:14Z,176.370,4,pass,
 
 web e2e devices/github and pulls,2026-12-27T00:00:41Z,63.496,4,pass,
 
-web e2e devices/models and subscriptions,2026-12-26T23:54:46Z,399.656,4,pass,2027-01-10T00:00:00Z
+web e2e devices/models and subscriptions,2026-12-27T02:14:09Z,420.051,4,pass,
 
 web e2e devices/orchestrator,2026-12-26T19:09:02Z,68.934,4,pass,
 
@@ -459,7 +459,7 @@ web e2e volume/automation and boards,2026-12-26T18:29:25Z,203.522,4,pass,
 
 web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
-web e2e volume/costs and subscriptions,2026-12-25T10:40:06Z,744.825,2,pass,2027-01-10T00:00:00Z
+web e2e volume/costs and subscriptions,2026-12-26T20:33:49Z,711.895,4,pass,
 
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-01-24T00:00:00Z
 
@@ -489,7 +489,7 @@ web e2e/pages of visitors,2026-12-25T11:43:21Z,224.914,2,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-27T01:49:22Z,207.036,4,pass,
+web e2e/release and devices,2026-12-27T02:34:21Z,220.768,4,pass,
 
 web e2e/subscriptions costs and support,2026-12-19T07:27:02Z,185.231,4,pass,2027-01-24T00:00:00Z
 
@@ -499,7 +499,7 @@ web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
 web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
-web ui/agents and chat,2026-12-26T22:28:49Z,18.604,4,pass,
+web ui/agents and chat,2026-12-26T23:39:02Z,20.160,4,pass,
 
 web ui/basics,2026-12-27T01:39:55Z,123.586,4,pass,
 
