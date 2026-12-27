@@ -2020,6 +2020,117 @@ describe('platform overview: an answer being built or outdated', () => {
     await run(2 * POLL_MS - 19_000);
     expect(reads(w)).toBe(4);
   });
+
+  it('no longer shows the answer as live once the page is shown again, while its read is slow', async () => {
+    const w = await admin();
+    const slow = held();
+    let next: () => unknown = () => answer(FRESH);
+    w.client.on(GET, () => next());
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    // shown again after a pause: at once not live, with the answer's time, before the read answers
+    next = () => slow.promise;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(screen.getByTestId('platform-fleet.outdated')).toHaveTextContent(/^Updating\. Data as of /);
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(devices()).toHaveLength(1);
+    // the read stays out: the line stays
+    await run(POLL_MS - 1000);
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    // its current answer brings the live line back
+    slow.resolve(answer(FRESH, 2));
+    await run();
+    expect(devices()).toHaveLength(2);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+  });
+
+  it('keeps the answer not live when a read fails, after a pause or with the poll, until a current answer', async () => {
+    const w = await admin();
+    let fail = false;
+    w.client.on(GET, () => {
+      if (fail) throw new HubError('unavailable', 0);
+      return answer(FRESH);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    // the read after a pause fails: the failure with its code, and the data not as live
+    fail = true;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    expect(devices()).toHaveLength(1);
+    // a current answer of the poll brings the live line back
+    fail = false;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(3);
+    expect(screen.queryByTestId('platform-fleet.error')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // a failed poll without a pause takes the live line as well, until the next current answer
+    fail = true;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(4);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    fail = false;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(5);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+  });
+
+  it('never shows the late answer of a read from before the pause as live, and a hidden page changes nothing', async () => {
+    const w = await admin();
+    const early = held();
+    const late = held();
+    const answers: (() => unknown)[] = [() => answer(FRESH), () => early.promise, () => late.promise];
+    w.client.on(GET, () => (answers.shift() ?? (() => answer(FRESH)))());
+    mount(w, at, '/platform/fleet');
+    await run();
+    // the poll's read leaves and is still out when the page is hidden
+    await run(POLL_MS);
+    expect(reads(w)).toBe(2);
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(2);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // shown again: a new read leaves, and the answer from before the pause arrives first
+    hidden.mockRestore();
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await run();
+    expect(reads(w)).toBe(3);
+    early.resolve(answer(FRESH, 2));
+    await run();
+    expect(devices()).toHaveLength(2);
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    // the read after the pause brings the live line back
+    late.resolve(answer(FRESH, 3));
+    await run();
+    expect(devices()).toHaveLength(3);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+  });
 });
 
 describe('platform overview: live', () => {
