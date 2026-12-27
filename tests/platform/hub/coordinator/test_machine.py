@@ -471,8 +471,8 @@ def test_a_pass_without_facts_never_ends_the_wait_of_a_fork_s_head() -> None:
     assert (turned.wait_reason, turned.fork_wait, turned.order) == ("turn_open", True, None)
     again = step(_on_a_fork(), turned, late)
     assert (again.wait_reason, again.order) == ("fork_head", None)
-    moved = step(_on_a_fork(head="9" * 40), again, late)
-    assert (moved.head, moved.fork_wait) == ("9" * 40, False)  # a new head has its own reviews and wait
+    moved = step(facts(head="9" * 40), again, late)
+    assert (moved.step, moved.head, moved.fork_wait) == ("review_1", "9" * 40, False)  # a new head starts over
 
 
 def test_red_checks_are_fixed_once_per_head() -> None:

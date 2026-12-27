@@ -583,8 +583,8 @@ def _open_pull(ops: Ops, task: str) -> bool:
 def test_a_pull_request_handed_back_or_driven_by_another_task_still_counts_as_open(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """`store.has_open_pull` names every open pull request of the task, also one `store.drives_open` leaves out (ADR-1417
-    addendum "A session leaves the mode on")."""
+    """`store.has_open_pull` names every open pull request of the task, also one `store.drives_open` leaves out
+    (ADR-1417 addendum "A session leaves the mode on")."""
     core_org(ops.scene.org)
     task, session = _on(ops)
     repo = _repo(ops)
@@ -595,16 +595,20 @@ def test_a_pull_request_handed_back_or_driven_by_another_task_still_counts_as_op
     _read(ops, repo)
     assert _handed_back(ops, task, repo)
     assert _open_pull(ops, task)
-    # a second task in the mode, linked by the title: the machine drives the pull request for that one alone
-    other, _ = _on(ops)
-    with transaction(ops.hub.pool) as connection:
-        title = f"{other[:8]} - Change"
-        tasks.link_title(connection, org_id=UUID(ops.desk.org), pull=(UUID(repo), NUMBER), title=title, now=now)
-    third, third_session = _on(ops)
-    _take_part(ops, third, third_session, "created", PULL, tag=OTHER)
-    driven = {item: _turns(ops, item) is not None for item in (other, third)}
-    assert sorted(driven.values()) == [False, True]  # one of the two alone
-    assert all(_open_pull(ops, item) for item in driven)
+    # two more tasks in the mode that its title names: the machine drives the pull request for one of them alone
+    other, third = (_on(ops)[0] for _ in range(2))
+    for item in (other, third):
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+            new_id(),
+            ops.desk.org,
+            repo,
+            NUMBER,
+            item,
+        )
+    assert sorted(_turns(ops, item) is not None for item in (other, third)) == [False, True]
+    assert all(_open_pull(ops, item) for item in (other, third))
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s", repo)
     assert not any(_open_pull(ops, item) for item in (task, other, third))
 
