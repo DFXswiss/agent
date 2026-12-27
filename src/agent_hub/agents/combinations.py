@@ -115,6 +115,9 @@ class Combination:
     """A device feature the session needs besides the program's runtime (`runtime_feature`), None as a rule: a reviewer
     whose only usable subscription is a further record of its organization (`agent_hub.agents.review_child`, ADR-1882).
     No part of the row: two combinations are equal whatever they need."""
+    by_hub: bool = field(default=False, compare=False)
+    """The hub chose the program among those the task may run (`agent_hub.agents.choice`), nobody named it: the task's
+    subagents that name no model take part in the same choice (ADR-1027 section 5). No part of the row either."""
 
     def as_json(self, model_id: str | None) -> dict[str, Any]:
         """`combination` of a task answer and `agent_default` of a workgroup answer, with the model (null: the

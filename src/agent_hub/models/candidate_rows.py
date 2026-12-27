@@ -384,12 +384,16 @@ def read(
     key: VerdictKey | None,
     *,
     needs: bool = True,
+    store: bool = True,
 ) -> Prepared:
     """The organization's releases with their verdicts, readings and need marks from its prepared rows of the mode of
     `platform` (with the verified platform state or without), every row that does not hold judged again and written
     (module docstring); without `key` judged in the request (`current`). The list row is written only when every
     release of the set has a row that holds afterwards; else it is removed, so the next read judges the set again.
-    `needs` false leaves the need marks to the caller (`admin_read` reads them once for every list it merges)."""
+    `needs` false leaves the need marks to the caller (`admin_read` reads them once for every list it merges). `store`
+    false writes no row: for a caller whose transaction takes the audit lock only later (the choice of a new task's
+    program, `agent_hub.agents.choice`) - a decision writes these rows while it holds that lock, so a row written
+    before it would let the two wait for each other."""
     if key is None:
         return current(connection, org, platform)
     mode = platform is not None
@@ -436,14 +440,16 @@ def read(
         or (kept[0].owner, bool(kept[0].named), bool(kept[0].pooled))
         != (release.owner, bool(release.named), bool(release.pooled))
     ]
-    judged, written = _judge(connection, org, asked, platform=platform, key=key, now=now) if asked else ({}, set())
+    judged, written = (
+        _judge(connection, org, asked, platform=platform, key=key, now=now, store=store) if asked else ({}, set())
+    )
     verdicts, readings = [], {}
     for release in releases:
         _release, verdict, reading = judged.get(release.id) or held[release.id]
         verdicts.append(verdict)
         if reading is not None:
             readings[release.id] = reading
-    if moved:
+    if moved and store:
         connection.execute(GONE, (org, mode, [release.id for release in releases]))
         if all(release.id in written or release.id not in judged for release in releases):
             mac = list_mac_of(key, mode, org, versions, len(releases))
@@ -462,6 +468,7 @@ def admin_read(
     key: VerdictKey | None,
     *,
     admin: Sequence[UUID],
+    store: bool = True,
 ) -> Prepared:
     """The candidates of an admin's private organization `org` served for the organizations `admin` (ADR-1907; ADR-1963
     section 1a), from the prepared lists of `org` and of each of `admin` (`read`): the rule over several organizations
@@ -476,12 +483,13 @@ def admin_read(
     rule's organizations that pushes the count over the bound is either in the lists read and counted, or not served;
     above the bound - or when the union alone holds more releases than the bound - only `org`'s own list is served
     (fail closed, logged `admin_private_closed`), as `released_in` with `private` does. The need marks are read once for
-    the set served (`_needs`). Without `key` everything is judged in the request (`current` with `admin`)."""
+    the set served (`_needs`). Without `key` everything is judged in the request (`current` with `admin`). `store` as
+    `read` takes it."""
     if key is None:
         return current(connection, org, platform, admin=admin)
     others = sorted(set(admin) - {org}, key=str)
-    own = read(connection, org, platform, now, key, needs=False)
-    lists = [own, *(read(connection, other, platform, now, key, needs=False) for other in others)]
+    own = read(connection, org, platform, now, key, needs=False, store=store)
+    lists = [own, *(read(connection, other, platform, now, key, needs=False, store=store) for other in others)]
     named: dict[UUID, set[str]] = {}
     pooled: dict[UUID, set[str]] = {}
     owners: dict[UUID, UUID] = {}
@@ -518,13 +526,14 @@ def _judge(
     platform: PlatformState | None,
     key: VerdictKey,
     now: datetime,
+    store: bool = True,
 ) -> tuple[dict[UUID, Held], set[UUID]]:
     """The verdicts of `releases` through the current path (`verdict.judged`, the record read once with what its row
     binds, `JUDGE`), each with its reading and written as its row under the hub's key; and the releases whose row was
     written. A record the hub does not hold as the release's owner's subscription is `unverifiable` and gets no row. A
     row is written only when the basis of its owner did not move while its verdict was made (`OWNERS_BASIS` read
     again) and, in the mode with the verified platform state, while that state is the one at the log's head (`_write`):
-    a release without a row leaves its list incomplete (`read`)."""
+    a release without a row leaves its list incomplete (`read`). `store` false writes none."""
     asked = {"ids": [release.id for release in releases], "kind": SUBSCRIPTION, "platform": platform is not None}
     rows = connection.execute(JUDGE, asked).fetchall()
     by_id = {row[0]: row for row in rows}
@@ -547,7 +556,7 @@ def _judge(
         found[release.id] = (release, verdict, reading)
         if use_set is not None and basis is not None and (release.named or release.pooled):
             written.append((release, identity, use_set, digest, bytes(basis), verdict, author_key))
-    stored = _write(connection, org, platform, key=key, now=now, written=written) if written else set()
+    stored = _write(connection, org, platform, key=key, now=now, written=written) if written and store else set()
     return found, stored
 
 
