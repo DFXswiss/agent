@@ -98,7 +98,7 @@ def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
         value = tool_json(result)
         assert schemas.errors(OUTPUT, value) == [], name
         assert (value["found"], value["name"], value["allowed"]) == (True, name, True)
-        assert value["text"] == harness.switched(entry.text).strip("\n")
+        assert value["text"] == harness.selected(entry.text, harness.Audience()).strip("\n")
         assert "<!--" not in value["text"]
         if name == RECURSIVE:
             continue
@@ -172,7 +172,7 @@ def test_a_topic_is_answered_with_its_text(
     assert schemas.errors(OUTPUT, value) == []
 
 
-@pytest.mark.parametrize("name", ["reviews", *HOSTILE])
+@pytest.mark.parametrize("name", ["no-such-topic", *HOSTILE])
 def test_an_unknown_topic_is_answered_with_the_topics(
     mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules, name: str
 ) -> None:

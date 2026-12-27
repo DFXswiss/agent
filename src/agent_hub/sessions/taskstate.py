@@ -11,7 +11,8 @@ per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock onl
 take, each before any other lock: also the withdrawal of a prompt and the conflict watch's report); a writer of a
 user's agents takes the user's pairing lock (`agent_hub.agents.store.lock_user`; also the creation of a hosted
 orchestrator, before its events) at the same place, before events and the audit lock; then events
-(`append_events`: org rows, scope heads), then the global audit lock (`AUDIT_LOCK`), then the task rows in the order
+(`append_events`: org rows, the global audit lock `AUDIT_LOCK`, scope heads; nobody waits for the audit lock while it
+holds a scope head), then, for a writer without events, the audit lock, then the task rows in the order
 of their IDs (`lock_task`, `lock_tasks`, which take the audit lock themselves right before the rows), then their
 session rows, then audit rows. The audit lock comes before the task rows - the order of every writer of `hub.task`
 that the migration `20261214231556_core_pull_claimed` names, of a registration (`agent_hub.operations.register`) and

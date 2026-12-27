@@ -97,6 +97,8 @@ class FakeHub:
     connections: int = 0
     ws_features: list[str | None] = field(default_factory=list)
     ws_names: list[str | None] = field(default_factory=list)
+    ws_hosts: list[str | None] = field(default_factory=list)
+    """The header `Agent-Host-Name` of each upgrade request (ADR-3033)."""
     ws_versions: list[str | None] = field(default_factory=list)
     """The header `Agent-Runner-Version` of each upgrade request (KONZEPT E-89)."""
     ws_commits: list[str | None] = field(default_factory=list)
@@ -296,6 +298,7 @@ class FakeHub:
         headers = {k.lower(): v for k, v in request.headers.raw_items()}
         self.ws_features.append(headers.get("agent-features"))
         self.ws_names.append(headers.get("agent-device-name"))
+        self.ws_hosts.append(headers.get("agent-host-name"))
         self.ws_versions.append(headers.get("agent-runner-version"))
         self.ws_commits.append(headers.get("agent-runner-commit"))
         if self.refuse_ws > 0:

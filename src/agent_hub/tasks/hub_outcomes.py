@@ -116,6 +116,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.contexts.watch import BOUND_S, END_COLUMNS, PULL_STATE, WATCHED_OPEN, WATCHER, WATCHING_TASK
+from agent_hub.db import advisory
 from agent_hub.features import PR_OUTCOMES_BOOK, PR_OUTCOMES_COMPARE
 from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.sessions.effects import Effects
@@ -589,8 +590,7 @@ def sweep(context: Any) -> Pass | None:
                 started = now  # a new cycle begins with this pass
             done, cursor = walk(connection, cursor, started, now, booking=booking)
             CURSORS[id(context.pool)] = (cursor, started)
-        finally:
-            with connection.transaction():
-                connection.execute(_UNLOCK, (LOCK_KEY,))
+        finally:  # a failed unlock closes the connection, so the lock never stays on a pooled one
+            advisory.unlock(connection, _UNLOCK, (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
     LOG.info(done.line())
     return done

@@ -92,6 +92,8 @@ BOUNDS: dict[str, str] = {
     # pull request records: `before` and `limit` (at most `records.lists.PAGE`, 50); the findings of one record by
     # `after` and `limit` (at most `records.lists.MAX_FINDINGS`, 50)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "paged",
+    # ADR-2925: a page of `records.notes.PAGE` (50) notes of tasks with its `next`
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes": "capped:50",
     # the to-dos of a pull request: a page of `records.lists.PAGE` (50) to-dos with its `next`; those of a task:
     # `after` and `limit`, at most the same page (#2825)
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos": "capped:50",
@@ -216,7 +218,10 @@ BOUNDS: dict[str, str] = {
     # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
     "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
-    "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
+    "/v1/me/agents": (
+        "structural: the user's agents (each one a confirmed pairing); with `state`, `before` or `limit` one page"
+        " (contracts/changes/LISTS-ACCOUNT.md)"
+    ),
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
     "/v1/me/attention/summary": "structural: one summary per org of the user's memberships and their sums",
     "/v1/me/open-steps": "paged",  # ADR-2911: `before` and `limit` (1 to 100)
@@ -231,6 +236,7 @@ BOUNDS: dict[str, str] = {
     "/v1/me/step-confirmations": "capped:50",
     # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
     "/v1/me/orchestration": "capped:500",
+    "/v1/me/orchestration/passes": ONE,
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -272,14 +278,15 @@ BOUNDS: dict[str, str] = {
         " the totals per category and provider,"
         " the preview's points and at most 400 steps of the course, figures only (SUB-SUMMARY)"
     ),
-    "/v1/me/mailboxes": "capped:200",  # agent_hub.credentials.records.MAX_MAILBOXES
+    # agent_hub.credentials.records.MAX_MAILBOXES; paged by `before` and `limit` (contracts/changes/LISTS-ACCOUNT.md)
+    "/v1/me/mailboxes": "capped:200",
     "/v1/me/personal-rules": "capped:200",  # agent_hub.credentials.records.MAX_PERSONAL_RULES (ADR-478)
     "/v1/me/push-subscriptions": "capped:20",  # agent_hub.push.store.PER_USER (ADR-456)
     "/v1/me/approval-passkeys": "paged",  # `after` and `limit`, both kinds together (ADR-849 section 5)
     "/v1/push/key": ONE,
     "/v1/me/orchestrator": ONE,  # the user's one hosted orchestrator (ADR-763)
     "/v1/me/telegram": "structural: the status of the user's one Telegram bot (metadata of one record)",
-    "/v1/monitoring/overview": "capped:2000",
+    "/v1/monitoring/overview": "capped:2000",  # with `part=unassigned` a page (`before`, `limit` at most 200)
     "/v1/tasks/{task}/logs/{object}": "structural: the metadata of one stored log object",
     "/v1/tasks/{task}/logs/{object}/chunks/{index}": "structural: one chunk of a log object (bounded size)",
     # ADR-641: one entry per model and per withheld model of the platform's model catalog
@@ -295,10 +302,8 @@ BOUNDS: dict[str, str] = {
     # the hours of the window (at most some 2 200 of a 90-day range, the contract's `maxItems`), each line one value per
     # hour; at most four people and the three kinds (ADR-1291)
     "/v1/monitoring/runner-hours": "capped:2200",
-    "/v1/monitoring/runner-usage": (
-        "structural: one entry per person whose sessions of the organization measured CPU in the window (the people"
-        " behind the organization's sessions, complete by design)"
-    ),
+    # one entry per person whose sessions of the organization measured CPU in the window; everybody without `limit`
+    "/v1/monitoring/runner-usage": "paged",
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
@@ -365,6 +370,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/milestones": "paged",
     # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
     "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
+    # each part of a milestone by itself: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones/{milestone}/prs": "paged",
+    "/v1/orgs/{org}/milestones/{milestone}/tasks": "paged",
+    "/v1/orgs/{org}/milestones/{milestone}/items": "paged",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
     "/v1/tasks/{task}/follow": ONE,

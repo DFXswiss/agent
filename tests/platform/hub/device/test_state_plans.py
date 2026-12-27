@@ -19,6 +19,7 @@ from psycopg import sql
 from psycopg._queries import PostgresQuery
 from psycopg.adapt import Transformer
 
+from agent_hub.db import kept
 from agent_hub.device import state
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
@@ -113,7 +114,8 @@ def _statements(connection: Connection, varied: Varied, device: str, kind: str) 
     hub = varied.world.hub
     timing.TimedCursor.execute = noted  # type: ignore[method-assign]
     try:
-        state.active_state(connection, UUID(device), hub.config, hub.clock(), device_kind=kind)
+        with kept.every_list():  # also the lists without rows, which a request only counts
+            state.active_state(connection, UUID(device), hub.config, hub.clock(), device_kind=kind)
     finally:
         timing.TimedCursor.execute = execute  # type: ignore[method-assign]
     return found

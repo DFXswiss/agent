@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.agents.orchestrator import pending
+from agent_hub.agents.orchestrator import pending, work_read
 from agent_hub.device.state import Section, StateRequest
 
 
@@ -20,4 +20,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"orchestrators": pending(request.connection, request.device_id, request.now)}
 
 
-SECTION = Section(fields=("orchestrators",), provide=provide)
+SECTION = Section(fields=("orchestrators",), provide=provide, lists=lambda r: (work_read(r.device_id),))

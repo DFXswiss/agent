@@ -176,6 +176,19 @@
         ],
         "additionalProperties": false
       }
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "description": "the agents of the caller under the state of the request, counted by the hub in the same statement as the rows, the same on every page; counted up to 10001: 10001 means more than 10000; only in a paged answer (contracts/changes/LISTS-ACCOUNT.md)",
+      "minimum": 0,
+      "maximum": 10001
+    },
+    "live_held": {
+      "type": "boolean",
+      "description": "any live agent of the caller held a copy of the caller's identity (held_identity), whatever the page holds; only in a paged answer"
     }
   },
   "required": [

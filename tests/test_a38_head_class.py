@@ -636,6 +636,23 @@ def _started(history: dict, reviewed: str, base: str = "develop") -> str:
     return _run(history["repo"], "merge-base", reviewed, base)
 
 
+def _fetched(history: dict) -> str:
+    """The tip of `develop`, which the clone of a new bundle holds as the base branch of its remote."""
+    tip = _run(history["repo"], "rev-parse", "develop")
+    _run(history["repo"], "update-ref", "refs/remotes/origin/base", tip)
+    return tip
+
+
+def _proof(history: dict, reviewed: str) -> dict[str, str]:
+    """The two commits the hub's job names for `reviewed`, in a clone with the present base."""
+    return {"reviewed_base": _started(history, reviewed), "base_tip": _fetched(history)}
+
+
+def _proof_args(history: dict, reviewed: str) -> list[str]:
+    proof = _proof(history, reviewed)
+    return ["--reviewed-base", proof["reviewed_base"], "--base-tip", proof["base_tip"]]
+
+
 @pytest.mark.parametrize("classes", [False, True])
 @pytest.mark.parametrize("run", [1, 2])
 def test_a_conflict_resolution_gets_the_reduced_review_of_each_run_while_the_records_decide(
@@ -648,7 +665,7 @@ def test_a_conflict_resolution_gets_the_reduced_review_of_each_run_while_the_rec
     args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", reviewed, "--head", head]
     args += ["--base-sha", base, "--pr", "7", "--prompt", str(prompt), "--records", "--run", str(run)]
     started = _started(history, reviewed)
-    args += ["--reviewed-base", started]
+    args += _proof_args(history, reviewed)
     assert a38.main([*args, *(["--classes"] if classes else [])]) == 0
     assert json.loads(capsys.readouterr().out)["class"] == MERGE
     text = prompt.read_text(encoding="utf-8")
@@ -660,8 +677,9 @@ def test_a_conflict_resolution_gets_the_reduced_review_of_each_run_while_the_rec
     assert "Every merge blocker you find there holds the merge as in any review" in text
     assert "requests changes" in text and "is no release base" in text
     assert "Check that the base is still the one the earlier review read its diff against" in text
-    assert f"names that head with the base commit {started}" in text and "that was not rewritten" in text
-    assert f"names {started} as its base commit or the commit its diff started at" in text
+    assert f"names that head with the base commit {started} and the proved base tip {base}, which" in text
+    assert "that was not rewritten" in text and "the summary of that review" not in text
+    assert f"The command found both in {base}, which must be the newest commit of the pull request's base" in text
     assert "a commit computed from today's base proves nothing" in text
     assert f"every rejected verdict on an earlier head is older than every passed verdict on {reviewed}" in text
     assert "The list of verdicts is not truncated" in text and "The list names no run" in text
@@ -688,9 +706,7 @@ def test_a_chain_of_base_merges_reads_every_resolution_while_the_records_decide(
     _run(repo, "checkout", "-q", "feature")
     subprocess.run(["git", "-C", str(repo), "merge", "-q", "develop"], capture_output=True, check=False)
     head = _commit(repo, {"pkg/lib.py": "def f():\n    return 9\n"}, "Merge develop again.")
-    scope = scope_of(
-        repo, reviewed=reviewed, head=head, base=base, records=True, reviewed_base=_started(history, reviewed)
-    )
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base, records=True, **_proof(history, reviewed))
     assert reviewed_class(scope, records=True) == MERGE
     assert [merge["merge"] for merge in scope.merges] == [head, first]
     diff = diff_of(repo, scope)
@@ -747,7 +763,7 @@ def test_every_other_later_head_gets_the_full_review_while_the_records_decide(
     args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", reviewed, "--head", head]
     args += ["--base-sha", base, "--pr", "7", "--prompt", str(prompt), "--records", "--run", str(run)]
     if case != "an unreadable reviewed commit":
-        args += ["--reviewed-base", _started(history, reviewed)]
+        args += _proof_args(history, reviewed)
     assert a38.main(args) == 0
     assert json.loads(capsys.readouterr().out)["class"] == FULL
     text = prompt.read_text(encoding="utf-8")
@@ -780,16 +796,22 @@ def test_a_retargeted_pull_request_gets_the_full_review_while_the_records_decide
     args += ["--prompt", str(prompt), "--records", "--run", str(run)]
     value = {"the base it was reviewed against": _started(history, reviewed, "other"), "no commit": "develop"}
     assert value["the base it was reviewed against"] == other
-    args += ["--reviewed-base", value[named]] if named in value else []
+    assert _fetched(history) == base
+    args += ["--reviewed-base", value[named], "--base-tip", base] if named in value else []
     assert a38.main(args) == 0
     assert json.loads(capsys.readouterr().out)["class"] == FULL
     text = prompt.read_text(encoding="utf-8")
     assert "Review the complete diff of this pull request." in text and "reduced Review" not in text
 
 
-def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_decide(history: dict) -> None:
+@pytest.mark.parametrize("delivered", ["the commit before", "the dropped commit"])
+def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_decide(
+    history: dict, delivered: str
+) -> None:
     """ADR-3099 point 3: the reviewed head holds a commit of the base that a force-push of the base dropped; merged
-    with the new base the diff holds that commit's file, which no review of the pull request read."""
+    with the new base the diff holds that commit's file, which no review of the pull request read. The hub does not know
+    the force-push yet: its proved tip is still the dropped commit. The delivery of the head may name that commit or,
+    as GitHub is reported to do, an older one the new base holds: the proved tip shows the rewrite either way."""
     repo = history["repo"]
     before = _run(repo, "rev-parse", "develop")
     _run(repo, "checkout", "-q", "develop")
@@ -806,12 +828,73 @@ def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_
     assert _run(repo, "diff", "--name-only", f"develop...{head}").split() == ["pkg/auth.py", "pkg/new.py"]
     named = {"reviewed": reviewed, "head": head, "base": base, "records": True}
     assert classify(GitReader(repo), **named) == MERGE  # the line alone shows only a merge of the base
-    assert scope_of(repo, **named, reviewed_base=dropped).head_class == FULL
+    started = before if delivered == "the commit before" else dropped
+    assert _fetched(history) == base
+    assert scope_of(repo, **named, reviewed_base=started, base_tip=dropped).head_class == FULL
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no tip",
+        "no base commit",
+        "a short tip",
+        "a tip the clone does not have",
+        "a tip that does not hold the base commit",
+        "a base that is no branch tip",
+        "the pull request's own branch as the base",
+        "a short head",
+        "tips that cannot be read",
+    ],
+)
+def test_a_base_that_is_not_proved_gets_the_full_review_while_the_records_decide(
+    history: dict, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """ADR-3099 point 3: every value the proof rests on is shown by the commits of the clone, or the class is `full`."""
+    repo = history["repo"]
+    reviewed, head, base = _conflict(history)
+    proof: dict[str, str | None] = {**_proof(history, reviewed)}
+    named = {"reviewed": reviewed, "head": head, "base": base, "records": True}
+    assert scope_of(repo, **named, **proof).head_class == MERGE
+    if case == "no tip":
+        proof["base_tip"] = None
+    elif case == "no base commit":
+        proof["reviewed_base"] = None
+    elif case == "a short tip":
+        proof["base_tip"] = base[:12]
+    elif case == "a tip the clone does not have":
+        proof["base_tip"] = "0" * 40
+    elif case == "a tip that does not hold the base commit":
+        proof = {"reviewed_base": base, "base_tip": proof["reviewed_base"]}
+    elif case == "a base that is no branch tip":  # the proved tip repeated, while the clone's base is another commit
+        _run(repo, "update-ref", "refs/remotes/origin/base", history["base"])
+    elif case == "the pull request's own branch as the base":
+        _run(repo, "update-ref", "refs/remotes/origin/head", head)
+        named["base"] = head
+    elif case == "a short head":
+        named["head"] = head[:12]
+    else:
+        _failing(monkeypatch, "for-each-ref")
+    assert classify(GitReader(repo), **named) == MERGE  # the line alone would give the reduced review
+    assert scope_of(repo, **named, **proof).head_class == FULL
+
+
+def test_the_base_an_earlier_review_names_itself_proves_the_base_without_a_job(history: dict) -> None:
+    """A session without the hub's job names the base commit of that review for both values; the text asks for it."""
+    reviewed, head, base = _conflict(history)
+    started = _started(history, reviewed)
+    _fetched(history)
+    named = {"reviewed": reviewed, "head": head, "base": base, "records": True}
+    scope = scope_of(history["repo"], **named, reviewed_base=started, base_tip=started)
+    assert scope.head_class == MERGE
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=7, records=True)
+    assert f"or the summary of that review names {started} as its base commit or the commit its diff started" in text
 
 
 @pytest.mark.parametrize("named", ["the tip of the base", "the commit its diff started at"])
 def test_a_base_that_only_moved_on_keeps_the_reduced_review_while_the_records_decide(history: dict, named: str) -> None:
-    """The tip the base had when the reviewed head came may be newer than the commit its diff started at."""
+    """The tip the base had when the reviewed head came may be newer than the commit its diff started at, and the base
+    of the clone newer than the proved tip."""
     repo = history["repo"]
     reviewed = _commit(repo, {"pkg/lib.py": "def f():\n    return 5\n"}, "Feature again.")
     started = _started(history, reviewed)
@@ -823,17 +906,61 @@ def test_a_base_that_only_moved_on_keeps_the_reduced_review_while_the_records_de
     head = _run(repo, "rev-parse", "HEAD")
     assert tip != started
     value = tip if named == "the tip of the base" else started
-    scope = scope_of(repo, reviewed=reviewed, head=head, base=base, records=True, reviewed_base=value)
+    assert _fetched(history) == base
+    proof = {"reviewed_base": value, "base_tip": tip}
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base, records=True, **proof)
     assert scope.head_class == MERGE
+
+
+def _pointer(repo: Path, commit: str) -> None:
+    """The submodule `vendor/lib` at `commit` in the index, with an empty directory as in a clone without submodules."""
+    (repo / "vendor/lib").mkdir(parents=True, exist_ok=True)
+    _run(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},vendor/lib")
+
+
+@pytest.mark.parametrize("records", [False, True])
+@pytest.mark.parametrize("own", [False, True])
+def test_a_merge_that_moves_a_submodule_is_never_taken_for_a_clean_one(history: dict, own: bool, records: bool) -> None:
+    """`ignore = all` in `.gitmodules` hides a moved submodule from a plain `git diff`. A merge that moves one the
+    branch had not changed is `full`; one the branch had moved itself is a resolution, and the reviewer reads it."""
+    repo = history["repo"]
+    modules = '[submodule "lib"]\n\tpath = vendor/lib\n\turl = ../lib\n\tignore = all\n'
+    _run(repo, "checkout", "-q", "develop")
+    (repo / ".gitmodules").write_text(modules, encoding="utf-8")
+    _run(repo, "add", ".gitmodules")
+    _pointer(repo, "1" * 40)
+    _run(repo, "commit", "-q", "-m", "A submodule.")
+    _run(repo, "checkout", "-q", "feature")
+    _run(repo, "merge", "-q", "--no-edit", "develop")
+    if own:
+        _pointer(repo, "2" * 40)
+        _run(repo, "commit", "-q", "-m", "The submodule moves.")
+    reviewed = _run(repo, "rev-parse", "HEAD")
+    _run(repo, "checkout", "-q", "develop")
+    base = _commit(repo, {"pkg/far.py": "x = 9\n"}, "Develop again.")
+    _run(repo, "checkout", "-q", "feature")
+    _run(repo, "merge", "-q", "--no-commit", "--no-ff", "develop")
+    _pointer(repo, "3" * 40)
+    _run(repo, "commit", "-q", "-m", "Merge develop.")
+    head = _run(repo, "rev-parse", "HEAD")
+    assert _run(repo, "ls-tree", "HEAD", "vendor/lib").split()[2] == "3" * 40
+    assert "vendor/lib" not in _run(repo, "diff", "--name-only", reviewed, head).split()  # a plain diff hides it
+    proof = _proof(history, reviewed) if records else {}
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base, records=records, **proof)
+    assert reviewed_class(scope, records=records) == (MERGE if own else FULL)
+    assert ("+Subproject commit " + "3" * 40 in diff_of(repo, scope)) is own
+    assert [entry["path"] for entry in scope.brought] == (["vendor/lib"] if own else [])
 
 
 def test_a_merge_base_that_cannot_be_read_proves_no_base(history: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     reviewed, head, base = _conflict(history)
-    named = {"reviewed": reviewed, "head": head, "base": base, "records": True}
-    named["reviewed_base"] = _started(history, reviewed)
-    assert scope_of(history["repo"], **named).head_class == MERGE
+    named = {"reviewed": reviewed, "head": head, "base": base, **_proof(history, reviewed)}
+    assert a38_head_class._same_base(history["repo"], **named)
+    with monkeypatch.context() as patched:
+        _failing(patched, "--all")
+        assert not a38_head_class._same_base(history["repo"], **named)
     _failing(monkeypatch, "merge-base")
-    assert not a38_head_class._same_base(history["repo"], reviewed, base, named["reviewed_base"])
+    assert not a38_head_class._same_base(history["repo"], **named)
 
 
 @pytest.mark.parametrize("flag", ["--remerge-diff", "--numstat"])
@@ -878,8 +1005,7 @@ def test_a_line_that_cannot_be_read_again_gets_the_full_review(
     _run(repo, "checkout", "-q", "feature")
     _run(repo, "merge", "-q", "--no-edit", "develop")
     head = _run(repo, "rev-parse", "HEAD")
-    named = {"reviewed": reviewed, "head": head, "base": base, "records": records}
-    named["reviewed_base"] = _started(history, reviewed)
+    named = {"reviewed": reviewed, "head": head, "base": base, "records": records, **_proof(history, reviewed)}
     assert reviewed_class(scope_of(repo, **named), records=records) == MERGE
     _breaking(monkeypatch, head if broken == "the head" else first, 1)
     scope = scope_of(repo, **named)
@@ -899,8 +1025,7 @@ def test_a_list_of_files_that_cannot_be_read_gets_the_full_review(
 
     asked: list[bool] = []
     monkeypatch.setattr(GitReader, "compare", compare)
-    named = {"reviewed": reviewed, "head": head, "base": base, "records": True}
-    named["reviewed_base"] = _started(history, reviewed)
+    named = {"reviewed": reviewed, "head": head, "base": base, "records": True, **_proof(history, reviewed)}
     assert scope_of(history["repo"], **named).head_class == MERGE
     real_line = a38_head_class._first_parent_line
 
@@ -943,7 +1068,7 @@ def test_a_merge_that_changed_only_markdown_or_nothing_stays_a_merge_while_the_r
     args = ["review-scope", "--repo", str(repo), "--reviewed", reviewed, "--head", head, "--base-sha", base]
     assert a38.main(args) == 0
     assert json.loads(capsys.readouterr().out)["class"] == MARKDOWN
-    args += ["--reviewed-base", _started(history, reviewed), "--records", "--run", "2", "--prompt", str(prompt)]
+    args += [*_proof_args(history, reviewed), "--records", "--run", "2", "--prompt", str(prompt)]
     assert a38.main(args) == 0
     assert json.loads(capsys.readouterr().out)["class"] == MERGE
     text = prompt.read_text(encoding="utf-8")
@@ -986,7 +1111,7 @@ def test_a_merge_without_a_resolution_names_the_base_changes_and_no_diff_with_re
     prompt = tmp_path / "prompt.txt"
     args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", history["reviewed"], "--records"]
     args += ["--head", history["merged"], "--base-sha", history["base"], "--prompt", str(prompt)]
-    args += ["--reviewed-base", _started(history, history["reviewed"], history["base"])]
+    args += _proof_args(history, history["reviewed"])
     assert a38.main(args) == 0
     assert json.loads(capsys.readouterr().out)["class"] == MERGE
     written = prompt.read_text(encoding="utf-8")

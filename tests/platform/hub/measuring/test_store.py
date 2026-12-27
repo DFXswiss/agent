@@ -112,12 +112,13 @@ def test_a_run_goes_from_its_start_to_its_pull_request(writer: psycopg.Connectio
         assert store.finished(writer, jobs[name], rows, NOW)
     assert state(writer, run_id) == ("entering", None)
     assert [found.kind for found in store.waiting(writer, 5)] == [rules.ENTER]
-    assert store.results(writer, run_id) == [
+    enter = take(writer)
+    assert store.results(writer, enter.job_id) == [
         ("response-times", "line of GET /v1/me"),
         ("test-results", "line of hub/pulls"),
         ("test-results", "line of hub/tasks"),
     ]
-    assert store.finished(writer, take(writer), [], NOW)
+    assert store.finished(writer, enter, [], NOW)
     assert state(writer, run_id) == ("publishing", None)
     assert store.published(writer, run_id, "b" * 40, 7, NOW)
     assert state(writer, run_id) == ("done", None)
@@ -273,6 +274,33 @@ def test_reported_content_the_hub_cannot_keep_leaves_its_row_unfinished(
     assert job(writer, jobs["times"].job_id, "state") == ("done",)
 
 
+def test_only_the_vm_that_enters_a_row_reports_its_change_and_each_once(
+    writer: psycopg.Connection[Any], repo: UUID
+) -> None:
+    run_id, jobs = measuring(writer, repo)
+    slow = store.Report(*ME, "a line", "pass", 12.5)
+    foreign = store.Change(*TASKS, "was", "becomes")
+    assert store.finished(writer, jobs["times"], [slow, store.Report(*ORGS, "a line", "pass", -1.0)], NOW, [foreign])
+    assert store.finished(writer, jobs["tasks"], [report(TASKS)], NOW)
+    assert store.finished(writer, jobs["pulls"], [], NOW)
+    assert state(writer, run_id) == ("entering", None)
+    changes = [
+        store.Change(*ME, "me,1", "me,2"),
+        store.Change(*ORGS, "orgs,1", "orgs,2\norgs,3"),  # two lines
+        store.Change(*TASKS, "", "tasks,2"),
+        store.Change(*PULLS, "pulls,1", "pulls,2"),  # it has no result
+        store.Change("response-times", "\0", "x", "y"),
+    ]
+    assert store.finished(writer, take(writer), [], NOW, changes)
+    kept = writer.execute("SELECT entry, was, becomes, milliseconds FROM hub.measuring_row ORDER BY entry").fetchall()
+    assert kept == [
+        ("GET /v1/me", "me,1", "me,2", 12.5),
+        ("GET /v1/orgs", None, None, None),
+        ("hub/pulls", None, None, None),
+        ("hub/tasks", None, None, None),
+    ]
+
+
 def test_a_job_without_room_ends_and_its_run_goes_on(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id = begin(writer, repo).run_id
     assert plan(writer, run_id)
@@ -360,7 +388,6 @@ def test_a_whole_night_of_one_repository_is_planned_and_stopped(writer: psycopg.
         placement = take(writer)
         rows = store.open_rows(writer, placement.job_id)
         assert store.finished(writer, placement, [report(row) for row in rows], NOW)
-    assert len(store.results(writer, run_id)) == 1500
     for _ in range(100):
         take(writer)
     assert len(store.watched(writer)) == 100

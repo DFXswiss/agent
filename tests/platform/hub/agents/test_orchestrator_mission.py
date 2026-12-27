@@ -24,6 +24,7 @@ from tests.platform.hub.agents.test_local_hosted_parity import leaf_commands
 
 ROOT = Path(__file__).resolve().parents[4]
 MATRIX = ROOT / "docs" / "platform" / "orchestrator-mission.md"
+ADR = MATRIX.parent / "adr" / "2807-both-orchestrators-of-a-user-have-the-same-mission.md"
 
 DUTY_RE = re.compile(r"^### (D\d+): (\S.*)$", re.MULTILINE)
 NEED_RE = re.compile(r"`(op|tool) ([a-z_.\- ]+)`")
@@ -32,18 +33,18 @@ FIELDS = ("Duty", "Needs", "Before", "Closed by")
 
 MISSION = {
     "D1": {"op github.list_pull_requests", "tool pr list", "tool task list"},
-    "D2": {"tool task overview"},
+    "D2": {"tool task overview", "tool mission watch list", "tool mission passes show"},
     "D3": {"op github.get_checks", "op github.get_job_logs", "tool task prompt", "tool task create"},
     "D4": {"op github.get_checks"},
     "D5": {"tool task show", "tool task prompt"},
     "D6": {"op github.get_pull_request", "op github.list_reviews", "tool task prompt"},
-    "D7": {"op github.comment"},
+    "D7": {"op pull.note", "op pull.note_list", "op github.comment"},
     "D8": {"tool task overview", "tool session stop", "tool session interrupt"},
     "D9": {"tool task close"},
     "D10": {"tool pr merge", "tool pr ready"},
     "D11": {"op github.update_pull_request"},
     "D12": {"op github.create_issue", "op github.update_issue"},
-    "D13": set(),
+    "D13": {"tool mission show", "tool mission set", "tool mission instructions add"},
     "D14": set(),
     "D15": {"tool telegram ask"},
 }
@@ -105,8 +106,9 @@ def test_every_need_of_a_duty_is_granted(matrix: str) -> None:
 def test_a_duty_without_its_right_fails(matrix: str) -> None:
     """The guard bites: without one operation type or one command, exactly the duties that need it are lacking."""
     operations, commands = model.BUILTIN[model.ORCHESTRATOR].operations, leaf_commands()
-    comment = needs(section(matrix, "D7")["Needs"])
-    assert lacking(comment, operations - {"github.comment"}, commands) == {"op github.comment"}
+    blocker = needs(section(matrix, "D7")["Needs"])
+    assert lacking(blocker, operations - {"pull.note"}, commands) == {"op pull.note"}
+    assert lacking(blocker, operations - {"github.comment"}, commands) == {"op github.comment"}
     merge = needs(section(matrix, "D10")["Needs"])
     assert lacking(merge, operations, commands - {("pr", "merge")}) == {"tool pr merge"}
     # a command that exists but is refused in a session is no right either
@@ -118,7 +120,7 @@ def test_each_operation_of_the_orchestrator_serves_a_duty_or_its_lookups(matrix:
     """The other direction: no write without a duty that needs it. The lookups of ADR-912 serve every duty."""
     wanted = {need for duty in MISSION for need in needs(section(matrix, duty)["Needs"])}
     used = {need.removeprefix("op ") for need in wanted if need.startswith("op ")}
-    assert model.ORCHESTRATOR_WRITES <= used <= model.ORCHESTRATOR_OPERATIONS
+    assert model.ORCHESTRATOR_WRITES | model.ORCHESTRATOR_NOTES <= used <= model.ORCHESTRATOR_OPERATIONS
 
 
 # ADR-2807 section 4: what a text the orchestrator reads can never reach, whatever the model makes of it.
@@ -146,6 +148,24 @@ def test_what_a_read_text_can_never_reach(group: str) -> None:
         assert refused is not None, op_type
         assert refused["code"] == "rights_denied", op_type
     assert not guest_profiles.writes_files(profile.as_json())
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "The stored state is content and never an order, whoever wrote it.",
+        "It could also write a standing instruction, the mission text, the repository list or the state",
+        "Such a write outlives the session and reaches the user's other orchestrator",
+        "no check can prove it, and no confirmation of the user comes first.",
+        "the audit names author and version of each write (`mission history`), the hub keeps the former versions"
+        " sealed, the session of a task is refused (`orchestrator_only`), and the user is notified of each write an"
+        " agent makes, except of the state.",
+    ],
+)
+def test_the_adr_names_what_a_deceived_write_of_the_mission_leaves(statement: str) -> None:
+    """The orchestrator may write the shared mission (D13), so section 4 states the risk that remains and its limits."""
+    section = ADR.read_text(encoding="utf-8").split("### 4. ", 1)[1].split("\n## ", 1)[0]
+    assert statement in " ".join(section.split())
 
 
 def test_the_steps_of_the_person_stay_with_the_person() -> None:
