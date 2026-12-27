@@ -457,11 +457,11 @@ def test_only_the_users_texts_of_a_transcript_are_read_in_their_order(tmp_path: 
         {"type": "user", "message": {}},
         {"type": "user", "message": {"content": [{"type": "text", "text": "Second."}, result, "No part."]}},
         {"type": "user", "message": {"content": [result]}},
-        {"type": "user", "message": {"content": [{"type": "text", "text": "Third."}, {"type": "text", "text": "4th."}]}},
+        {"type": "user", "message": {"content": [{"type": "text", "text": "3rd."}, {"type": "text", "text": "4th."}]}},
     ]
     transcript = tmp_path / "transcript.jsonl"
     transcript.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
-    assert user_texts(transcript) == ["First.", "Second.", "Third.", "4th."]
+    assert user_texts(transcript) == ["First.", "Second.", "3rd.", "4th."]
 
 
 def answered(rig: Rig, sid: str, answer: str) -> Callable[[], bool]:
