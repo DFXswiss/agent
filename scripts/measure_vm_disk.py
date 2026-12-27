@@ -17,7 +17,9 @@ write-ahead log:
 Beside them `bpftrace` reports each step that took over `--trace-ms`:
 
 - `disk`: a request of the virtual disk from its issue to its completion - the time below the VM.
-- `queue`: the same request before its issue - the time in the VM's own queue.
+- `layer`: the same of a device the VM makes itself, such as the loop device of the task volume - time inside the VM,
+  which holds the time of the requests of the virtual disk it waits for.
+- `queue`: a request before its issue - the time in the VM's own queue.
 - `journal`: a commit of a file system's journal.
 - `sync`: a file's `fsync` in ext4, with the process that called it (the loop device's worker is `kworker` or `loop`).
 
@@ -49,6 +51,8 @@ BLOCK = 8192
 FILE_BYTES = 16 * 1024**2
 """The size of a segment of PostgreSQL's write-ahead log, written once before the measurement."""
 POSTGRES = Path("/usr/lib/postgresql/16/bin")
+ATTACH_SECONDS = 8.0
+"""The probes of `bpftrace` are attached by then."""
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
 
 TRACE = r"""
@@ -165,12 +169,17 @@ def tracing(out: Path, limit_ms: int) -> Any:
     program = TRACE.replace("LIMIT", str(limit_ms * 1_000_000))
     with out.open("wb") as file:
         tracer = subprocess.Popen(["bpftrace", "-q", "-e", program], stdout=file, stderr=file, env=environment)
-        time.sleep(8)  # the probes are attached by then
+        time.sleep(ATTACH_SECONDS)
         try:
             yield
         finally:
             tracer.send_signal(signal.SIGINT)
             tracer.wait(timeout=60)
+
+
+def inside(device: str) -> bool:
+    """Whether the VM makes the block device `major:minor` itself (loop, dm-crypt): the kernel keeps it as virtual."""
+    return "/devices/virtual/" in os.path.realpath(f"/sys/dev/block/{device}")
 
 
 def traced(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -179,8 +188,9 @@ def traced(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
         part = line.split(None, 6)
         numbers = len(part) == 7 and all(part[at].isdigit() for at in (1, 2, 5))
         if numbers and part[0] in ("disk", "queue", "journal", "sync", "syncall"):
+            kind = "layer" if part[0] == "disk" and inside(part[3]) else part[0]
             events.append(
-                {"kind": part[0], "began": int(part[1]), "ended": int(part[2]), "device": part[3], "flags": part[4],
+                {"kind": kind, "began": int(part[1]), "ended": int(part[2]), "device": part[3], "flags": part[4],
                  "bytes": int(part[5]), "by": part[6]}
             )  # fmt: skip
         elif line.strip():
@@ -277,6 +287,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     workers = {}
     seconds = options.seconds
     commits: list[tuple[int, int]] = []
+    trace = shutil.which("bpftrace") is not None
     cluster = Cluster(database) if database else None
     with cluster or contextlib.nullcontext(), tracing(out / f"{name}.trace", options.trace_ms):
         settings = {key: cluster.sql(f"SHOW {key}") for key in SETTINGS} if cluster else {}
@@ -295,7 +306,8 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         for worker in workers.values():
             worker.join()
         stolen = steal() - stolen
-    events, rest = traced(out / f"{name}.trace")
+    events, rest = traced(out / f"{name}.trace") if trace else ([], [])
+    unexplained = "nothing over the trace's bound" if trace else "not traced, bpftrace is missing"
     found = {target: json.loads((out / f"{name}.{target}.json").read_text(encoding="utf-8")) for target in targets}
     if cluster:
         found["COMMIT"] = commits
@@ -305,7 +317,7 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
     )
     print(f"   steal {stolen} ticks, pressure {pressure()}")
     slow = 0
-    report: dict[str, Any] = {"name": name, "settings": settings, "load": options.load, "targets": {}}
+    report: dict[str, Any] = {"name": name, "settings": settings, "load": options.load, "traced": trace, "targets": {}}
     for target, values in found.items():
         over = [value for value in values if value[1] - value[0] > options.bound_ms * 1e6]
         slow += len(over)
@@ -315,16 +327,15 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         }
         print(f"   {target}: {figures(values)}")
         for value in over:
-            print(
-                f"     {moment(value[0])} {(value[1] - value[0]) / 1e6:.1f} ms: {explained(value, events) or 'nothing'}"
-            )
+            reasons = explained(value, events) or unexplained
+            print(f"     {moment(value[0])} {(value[1] - value[0]) / 1e6:.1f} ms: {reasons}")
     print(f"   pause: {len(gaps)} gaps over 20 ms, longest {max([(b - a) / 1e6 for a, b in gaps], default=0):.1f} ms")
     disk = [event for event in events if event["kind"] == "disk"]
     report["disk_over_trace_ms"] = [
         [moment(event["began"]), round((event["ended"] - event["began"]) / 1e6, 1), event["device"], event["flags"]]
         for event in disk
     ]
-    print(f"   requests over {options.trace_ms} ms below the VM: {len(disk)}")
+    print(f"   requests over {options.trace_ms} ms below the VM: {len(disk) if trace else unexplained}")
     for event in disk[:60]:
         print(f"     {moment(event['began'])} {(event['ended'] - event['began']) / 1e6:.1f} ms {event['device']}"
               f" {event['flags']} {event['bytes']} B")  # fmt: skip

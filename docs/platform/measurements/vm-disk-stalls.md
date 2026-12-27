@@ -1,20 +1,21 @@
 # Disk stalls over 100 ms on the test VMs (measurement, 2026-12-27)
 
 All times are UTC.
-The tools are `scripts/measure_vm_disk.py` (in the VM) and `scripts/probes/probe_host_disk.py` (on the device, not run yet).
+The tool is `scripts/measure_vm_disk.py`; it runs in the VM.
 
 ## Result so far
 
 - The time is lost below the VM.
-  In every stall over 100 ms that was traced, the requests of the virtual disk took the whole time between their issue and their completion.
-  The VM's own queue, its journal and its processor were not the cause: no `queue` event, no pause of the VM, no steal.
+  In every stall over 100 ms that was traced, requests of the virtual disk itself (device 253:0) took the time between their issue and their completion.
+  On the task volume a commit can wait for two of them in a row, its own and that of the journal below the volume's file.
+  The VM's own queue and its processor were not the cause: no `queue` event, no pause of the VM, no steal.
 - The stalls lie on a grid of about 30 s, the same one on two VMs (seconds :28 and :58 at first, later drifting).
   `launchd` of macOS calls `sync()` every 30 s ([source](https://github.com/darlinghq/darling/pull/3922)).
-  That this call is the cause is an inference from the rhythm; the probe on the device has to show it.
+  That this call is the cause is an inference from the rhythm; only a measurement on the device can show it.
 - Only the large image file stood still.
   A second, small disk of the same VM answered within 2.7 ms at the same time, so neither the VM nor the whole device stopped.
   That disk is read-only, so this does not prove that a small writable disk stays fast.
-- The cause of the slow statements on GitHub's hosted runners is not measured.
+- The cause of the slow statements on GitHub's hosted runners is not known yet.
 
 ## Figures
 
@@ -68,8 +69,9 @@ Work VM, 1 core, 15 GiB disk, 10 MiB/s written beside the measurement:
 
 ## What decides the repair
 
-`probe_host_disk.py` writes to four files on the device: small and large, each with and without the page cache of macOS.
+The cause is not removed yet.
+What has to be known is which writes of the device stand still in the moment of a stall:
 
-- Only the cached ways stand still: attach the VM's disk without the page cache.
-- Only the large cached file stands still: give the database a small disk file of its own.
-- All four stand still together: the volume of the device does, and only fewer unwritten data or another disk helps.
+- Only those through the page cache of macOS: the VM's disk has to be attached without it.
+- Only those to a large file: the database needs a small disk file of its own.
+- All of them: only fewer unwritten data or another disk helps.
