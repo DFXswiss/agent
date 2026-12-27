@@ -7,10 +7,11 @@ The lock order is the audit lock first (`agent_hub.events.store`, `agent_hub.out
 `agent_hub.operations.register`).
 
 - While a writer waits for the audit lock, the scope head of its workgroup is free, whichever way it came in.
-- The events of a push are stored in a transaction of their own when an item may wait for a lock: a push that fails
-  behind it, or ends before one of its events, keeps every event once and announces it.
+- A push runs in consecutive parts, each complete in one transaction: an event is stored and announced exactly when its
+  receipt is stored, whatever another push of the device carries, wherever the push fails or ends.
 - The seqs of a scope stay gapless with every kind of writer at once.
-- A registration whose params event another call stored meanwhile is decided with that event.
+- A registration whose params event another call stored meanwhile is decided with that event; a deadlock before or after
+  that is run again as well.
 
 The measurement (`timing`) drives the scene of the production waits: a writer of another scope holds the audit lock, an
 audited push of the workgroup waits for it, and a push of another device that needs no audit lock arrives. The figures
@@ -31,7 +32,8 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.events import notify, store
 from agent_hub.http import timing
 from agent_hub.operations import register as registration
-from agent_hub.outbox import routes
+from agent_hub.operations import routes as operation_routes
+from agent_hub.outbox import handlers_event, process, routes
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
@@ -166,60 +168,158 @@ def test_the_seqs_stay_gapless_with_registrations_and_pushes_at_once(ops: Ops) -
 
 @pytest.fixture
 def announced(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The IDs of the stored events the route announces itself: those no item of the push announces."""
+    """The IDs of the events the pushes announced after their commit."""
     found: list[str] = []
 
     def noted(events: Any) -> None:
         found.extend(event.id for event in events)
         notify.announce(events)
 
-    monkeypatch.setattr(routes, "announce", noted)
+    monkeypatch.setattr(handlers_event, "announce", noted)
     return found
 
 
-def test_a_push_that_fails_behind_its_events_keeps_them_once_and_the_next_push_is_ok(
+def _alert(outbox: Outbox, seq: int) -> Any:
+    """An item that waits for the audit lock, so it never shares a part with an event."""
+    return outbox.audit(seq, "runner.alert", ALERT, target_kind="device")
+
+
+@pytest.mark.parametrize("moment", ["while the first part runs", "between two parts"])
+def test_two_pushes_with_other_bytes_under_one_origin_seq_store_one_event(
+    outbox: Outbox, announced: list[str], monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    """Both pushes of the device carry another event under `origin_seq` 1. The first one's transaction stores its event
+    with its receipt, so the second one finds the number taken, whenever it comes: it is refused, and nothing of it is
+    stored or announced. Before, the event was committed without its receipt, and both events stayed."""
+    session = outbox.session()[1]
+    mine, other = (outbox.scene.session_event(outbox.device, session) for _ in range(2))
+    answers: dict[str, Any] = {}
+    calls: list[int] = []
+
+    def push(name: str, event: Any) -> None:
+        answers[name] = outbox.push(outbox.event(1, event), _alert(outbox, 2), pace=False)
+
+    second = threading.Thread(target=push, args=("second", other))
+
+    def interleaved(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1 and moment == "while the first part runs":
+            outcome = process.process(*args, **kwargs)
+            second.start()
+            until_waiting(outbox.hub.pool, what="the second push (for the device's stream row)")
+            return outcome
+        if len(calls) == 2 and moment == "between two parts":
+            second.start()
+            second.join(30)
+        return process.process(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "process", interleaved)
+    outbox.hub.clock.advance(1)
+    push("first", mine)
+    second.join(30)
+    assert answers["first"].json() == {
+        "acked_through": 2,
+        "results": [{"origin_seq": 1, "status": "ok"}, {"origin_seq": 2, "status": "ok"}],
+    }
+    assert (answers["second"].status_code, answers["second"].json()) == (409, {"error": "origin_seq_conflict"})
+    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(mine["header"]["id"], 1)]
+    assert announced == [mine["header"]["id"]]
+    assert outbox.receipts() == [(1, "event", "ok", None), (2, "audit", "ok", None)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
+
+
+def test_a_part_that_fails_leaves_the_parts_before_it_acknowledged_and_nothing_of_itself(
     outbox: Outbox, announced: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = outbox.session()[1]
-    event = outbox.scene.session_event(outbox.device, session)
-    items = [outbox.event(1, event), outbox.audit(2, "runner.alert", ALERT, target_kind="device")]
+    first, later = (outbox.scene.session_event(outbox.device, session) for _ in range(2))
+    items = [outbox.event(1, first), _alert(outbox, 2), outbox.event(3, later)]
+    ids = [first["header"]["id"], later["header"]["id"]]
 
-    def lost(*_args: Any, **_kwargs: Any) -> Any:
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        outcome = process.process(*args, **kwargs)
+        if kwargs["before"] is not None:
+            raise psycopg.OperationalError("lost")  # behind every write of the part
+        return outcome
+
+    with monkeypatch.context() as patch:
+        patch.setattr(routes, "process", lost)
+        body = outbox.ok(*items)
+    assert body == {"acked_through": 1, "results": [{"origin_seq": 1, "status": "ok"}]}
+    assert (outbox.position(), outbox.receipts()) == (1, [(1, "event", "ok", None)])
+    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(ids[0], 1)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(0,)]
+    assert announced == ids[:1]
+    # the runner pushes the rest from there; a push of all of them again finds the first one's receipt
+    assert outbox.statuses(*items) == [(1, "replayed", None), (2, "ok", None), (3, "ok", None)]
+    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(ids[0], 1), (ids[1], 2)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
+    assert announced == ids
+
+
+def test_the_failure_of_the_first_part_is_the_answer_and_stores_nothing(
+    outbox: Outbox, announced: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [outbox.output(1, outbox.session()[1]), _alert(outbox, 2)]
+
+    def lost(*args: Any, **kwargs: Any) -> Any:
+        process.process(*args, **kwargs)
         raise psycopg.OperationalError("lost")
 
     with monkeypatch.context() as patch:
         patch.setattr(routes, "process", lost)
         assert outbox.push(*items).status_code >= 500
-    stored = [(event["header"]["id"], 1)]
-    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == stored
-    assert (outbox.position(), outbox.receipts()) == (0, [])  # nothing is acknowledged
-    assert announced == [event["header"]["id"]]
-    assert outbox.statuses(*items) == [(1, "ok", None), (2, "ok", None)]
-    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == stored
-    assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
-    assert announced == [event["header"]["id"]]
+    assert (outbox.position(), outbox.receipts(), announced) == (0, [], [])
+    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == []
+    # a gap behind the first part refuses the whole push as well, before any write
+    refused = outbox.push(items[0], _alert(outbox, 2), outbox.output(4, outbox.session()[1]))
+    assert (refused.status_code, refused.json()["error"]) == (409, "origin_seq_gap")
+    assert (outbox.position(), outbox.receipts(), announced) == (0, [], [])
+    assert outbox.desk.rows(EVENTS, outbox.desk.wg) == []
 
 
-def test_an_event_behind_the_end_of_a_push_is_announced_and_ok_in_the_next_one(
-    outbox: Outbox, announced: list[str]
+@pytest.mark.parametrize("audited", [False, True], ids=["one part", "two parts"])
+def test_nothing_behind_the_end_of_a_push_is_stored_or_announced(
+    outbox: Outbox, announced: list[str], audited: bool
 ) -> None:
-    """Another push holds a work VM a `metrics` item names, so the push ends before that item (`claim_workvms`), while
-    its events are stored already."""
+    """Another push holds a work VM a `metrics` item names, so the push ends before that item (`claim_workvms`): the
+    event behind it stays with the runner. Before, a push in two transactions had stored and announced it already."""
     session, vm = outbox.session()[1], "wvm-0000f1a0"
     first, later = (outbox.scene.session_event(outbox.device, session) for _ in range(2))
     items = [
         outbox.event(1, first),
-        outbox.audit(2, "runner.alert", ALERT, target_kind="device"),
+        _alert(outbox, 2) if audited else outbox.usage(2, session),
         item(3, "metrics", {"samples": [sample("workvm", vm, outbox.now(), session_id=session)]}),
         outbox.event(4, later),
     ]
     with outbox.hub.pool.connection() as other, other.transaction():
         other.execute("SELECT pg_advisory_xact_lock(hashtextextended('hub.workvm:' || %s, 0))", (vm,))
         body = outbox.ok(*items)
-    assert (body["acked_through"], [result["status"] for result in body["results"]]) == (2, ["ok", "ok"])
-    assert announced == [later["header"]["id"]]
-    assert [seq for seq, status, _error in outbox.statuses(*items[2:]) if status == "ok"] == [3, 4]
+        assert (body["acked_through"], [result["status"] for result in body["results"]]) == (2, ["ok", "ok"])
+        assert outbox.position() == 2
+        assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(first["header"]["id"], 1)]
+        assert announced == [first["header"]["id"]]
+    assert outbox.statuses(*items[2:]) == [(3, "ok", None), (4, "ok", None)]
     assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(first["header"]["id"], 1), (later["header"]["id"], 2)]
+    assert announced == [first["header"]["id"], later["header"]["id"]]
+
+
+def test_a_push_of_more_parts_than_allowed_ends_early_and_goes_on_with_the_next(
+    outbox: Outbox, announced: list[str]
+) -> None:
+    session = outbox.session()[1]
+    pairs = process.PARTS  # an event and an item that waits, in turn: twice the parts a push may run
+    items = [outbox.output(seq, session) if seq % 2 else _alert(outbox, seq) for seq in range(1, 2 * pairs + 1)]
+    begun = time.perf_counter()
+    body = outbox.ok(*items)
+    print(f"\nscope-head-parts parts={process.PARTS} request_ms={(time.perf_counter() - begun) * 1000:.1f}")
+    assert (body["acked_through"], len(body["results"])) == (process.PARTS, process.PARTS)
+    assert len(outbox.receipts()) == outbox.position() == process.PARTS
+    rest = outbox.statuses(*items[body["acked_through"] :])
+    assert rest == [(seq, "ok", None) for seq in range(process.PARTS + 1, 2 * pairs + 1)]
+    rows = outbox.desk.rows(EVENTS, outbox.desk.wg)
+    assert rows == [(event["body"]["event"]["header"]["id"], at) for at, event in enumerate(items[::2], start=1)]
+    assert announced == [event for event, _seq in rows]
 
 
 def test_a_registration_whose_params_event_was_stored_meanwhile_is_decided_with_it(
@@ -241,6 +341,30 @@ def test_a_registration_whose_params_event_was_stored_meanwhile_is_decided_with_
     assert ops.desk.rows(EVENTS, ops.desk.wg) == [(event["header"]["id"], 1)]
     found = ops.desk.rows("SELECT params_event_id::text FROM hub.operation WHERE id = %s", body["operation_id"])
     assert found == [(event["header"]["id"],)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(1,)]
+
+
+@pytest.mark.parametrize("failures", [("40P01", "23505"), ("23505", "40P01")], ids=["deadlock first", "event first"])
+def test_a_registration_survives_a_deadlock_and_an_event_stored_meanwhile_in_either_order(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, failures: tuple[str, str]
+) -> None:
+    """Each of the two is run again once, also behind the other; the same one twice is the hub's failure."""
+    left: list[str] = []
+
+    def failing(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        if left:
+            state = left.pop(0)
+            connection.execute(f"DO $$ BEGIN RAISE EXCEPTION 'x' USING ERRCODE = '{state}', TABLE = 'event'; END $$")
+        return registration.register(connection, *args, **kwargs)
+
+    monkeypatch.setattr(operation_routes, "register", failing)
+    session = ops.session()[1]
+    left.extend(failures)
+    answer = ops.register(ops.request(session))
+    assert (answer.status_code, answer.json(), left) == (200, {"state": "accepted"}, [])
+    for state in failures:
+        left.extend((state, state))
+        assert ops.register(ops.request(session)).status_code >= 500
     assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(1,)]
 
 

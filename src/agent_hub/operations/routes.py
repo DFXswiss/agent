@@ -7,10 +7,10 @@
 | `GET /v1/operations/{id}` | `task:read` | `read` |
 
 The registration runs in one transaction in a worker thread (run once more when PostgreSQL aborts it as a deadlock
-victim, like the outbox push, or when another call stored its params event since the checks; for a `person.request` or
-`task.capture`, which may capture a task, a deadlock of that second run or a serialization failure is `409 conflict`
-with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); its frames, hints and signals go out after
-the commit through `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for
+victim, like the outbox push, and once more when another call stored its params event since the checks, in either order;
+for a `person.request` or `task.capture`, which may capture a task, a second deadlock or a serialization failure is
+`409 conflict` with `detail.reason` `hierarchy`, `agent_hub.workitems.store.concurrent`); its frames, hints and signals
+go out after the commit through `agent_hub.stream.publish` and `agent_hub.signals`. The reads answer `404 not_found` for
 unknown, malformed and foreign IDs alike and are read-logged by the pipeline (`read.task.operations`, `read.operation`).
 """
 
@@ -63,20 +63,23 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
     guard = trees.concurrent if body.type in {PERSON_REQUEST, TASK_CAPTURE} else nullcontext
 
     def run() -> Outcome:
-        try:
-            return attempt()
-        except psycopg.errors.DeadlockDetected:
-            with guard():
-                return attempt()
-        except psycopg.errors.UniqueViolation as error:
-            if error.diag.table_name != "event":
-                raise
-            # another call stored the same params event since the checks: the second run finds it (E9)
-            with guard():
-                return attempt()
-        except psycopg.errors.SerializationFailure:
-            with guard():
-                raise
+        deadlocked = overtaken = False
+        while True:
+            try:
+                with guard() if deadlocked else nullcontext():
+                    return attempt()
+            except psycopg.errors.DeadlockDetected:
+                if deadlocked:
+                    raise
+                deadlocked = True
+            except psycopg.errors.UniqueViolation as error:
+                if overtaken or error.diag.table_name != "event":
+                    raise
+                # another call stored the same params event since the checks: the next run finds it (E9)
+                overtaken = True
+            except psycopg.errors.SerializationFailure:
+                with guard():
+                    raise
 
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.effects.flush)

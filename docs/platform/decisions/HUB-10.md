@@ -49,9 +49,10 @@ ADR-030 (receipts, handler chains).
    The first statement of its last pipeline takes the scope heads and inserts the events; the receipts, the audit rows of refused items and the common rows follow in the same pipeline, then the commit.
    The lock order of HUB-06 decision 11a stays.
    When an event is refused or needs a reseal, another call stored one of the events meanwhile, or a `usage` item ended the limit of an access, the push is rolled back and runs once more with its events first (`HeadsFirst`).
-   Amended by #3075 (ADR-1191), which replaces the one call of this decision and the early items of #2616: a push that cannot store its events last stores them in a transaction of their own, committed before any item runs (`agent_hub.outbox.process.store_first`), and runs its items in a second one without a scope head.
-   So no item waits for a lock, above all the audit lock of all scopes, while the push holds a head.
-   Receipts and stream position are written with the items: when the second transaction fails, nothing is acknowledged, the stored events are announced, and the next push finds them by their ID and answers `ok`.
+   Amended by #3075 (ADR-1191), which replaces the one call of this decision and the early items of #2616: a push runs in consecutive parts, in request order, each complete in one transaction with its events, items, receipts and stream position (`agent_hub.outbox.process.part_of`).
+   An event never shares a part with an item that may wait for a lock, above all for the audit lock of all scopes, so nothing waits while the push holds a head.
+   An event is stored exactly when its receipt is, and nothing behind the item a push ends at is stored: the order check and the claim of the work VMs come before the writes of each part.
+   A failure of the first part fails the push; a later one ends it at the part before, and so do more than 8 parts, answered as after a reseal.
    Only the checks find the refused events of a push, before any head is locked; storing events one by one is left for a refusal the checks of a single event do not show, and takes the audit lock first.
    In a push that stores its events last, the audit rows of refused items now come before the scope heads.
 8. **Content refusal vs. server failure.**

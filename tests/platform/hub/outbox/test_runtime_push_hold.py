@@ -11,9 +11,8 @@ the push it copies runs. That is a cause of its own, still open, with its figure
 
 Measured on each push's own thread, for every single push: the wait for and the hold of the device's stream row, of the
 workgroup's scope head and of the audit lock, in milliseconds and in statements up to the commit, and the hub's own
-time of every request (the figures are printed, `pytest -s`). A push runs in two transactions here (its `audit` item,
-`agent_hub.outbox.process`, rule 2), each measured on its own: the one of its events takes the scope head, the one of
-its items the audit lock.
+time of every request (the figures are printed, `pytest -s`). A push runs in two parts here (`agent_hub.outbox.process`,
+rule 2), each measured on its own: its `audit` item alone takes the audit lock, the part with its events the scope head.
 """
 
 from __future__ import annotations
@@ -142,7 +141,6 @@ def watch(monkeypatch: pytest.MonkeyPatch) -> Watch:
             found.requests.append(seconds * 1000)
 
     monkeypatch.setattr(routes, "process", measured_transaction(process.process))
-    monkeypatch.setattr(routes, "store_first", measured_transaction(process.store_first))
     monkeypatch.setattr(store, "_lock_heads", measured_heads(lock_heads))
     monkeypatch.setattr(process, "send_events", measured_heads(send_events))
     monkeypatch.setattr(timing, "statement_done", measured_done)

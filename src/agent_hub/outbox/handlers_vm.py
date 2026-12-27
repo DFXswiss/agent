@@ -11,8 +11,8 @@ of the reported state; the row is kept for `deleted` VMs (the scheduler and the 
 A device without it runs one VM per workgroup (05-runner.md section 3) and names none, so a VM reported as
 `assigning`/`running` for a workgroup becomes the VM of the open sessions (`ended_at` NULL) of that device and
 workgroup; `link_session_vm` covers the opposite order. Those session rows are written after the global audit lock
-(`agent_hub.sessions.taskstate`, module docstring): the push stored its events in a transaction before this one and
-holds no scope head (`agent_hub.outbox.process`, rule 2), and the VM row comes before the audit lock as in
+(`agent_hub.sessions.taskstate`, module docstring): the item shares its transaction with no event of the push, which
+so holds no scope head (`agent_hub.outbox.process`, rule 2), and the VM row comes before the audit lock as in
 every writer of a VM row that audits (`agent_hub.vmswitch.service`).
 """
 

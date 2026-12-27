@@ -223,8 +223,8 @@ class Watch:
         monkeypatch.setattr(timing, "begin", measured_begin)
         monkeypatch.setattr(timing, "statement_done", measured_done)
         monkeypatch.setattr(timing.TIMINGS, "request", measured_request)
-        for name in ("store_first", "process"):  # a push runs one or two transactions (`agent_hub.outbox.process`)
-            monkeypatch.setattr(routes, name, measured_transaction(getattr(process, name)))
+        # once for each part of a push (`agent_hub.outbox.process`, rule 2)
+        monkeypatch.setattr(routes, "process", measured_transaction(process.process))
 
     @property
     def where(self) -> str:

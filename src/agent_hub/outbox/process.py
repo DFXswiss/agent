@@ -1,6 +1,7 @@
 """Processing of one outbox push (03-api.md section 6.1, ADR-013, ADR-030).
 
-`process(connection, device, items, now=..., root_key=...)` runs in the caller's transaction and applies the rule set:
+`process(connection, device, items, now=..., root_key=...)` runs in the caller's transaction and applies the rule set
+to the first part of the push (rule 2); the route calls it again for the next part, in a transaction of its own:
 
 0. **Resends only.** The committed stream position and the receipts of the push's items at or below it are read first,
    in one statement without a lock (`seen`). A push of only such items (a late copy, ADR-050) is answered from them at
@@ -12,32 +13,36 @@
    An item with `origin_seq` ≤ the stream position is a resend: the same item text as its receipt (or as an
    earlier item of the same push) is `replayed`, another text is `409 origin_seq_conflict`; a resend whose receipt
    was pruned (ADR-030) is `replayed`. The next item must be position + 1; anything else is `409 origin_seq_gap` with
-   `detail.expected` = stored position + 1. Both refusals end the push before any write, so a refused push changes
-   nothing. Then the work VMs of the new `metrics` items without a newest row within the raw retention are locked
-   without waiting (`claim_workvms`, WORKVM-CAP):
-   the push ends before the first new item that names a work VM another push holds now, or that would take the push
+   `detail.expected` = stored position + 1. The first part checks the whole push, so both refusals end it before any
+   write and a refused push changes nothing. Then the work VMs of the part's new `metrics` items without a newest row
+   within the raw retention are locked without waiting (`claim_workvms`, WORKVM-CAP):
+   the push ends before the first new item that names a work VM another push holds now, or that would take the part
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
-2. **The events first, in a transaction of their own** (`store_first`). Every append of a workgroup waits for the
-   transaction that holds its scope head, so the `event` items among the new items (their `origin_seq`s, the device as
-   author) are checked and stored in a short transaction that commits before any other item runs: no item ever waits
-   for a lock - the audit lock above all, which the writers of every other scope hold - while the push holds a head.
-   Events without an audit row of their own take their heads with the one statement that stores them; a call with
-   another event waits for the audit lock first, before it takes a head. If the events are refused, the checks alone
-   find the refused ones: the first event whose refusal is `epoch_stale` (E6) gets `status:"reseal"` and processing
-   stops there (`acked_through` = the previous item, no later item is processed and none is answered); any other
-   content refusal (as in rule 3) rejects that event. Resealing is only offered for E6: the checks of `append_events`
-   stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
-   The receipts and the stream position are written with the items in the second transaction (`process` with the
-   `EventPhase`). When that one fails, the events stay stored and are announced, nothing is acknowledged, and the
-   runner's next push finds them by their ID (E9): stored once, answered `ok`.
-2a. **One transaction, the scope heads last.** A push whose items take no lock another push waits for
-   (`takes_heads_last`) needs one transaction: it only checks its events first (`check_events`: the organizations'
-   rows, no scope head), runs its items and takes the heads in its last pipeline, with the statement that stores the
-   events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the answer of the
-   last statement (ADR-1191). The lock order: organization rows, the audit lock (only for a rejected item), scope
-   heads, the common rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call
-   stored one of the events since the checks, a `usage` item wrote the limit of an access - the push is rolled back and
-   run again by rule 2 (`EventsFirst`).
+2. **Consecutive parts, each complete in one transaction** (`part_of`). Every append of a workgroup waits for the
+   transaction that holds its scope head, so no item may wait for a lock - the audit lock above all, which the writers
+   of every other scope hold - while the push holds a head. The push therefore ends a transaction where such an item
+   meets an event: a part never holds both. Each part is a small push of its own, in request order: it holds the
+   device's stream row, claims its work VMs, stores its events, runs its items and writes its receipts and the stream
+   position, and commits all of that together. So an event is stored exactly when its receipt is (a second push of the
+   device finds both, whatever it carries), and nothing behind the item a push ends at is stored. The route runs at
+   most `PARTS` parts a push, then answers what they stored: `acked_through` = the last stored item, no later result,
+   as after a reseal, and the runner pushes the rest from there. A failure of the first part fails the push; one of a
+   later part ends it at the part before, and the runner's next push meets the failure as its first part.
+2a. **A part with events takes the scope heads last.** It only checks its events first (`check_events`: the
+   organizations' rows, no scope head), runs its items and takes the heads in its last pipeline, with the statement
+   that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
+   answer of the last statement (ADR-1191). Its items take no lock another push waits for (`_free`), its events have no
+   audit row of their own. The lock order: organization rows, the audit lock (only for a rejected item), scope heads,
+   the common rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
+   one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
+   again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
+2b. **A part of nothing but events** that cannot do that (an audited or a refused event) stores them in one call
+   (`store_events`), behind the audit lock when an audit row is to come. If the events are refused, the checks alone
+   find the refused ones, before any head is locked: the first event whose refusal is `epoch_stale` (E6) gets
+   `status:"reseal"` and processing stops there (`acked_through` = the previous item, no later item is processed and
+   none is answered); any other content refusal (as in rule 3) rejects that event. Resealing is only offered for E6:
+   the checks of `append_events` stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7
+   is rejected after its reseal.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -60,13 +65,13 @@
    alone. The receipts, the audit rows and these rows go out in one pipeline (`_book`): almost none of their answers is
    read, so they cost one wait, not one each (two with a rejected item, whose audit row needs the chain's head).
 
-`acked_through` is the stream position after the push. The returned `Outcome` holds the response, the effects to
+`acked_through` is the stream position after the part. The returned `Outcome` holds the response, the effects to
 send after the commit (`Outcome.flush`, which also queues the `session` frames of `usage` items on the notification
 worker) and the work the items left for after it (`Outcome.follow`: writes, on a connection of their own each, because
 this one may hold the lock of the audit chain from an item on). No item can rely on the push holding that lock,
 so a handler that locks rows which a holder of the audit lock may wait for takes the audit lock itself first
 (`agent_hub.outbox.handlers_operation`). Server-side failures (`5xx`
-refusals, lost database connections) fail the whole push; the runner retries it.
+refusals, lost database connections) fail the part; the runner retries what is not acknowledged.
 """
 
 from __future__ import annotations
@@ -180,6 +185,20 @@ class Outcome:
     later: list[Callable[[Any], None]] = field(default_factory=list)
     """What the stored items left for after the commit, each call on a connection of its own (`ItemContext.later`):
     writes the answer waits for."""
+    following: int | None = None
+    """Where the next part of the push begins (the index of its first item); None when the push ends here: every item is
+    answered, an event asks for a reseal or a work VM is held by another push."""
+    reads: set[tuple[Any, ...]] = field(default_factory=set)
+    """The read keys whose first row the push appended so far (`PushContext.reads`), for its next part."""
+
+    def join(self, part: Outcome) -> None:
+        """Add the next part of the push, whose transaction committed."""
+        self.acked_through, self.following, self.reads = part.acked_through, part.following, part.reads
+        self.results.extend(part.results)
+        self.effects.extend(part.effects)
+        self.after.extend(part.after)
+        self.notices.extend(part.notices)
+        self.later.extend(part.later)
 
     def answer(self) -> dict[str, Any]:
         """The response body of `POST /v1/device/outbox`."""
@@ -307,7 +326,7 @@ def plan(
 
 @dataclass
 class EventPhase:
-    """The outcome of rule 2: stored events, rejected event items and the item that needs a reseal."""
+    """The outcome of rule 2b: stored events, rejected event items and the item that needs a reseal."""
 
     stored: dict[int, StoredEvent] = field(default_factory=dict)
     rejected: dict[int, str] = field(default_factory=dict)
@@ -443,72 +462,77 @@ def body_of(parsed: object) -> object:
 
 
 Candidates = list[tuple[int, dict[str, Any]]]
-"""The parsed `event` items of a push, each with its `origin_seq`, in request order."""
+"""The parsed `event` items of a part, each with its `origin_seq`, in request order."""
 
 
-def _batched(event: dict[str, Any]) -> bool:
+def _batched(event: object) -> bool:
     """The event gets no audit row of its own (`BATCHED_KINDS`), as its unchecked header says: storing it takes no
     lock another scope's writer holds."""
-    header = event.get("header")
+    header = event.get("header") if isinstance(event, dict) else None
     kind = header.get("kind") if isinstance(header, dict) else None
     return isinstance(kind, str) and kind in BATCHED_KINDS
 
 
-def store_events(
-    push: PushContext, new: Sequence[Planned], parsed: dict[int, object], *, single: bool = True
-) -> EventPhase:
-    """Rule 2 (module docstring): store the push's new events; `parsed` holds the checked bodies of `parse_all`.
+PARTS = 8
+"""The most parts one push runs (rule 2). A part costs about ten statements, so the time of a push that alternates
+between events and items that may wait stays bounded; what is left comes with the runner's next push."""
 
-    With `single`, events without an audit row of their own are stored by one statement (`send_events`) after their
-    checks, so their scope heads are held for that statement and the commit alone; an event another call stored since
-    the checks then raises `EventsFirst`, and the caller runs the transaction again without `single`. Otherwise all
-    of them are stored in one `append_events` call. When an event is refused, the refused ones are found by the checks
-    alone, before any head is locked (`_accepted`), and the others are stored together."""
+
+def part_of(items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool]) -> int:
+    """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
+    with those before it. An event with an audit row of its own stands only beside events; every other event also beside
+    items that are `free` of locks other writers wait for. A resend (at or below `last`) takes no lock at all."""
+    events = audited = others = False
+    unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
+    for at, item in enumerate(items):
+        if item.origin_seq <= last:
+            continue
+        if item.item_kind == "event":
+            own = not _batched(item.body.get("event"))
+            if (own and others) or not all(free(before) for before in unasked):
+                return at
+            events, audited = True, audited or own
+            unasked.clear()
+        else:
+            if audited or (events and not free(item)):
+                return at
+            others = True
+            if not events:
+                unasked.append(item)
+    return len(items)
+
+
+def store_events(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> EventPhase:
+    """Rule 2b (module docstring): store the events of a part that holds nothing else; `parsed` holds the checked
+    bodies of `parse_all`.
+
+    All of them are stored in one `append_events` call. When an event is refused, the refused ones are found by the
+    checks alone, before any head is locked (`_accepted`), and the others are stored together. The audit rows of the
+    refused events follow while the part holds the heads, so the audit lock then comes before the heads."""
     phase = EventPhase()
     candidates: Candidates = []
     for planned in new:
-        if planned.item.item_kind != "event":
-            continue
         try:
             body = cast(EventBody, body_of(parsed[planned.origin_seq]))
         except HubError as error:
             phase.rejected[planned.origin_seq] = error.code
             continue
         candidates.append((planned.origin_seq, body.event))
-    if not candidates:
-        return phase
-    alone = single and all(_batched(event) for _seq, event in candidates)
-    stored = _store_at_once(push, candidates) if alone else _store_together(push, candidates)
+    stored = _store_together(push, phase, candidates)
     if stored is None:
         candidates = _accepted(push, phase, candidates)
-        stored = _store_together(push, candidates) if candidates else []
-    if stored is None:  # refused only beside another event of the push, or under the locks
+        stored = _store_together(push, phase, candidates)
+    if stored is None:  # refused only beside another event of the part, or under the locks
         _store_each(push, phase, candidates)
     else:
         phase.stored.update((seq, item) for (seq, _event), item in zip(candidates, stored, strict=True))
     return phase
 
 
-def _store_at_once(push: PushContext, candidates: Candidates) -> list[StoredEvent] | None:
-    """The events checked and then stored by one statement; None when a check refuses one of them."""
-    try:
-        ready = _checked(push, candidates)
-    except EventsFirst as refused:
-        if isinstance(refused.__cause__, HubError):
-            return None
-        raise  # a refusal of the database ended the transaction: the caller runs it again, in savepoints
-    try:
-        return send_events(push.connection, ready, now=push.now)()
-    except DATA_REFUSALS as error:
-        raise EventsFirst from error
-    except psycopg.errors.UniqueViolation as error:
-        if error.diag.table_name != "event":
-            raise
-        raise EventsFirst from error
-
-
-def _store_together(push: PushContext, candidates: Candidates) -> list[StoredEvent] | None:
+def _store_together(push: PushContext, phase: EventPhase, candidates: Candidates) -> list[StoredEvent] | None:
     """The events stored in one `append_events` call in a savepoint; None when the call refuses one of them."""
+    if not candidates:
+        return []
     try:
         with push.connection.transaction():
             return append_events(
@@ -518,6 +542,7 @@ def _store_together(push: PushContext, candidates: Candidates) -> list[StoredEve
                 now=push.now,
                 root_key=push.root_key,
                 origin_seqs=[seq for seq, _event in candidates],
+                audits=bool(phase.rejected),
             )
     except HubError as error:
         _content_refusal(error)
@@ -557,11 +582,10 @@ def _accepted(push: PushContext, phase: EventPhase, candidates: Candidates) -> C
 
 def _store_each(push: PushContext, phase: EventPhase, candidates: Candidates) -> None:
     """The events stored one by one in savepoints: for a refusal the checks of one event alone do not show (two events
-    of the push that contradict each other, a run of a `ci.check` bound meanwhile). The heads stay held from the first
-    stored event on, so the audit lock is taken before it when any of them needs it; the organizations' rows are held
-    since `_accepted`."""
-    if not all(_batched(event) for _seq, event in candidates):
-        push.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    of the part that contradict each other, a run of a `ci.check` bound meanwhile). The heads stay held from the first
+    stored event on, so the audit lock is taken before it: one of the events will be refused, with an audit row. The
+    organizations' rows are held since `_accepted`."""
+    push.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     for seq, event in candidates:
         try:
             with push.connection.transaction():
@@ -578,43 +602,9 @@ def _store_each(push: PushContext, phase: EventPhase, candidates: Candidates) ->
                 break
 
 
-def events_apart(items: Sequence[RawItem]) -> bool:
-    """The push needs its events stored in a transaction of their own (rule 2), as its items show before any read: it
-    holds an event and an item of a kind that rule 2a never takes, or an event with an audit row of its own."""
-    events = [item.body.get("event") for item in items if item.item_kind == "event"]
-    return bool(events) and (
-        any(item.item_kind not in FREE_KINDS for item in items)
-        or any(isinstance(event, dict) and not _batched(event) for event in events)
-    )
-
-
-def store_first(
-    connection: Connection,
-    device: UUID,
-    items: Sequence[RawItem],
-    *,
-    now: datetime,
-    root_key: bytes,
-    single: bool = True,
-) -> EventPhase:
-    """Rule 2: the push's new events stored in the caller's transaction, which ends right after this call and before
-    any item runs, so the push holds no scope head while its items wait for a lock. The order check of rule 1 comes
-    first, under the device's stream row. Nothing is acknowledged here: the receipts are written with the items
-    (`process` with the returned phase), and a push that fails in between is sent again and finds its events stored
-    (E9, by ID)."""
-    found = seen(connection, device, items)
-    if found.last is not None and all(item.origin_seq <= found.last for item in items):
-        return EventPhase()
-    parsed = parse_all([item for item in items if item.item_kind == "event"])
-    push = PushContext(connection=connection, device=device, now=now, root_key=root_key)
-    last = _position(push, {}, exists=found.last is not None)
-    planned = plan(connection, device, items, last, found.receipts if last == found.last else None)
-    return store_events(push, [entry for entry in planned if not entry.resend], parsed, single=single)
-
-
 NO_STATEMENTS = frozenset({handlers_event.handle})
 """Handlers that run no statement: the event handler only keeps the announcement for after the commit (its event was
-stored by the event phase). A chain of only such handlers needs no savepoint, which would cost two statements per item
+stored by its part). A chain of only such handlers needs no savepoint, which would cost two statements per item
 (ADR-1191)."""
 
 
@@ -693,19 +683,19 @@ def _leave_rows(item: ItemContext) -> None:
 
 
 FREE_KINDS = frozenset({"event", "metrics", "runtime", "usage"})
-"""The kinds a push that takes its scope heads last may hold (`heads_last`)."""
+"""The kinds that may share a part with an event (`_free`)."""
 
 
-def _free(push: PushContext, entry: Planned, body: object) -> bool:
-    """The item takes no lock that pushes of other devices wait for before the end of the push (`heads_last`)."""
-    if entry.item.item_kind not in FREE_KINDS:
+def _free(push: PushContext, item: RawItem, body: object) -> bool:
+    """The item takes no lock other writers wait for before the end of its part, so it may share the part with events
+    (rule 2a): a `metrics` item, a `runtime` item that runs no statement (`PushContext.quiet`) and a `usage` item that
+    books no charge and no cost of a device's key."""
+    if item.item_kind not in FREE_KINDS:
         return False
-    if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection; an event decides the order
-        return entry.item.item_kind != "event"
-    if isinstance(body, EventBody):
-        return _batched(body.event)
+    if isinstance(body, Unparsed):  # refused in its place, by nothing but its rejection
+        return True
     if isinstance(body, RuntimeBody):
-        return entry.origin_seq in push.quiet
+        return item.origin_seq in push.quiet
     if isinstance(body, UsageBody):
         # a platform device's access is charged at once; an org device's cost of platform access weighs on its key's row
         platform = push.platform_device()
@@ -714,17 +704,8 @@ def _free(push: PushContext, entry: Planned, body: object) -> bool:
     return True
 
 
-def takes_heads_last(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> bool:
-    """Rule 2a: the push takes its scope heads after its items. Only a push whose items take no shared lock before its
-    end: events of `BATCHED_KINDS` (no audit row of their own, no lock of a run), `metrics` items, `runtime` items that
-    run no statement (`PushContext.quiet`) and `usage` items that book no charge and no cost of a device's key."""
-    if not push.together or not NO_STATEMENTS.issuperset(chains()["event"]):
-        return False
-    return all(_free(push, entry, parsed[entry.origin_seq]) for entry in new)
-
-
 def _checked(push: PushContext, candidates: Candidates) -> Ready:
-    """The checks of the push's events without a scope head; `EventsFirst` when one of them is refused, which rule 2
+    """The checks of the part's events without a scope head; `EventsFirst` when one of them is refused, which rule 2b
     finds and decides between its rejection and a reseal."""
     try:
         return check_events(
@@ -743,12 +724,8 @@ def _checked(push: PushContext, candidates: Candidates) -> Ready:
 
 
 def _check_first(push: PushContext, new: Sequence[Planned], parsed: dict[int, object]) -> tuple[list[int], Ready]:
-    """Rule 2a: the checks of the push's events (`_checked`), their `origin_seq`s first."""
-    events = [
-        (entry.origin_seq, cast(EventBody, parsed[entry.origin_seq]).event)
-        for entry in new
-        if entry.item.item_kind == "event"
-    ]
+    """Rule 2a: the checks of the part's events (`_checked`), their `origin_seq`s first."""
+    events = [(entry.origin_seq, cast(EventBody, parsed[entry.origin_seq]).event) for entry in new]
     return [seq for seq, _event in events], _checked(push, events)
 
 
@@ -778,7 +755,7 @@ def _book(
     With `ready` (rule 2a) the statement after the audit rows takes the scope heads and stores these events, which are
     returned: the heads are held while the server runs what stands behind it in the pipeline, and for the commit. The
     audit rows come before it, so the push never waits for the audit lock while it holds a head. A refusal of data, or
-    an event another call stored since the checks, runs the push again with its events first (`EventsFirst`)."""
+    an event another call stored since the checks, runs the part again, shorter (`EventsFirst`)."""
     read: Callable[[], list[StoredEvent]] = list
     try:
         with push.connection.pipeline() if ready or rejected or push.batches else nullcontext():
@@ -867,19 +844,23 @@ def process(
     read_log: ReadLog | None = None,
     admin: bool = False,
     together: bool = True,
-    phase: EventPhase | None = None,
+    apart: bool = False,
+    before: Outcome | None = None,
 ) -> Outcome:
-    """Apply one push in the caller's transaction (module docstring); `online_seconds` reaches the handlers through
-    the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
+    """Apply the next part of a push (rule 2) in the caller's transaction (module docstring): the first, or the one
+    behind `before`, what the parts so far left; `Outcome.following` says where the next one begins. `online_seconds`
+    reaches the handlers through the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
     `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
-    items. `phase` is what `store_first` stored of the push's events in a transaction before (rule 2). Without it a
-    push that holds new events stores them last (rule 2a), and raises `EventsFirst` when it cannot; with `together`
-    (rule 5) it may raise `RowsRefused`. The caller answers each with a second run."""
-    found = seen(connection, device, items)
-    if found.last is not None and all(item.origin_seq <= found.last for item in items):
+    items. With `together` (rule 5) it may raise `RowsRefused`, without `apart` `EventsFirst`: the caller rolls the part
+    back and runs it again without the one or with the other. With `apart` no event shares its part with another item.
+    """
+    begun = 0 if before is None or before.following is None else before.following
+    rest = items[begun:]
+    found = seen(connection, device, rest)
+    if found.last is not None and all(item.origin_seq <= found.last for item in rest):
         # only resends of committed items (a late copy, ADR-050): answered from the committed receipts, without a lock
         # and without a write - the position never moves back, and a receipt is written with its position
-        replayed = plan(connection, device, items, found.last, found.receipts)
+        replayed = plan(connection, device, rest, found.last, found.receipts)
         return Outcome(acked_through=found.last, results=[Result(entry.origin_seq, "replayed") for entry in replayed])
     push = PushContext(
         connection=connection,
@@ -890,21 +871,32 @@ def process(
         read_log=read_log,
         admin=admin,
         together=together,
+        reads=set() if before is None else set(before.reads),
     )
+    mixes = together and not apart and NO_STATEMENTS.issuperset(chains()["event"])
+    size = part_of(rest, found.last or 0, lambda item: mixes and item.item_kind in FREE_KINDS)
     # the models' checks of every body that may be new, before the push takes its first lock (ADR-1191)
-    parsed = parse_all([item for item in items if found.last is None or item.origin_seq > found.last])
+    parsed = parse_all([item for item in rest[:size] if found.last is None or item.origin_seq > found.last])
     last = _position(push, parsed, exists=found.last is not None)
-    planned = plan(connection, device, items, last, found.receipts if last == found.last else None)
-    planned = claim_workvms(connection, now, planned)
+    # the first part checks the order of the whole push: a refused push stores nothing
+    ordered = rest if begun == 0 else rest[:size]
+    planned = plan(connection, device, ordered, last, found.receipts if last == found.last else None)
+    # what the checked bodies and the device's row say of each item may end the part earlier than its kinds do
+    size = part_of(rest[:size], last, lambda item: mixes and _free(push, item, parsed[item.origin_seq]))
+    planned = claim_workvms(connection, now, planned[:size])
     new = [entry for entry in planned if not entry.resend]
+    events = [entry for entry in new if entry.item.item_kind == "event"]
+    phase = EventPhase()
     checked: tuple[list[int], Ready] | None = None
-    if phase is None:
-        phase = EventPhase()
-        if any(entry.item.item_kind == "event" for entry in new):
-            if not takes_heads_last(push, new, parsed):
-                raise EventsFirst  # rule 2: no item of this push runs in a transaction that holds a scope head
+    if events:
+        bodies = [parsed[entry.origin_seq] for entry in events]
+        if mixes and all(isinstance(body, EventBody) and _batched(body.event) for body in bodies):
             push.heads_last = True  # rule 2a
-            checked = _check_first(push, new, parsed)
+            checked = _check_first(push, events, parsed)
+        elif len(events) == len(new):
+            phase = store_events(push, events, parsed)  # rule 2b
+        else:
+            raise EventsFirst  # a refused event beside other items
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
     handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None)
@@ -917,6 +909,9 @@ def process(
     for entry, item in handled.kept:
         if checked is not None and entry.item.item_kind == "event":
             item.stored = phase.stored[entry.origin_seq]
-            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`takes_heads_last`)
+            run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         _keep(outcome, item)
+    outcome.reads = push.reads
+    if phase.reseal is None and len(planned) == size < len(rest):
+        outcome.following = begun + size
     return outcome

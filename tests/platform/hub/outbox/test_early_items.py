@@ -1,8 +1,8 @@
 """U-HUB-outbox-early (rule E-87, ADR-1191 sections 3 and 6): no item of a push runs while the push holds the scope head
 of its workgroup (`agent_hub.outbox.process`, rules 2 and 2a).
 
-Held: a push with an item that may wait for a lock stores its events in a transaction of their own, which commits
-before the first item runs; the items then run in request order. The `runtime` items of one session from two devices
+Held: a push ends a transaction before an item that may wait for a lock would share it with an event; the items run in
+request order. The `runtime` items of one session from two devices
 write the same `cost_hour` row: the push that writes it in its items holds no scope head, so a push that holds the head
 and waits for the row never deadlocks with it. A reseal stops the push at its event: an item after it is not applied,
 an item before it is kept.
@@ -10,10 +10,8 @@ an item before it is kept.
 The measurement (`timing`): two devices push the same mix into one workgroup at once - session events, `runtime`, a
 `metrics` and a `usage` item, as a runner sends them - with and without a busy Python thread in the hub's process (a
 thread that holds the interpreter about 85 % of the time). Each push's wait for the scope head (the call that takes it)
-and its hold (from the end of that call to the end of its commit) are measured on the push's thread, once with the
-events in a transaction of their own (rule 2) and once with the heads in the last pipeline (rule 2a, how the hub runs
-this mix; that call only sends its statement, so its wait counts as hold there). The figures are printed
-(`pytest -s`).
+and its hold (from the end of that call to the end of its commit) are measured on the push's thread (rule 2a: that call
+only sends its statement, so its wait counts as hold). The figures are printed (`pytest -s`).
 """
 
 from __future__ import annotations
@@ -134,8 +132,9 @@ def order(monkeypatch: pytest.MonkeyPatch) -> Order:
 
 
 def test_no_item_runs_while_its_push_holds_a_scope_head(outbox: Outbox, order: Order) -> None:
-    """The events are stored and committed before the first item runs, and the items keep their order. Before, every
-    item but a leading `metrics` item ran under the scope head, also while it waited for a lock of another scope."""
+    """The items keep their order, and the Mac item, whose booking may wait, runs in a part behind the events. Before,
+    every item but a leading `metrics` item ran under the scope head, also while it waited for a lock of another scope.
+    The handler of an event runs no statement: it announces what the last statements of the part stored."""
     _task, session = outbox.session()
     runtime = Runtime(outbox)
     mac = runtime(7, session, vm_id="mac-0000e001", vm_kind="mac", size="mac")
@@ -151,8 +150,9 @@ def test_no_item_runs_while_its_push_holds_a_scope_head(outbox: Outbox, order: O
         metrics(8, outbox, session, 1),
     ]
     assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
-    kinds = ("runtime", "event", "runtime", "metrics", "usage", "event", "runtime", "metrics")
-    assert order.ran == [(kind, seq, False) for seq, kind in enumerate(kinds, start=1)]
+    kinds = {1: "runtime", 3: "runtime", 4: "metrics", 5: "usage", 7: "runtime", 8: "metrics"}
+    assert [ran for ran in order.ran if ran[0] != "event"] == [(kind, seq, False) for seq, kind in kinds.items()]
+    assert [seq for kind, seq, _heads in order.ran if kind == "event"] == [2, 6]
     assert held(outbox, session) == 3 * RUNTIME_MS
     assert [row[0] for row in outbox.receipts()] == list(range(1, 9))
     rows = outbox.desk.rows(
@@ -165,9 +165,9 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
     outbox: Outbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One session's `runtime` items from two devices write the same `cost_hour` row (its key names no device). Device B
-    wrote the row with a Mac item, in the transaction of its items, and has not committed; device A takes the
-    workgroup's scope head with its event and waits for B's row behind it (rule 2a). B needs no scope head any more -
-    its event is stored and committed - so A goes on with B's commit. When a push wrote such a row before it waited for
+    wrote the row with a Mac item, in a part of its own, and has not committed; device A takes the workgroup's scope
+    head with its event and waits for B's row behind it (rule 2a). B needs no scope head any more - its event is stored
+    and committed with the part before - so A goes on with B's commit. When a push wrote such a row before it waited for
     the head (6fadbabd), the two waited for each other."""
     _task, session = outbox.session()
     other = outbox.scene.other_device
@@ -185,7 +185,7 @@ def test_the_runtime_items_of_one_session_from_two_devices_never_deadlock(
 
     def written(push: Any) -> None:
         write_together(push)
-        if str(push.device) == other.id and not holding.is_set():
+        if str(push.device) == other.id and push.batches and not holding.is_set():
             with push.connection.pipeline():
                 pass  # the end of the block waits for the rows sent so far: B holds them now
             holding.set()
@@ -254,7 +254,7 @@ def test_a_reseal_keeps_the_items_before_it(outbox: Outbox, order: Order) -> Non
     assert body["acked_through"] == 2
     assert [result["status"] for result in body["results"]] == ["ok", "ok", "reseal"]
     assert latest(outbox, session) == 1
-    assert order.ran[-2:] == [("metrics", 1, False), ("event", 2, False)]
+    assert order.ran == [("metrics", 1, False), ("event", 2, True)]  # the handler of an event runs no statement
 
 
 # --- measurement ---
@@ -410,31 +410,27 @@ def _figures(values: list[float]) -> str:
 
 @pytest.mark.timing
 def test_the_hold_of_the_scope_head_by_concurrent_pushes_of_a_runner_mix(
-    outbox: Outbox, holds: Holds, busy: Callable[[bool], None], monkeypatch: pytest.MonkeyPatch
+    outbox: Outbox, holds: Holds, busy: Callable[[bool], None]
 ) -> None:
     devices = [Device(outbox, outbox.device, "vm-0000e101"), Device(outbox, outbox.scene.other_device, "vm-0000e102")]
     _rounds(outbox, devices, 1)  # warm: the devices' stream rows, the hub's caches
-    measured: dict[tuple[bool, str], int] = {}
+    measured: dict[bool, int] = {}
     lines: list[str] = []
     for loaded in (False, True):
-        for mode in ("apart", "last"):
-            with monkeypatch.context() as patch:
-                if mode == "apart":
-                    patch.setattr(process, "takes_heads_last", lambda *_args: False)  # rule 2, not 2a
-                busy(loaded)
-                holds.clear()
-                try:
-                    # the frames of the `usage` items on the notification worker, as production sends them
-                    with real_decisions(outbox.hub.app.state.hub):
-                        _rounds(outbox, devices, ROUNDS)
-                finally:
-                    busy(False)
-            measured[(loaded, mode)] = len(holds.holds)
-            lines.append(
-                f"scope-head gil_busy={loaded} mode={mode} pushes={len(holds.holds)}"
-                f" hold_ms {_figures(holds.holds)} take_heads_ms {_figures(holds.waits)}"
-                f" take_heads_to_commit_ms {_figures(holds.spans)}"
-            )
+        busy(loaded)
+        holds.clear()
+        try:
+            # the frames of the `usage` items on the notification worker, as production sends them
+            with real_decisions(outbox.hub.app.state.hub):
+                _rounds(outbox, devices, ROUNDS)
+        finally:
+            busy(False)
+        measured[loaded] = len(holds.holds)
+        lines.append(
+            f"scope-head gil_busy={loaded} pushes={len(holds.holds)}"
+            f" hold_ms {_figures(holds.holds)} take_heads_ms {_figures(holds.waits)}"
+            f" take_heads_to_commit_ms {_figures(holds.spans)}"
+        )
     print("\n" + "\n".join(lines))
     assert all(device.statuses == {"ok"} for device in devices), [device.statuses for device in devices]
     # every push of every cell was measured; the figures are the report (the order is proven by the tests above)
