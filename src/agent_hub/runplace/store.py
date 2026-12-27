@@ -89,7 +89,7 @@ whole lease after that (`lapsed`), so a time in which the hub was away - restart
 target's attempt; the target reports again within its interval once the hub is back (E-78: a started run goes on
 while the hub is away). None until the first such request of this hub app."""
 _SERVED_AT: float | None = None
-"""The monotonic time of the last request of placed runs (`served`)."""
+"""The monotonic time of the last sign of a device (`served`)."""
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
@@ -136,9 +136,9 @@ def started() -> None:
 
 def served(now: datetime, *, tick: float | None = None) -> datetime:
     """Record a sign of a device at `now` (a heartbeat or a frame on its socket, a source's poll, a target's report, a
-    stream end's check) and answer `SERVING_SINCE`: the first sign of the app, or the first after a silence of more
-    than `SERVING_GAP` real seconds, begins a new time of serving. Real time decides the silence, the hub's clock the
-    times; in memory, no statement."""
+    stream end's check, a central executor's device state or push of grants) and answer `SERVING_SINCE`: the first sign
+    of the app, or the first after a silence of more than `SERVING_GAP` real seconds, begins a new time of serving. Real
+    time decides the silence, the hub's clock the times; in memory, no statement."""
     global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
     tick = time.monotonic() if tick is None else tick
     if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP:
@@ -149,15 +149,17 @@ def served(now: datetime, *, tick: float | None = None) -> datetime:
 
 def lapsed(expires_at: datetime, now: datetime) -> bool:
     """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
-    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Called only
-    while serving a request of placed runs, which it records (`served`)."""
+    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Every call
+    counts as a sign of a device (`lease_floor`), so call it only while one is served."""
     return expires_at <= lease_floor(now)
 
 
 def lease_floor(now: datetime) -> datetime:
     """The time after which a lease has to end to count as held at `now`: `now` itself, and before every lease while the
     hub has not served one whole lease without a gap yet (`lapsed`). A statement that reads many attempts compares
-    their `expires_at` with it (`agent_hub.central.runs`)."""
+    their `expires_at` with it: the device state of a central executor and its push of grants
+    (`agent_hub.central.runs`), whose requests are no requests of placed runs but record a sign of a device like one
+    (`served`)."""
     return now if now >= served(now) + ATTEMPT_LEASE else NO_LEASE
 
 

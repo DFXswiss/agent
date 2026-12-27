@@ -48,12 +48,14 @@ events and the current epochs of its scopes (E7 and E6, one read each, `_Facts`)
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, and the row of every new event - its
 extracted columns of 02-data-model.md section 2.3, its decoded bytes and its audit row - is built (`_prepare`) before
-the first scope head is locked, so that under the locks only statements run (ADR-1191). The `scope_head` rows of its
-scopes are created if missing, locked in sorted order and raised by the number of the call's events of each scope, in
-one statement for all scopes (`TAKE_HEADS`; no deadlock between two calls that touch the same scopes); E9 is repeated
+the first scope head is locked, so that under the locks only statements run (ADR-1191). Then the audit lock, when an
+event of the call gets an audit row, and the locks of the runs of its `ci.check` events are taken. The `scope_head` rows
+of its scopes are created if missing, locked in sorted order and raised by the number of the call's events of each
+scope, in one statement for all scopes (`TAKE_HEADS`; no deadlock between two calls that touch the same
+scopes); E9 is repeated
 under that lock for every event in one read (a concurrent identical submission that committed meanwhile is a replay,
 not a unique violation, and the seqs taken for it are given back at once, `GIVE_BACK`); the binding of every new
-`ci.check` is checked again under its run's lock, also against the earlier new `ci.check` events of the same call,
+`ci.check` is checked again, also against the earlier new `ci.check` events of the same call,
 which are not stored yet (`_check_locked`); the new events of each scope
 take the next `scope_seq`s in their order (gapless per scope: a rollback undoes the increment), and their rows are
 inserted with a `pg_notify` each on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit, in the
@@ -64,17 +66,19 @@ one insert, in the order of the events, ADR-1191). Last, the registered post-pro
 (`agent_hub.events.hooks`). After the commit the caller passes the result to `agent_hub.events.notify.announce` (live
 frames, device hints and the internal signal `event.appended`).
 
-Lock order: org rows, the creation lock of check 7 (only for the one task a caller creates), scope heads, the runs of
-`ci.check` events (`_lock_runs`, sorted; their binding is checked again under it), then the global audit lock
-(`append_audits`). A caller must therefore call
-`append_events` **before** it writes any audit row in the same transaction (e.g. the outbox: one call with every
-`event` item of a push, `origin_seqs` per event, before the audit rows of the other items), otherwise it can deadlock
-with a concurrent `POST /v1/events` that holds a scope head and waits for the audit lock.
+Lock order: org rows, the creation lock of check 7 (only for the one task a caller creates), the global audit lock
+(only when an event of the call gets an audit row, or the caller audits in the same transaction), the runs of
+`ci.check` events (`_lock_runs`, sorted; their binding is checked again under it), then the scope heads. **No
+transaction waits for the audit lock while it holds a scope head**: the audit lock is one for the whole hub and held by
+every writer of the audit chain until its commit, so a head held behind it made every append of its scope wait for the
+writers of all other scopes (measured in production: 5,564 ms). A caller whose events are all of `BATCHED_KINDS` and
+that audits later in the same transaction says so (`audits`).
 
-One caller takes the two halves apart: a device outbox push whose items need no lock behind the scope heads checks its
-events first (`check_events`: the org rows only) and stores them with the first statement of its last pipeline
-(`send_events`), so it holds the heads for no work of its own (`agent_hub.outbox.process`, rule 2a; ADR-1191). The
-lock order is the same.
+Two callers take the halves apart, checks first (`check_events`: the org rows only) and the heads later, with the
+events in one statement (`send_events`): a device outbox push whose items need no lock behind the scope heads
+(`agent_hub.outbox.process`, rule 2a; ADR-1191), and the registration of an operation, which stores its
+`operation.params` event as its last statement (`agent_hub.operations.register`) and looks for a replay again once it
+holds the audit lock (`recheck_events`).
 """
 
 from __future__ import annotations
@@ -88,7 +92,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audits
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto import event as event_format
@@ -626,9 +630,9 @@ def _lock_heads(connection: Connection, checked: Sequence[_Checked]) -> dict[UUI
 
 
 def _lock_runs(connection: Connection, checked: Sequence[_Checked]) -> None:
-    """Lock the runs of the call's `ci.check` events in sorted order (after the scope heads): two calls that bring the
-    first event of one run - also into different workgroups - check its binding (`ci_run_binding`) one after the
-    other."""
+    """Lock the runs of the call's `ci.check` events in sorted order (before the scope heads, so no head is held while
+    a call waits for a run of another workgroup): two calls that bring the first event of one run - also into different
+    workgroups - check its binding (`ci_run_binding`) one after the other."""
     for ref in sorted({str(item.header["ref"]) for item in checked if item.header["kind"] == CI_CHECK}):
         connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"{CI_CHECK}:{ref}",))
 
@@ -838,8 +842,12 @@ def append_events(
     origin_seqs: Sequence[int] | None = None,
     created_tasks: Mapping[str, str] | None = None,
     routed: bool = False,
+    audits: bool = False,
 ) -> list[StoredEvent]:
     """Check and store `events` of `author` atomically in the caller's transaction (module docstring).
+
+    `audits`: the caller takes the audit lock later in the transaction, so a call that stores an event takes it before
+    the scope heads also when no event of its own gets an audit row (`BATCHED_KINDS`).
 
     `routed`: the caller is the one route of the kinds of `ROUTED_KINDS` and has checked the finer right the kind
     matrix cannot express; every other caller - `POST /v1/events`, the events beside an org log batch, a device outbox
@@ -852,8 +860,9 @@ def append_events(
     `created_tasks` maps the ID of a task the caller creates in this transaction (not stored yet) to its workgroup
     (check 7). Refusals
     raise `HubError`; the results keep the order of `events`. Lock order (callers must keep it): org rows
-    (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), `scope_head` rows
-    (sorted), then the audit lock - so write no audit row in the transaction before this call (module docstring).
+    (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), the audit lock (when an
+    event of the call gets an audit row), then the `scope_head` rows (sorted). A caller that audits later in the
+    transaction although none of its events does names `audits` (module docstring).
     """
     try:
         ready = _ready(
@@ -868,7 +877,7 @@ def append_events(
             created_tasks=created_tasks,
             routed=routed,
         )
-        stored = _store(connection, ready.checked, ready.prepared, now=now) if ready.checked else {}
+        stored = _store(connection, ready.checked, ready.prepared, now=now, audits=audits) if ready.checked else {}
     except CryptoError as error:
         raise hub_error(error) from None
     return _finished(connection, ready, stored)
@@ -897,7 +906,7 @@ def check_events(
     *,
     now: datetime,
     root_key: bytes,
-    origin_seqs: Sequence[int],
+    origin_seqs: Sequence[int] | None,
 ) -> Ready:
     """The checks of `append_events` alone, for events of `BATCHED_KINDS` whose caller takes the scope heads later
     (`send_events`): the organizations' rows are held `FOR SHARE` from here on, no scope head is locked yet."""
@@ -910,9 +919,36 @@ def check_events(
     return ready
 
 
+def check_alone(connection: Connection, event: object, author: str, *, now: datetime, root_key: bytes) -> None:
+    """The checks of `append_events` for one event, of any kind, without storing it and without a scope head: raises
+    its refusal. A caller whose call was refused finds the refused events with it before it takes any head
+    (`agent_hub.outbox.process.store_events`)."""
+    try:
+        _ready(connection, [event], author, now=now, root_key=root_key)
+    except CryptoError as error:
+        raise hub_error(error) from None
+
+
+def recheck_events(connection: Connection, ready: Ready) -> Ready:
+    """E9 again for checked events, once the caller holds a lock that every other call with the same events takes (a
+    repeated registration: the audit lock): an event stored since the checks is a replay, or `event_conflict` with
+    other content; the others stay to be stored by `send_events`."""
+    found = _recheck(connection, ready.checked) if ready.checked else {}
+    if not found:
+        return ready
+    return Ready(
+        results=[
+            item if isinstance(item, StoredEvent) or item[1] not in found else _resolve(item, found)
+            for item in ready.results
+        ],
+        checked={index: item for index, item in ready.checked.items() if index not in found},
+        prepared={index: row for index, row in ready.prepared.items() if index not in found},
+    )
+
+
 def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Callable[[], list[StoredEvent]]:
     """Take the scope heads of the checked events and store them in one statement (`HEADS_AND_EVENTS`), which a caller
-    sends as the first of a pipeline, so the heads are held for the statements behind it and the commit alone
+    sends as late as it can, so the heads are held for the statements behind it and the commit alone
     (ADR-1191). The returned call reads its answer once the pipeline has ended: the result of every event, as
     `append_events` gives it. There is no second look for replays under the heads: an identical event that another call
     stored since the checks is a unique violation of the event's ID, which the caller answers with a run of
@@ -1035,12 +1071,21 @@ def _ready(
 
 
 def _store(
-    connection: Connection, checked: Mapping[int, _Checked], prepared: Mapping[int, _Prepared], *, now: datetime
+    connection: Connection,
+    checked: Mapping[int, _Checked],
+    prepared: Mapping[int, _Prepared],
+    *,
+    now: datetime,
+    audits: bool,
 ) -> dict[int, StoredEvent]:
-    """The storage of the checked events of a call (module docstring, "Then storage"): their heads locked, E9 again,
-    the new rows written and their audit rows appended; the stored or replayed event by position."""
-    before = _lock_heads(connection, list(checked.values()))
+    """The storage of the checked events of a call (module docstring, "Then storage"): the audit lock when one of them
+    gets an audit row, their heads locked, E9 again, the new rows written and their audit rows appended; the stored or
+    replayed event by position."""
+    if audits or any(row.audit is not None for row in prepared.values()):
+        # waited for before the heads: a call that holds a head never waits for a writer of another scope
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     _lock_runs(connection, list(checked.values()))
+    before = _lock_heads(connection, list(checked.values()))
     stored = _recheck(connection, checked)
     fresh = [row for index, row in prepared.items() if index not in stored]
     if stored:
@@ -1053,7 +1098,7 @@ def _store(
         _check_locked(connection, row.item, runs)
     written = _write(connection, fresh, before, now=now) if fresh else []
     stored.update((row.item.index, event) for row, event in zip(fresh, written, strict=True))
-    # the audit rows of every stored event in one append, after the last event: the audit lock stays last
+    # the audit rows of every stored event in one append, after the last event, under the audit lock taken above
     append_audits(connection, _audits(fresh, written))
     return stored
 

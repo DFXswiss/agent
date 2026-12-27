@@ -10,6 +10,9 @@ state the link's own read stored counts only while its newest read did not fail 
 
 1. `pull_unread`: the hub keeps no row of the pull request (the link is not named, or neither the reader nor a review
    record knows it);
+1a. `pull_late_<cause>`: the hub did not order the review of its head, or start its light checks after a clean Review 1,
+   in time - an error of the hub, with its cause (`agent_hub.coordinator.machine.State.late`, from the state of the
+   coordinator that leads it at exactly this head for this task; one this hub has no reason for is `silent`);
 2. `pull_draft`: it is a draft;
 3. `pull_conflict`: GitHub's last answer for exactly this head is a conflict (also while a push to the base makes the
    hub ask again);
@@ -31,10 +34,11 @@ state the link's own read stored counts only while its newest read did not fail 
     GitHub's merge state.
 
 Which reviews are asked for says the decision of the head; without one both are, except for a release pull request and a
-Review 2 that follows the merge (`agent_hub.automerge.selfmerge.review2_after`). A code of the decision that the newer
-row of the reader already answers (a review that arrived since, a label that is gone) names nothing missing: the next
-pass decides anew. A check of GitHub's merge commit does not move the row's time, so a decision whose facts are older
-than such a check that did not pass counts as none (as `agent_hub.merging.conditions` takes it).
+Review 2 that follows the merge (`agent_hub.automerge.selfmerge.review2_after`) and has no defects. A code of the
+decision that the newer row of the reader already answers (a review that arrived since, a label that is gone) names
+nothing missing: the next pass decides anew. A check of GitHub's merge commit does not move the row's time, so a
+decision whose facts are older than such a check that did not pass counts as none (as `agent_hub.merging.conditions`
+takes it).
 
 The hub merges a ready pull request by itself (`_hub_merges`) while the workgroup has a valid merge account and neither
 it nor a link of the pull request is set off: with the verdict `merge` while the switch `hub_self_merge` is on, and with
@@ -76,7 +80,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import IDLE, MERGE, PULL_LACKS
+from agent_hub.attention.derive import IDLE, MERGE, PULL_LACKS, PULL_LATE
 
 Connection = psycopg.Connection[Any]
 LINKS = 50
@@ -144,6 +148,8 @@ class Pull:
     """What the hub's own merge of the link says of the head: `GAVE_UP`, `LINK_HOLDS` or None."""
     review2_after: bool = False
     """Review 2 follows the merge."""
+    late: str | None = None
+    """Why its review or its light checks did not start in time, None while they are not late."""
 
 
 @dataclass(frozen=True)
@@ -185,9 +191,10 @@ def _review(pull: Pull) -> str | None:
         both = "release_reviews" in pull.codes
         first, second = both or "review1" in pull.codes, both or "review2" in pull.codes
     asked = [result for wanted, result in ((first, pull.review1), (second, pull.review2)) if wanted]
-    blocked = "merge_blockers" in pull.codes and pull.blockers > 0
+    blocked = pull.blockers > 0 and ("merge_blockers" in pull.codes or pull.verdict is None)
     changes = "changes_requested" in pull.codes or (pull.verdict is None and pull.changes_requested)
-    if blocked or changes or DEFECTS in asked:
+    follows = pull.verdict is None and not pull.release and pull.review2 == DEFECTS  # it follows, but its defects hold
+    if blocked or changes or follows or DEFECTS in asked:
         return "pull_review_defects"
     return "pull_review_missing" if any(result != CLEAN for result in asked) else None
 
@@ -215,6 +222,9 @@ def lack(pull: Pull) -> str:
     a person's merge is missing."""
     if not pull.kept:
         return UNREAD
+    if pull.late is not None:
+        code = f"pull_late_{pull.late}"
+        return code if code in PULL_LATE else "pull_late_silent"
     if pull.draft:
         return "pull_draft"
     if pull.conflict:
@@ -280,11 +290,6 @@ def _settled(code: str, row: Mapping[str, Any], *, alone: bool) -> str:
 _START = (datetime(9999, 12, 31, tzinfo=UTC), 0, "")
 """The place before a task's newest link: its time, key epoch and tag, the order in which a statement reads them."""
 
-_OUTSIDE_RECORD = (
-    "(SELECT c.blockers FROM hub.pull_record c WHERE c.pull_id = u.id AND c.head_sha = u.head_sha"
-    " AND c.kind = 'review' AND c.run = {run})"
-)
-
 
 def _merge_checks(which: str) -> str:
     """The state (`failure`, `pending`) of the checks of GitHub's merge commit (`f` the facts of the head) that did not
@@ -304,6 +309,7 @@ def _columns() -> dict[str, str]:
     from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - as above
     from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
     from agent_hub.pulls import review_source  # noqa: PLC0415 - as above
+    from agent_hub.records import outside  # noqa: PLC0415 - as above
 
     shown = review_source.SHOWN
     decided = "d.assessed_sha = p.head_sha AND d.source_changed_at IS NOT DISTINCT FROM p.changed_at"
@@ -344,13 +350,20 @@ def _columns() -> dict[str, str]:
         " JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = w.wg_id"
         " WHERE w.wg_id = l.wg_id AND w.enabled AND c.kind = 'github' AND c.owner_kind = 'org'"
         " AND c.owner_id = n.org_id)",
+        # the coordinator's state of the pull request at this head: the task's own one or one of its `others`
+        "late": "(SELECT s.state ->> 'late' FROM hub.task_mode m CROSS JOIN LATERAL (SELECT m.driver_state AS state"
+        " UNION ALL SELECT m.driver_state -> 'others' -> (r.full_name || '#' || p.number)) s"
+        " WHERE m.task_id = k.task AND m.mode = 'coordinator' AND m.state = 'on' AND s.state ->> 'late' IS NOT NULL"
+        " AND s.state ->> 'repo' = r.full_name AND s.state ->> 'number' = p.number::text"
+        " AND s.state ->> 'head' = p.head_sha LIMIT 1)",
         "ordered": "CASE WHEN d.verdict = 'person' AND d.rules ->> 'stage' = 'feature' THEN"
         f" {orders.COVERING.format(link='l', task='t')} IS NOT NULL END",
         "attempt": "(SELECT coalesce(m.reason, m.state) FROM hub.auto_merge_state m WHERE m.wg_id = l.wg_id"
         " AND m.epoch = l.epoch AND m.tag = l.tag AND m.head_sha = p.head_sha)",
         "outside_head": "u.head_sha",
-        "outside_review1": _OUTSIDE_RECORD.format(run=1),
-        "outside_review2": _OUTSIDE_RECORD.format(run=2),
+        # the review of the head itself, else the one carried over to it (ADR-2930)
+        "outside_review1": outside.BLOCKERS_1.replace("p.", "u."),
+        "outside_review2": outside.BLOCKERS_2.replace("p.", "u."),
         "outside_facts": "u.facts",
         "outside_earlier": f"(SELECT {holds.OUTSIDE} FROM (SELECT u.facts, u.org_id, u.repo) p)",
         "outside_hold": "CASE WHEN u.merge_head = u.head_sha AND u.merge_base = u.facts ->> 'base_ref'"
@@ -449,6 +462,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
         hub_merges=_hub_merges(row),
         attempt=_attempt(row["attempt"]),
         review2_after=selfmerge.review2_after(str(row["repo"]), str(row["base"])),
+        late=row["late"],
     )
 
 
@@ -488,9 +502,9 @@ def lacks_sent(
     """What the open pull requests of each task lack (`furthest`), by task; a task without an open one is left out. One
     statement for all of them, sent now, its answer read by the returned function
     (`agent_hub.attention.store.read_inputs_all`), which reads the next `LINKS` links of the tasks that have more, a
-    statement a page, until all are read, a draft is found (nothing is further from its merge) or, unless `every`,
-    `PAGES` were read. Of a task with still more, `known` is what a read of every link just found; without it the
-    record's own reason holds (module docstring)."""
+    statement a page, until all are read, a late start is found (nothing else is further from its merge) or, unless
+    `every`, `PAGES` were read. Of a task with still more, `known` is what a read of every link just found; without it
+    the record's own reason holds (module docstring)."""
     if not task_ids:
         return dict
     from agent_hub.automerge import review_columns  # noqa: PLC0415 - the automerge area reaches this package
@@ -536,7 +550,7 @@ def lacks_sent(
             more = {
                 task: place
                 for task, place in places.items()
-                if links[task] > LINKS and found.get(task) != PULL_LACKS[0]
+                if links[task] > LINKS and found.get(task) not in PULL_LATE
             }
             if not more:
                 return found

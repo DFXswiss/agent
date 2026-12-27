@@ -11,7 +11,8 @@ the push it copies runs. That is a cause of its own, still open, with its figure
 
 Measured on each push's own thread, for every single push: the wait for and the hold of the device's stream row, of the
 workgroup's scope head and of the audit lock, in milliseconds and in statements up to the commit, and the hub's own
-time of every request (the figures are printed, `pytest -s`).
+time of every request (the figures are printed, `pytest -s`). A push runs in two parts here (`agent_hub.outbox.process`,
+rule 2), each measured on its own: its `audit` item alone takes the audit lock, the part with its events the scope head.
 """
 
 from __future__ import annotations
@@ -46,7 +47,8 @@ WRITES = ("hub.reservation_counter", "hub.cost_hour", "hub.unheld_cost_hour")
 
 @dataclass
 class Push:
-    """One processed push on its thread: every statement as `(begun, ended, text)` and the call that locks its heads."""
+    """One transaction of a push on its thread: every statement as `(begun, ended, text)` and the call that locks its
+    heads."""
 
     device: str
     pid: int
@@ -104,19 +106,25 @@ class Watch:
 @pytest.fixture
 def watch(monkeypatch: pytest.MonkeyPatch) -> Watch:
     found = Watch()
-    lock_heads, done, original = store._lock_heads, timing.statement_done, process.process
+    lock_heads, send_events, done = store._lock_heads, store.send_events, timing.statement_done
     record = timing.TIMINGS.request
 
-    def measured_process(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
-        found.begun(Push(str(device), connection.info.backend_pid))
-        return original(connection, device, *args, **kwargs)
+    def measured_transaction(original: Any) -> Any:
+        def measured(connection: Any, device: Any, *args: Any, **kwargs: Any) -> Any:
+            found.begun(Push(str(device), connection.info.backend_pid))
+            return original(connection, device, *args, **kwargs)
 
-    def measured_lock(*args: Any, **kwargs: Any) -> Any:
-        begun = time.perf_counter()
-        try:
-            return lock_heads(*args, **kwargs)
-        finally:
-            found.head(begun, time.perf_counter())
+        return measured
+
+    def measured_heads(original: Any) -> Any:
+        def measured(*args: Any, **kwargs: Any) -> Any:
+            begun = time.perf_counter()
+            try:
+                return original(*args, **kwargs)
+            finally:
+                found.head(begun, time.perf_counter())
+
+        return measured
 
     def measured_done(query: Any, seconds: float, **options: Any) -> None:
         ended = time.perf_counter()
@@ -132,8 +140,9 @@ def watch(monkeypatch: pytest.MonkeyPatch) -> Watch:
         if route == ROUTE:
             found.requests.append(seconds * 1000)
 
-    monkeypatch.setattr(routes, "process", measured_process)
-    monkeypatch.setattr(store, "_lock_heads", measured_lock)
+    monkeypatch.setattr(routes, "process", measured_transaction(process.process))
+    monkeypatch.setattr(store, "_lock_heads", measured_heads(lock_heads))
+    monkeypatch.setattr(process, "send_events", measured_heads(send_events))
     monkeypatch.setattr(timing, "statement_done", measured_done)
     monkeypatch.setattr(timing.TIMINGS, "request", measured_request)
     return found
@@ -232,7 +241,11 @@ def test_the_locks_of_concurrent_pushes_with_the_runtime_items_of_a_meter_pass(
             cell = f"runtime-hold vms={vms} busy={loaded}"
             lines.extend(_lines(cell, watch))
             lines.extend("push " + json.dumps(_single(push, cell)) for push in watch.pushes)
-            assert len(watch.requests) == len(watch.pushes) == ROUNDS * len(runners)
+            assert len(watch.requests) == ROUNDS * len(runners)
+            assert len(watch.pushes) == 2 * len(watch.requests)
+            heads = [push for push in watch.pushes if push.head is not None]
+            assert len(heads) == len(watch.requests)
+            assert not any(push.locked(AUDIT) for push in heads), "a push held its scope head and the audit lock"
             under.update(held[2] for push in watch.pushes if (held := push.held(push.head)) is not None)
     print("\n" + "\n".join(lines))
     assert len(under) == 1, "the statements under the scope head grow with the runtime items of a push"
