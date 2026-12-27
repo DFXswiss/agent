@@ -911,6 +911,11 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
    A person's own login of the first program with a refresh token is renewed by the same rule, towards a hub that names `subscriptions.primary_renewal`.
+   Only a central executor renews such a login or one of the second program ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)); an ordinary runner never asks the provider for it.
+   It reports the need instead: a login of the first program at its first `401`, one of the second program, whose usage it does not read, by its end like a login without a refresh token.
+   This replaces the renewal of the second program's logins by an ordinary runner that the hub names (the decision of 2026-12-14): while no central executor runs, a person enters such a login again when it ends.
+   A renewal a runner stored before is still written by it, because its row is the only copy of the new refresh token.
+   The first program's further subscriptions keep the way of [ADR-538](538-a-runner-is-only-hardware.md) step P2: a runner device renews them until a central executor measures, and hands over what still waits.
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
 4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.

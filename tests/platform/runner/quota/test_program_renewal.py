@@ -98,8 +98,11 @@ def run(dsn: str, body: Body) -> None:
 
 
 def renewer(env: Env, endpoint: Endpoint) -> program_renewal.ProgramRenewer:
+    """The renewer of a central executor, the only device that renews."""
     return program_renewal.ProgramRenewer(
-        context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
+        context=env.context,
+        client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler)),
+        central=lambda *_args: True,
     )
 
 
@@ -940,7 +943,8 @@ def test_a_pending_renewal_wins_over_a_refusal_of_another_device(store_dsn: str,
 @pytest.mark.parametrize("owner", [ALICE, ORG_A])
 def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: str, owner: str) -> None:
     """The provider refuses one record's refresh token, a person's or an organization's: that record alone is reported
-    as needing a login, once; a new login clears it. No reading carries a quota window."""
+    as needing a login, once; a new login clears it. No reading carries a quota window: from the third tick on this
+    device is an ordinary runner, which reads no quota and so withdraws a need without a reading."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         await personal(env)
@@ -949,8 +953,10 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: st
         second = hub.add(org_login("b"), owner=owner, kind=KIND, primary=not others)
         endpoint.answers.append(httpx.Response(400, json={"error": "invalid_grant"}))
         found = renewer(env, endpoint)
-        for at in (NOW, NOW + 1, NOW + 2):
-            await found.tick(state, at)
+        await found.tick(state, NOW)
+        await found.tick(state, NOW + 1)
+        found.central = lambda *_args: False
+        await found.tick(state, NOW + 2)
         sent = await needs(env, owner)
         assert [record_id for record_id, need in sent if record_id != second and need is None] == others
         assert [need for record_id, need in sent if record_id == second][-1] == {

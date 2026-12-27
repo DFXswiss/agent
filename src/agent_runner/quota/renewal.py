@@ -51,12 +51,16 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
    which keeps it as its own pending row, writes it by step 4 and confirms it; the runner device deletes its row
    then.
-7. **The primary record** (`Subscription.primary`; `subscription.SubscriptionPoller`, only towards a hub that takes the
-   write, `subscriptions.primary_renewal`): the same steps on the owner record `/v1/device/credentials/{owner}/
-   claude_subscription`, written with `renewal: true` (`cache.put_renewal`). Its pending row stands in
-   `runner.credential_renewal` (one per owner and kind) and is not handed over, as the second program's primary one;
-   the sessions of this device take the new version from the cache, so step 3a does not concern it. As its write names
-   no ID, the hub refuses it with `REPLACED` when another record took its place.
+7. **The primary record** (`Subscription.primary`; `subscription.SubscriptionPoller`, only on a central executor and
+   towards a hub that takes the write, `subscriptions.primary_renewal`): the same steps on the owner record
+   `/v1/device/credentials/{owner}/claude_subscription`, written with `renewal: true` (`cache.put_renewal`). Its
+   pending row stands in `runner.credential_renewal` (one per owner and kind) and is not handed over, as the second
+   program's primary one; the sessions of this device take the new version from the cache, so step 3a does not concern
+   it. As its write names no ID, another record in its place shows in three ways: the hub refuses the write
+   (`REPLACED`), the record read after a `version_conflict` has another ID, or this device refuses that record as
+   older than the one it holds (`OLDER`). Each asks the owner's list as in step 4; only when it no longer names the
+   old record its row goes, and the new record takes the place of the old one in the cache whatever its version, so it
+   is measured and renewed.
 
 The tokens exist in memory only for the moment of a request or a seal; the store holds ciphertext only. A guest never
 gets the refresh token (`model.operator` hands out `token` alone).
@@ -116,6 +120,8 @@ TOKEN_FIELDS = ("token", "refresh_token", "expires_at", "scopes")
 RELOGIN = "renewal_refused"
 REPLACED = "request_invalid"
 """The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
+OLDER = "version_conflict"
+"""The code of `RecordRefused` for a fetched record that is older than the cached one (`credentials.cache.fetch`)."""
 
 
 @dataclass(frozen=True)
@@ -309,17 +315,31 @@ async def flush(context: Any, item: Pending) -> bool:
 async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     """A write that failed: a record that is provably gone drops the row (True), anything else keeps it (False;
     module docstring, step 4)."""
-    detail = ""
+    detail, asks = "", False
     if isinstance(exc, CredentialUnavailable):
         detail = f" reason={exc.reason} code={exc.code}"
-        if exc.code in subscriptions.NOT_HELD or (item.primary and exc.code == REPLACED):
-            held = await subscriptions.held_at_hub(context, item.owner, item.id)
-            if held is None:
-                await _end(context, item, "gone")
-                return True
-            detail += f" record={held}"
+        asks = exc.code in subscriptions.NOT_HELD or (item.primary and exc.code == REPLACED)
+    elif isinstance(exc, RecordRefused):
+        detail = f" code={exc.code}"
+        asks = item.primary and exc.code == OLDER
+    if asks:
+        held = await subscriptions.held_at_hub(context, item.owner, item.id)
+        if held is None and (not item.primary or await _replaced(context, item)):
+            await _end(context, item, "gone")
+            return True
+        detail += f" record={held or 'gone'}"
     _line(context, f"pending_kept id={item.id} error={type(exc).__name__}{detail}")
     return False
+
+
+async def _replaced(context: Any, item: Pending) -> bool:
+    """The owner's primary record is read anew, now that `item`'s is provably gone (module docstring, step 7); False
+    when it was not read: the row stays, so the next try does it."""
+    try:
+        await cache.fetch(context, item.owner, subscriptions.KIND, gone=item.id)
+    except (HubRefusal, HubTransportError, RecordRefused):
+        return False
+    return True
 
 
 async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pending | None:
@@ -328,6 +348,8 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
     current = await _current(context, item.id, item.owner, primary=item.primary)
     if current is None:
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
+    if item.primary and current.id != item.id:
+        raise CredentialUnavailable("refused", REPLACED)  # `_failed` decides as well
     if (current.id, current.owner, current.primary) != (item.id, item.owner, item.primary):
         await _end(context, item, "gone")
         return None
@@ -403,9 +425,6 @@ class Renewer:
             return False
         waiting = await self.pending_of(item)
         if waiting is not None:
-            if force:  # the renewal before this `401` is the one that follows it
-                async with store_session(self.context.pool) as conn:
-                    await refusals.note_renewed(conn, waiting.id, waiting.base_version + 1)
             return await self._flush(waiting, now)
         try:
             current = await _current(self.context, item.id, item.owner, primary=item.primary)

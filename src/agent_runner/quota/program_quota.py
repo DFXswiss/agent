@@ -24,7 +24,7 @@ record that is due - every `openai_subscription` record of an owner is measured 
   device has not read yet - a new record, a new login, a renewal - at once; after `429` not before `max(Retry-After,
   300 s)`, also for a new version; after a refusal of the login (`refused`) the record version is not read again for
   `UNAVAILABLE_S`. When the first reading of a version fails for a passing reason (a transport error, another status,
-  an invalid document or one without windows) it is tried again after `further.EARLY_RETRY_S`, once until a reading
+  an invalid document or one without windows) it is tried again after `renewal.EARLY_RETRY_S`, once until a reading
   settles, then with every round; a record that does not open yet (its key is not synced) is tried again at the next
   tick;
 - **how**: `GET` with the header set the pinned program's own client sends (tag `rust-v0.166.0`,
@@ -68,10 +68,10 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota.further import EARLY_RETRY_S, owners
+from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
-from agent_runner.quota.renewal import Outcome
+from agent_runner.quota.renewal import EARLY_RETRY_S, Outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, OwnerState
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.runtime import runtime

@@ -3596,7 +3596,8 @@ wipe never changes the identity (legacy rule).
 - Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migration `20261227214605_login_refusal`)
   - Columns: `id` uuid PK (the record), `renewed_version` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`)
   - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
-    A reading with windows deletes the row; the row of a deleted record stays, it holds only an ID, versions and a time.
+    A reading with windows ends the marks up to the version it read and deletes a row without any; the mark of a renewal that still waits for its write stays.
+    The row of a deleted record stays, it holds only an ID, versions and a time.
 - Table: `github_identity_cache`, `github_selection`, `github_default` (KOR-47)
   - Columns: identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to
   - Notes: the last answer of the hub is kept, so a restart without the hub never acts with another account (ADR-078 §3)

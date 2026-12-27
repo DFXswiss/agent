@@ -33,24 +33,27 @@ owner that is due:
   blocker: "manual"}` - its owner logs it in; a `403` alone names no need (`quota.need`), so the record stays in
   service, and only withdraws the need of another version (`quota.refusals`); `need.Watch` keeps since when it cannot be
   measured (monitoring).
-- **renewal** (`renewal.Renewer`, its steps 5a and 7): towards a hub that takes the write (`accepts_renewal`) a full
-  login with a refresh token is renewed `renewal.RENEW_BEFORE_S` before its end and once after a `401`, before anything
-  is reported, exactly as the further records and the second program's logins. While that renewal fails for a passing
-  reason nothing is reported and what was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once
-  until a reading settles, then with its round. A login without a refresh token, and every login towards an older hub,
-  is reported at its first `401`. A record the provider refused to renew holds no token any more: its need is reported
-  once per version and day.
+- **renewal** (`renewal.Renewer`, its steps 5a and 7): only a central executor (`central.role.acting`; KONZEPT E-62,
+  E-95) and only towards a hub that takes the write (`accepts_renewal`); a full login with a refresh token is renewed
+  `renewal.RENEW_BEFORE_S` before its end and once after a `401`, before anything is reported, exactly as the further
+  records and the second program's logins. While that renewal fails for a passing reason nothing is reported and what
+  was reported stays; the record is read again after `renewal.EARLY_RETRY_S`, once until a reading settles, then with
+  its round. A login without a refresh token, and every login on an ordinary runner or towards an older hub, is
+  reported at its first `401`. A renewal this device stored is written whatever its role is now: the row is the only
+  copy of the rotated refresh token. A record the provider refused to renew holds no token any more: its need is
+  reported once per version and day.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 
+from agent_runner.central import role
 from agent_runner.credentials import cache
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model.provision import owner_secret
@@ -136,6 +139,8 @@ class SubscriptionPoller:
     facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
     """Owner -> (record version, record ID, what the judgement of its need reads)."""
     renewer: renewal.Renewer | None = None
+    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
+    """Whether this installation is a central executor now, the only device that renews (module docstring)."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -231,7 +236,7 @@ class SubscriptionPoller:
 
     async def renewable(self, owner: str, version: int) -> tuple[Subscription, need.Facts] | None:
         """The owner's record at `version` with its facts when this device may renew it (module docstring)."""
-        if not accepts_renewal(self.desired):
+        if not accepts_renewal(self.desired) or not self.central(self.context, self.desired):
             return None
         known = await self.facts_of(owner, version)
         if known is None or not known[1].renewable:
@@ -323,7 +328,7 @@ class SubscriptionPoller:
         state.settled_at, state.refused_version, state.tries = now, None, 0
         found = await self.facts_of(owner, version)
         if found is not None:
-            await refusals.settled(self.context, found[0], None, now)
+            await refusals.settled(self.context, found[0], version, now, refused=False)
         if not windows:
             self.line(f"no_windows owner={owner}")
             return
@@ -350,7 +355,7 @@ class SubscriptionPoller:
         refused = status == 401 or before.refused == version  # a `403` keeps the need of a `401` for this version
         state.refused_version = version if refused else None
         if known is not None:
-            await refusals.settled(self.context, known[0], state.refused_version, now)
+            await refusals.settled(self.context, known[0], version, now, refused=refused)
         self.line(f"quota_unavailable owner={owner} status={status}")
         await self.unavailable(owner, state, now, version, refused=refused)
 

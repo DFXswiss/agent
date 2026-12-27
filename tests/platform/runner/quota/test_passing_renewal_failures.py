@@ -20,8 +20,8 @@ import pytest
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.quota import need, program_quota, program_renewal
-from agent_runner.quota.further import EARLY_RETRY_S, FurtherPoller
-from agent_runner.quota.renewal import RETRY_S
+from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota.renewal import EARLY_RETRY_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, SubscriptionPoller
 from agent_runner.sessions.records import time_text
 
@@ -106,6 +106,8 @@ class Scene:
     api: int = program_quota.RECORDS_API
     takes: bool = True
     """The hub takes the renewal of a first-program primary login."""
+    central: bool = True
+    """This device is a central executor."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -124,7 +126,7 @@ class Scene:
         self.further = FurtherPoller(context=context, url=USAGE_URL, client=client)
         self.renewing = program_renewal.ProgramRenewer(context=context, client=client)
         self.program = program_quota.ProgramQuotaPoller(context=context, client=client)
-        self.renewing.central = self.program.central = lambda *_args: True
+        self.first.central = self.renewing.central = self.program.central = lambda *_args: self.central
         self.program.settle = self.renewing.usage_settled
 
     @property

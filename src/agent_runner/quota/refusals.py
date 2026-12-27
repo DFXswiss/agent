@@ -9,10 +9,11 @@ the renewed or the refused one gets its own renewal.
   transaction (`note_renewed`), so it holds when the hub takes the write later and through a restart. It moves with the
   row when the row is merged into a newer version (`moved`), and goes when another login won (`dropped`).
 - `refused`: the version whose `401` settled, and when. A `403` for the same version keeps its need, one for another
-  version withdraws it. A login that settled as refused is not renewed again within `AGAIN_S`, whatever reads it earlier
-  (a restart, the end of the platform's own login).
+  version withdraws it. A login that settled as refused is not renewed again before its regular reading after
+  `subscription.UNAVAILABLE_S`, whatever reads it earlier (a restart, the end of the platform's own login).
 
-A reading with windows ends both (`settled`).
+A settled reading of a version ends the marks up to that version (`settled`). The mark of a renewal that still waits
+for its write names a later version and stays: a late answer for the login it replaces says nothing about it.
 """
 
 from __future__ import annotations
@@ -25,9 +26,12 @@ from psycopg import AsyncConnection
 
 from agent_runner.orgs.db import session as store_session
 
-AGAIN_S = 24 * 3600.0 - 60.0
-"""A refused login is renewed again with the regular reading after 24 h; a minute less, so that this reading always
-counts."""
+
+def _pause() -> float:
+    """How long a refused login is not renewed again: the time until its regular reading."""
+    from agent_runner.quota.subscription import UNAVAILABLE_S  # noqa: PLC0415 - it imports this module
+
+    return UNAVAILABLE_S
 
 
 @dataclass(frozen=True)
@@ -40,7 +44,7 @@ class Known:
 
     def settles(self, version: int, now: float) -> bool:
         """A `401` for `version` says that the login is refused: it is the renewed one, or it was refused already."""
-        return version == self.renewed or (version == self.refused and now - self.refused_at < AGAIN_S)
+        return version == self.renewed or (version == self.refused and now - self.refused_at < _pause())
 
 
 async def known(context: Any, record_id: str) -> Known:
@@ -79,20 +83,35 @@ async def dropped(conn: AsyncConnection[Any], record_id: str, version: int) -> N
     )
 
 
-async def settled(context: Any, record_id: str, refused: int | None, now: float) -> None:
-    """A reading settled: `refused` is the version that stands refused, None when none does. The time of a refusal stays
-    while the same version is only read again within `AGAIN_S`."""
-    async with store_session(context.pool) as conn:
-        if refused is None:
-            await conn.execute("DELETE FROM runner.login_refusal WHERE id = %s", (record_id,))
+async def settled(context: Any, record_id: str, version: int, now: float, *, refused: bool) -> None:
+    """A reading of `version` settled; `refused`: it stands refused. The marks up to that version end, one of a later
+    version stays (module docstring). The time of a refusal stays while the same version is only read again before its
+    regular reading."""
+    async with store_session(context.pool) as conn, conn.transaction():
+        if not refused:
+            await conn.execute(
+                "UPDATE runner.login_refusal SET"
+                " renewed_version = CASE WHEN renewed_version > %(version)s THEN renewed_version END,"
+                " refused_at = CASE WHEN refused_version > %(version)s THEN refused_at END,"
+                " refused_version = CASE WHEN refused_version > %(version)s THEN refused_version END"
+                " WHERE id = %(id)s",
+                {"id": record_id, "version": version},
+            )
+            await conn.execute(
+                "DELETE FROM runner.login_refusal"
+                " WHERE id = %s AND renewed_version IS NULL AND refused_version IS NULL",
+                (record_id,),
+            )
             return
         at = datetime.fromtimestamp(now, UTC)
         await conn.execute(
             "INSERT INTO runner.login_refusal AS r (id, refused_version, refused_at)"
             " VALUES (%(id)s, %(version)s, %(at)s)"
-            " ON CONFLICT (id) DO UPDATE SET renewed_version = NULL, refused_version = EXCLUDED.refused_version,"
+            " ON CONFLICT (id) DO UPDATE SET"
+            " renewed_version = CASE WHEN r.renewed_version > EXCLUDED.refused_version THEN r.renewed_version END,"
+            " refused_version = EXCLUDED.refused_version,"
             " refused_at = CASE WHEN r.refused_version = EXCLUDED.refused_version"
-            " AND EXCLUDED.refused_at - r.refused_at < make_interval(secs => %(again)s)"
+            " AND EXCLUDED.refused_at - r.refused_at < make_interval(secs => %(pause)s)"
             " THEN r.refused_at ELSE EXCLUDED.refused_at END",
-            {"id": record_id, "version": refused, "at": at, "again": AGAIN_S},
+            {"id": record_id, "version": version, "at": at, "pause": _pause()},
         )
