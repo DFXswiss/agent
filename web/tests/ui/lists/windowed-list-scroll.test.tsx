@@ -112,8 +112,13 @@ describe('a list that brings rows while scrolling', () => {
     const onLoadMore = vi.fn();
     const paging = { hasMore: true, onLoadMore, loading: false };
     const list = render(view({ items: make(9), ...paging, failed: true }));
-    // rows that are loaded still come
+    // rows that are loaded still come, also for the Tab key: the end is no failed one yet
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByTestId('list.older')).toHaveAttribute('tabindex', '0');
+    expect(screen.getByRole('group', { name: 'Loading…' })).toBe(screen.getByTestId('list.older'));
+    act(() => screen.getByTestId('list.older').focus());
+    expect(shown()).toEqual(span(0, 6));
+    expect(onLoadMore).not.toHaveBeenCalled();
     list.rerender(view({ items: make(4), ...paging, failed: true }));
     expect(screen.getByRole('alert')).toHaveTextContent('The next entries could not be loaded.');
     expect(shown()).toEqual(span(0, 4));

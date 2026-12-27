@@ -25,7 +25,7 @@ import pytest
 
 from agent_doubles.model import ModelDouble
 from agent_doubles.model.scenario import parse_scenario
-from agent_guest import sessions, tmux
+from agent_guest import harness, sessions, tmux
 from agent_guest.clock import uuid7
 from agent_guest.config import GuestConfig, load_config
 from agent_guest.control import ControlService
@@ -147,6 +147,8 @@ def start_units(tmp_path: Path, guest: Guest) -> Iterator[StartUnits]:
         token.chmod(0o600)
         rules = tmp_path / "RULES.md"
         rules.write_text(RULES)
+        for reference in (harness.TOPICS_DIR, harness.OPERATIONS_DIR):
+            (tmp_path / reference).mkdir(exist_ok=True)
         MCP_CONFIG.parent.mkdir(mode=0o755, exist_ok=True)
         MCP_CONFIG.write_text(
             # as images/mcp.json: the API unit answers tools/list only with the session's token, and the first

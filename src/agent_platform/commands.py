@@ -100,9 +100,15 @@ class Context:
                 b64u_decode(root, 32)
             except CryptoError:
                 raise PlatformError("invalid_argument") from None
-        from agent_platform import convert  # noqa: PLC0415 - the conversion builds on the command modules
+        from agent_platform import convert, missionclaim  # noqa: PLC0415 - both build on the command modules
 
-        return convert.ensure(Account.open(self.home, root))
+        account = convert.ensure(Account.open(self.home, root))
+        try:
+            missionclaim.declare(account, args, self)
+        except PlatformError:
+            account.close()
+            raise
+        return account
 
 
 def with_account(work: Work, around: Around | None = None) -> Handler:
@@ -131,6 +137,12 @@ def text_argument(args: argparse.Namespace, context: Context, name: str = "text"
 def _root_option() -> Parser:
     common = Parser(add_help=False)
     common.add_argument("--platform-root-key", help="platform root key (b64u) instead of the one from the pairing")
+    common.add_argument(
+        "--as",
+        dest="as_name",
+        metavar="NAME",
+        help="the name of this session among the user's orchestrators (`mission lead`; default AGENT_PLATFORM_LEAD)",
+    )
     return common
 
 

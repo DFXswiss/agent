@@ -290,7 +290,7 @@ LATER_FILE = (
 """The time of a token file's newest read row when it is later than the read sample a step found (`at`): its sample is
 gone, or a push stored it after the step looked (`_newest_file`)."""
 NEXT_NEWEST_RECORD = (
-    "SELECT w.credential_id, w.owner_id, w.at FROM hub.subscription_newest w"
+    "SELECT w.credential_id, w.owner_id FROM hub.subscription_newest w"
     " WHERE (w.credential_id, w.owner_id) > (%(id)s, %(owner)s) ORDER BY w.credential_id, w.owner_id LIMIT 1"
 )
 """The next newest row of a record and owner, one probe of the primary key."""
@@ -299,10 +299,12 @@ NEXT_NEWEST_FILE = (
     " ORDER BY w.device_id, w.label LIMIT 1"
 )
 """The next device and token file with a newest row, the same way."""
-LEFT_RECORD = (
-    "DELETE FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s AND at = %(at)s"
+RECORD_ROW_LOCK = (
+    "SELECT 1 FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s FOR UPDATE SKIP LOCKED"
 )
-"""The newest row of a record and owner without a sample, as it was found: one a write took on since stays."""
+"""The newest row of a record and owner; none while a write of a sample of the pair holds it."""
+LEFT_RECORD = "DELETE FROM hub.subscription_newest WHERE credential_id = %(id)s AND owner_id = %(owner)s"
+"""The newest row of a record and owner without a sample."""
 LEFT_FILE = "DELETE FROM hub.operator_newest WHERE device_id = %(device)s AND label = %(label)s"
 """The newest rows of a device's token file without a sample."""
 CHECK_STAGES = 4
@@ -859,8 +861,9 @@ def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
     no other step holds (a record's first, then a token file's) of a record (a file) whose lock the step gets, locked to
     the commit; every step the sample of its bucket changes, written as the write path writes them (`_write_record`,
     `_write_file`: the same lookups and the same function, without the bound); the row deleted. The rows written (0 for
-    a bucket without a sample any more); None when no row is left to take or the step tried `GAP_TRIES` locks a request
-    held: then the step has written nothing.
+    a bucket without a sample any more, and 0 as well when the step tried `GAP_TRIES` locks a request held: then it has
+    written nothing, and the next step of the pass goes on past them with the same `busy`); None when no row is left
+    to take.
 
     The step tries the lock of `STEP_LOCK` without waiting (`TRY_LOCK`) before it reads a sample. A request takes the
     same lock before it stores a sample of the record (`lock_record`, `lock_file`) and holds it to its commit, so while
@@ -870,8 +873,8 @@ def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
     that stores several samples never waits in a circle with it (Review 2 of #2981), and a request waits at most for
     one step. A record (a file) whose lock a request holds goes into `busy` and its gap rows stay: the step goes on
     with the next record, and so do the later steps of the pass that share `busy`, so a record a request holds again
-    and again never holds up the gaps of the others (Review 2 of #2981 at 585f5a9f); the next pass, with a new `busy`,
-    tries it first again."""
+    and again never holds up the gaps of the others (Review 2 of #2981 at 585f5a9f), also when more than `GAP_TRIES`
+    of them are held at once (Review 2 of #2981 at 3c393783); the next pass, with a new `busy`, tries it first again."""
     held = Busy.none() if busy is None else busy
     for _ in range(GAP_TRIES):
         found = connection.execute(GAP_NEXT_RECORD, {"records": held.records}).fetchone()
@@ -901,7 +904,7 @@ def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
             written = _write_file(connection, found[0], found[1], sample[0], sample[1], near=False)
         connection.execute(GAP_DONE_FILE, params)
         return written
-    return None
+    return 0  # every try met a held lock: rows are left, so the pass goes on (Review 2 of #2981 at 3c393783)
 
 
 Found = dict[tuple[int, datetime], tuple[datetime, bool, float | None, float | None]]
@@ -1052,8 +1055,8 @@ def check_newest(connection: Connection, place: Checked) -> tuple[Checked, int]:
     these rows (ADR-906 section 12, invariant 6). So stage 0 writes the row of the next pair of record and owner with a
     sample, stage 1 those of the next device and token file, as the backfill writes them, and stages 2 and 3 go over
     the rows themselves and remove the next pair's when no sample of it is stored any more. A pair whose rows are right
-    changes none. While another transaction holds the backfill's cursor row (`CHECK_STATE`), or a push of the device
-    runs, the step does nothing and stays at its place."""
+    changes none. While another transaction holds the backfill's cursor row (`CHECK_STATE`) or the row to remove, or a
+    push of the device runs, the step does nothing and stays at its place."""
     if connection.execute(CHECK_STATE).fetchone() is None:
         return place, 0
     changed: int | None
@@ -1070,17 +1073,31 @@ def check_newest(connection: Connection, place: Checked) -> tuple[Checked, int]:
     return going or Checked(place.stage + 1), changed
 
 
-def _left_record(connection: Connection, record: UUID | None, owner: UUID | None) -> tuple[dict[str, Any] | None, int]:
+def _left_record(
+    connection: Connection, record: UUID | None, owner: UUID | None
+) -> tuple[dict[str, Any] | None, int | None]:
     """The pair of record and owner of the newest row after the given one (None: of the first), its row removed when no
-    sample of the pair is stored; the pair (None: there is none after) and how many rows went. A sample stored after
-    the look took the row to its own time, so the row found is no longer there to remove (`LEFT_RECORD`)."""
+    sample of the pair is stored; the pair (None: there is none after) and how many rows went, None when a write holds
+    the row (`_hold_record_row`): it may still roll back, so the step tries the pair again. The samples are looked for
+    again once the step holds the row: a write stores its sample before it takes the row, so the second look finds one
+    that committed since, and one still running writes its row after the step."""
     found = connection.execute(NEXT_NEWEST_RECORD, {"id": record or NIL, "owner": owner or NIL}).fetchone()
     if found is None:
         return None, 0
     pair = {"id": found[0], "owner": found[1]}
     if connection.execute(RECORD_LAST, pair).fetchone() is not None:
         return pair, 0
-    return pair, connection.execute(LEFT_RECORD, {**pair, "at": found[2]}).rowcount
+    if not _hold_record_row(connection, pair):
+        return pair, None
+    if connection.execute(RECORD_LAST, pair).fetchone() is not None:
+        return pair, 0
+    return pair, connection.execute(LEFT_RECORD, pair).rowcount
+
+
+def _hold_record_row(connection: Connection, pair: dict[str, Any]) -> bool:
+    """Whether the step holds the pair's newest row until its commit (`RECORD_ROW_LOCK`): not while a write of a sample
+    of the pair has it."""
+    return connection.execute(RECORD_ROW_LOCK, pair).fetchone() is not None
 
 
 def _left_file(
