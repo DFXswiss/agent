@@ -401,10 +401,14 @@ def test_the_twenty_first_active_one_is_refused(
 ) -> None:
     monkeypatch.setattr(approval_passkeys, "PER_USER", 2)
     register(browser, client, account)
-    register(browser, client, account)
-    started = begin(browser, client, account).json()
-    refused = finish(client, started, browser.authenticator.create(started["options"]))
+    # two registrations opened below the limit: the first takes the last place, the second is refused at its end
+    last, late = (begin(browser, client, account).json() for _ in range(2))
+    assert finish(client, last, browser.authenticator.create(last["options"])).status_code == 200
+    refused = finish(client, late, browser.authenticator.create(late["options"]))
     assert (refused.status_code, refused.json()["error"]) == (413, "quota_exceeded")
+    # at the limit the hub says so before the person makes a passkey it would not take
+    early = begin(browser, client, account)
+    assert (early.status_code, early.json()["error"]) == (413, "quota_exceeded")
 
 
 def test_a_registration_of_an_id_held_by_a_parallel_one_is_refused_without_waiting(

@@ -329,9 +329,10 @@ describe('one signature with an approval passkey', () => {
     const made = await world();
     await made.put(made.text);
     const auth = await approvalAuthenticator(RP, ORIGIN);
-    const toKey = async (raw: { id: string; point: string }): Promise<ApprovalKey> => {
+    const toKey = async (kind: ApprovalKey['kind'], raw: { id: string; point: string }): Promise<ApprovalKey> => {
       const point = b64uDecode(raw.point);
       return {
+        kind,
         credentialId: raw.id,
         createdAt: NOW,
         fingerprint: await fingerprint(skKeyBlob(point, RP)),
@@ -339,8 +340,9 @@ describe('one signature with an approval passkey', () => {
         point,
       };
     };
-    const first = await toKey(await auth.add(new Uint8Array([1, 1, 1])));
-    const second = await toKey(await auth.add(new Uint8Array([2, 2, 2])));
+    // a passkey the person signs in with, and a dedicated key: both sign in the same way
+    const first = await toKey('sign-in', await auth.add(new Uint8Array([1, 1, 1])));
+    const second = await toKey('dedicated', await auth.add(new Uint8Array([2, 2, 2])));
     const client = new FakeClient();
     const hub = new TargetsHub(client, WG, ME);
     hub.serve(TARGET);
