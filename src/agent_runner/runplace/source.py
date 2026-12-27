@@ -451,7 +451,7 @@ class Source:
         out, ask = order.files_to, resultfiles.ask_of(order.files)
         assert out is not None
         assert ask is not None
-        refused: Exception | None = None
+        refused: str | None = None  # the failure's name, never the failure: its traceback holds this frame with the key
         assembler: seal.Assembler | None = None
         sink: BinaryIO | None = None
         try:
@@ -462,7 +462,7 @@ class Source:
             assembler = seal.Assembler(key, fields, archive)
             sink = sealfile.open_write(out)
         except (CryptoError, OSError) as error:
-            refused = error
+            refused = type(error).__name__
         try:
             while True:
                 kind, body = await stream.receive(socket, stream.PAIR_SECONDS)
@@ -474,7 +474,7 @@ class Source:
                     try:
                         await bulkio.run(sink.write, assembler.add(*stream.part_body(body)))
                     except (CryptoError, OSError) as error:
-                        refused = error
+                        refused = type(error).__name__
         except stream.StreamBroken:
             with contextlib.suppress(OSError):  # a later delivery may bring no archive: no part of this one stays
                 await bulkio.run(out.unlink)
@@ -484,12 +484,12 @@ class Source:
                 try:
                     sink.close()
                 except OSError as error:
-                    refused = error
+                    refused = type(error).__name__
         if refused is None and assembler is not None:
             with contextlib.suppress(CryptoError):
                 assembler.done()
                 return
-        cause = CryptoError.__name__ if refused is None else type(refused).__name__
+        cause = refused or CryptoError.__name__
         self.log(f"runner.runplace files_refused placement_id={fields['placement_id']} error={cause}")
         with contextlib.suppress(OSError):
             await bulkio.run(out.unlink)

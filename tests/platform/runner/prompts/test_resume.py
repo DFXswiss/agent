@@ -19,6 +19,7 @@ from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
 from agent_runner.sessions.desired import vm_choice
 from agent_runner.sessions.extensions import RequestAmender
 
+from ..held import no_frame_kept
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, desired, session_id, wire
 from .kit import CLAUDE_ID, MODEL, PromptGuest, add_prompt, pull, run, setup
@@ -268,6 +269,24 @@ def test_resume_failure_reasons(rig: Rig) -> None:
 
     for case in (body, protocol, wrong_answer, capacity, other_vm, unreachable_vm, unexpected):
         run(rig, case)
+
+
+@pytest.mark.parametrize(
+    ("kind", "outcome"), [("refused", "vm_start_failed"), ("unexpected", "agent_start_failed")]
+)
+def test_a_resume_without_a_vm_leaves_no_failure_behind(rig: Rig, kind: str, outcome: str) -> None:
+    """The failure of the VM's choice waits in the frame for the session's move to `resuming`: kept there, it would hold
+    the session's desired entry until a garbage collection."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        session = await pk.session(await pk.add_session(state="suspended"))
+        pk.kit.vms.error = RunnerError("lima_failed", "x") if kind == "refused" else ValueError("boom")
+        with no_frame_kept(Resumer._resume_once):
+            assert await Resumer(pk.kit.session_env).resume(session) == outcome
+            pk.kit.vms.error = None  # the kit's own name of it
+
+    run(rig, body)
 
 
 def test_a_resume_whose_order_is_refused_answers_retry_and_never_waits(rig: Rig) -> None:

@@ -27,6 +27,8 @@ from agent_runner.runplace import seal, source, stream
 from agent_runner.runplace.source import Keys, Order, Source
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
+from ..held import no_frame_kept
+
 SESSION, TASK, OPERATION, PLACEMENT, TARGET, OWN = (f"0193002d-0000-7000-8000-00000000000{n}" for n in range(1, 7))
 ORDER = Order(
     session_id=SESSION,
@@ -504,7 +506,8 @@ def test_the_files_of_a_run_come_after_its_result_and_a_broken_archive_never_cos
     made.connect = streams(end)
     out = tmp_path / "files.tar"
     wanted = dataclasses.replace(ORDER, files=ASKED, files_to=out)
-    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}  # the transfer's key goes no further
+    with no_frame_kept(Source._files):  # its frame names the transfer's key
+        assert go(made, Path("unused"), order=wanted) == {"state": "passed"}  # the transfer's key goes no further
     assert end.sent == [stream.TAKEN]
     if case == "whole":
         assert sealfile.read_bytes(out) == b"archive"
@@ -580,7 +583,8 @@ def test_a_full_disk_costs_the_files_and_never_the_result(at: str, monkeypatch: 
     made.connect = streams(end)
     monkeypatch.setattr(sealfile, "open_write", opened)
     wanted = dataclasses.replace(ORDER, files=ASKED, files_to=Path("gone/files.tar"))
-    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
+    with no_frame_kept(Source._files):
+        assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
     assert end.sent == [stream.TAKEN]
     assert logs == [f"runner.runplace files_refused placement_id={PLACEMENT} error=OSError"]
 

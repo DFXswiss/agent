@@ -515,7 +515,9 @@ def kept_names(source: str) -> list[int]:
 
 
 @pytest.mark.parametrize(
-    "package", ["cfpages", "ci", "dfxdebug", "github", "loki", "mail", "operations", "telegram", "vaultuse"]
+    "package",
+    ["cfpages", "ci", "credentials", "dfxdebug", "github", "loki", "mail", "operations", "prompts", "runplace"]
+    + ["telegram", "vaultuse", "vm"],
 )
 def test_no_module_that_calls_out_keeps_the_name_of_a_failure(package: str) -> None:
     kept_one = "def f():\n    code, e = 1, E()\n    raise e\n"

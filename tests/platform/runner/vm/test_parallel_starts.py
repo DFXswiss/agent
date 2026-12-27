@@ -9,6 +9,7 @@ Lima is the fake of `guests.py`; `Gate` holds its calls of one kind until the te
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
 import uuid
@@ -22,6 +23,7 @@ from agent_runner.vm import lifecycle
 from agent_runner.vm.claims import Claims, Work
 from agent_runner.vm.lifecycle import Bond, VmManager
 
+from ..held import no_frame_kept
 from .guests import ORG, WG_A, WG_B, Harness
 from .test_placement import FULL, measured, new_session, placements, sessions, settings
 
@@ -223,6 +225,50 @@ def test_a_start_that_gets_no_turn_to_give_room_back_is_refused_when_the_hub_pla
     assert [line for line in logged(harness, "vm.slot_refused") if "room_wait_ms" in line] == [
         {"wg_id": WG_A, "reason": "memory", "room_wait_ms": 50}
     ]
+
+
+def test_a_start_refused_for_want_of_a_turn_leaves_no_failure_behind(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    harness.physical_mib = 32768
+    monkeypatch.setattr(lifecycle, "LOCK_WAIT_S", 0.05)
+
+    async def body(manager: VmManager) -> bool:
+        session_id = new_session(harness)
+        async with manager.room_lock:
+            with no_frame_kept(VmManager._room_turn), contextlib.suppress(RunnerError):
+                await manager.ensure_vm(ORG, WG_A, session_id=session_id, task_id=str(uuid.uuid4()))
+                return False
+        return True
+
+    assert harness.run(body)
+
+
+def test_a_start_cancelled_while_it_waits_for_another_one_leaves_no_frame_behind(harness: Harness) -> None:
+    """`Joining` tells `ensure_vm` what to wait for: with the traceback of its way there it would hold the frames of
+    the choice, and they it, once the wait fails."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    first, second = new_session(harness), new_session(harness)
+    clones = Gate(harness, "clone")
+
+    async def body(manager: VmManager) -> None:
+        making = start(manager, first)
+        await clones.called()
+        with no_frame_kept(VmManager._place):
+            waiting = start(manager, second)
+            await until(lambda: bool(logged(harness, "vm.start_waits")))
+            waiting.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await waiting
+            assert waiting.cancelled()
+            del waiting
+        clones.open()
+        await making
+
+    harness.run(body)
 
 
 def test_a_cancelled_start_frees_its_vm_and_the_lock(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
