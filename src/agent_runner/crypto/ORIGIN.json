@@ -175,7 +175,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
-      "sha256": "c6d12bb9fb787326cbbf3108809d3a9ab3ecff2dd7b9f19252f4cb03aa0d4a2e",
+      "sha256": "77fea3e31001bdc03bfb04c9e51be110de62592a769e0530055204492a14bfed",
       "source": "src/agent_hub/crypto/encoding.py"
     },
     {
@@ -259,7 +259,7 @@
     {
       "adaptations": [],
       "copy": "src/agent_runner/crypto/log/entries.py",
-      "sha256": "26feee3476dd425062d98f94ece3fc306a0f5858f88b27efbb7885367c3a35cd",
+      "sha256": "a8b6866a45c399acd9c437bc3ebf7b313a8a2d4052c345db153f16555133e3b9",
       "source": "src/agent_hub/log/entries.py"
     },
     {
@@ -294,7 +294,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/log/vectors.py",
-      "sha256": "6a22df8a012c3fa111aba2a6d12e50a3ba069bb405636969a8ea1dbd82c61efe",
+      "sha256": "54bf5be629cd1389ee5d22984d7c1c0bc26259aa2e943afc397bb7c1ef6aa681",
       "source": "src/agent_hub/log/vectors.py"
     },
     {
@@ -405,7 +405,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/vectors.py",
-      "sha256": "e90e0bcb8714942e945950d19f07cd45c28243708c530af37b0966f6d6260f5a",
+      "sha256": "9383d3120bf0babeb969f176add7cb65fbc43415c8fc321aca017d005545560b",
       "source": "src/agent_hub/crypto/vectors.py"
     },
     {
@@ -502,8 +502,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/log/test_vectors_log.py",
-      "copy_sha256": "c163eb33aee8e0eb3f4395f5af8299be0ee243e654b77f97392270ab93be8ee5",
-      "sha256": "9fb6f02dde210ef35084be861ed501479299f81af140bec0156fb2a6d3bd3f45",
+      "copy_sha256": "0dc457b008c94e932a84d5a53626b434b2b3ba49a34c6b9a738eb3c2be130b0f",
+      "sha256": "b597c31dcc93284f1e776671b8ece523cf4d5d1b392f624a8de7965c64bba73c",
       "source": "tests/platform/hub/log/test_vectors_log.py"
     },
     {
@@ -592,8 +592,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/test_parse_time.py",
-      "copy_sha256": "7f274cc9009584109bfd9c7708cbeca5c9a722958496e40b270dfd75c96b5c2f",
-      "sha256": "28cb257cd06e4f45cee0300bece77b243f522646b87158b284615f9bbe68580f",
+      "copy_sha256": "09d9d4a97f99f47591ea446c3b195c1daed3eac1a6b0645839c39c84796e7dad",
+      "sha256": "12752305a39f7fad662d364be771f26012eb6902a9187e6937f06921ee13742d",
       "source": "tests/platform/hub/crypto/test_parse_time.py"
     },
     {

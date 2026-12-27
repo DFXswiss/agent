@@ -429,8 +429,6 @@ class HubFake:
         capacity = {
             "vm_memory_budget_mib": 8192,
             "vm_memory_used_mib": 0,
-            "vm_slots_total": 4,
-            "vm_slots_free": 4,
             "pool_ready": 1,
         }
         extra = {"agent_version": "1.0.0", "os": "linux", "arch": "arm64", "capacity": capacity}
@@ -1418,7 +1416,7 @@ class HubFake:
         ]
         total = {name: sum(entry["summary"][name] for entry in each) for name in SUMMARY_FIELDS}
         # the caller's subscriptions that ask their owner to act, counted by the hub (none in this double)
-        return 200, {"total": total, "orgs": each, "subscription_requests": 0}
+        return 200, {"total": total, "orgs": each, "subscription_requests": 0, "org_subscription_requests": 0}
 
     def r_me_open_steps(self, request: Request, body: Any) -> tuple[int, Any]:
         """`GET /v1/me/open-steps` (OPEN-STEPS): the assigned tasks that wait for the caller, urgent ones first."""

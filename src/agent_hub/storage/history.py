@@ -8,7 +8,7 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
   `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
   update that changed a watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's
-  arguments.
+  arguments. The updates of `credential` have a trigger per statement of their own (`CREDENTIAL_UPDATES`).
 - `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
   typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
   they are and are moves now: a live table stays small for its readers. Since migration `NARROWED_BY` (owner's
@@ -138,6 +138,10 @@ _OWN_TEXT_KINDS = (
 )
 """The credential kinds that are the user's own text, no secret: their history keeps the sealed text
 (`credential`)."""
+CREDENTIAL_UPDATES = ("ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
+"""The arguments of `hub.keep_credential_updates()`, the history of every updated credential record of another kind: the
+excluded columns, and the kinds it leaves to `credential_history_rules`. It runs once per statement, since the end of a
+rotation updates up to 422 records in one (ADR-1191, migration `20261227125214_credential_update_history`)."""
 
 AGENT_SECRETS = ("bundle_ct", "user_ct", "handover_ct", "handover_sig", "claim_hash", "nonce")
 AGENT_WATCHED = (
@@ -223,6 +227,11 @@ history keeps what a new request or a clearing replaces on the row itself."""
 SESSION_OUTSIDE_CLAIM = ("outside_claimed_at", "outside_claim_position")
 """The newest claim of a start outside the permitted model access (0108_outside_claims, loki/claims.py): a new claim
 replaces it and a later transition clears its position; the history keeps every value replaced or cleared."""
+SESSION_REASON = ("state_reason",)
+"""Why a session is in its state (20261227221201_session_history_state_reason): why a child waits without a device is
+replaced by the next judgement and cleared by its placement (`sessions/child_retry.py` `keep_reason`, `place`) without a
+transition or an audit row, so only the history keeps it."""
+SESSION_WATCHED = SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM + SESSION_REASON
 
 HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
     {
@@ -337,10 +346,13 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_rules",
                 timing="BEFORE",
             ),
+            # their updates write the same rows once per statement, not once per record: the trigger
+            # `credential_history_updates` of `hub.keep_credential_updates()` (`CREDENTIAL_UPDATES`)
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
                 excluded=("ct", "record_digest"),
+                events="DELETE",
                 when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",
             ),
@@ -384,6 +396,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_current_name": (Kept(ORG, ("org_id",)),),
         # when the hub merges, per repository and base, overwritten by an admin's change (ADR-1153)
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
+        # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
+        "pull_person_wait": (Kept(ORG, ("pull_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -432,9 +446,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the placements of a work VM on a device (ML-18, 20261222222426_work_placement): the table is the only record
         # of a placement's life (no audit row of its own, audit/generic_routes.py), so every change of its state is
-        # kept; a report that only renews the lease calls no trigger function; the hub deletes no row
+        # kept, and so is the time since when its source no longer named it, which a later list of the source clears
+        # (`missing_since`, 20261227132217_work_placement_missing); a report that only renews the lease calls no
+        # trigger function; the hub deletes no row
         "work_placement": (
-            Kept((("session", "session_id"),), ("id",), watched=("state",), events="UPDATE", changed=True),
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("state", "missing_since"),
+                events="UPDATE",
+                changed=True,
+            ),
         ),
         # the minimal VM launcher (ADR-2020, ML-03, 20261222201830_launcher_orders): an order ends once (its state), and
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
@@ -491,20 +513,20 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
-        # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
-        # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
+        # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
+        # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="UPDATE",
                 changed=True,
             ),
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="DELETE",
                 suffix="history_delete",
             ),
@@ -847,6 +869,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # written
         "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
         "core_list_row": (Kept(ORG, ("repo_id", "branch", "list", "entry")),),
+        # the tests the code skips by a marker (ADR-3234, 20261227094500_core_skips)
+        "core_skip_read": (Kept(ORG, ("repo_id",), bumped=("started_at",)),),
+        "core_skip": (Kept(ORG, ("repo_id", "path", "line")),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
@@ -1287,6 +1312,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "a device's averaged CPU and memory per chart step, replaced only by their recomputation; the rollups are"
             " in metric_rollup and metric_rollup_removed (monitoring.rollup.STEP_FILL)",
         ),
+        "fleet_device_step": (
+            "3c",
+            "the sums of a device's load measurements per chart step, replaced only by their recomputation; the"
+            " measurements are in the append-only device_load (platform.fleet_steps, 20261226213000_fleet_steps)",
+        ),
+        "fleet_platform_step": (
+            "3c",
+            "the load and the work of the platform per chart step, replaced only by their recomputation; the device"
+            " steps are in fleet_device_step, the rollups in metric_rollup and metric_rollup_removed"
+            " (platform.fleet_steps, 20261226213000_fleet_steps)",
+        ),
         "subscription_step": (
             "3c",
             "the figure of a record's newest sample of an owner at the end of each step, as the previous hub code"
@@ -1453,6 +1489,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261227003000_org_member_span_fill_seed), else written by the job's first pass and moved by the fill"
             " (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore keeps the seeded"
             " row",
+        ),
+        "fleet_step_cursor": (
+            "cursor",
+            "one row, the cursor of the pass of the fleet's steps and its back-fill, seeded by its migration and moved"
+            " by each pass (platform.fleet_steps, 20261226213000_fleet_steps); not exported, so a restore keeps the"
+            " seeded row and the hub computes the steps again",
         ),
         "subscription_step_fill": (
             "cursor",
@@ -1696,6 +1738,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261221151506_github_capacity)",
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "core_pull_build_hour": (
+            "additive",
+            "an update only adds builds and requests (20261227154315_core_pull_build_hour)",
+        ),
         "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "github_budget_report": (
             "owner-exception",

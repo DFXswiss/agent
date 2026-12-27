@@ -77,9 +77,10 @@ SCAN_LIMIT = 40
 `_FINISHED_DRAFTS` and `_REVIEWED_ONCE` as well, so up to three times this many rows), the newest build first, and the
 most links it reads of them (`_LINKS_OF`)."""
 ASKED_LIMIT = 1_000
-"""The most pull requests of which one statement asks whose they are (`_REVIEWED_ONCE`), the newest build first, so it
-stays within 100 ms whatever is open: with 12,500 pull requests of members it took up to 105 ms without this bound and
-13 ms with it. An older one comes up again as soon as its facts are renewed."""
+"""The most pull requests of which one statement asks whose they are (`_REVIEWED_ONCE`), the newest build first: with
+12,500 open pull requests of members with a clean Review 1, far more than are ever open, it took up to 105 ms without
+this bound and stays well within 100 ms with it (`test_hubdecide_timing.py`). The bound limits the question, not the
+read before it, which grows with those pull requests. An older one comes up again as soon as its facts are renewed."""
 ROWS_PER_PULL = 10
 """The newest task links of a pull request `_LINKS_OF` reads (`core_pull_task_pull`): they name the links of the
 sessions that work on it now, and the executor keeps one live request per pull request whichever link orders it, so a
@@ -134,12 +135,13 @@ _REVIEWED_ONCE = (
     "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
-    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at + interval '0' >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f"
     " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated"
-    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
-    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
+    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated{pulls}"
     f" ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT {ASKED_LIMIT}) p"
     f" WHERE {admins.CORE} OR (p.pulls = 'all' AND {_ORDERED})"
     " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
@@ -149,7 +151,11 @@ and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough, but for
 decision holds it, so it takes no place of another one. Whose they are is asked as above (`BY_ADMIN`; under a rule for
 `admins` a merge order does not stand in for it), of the `ASKED_LIMIT` newest at most.
 Read only while the switch `hub_self_merge` is on, through the partial index
-`core_pull_review1_clean`."""
+`core_pull_review1_clean`. The facts are read by their key, one row per pull request of that index (`OFFSET 0` keeps the
+planner from joining the other way round): as a plain join it walked the fresh facts from the newest build on, to stop
+at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304). `+ interval '0'` keeps the
+index on `built_at` out of that read: while the statistics are older than the facts, the planner takes hardly any for
+fresh and read all fresh ones by it for every single pull request (#3323)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"

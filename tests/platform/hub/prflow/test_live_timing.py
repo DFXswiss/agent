@@ -19,7 +19,7 @@ the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
 recorded with the runs (`store._DONE`), the assessor's facts (`facts._FACTS`, and `facts._FACTS_RECORDED` of the
 switch `records_decide`) and the workgroup of the merge handoff
-(`handoff._WORKGROUP`).
+(`handoff._WORKGROUP`, of a pull request whose oldest link alone is one auto-merge would take, behind `CLOSED` ones).
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ import pytest
 from agent_hub.crypto.ids import uuid7
 from agent_hub.prflow import dispatch, facts, handoff, live, store
 from agent_hub.pulls import handoff as pulls_handoff
+from tests.platform.hub.automerge.test_opt_out_timing import TAG
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
@@ -52,6 +53,7 @@ BRANCHES = 2_000
 READIES = 200
 CHANGES = 2_000
 TASKS = 5_000
+CLOSED = 2_000
 DRIVERS = 20
 BRANCH = "release/1000"
 ORG = UUID("01930000-0000-7000-8000-000000000005")
@@ -64,6 +66,8 @@ SEEDED = (
     "hub.core_pull_intent_run",
     "hub.core_branch",
     "hub.core_pull_change",
+    "hub.pr_link",
+    "hub.pr_involvement",
     "hub.task",
     "hub.task_mode",
 )
@@ -127,6 +131,7 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         (ORG, repo, CHANGES, PULLS // 2, PULLS, now, OLD),
     )
     _tasks(owner, repo, now)
+    _links(owner, repo, now)
     return repo
 
 
@@ -173,6 +178,36 @@ def _tasks(owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
         " SELECT gen_random_uuid(), %s, %s, CASE WHEN n <= %s THEN %s ELSE 1 + n %% %s END, md5('t' || n)::uuid,"
         " 'title', %s FROM generate_series(1, %s::integer) AS n",
         (ORG, repo, DRIVERS, PULLS // 4, PULLS, now, TASKS),
+    )
+
+
+def _links(owner: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
+    """`CLOSED` links of one pull request, each owned by a closed task and with an involvement of its own, and behind
+    them the oldest link, whose task is open; beside them as many links of the other pull requests."""
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, status, closed_at, created_at, state_at,"
+        " last_activity_at) SELECT md5('c' || n)::uuid, %s, %s, %s, 'closed', 'completed', %s, %s, %s, %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, ORG, ORG, now, now, now, now, CLOSED),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        f" SELECT %s, 1, {TAG.format(i='n')}, CASE WHEN n < %s THEN md5('c' || n)::uuid"
+        " ELSE md5('t' || (n - %s + 1))::uuid END, gen_random_uuid(), %s FROM generate_series(1, %s::integer) AS n",
+        (ORG, CLOSED, CLOSED, now, 2 * CLOSED),
+    )
+    owner.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT md5('v' || tag)::uuid, wg_id, epoch, tag, task_id, session_id, 'created', repeat('A', 379), %s, %s"
+        " FROM hub.pr_link WHERE wg_id = %s",
+        (now, now, ORG),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        f" SELECT md5('v' || {TAG.format(i='n')})::uuid, %s, %s, CASE WHEN n <= %s THEN %s ELSE 1 + n %% 1000 END,"
+        " CASE WHEN n < %s THEN md5('c' || n)::uuid ELSE md5('t' || (n - %s + 1))::uuid END, gen_random_uuid(),"
+        " 'created', 'operation', %s::timestamptz - n * interval '1 second' FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, CLOSED, PULLS // 2, CLOSED, CLOSED, now - timedelta(hours=1), 2 * CLOSED),
     )
 
 
@@ -295,12 +330,8 @@ def _named(writer: psycopg.Connection[Any], repo: UUID, now: datetime) -> None:
 
     pull = store.read_pull(writer, repo, middle)
     assert pull is not None
-    # the links name tasks of no workgroup here: the read walks every link of the pull request, its worst case
-    links = writer.execute(
-        "SELECT count(*) FROM hub.core_pull_task WHERE repo_id = %s AND number = %s", (repo, middle)
-    ).fetchone()
-    assert links is not None
-    assert links[0] >= LINKS
+    # the only link auto-merge would take is the oldest, behind `CLOSED` newer ones of closed tasks: the worst case
+    assert handoff.workgroup(writer, pull) == ORG
     _each_call("workgroup", lambda: handoff.workgroup(writer, pull))
 
 

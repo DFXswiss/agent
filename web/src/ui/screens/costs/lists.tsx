@@ -9,7 +9,6 @@ import { SORT_KEY } from '../../../core/calm/query';
 import { formatCompact, formatNumber } from '../../../core/i18n';
 import { type ModelRow, type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
 import { TASK_STATES } from '../../../core/tasks/countdown';
-import type { SortDef } from '../../calm/FullListPage';
 import { Meter } from '../../calm/Meter';
 import { SortArrow } from '../../calm/ResponsiveTable';
 import type { Column } from '../../calm/ResponsiveTable';
@@ -89,7 +88,7 @@ function TableHead({ grid, children }: { readonly grid: string; readonly childre
 function Col({ name, num = false, sort }: { readonly name: string; readonly num?: boolean; readonly sort?: string }) {
   const { t } = useI18n();
   const [value, setValue] = useQueryParam(SORT_KEY);
-  if (sort === undefined) return <span className={num ? 'text-right' : undefined}>{name}</span>;
+  if (sort === undefined) return <span>{name}</span>;
   // the hub's default (computed costs, highest first) stands without a key in the address
   const current = value === '' || value === null ? 'computed_desc' : value;
   const direction = current === `${sort}_desc` ? 'desc' : current === `${sort}_asc` ? 'asc' : null;
@@ -179,21 +178,11 @@ export function ModelHead() {
 
 export const modelAttributes = (row: ModelRow) => ({ 'data-model': row.modelId ?? '' });
 
-/** A row keeps its place: the hub has ordered the list (the client orders nothing, E-58). */
-const hubOrder = (): number => 0;
-
-/** The order control of a full list (`FullListPage` `sorts`, `?sort=` in the address) over the hub's `orders`: the
- *  chosen order goes to the hub, which answers the rows in it; each choice keeps the rows as the hub sent them. */
-export function useHubSort<T, S extends string>(
-  orders: readonly S[],
-): { readonly sort: S; readonly sorts: readonly SortDef<T>[] } {
-  const { t } = useI18n();
+/** The order of a full list, one of the hub's `orders` (`?sort=` in the address, chosen at the list's head): it goes to
+ *  the hub, and the rows stay as the hub sent them (the client orders nothing, E-58). */
+export function useHubSort<S extends string>(orders: readonly S[]): S {
   const [value] = useQueryParam(SORT_KEY);
-  const sorts = useMemo(
-    () => orders.map((id) => ({ id, label: t(`costs.sort.${id}`), compare: hubOrder })),
-    [orders, t],
-  );
-  return { sort: sortOf(orders, value), sorts };
+  return sortOf(orders, value);
 }
 
 /** The text a search of a list of tasks matches: the task's number and its responsible person (the hub reads no
@@ -305,9 +294,8 @@ export function PersonHead() {
 }
 
 /** The columns of the people of the overview's card table (the DFX Work design): the person with the link to the
- *  person's page, the hub's number of tasks, the real and the computed amount apart and labeled, and the hub's share of
- *  the computed costs as the design's meter. Every column orders the rows the page holds; without a choice they
- *  stand in the hub's order. */
+ *  person's page, the hub's number of tasks, the real and the computed amount apart and labeled (the share stands in the
+ *  full list). Every column orders the rows the page holds; without a choice they stand in the hub's order. */
 export function usePersonColumns(): Column<PersonItem>[] {
   const { t, locale } = useI18n();
   const money = useMoney();
@@ -359,30 +347,14 @@ export function usePersonColumns(): Column<PersonItem>[] {
         ),
         sortValue: (item) => item.person.computedMicroUsd,
       },
-      {
-        id: 'share',
-        header: t('costs.col.share'),
-        kind: 'extra',
-        numeric: true,
-        sortable: true,
-        cell: (item) => (
-          <Meter
-            value={Math.round(item.person.computedShare * 100)}
-            max={100}
-            label={t('costs.share.person', { name: item.name, kind: t('costs.kind.computed') })}
-            testId="costs.person.computed-share"
-          />
-        ),
-        sortValue: (item) => item.person.computedShare,
-      },
       { id: 'menu', header: t('costs.col.actions'), kind: 'menu', cell: (item) => <PersonMenu item={item} /> },
     ],
     [t, locale, money],
   );
 }
 
-/** The columns of the tasks of the overview's card table: the task, its responsible person, the real and the computed
- *  amount apart and labeled. */
+/** The columns of the tasks of the overview's card table: the task, the real and the computed amount apart and labeled
+ *  (its responsible person stands in the full list). */
 export function useTaskColumns(): Column<TaskItem>[] {
   const { t } = useI18n();
   const money = useMoney();
@@ -395,17 +367,6 @@ export function useTaskColumns(): Column<TaskItem>[] {
         sortable: true,
         cell: (item) => <TaskName task={item.task} org={item.org} />,
         sortValue: (item) => item.task.number,
-      },
-      {
-        id: 'person',
-        header: t('costs.col.person'),
-        kind: 'extra',
-        sortable: true,
-        cell: (item) =>
-          item.responsible === null ? null : (
-            <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
-          ),
-        sortValue: (item) => item.responsible?.name ?? null,
       },
       {
         id: 'real',

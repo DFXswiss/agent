@@ -166,6 +166,9 @@ def test_the_access_kind_of_an_item(
     expected: str,
 ) -> None:
     assert tokens.access_of(record, origin, session_access, cost_basis) == expected
+    # the runner cannot name the subscription that served it: no kind is derived from what the session runs on now
+    kept = record is not None and any(record)
+    assert tokens.access_of(record, origin, session_access, cost_basis, True) == (expected if kept else "unknown")
 
 
 # ------------------------------------------------------------------------------------------------- the recording
@@ -191,8 +194,11 @@ def test_every_usage_item_is_recorded_whatever_served_it(meter: Meter) -> None:
     _push(meter, session, elsewhere, triggered_by=reader.id, access_origin="platform", model="m-1")
     _push(meter, session, None, access_origin="operator", model="m-2")  # a token file of the operator
     _push(meter, session, None, triggered_by=meter.scene.stranger.id)  # no prompt of the stranger: the owner's
+    # ADR-103 section 1: the runner cannot say which subscription served it, so the session's access now says nothing
+    _push(meter, session, None, access_origin="own", model="m-3", subscription_unknown=True)
     one = (1, 100, 20, 1000, 30, 1500)
     assert _recorded(meter) == {
+        (writer.id, "unknown", "m-3"): one,
         (writer.id, "own_subscription", "m-1"): (2, 200, 40, 2000, 60, 3000),
         (reader.id, "shared", "m-1"): one,
         (writer.id, "pool", "m-1"): one,
@@ -285,6 +291,7 @@ def scene(meter: Meter) -> dict[str, Actor]:
         _row(meter, slot=slot, person=person, access=access, tokens=used)
     # the writer's own subscription for a task of another organization: private outside the workspace
     _row(meter, slot=_at(9, 5), person=writer, access="own_subscription", tokens=999_999, org=new_id())
+    meter.sum_hours()
     return {"writer": writer, "reader": reader}
 
 
@@ -355,24 +362,25 @@ def test_the_hours_of_the_viewers_clock_and_a_span_without_use(meter: Meter, sce
 
 def test_more_people_than_colours_end_in_one_part_summed_by_the_hub(meter: Meter) -> None:
     """Five people: the three who used most and one part of the other two (`rest`), so no two parts of a bar share one
-    of the four colours; four people: every one of them, no rest."""
+    of the four colours; four people, the hour before: every one of them, no rest."""
     people = [new_id() for _ in range(5)]
-    for person, used in zip(people, (50, 40, 30, 20, 10), strict=True):
+    uses = list(zip(people, (50, 40, 30, 20, 10), strict=True))
+    for slot, person, used in [(_at(9, 5), *use) for use in uses] + [(_at(8, 5), *use) for use in uses[:4]]:
         meter.execute(
             "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, input_tokens) VALUES (%s, %s, %s,"
             " %s, 'pool', %s)",
-            _at(9, 5),
+            slot,
             new_id(),
             meter.desk.org,
             person,
             used,
         )
+    meter.sum_hours()
     answer = _hours(meter.scene.reader, meter.desk.org, since=format_time(_at(9)), until=format_time(_at(10)))
     assert [line["total"] for line in answer["people"]] == [50, 40, 30, 20, 10]
     assert answer["people_rest"] == {"count": 2, "total": 30, "tokens": [30]}
     assert answer["categories_rest"] is None
-    meter.execute("DELETE FROM hub.token_usage WHERE user_id = %s", people[-1])
-    four = _hours(meter.scene.reader, meter.desk.org, since=format_time(_at(9)), until=format_time(_at(10)))
+    four = _hours(meter.scene.reader, meter.desk.org, since=format_time(_at(8)), until=format_time(_at(9)))
     assert (len(four["people"]), four["people_rest"]) == (4, None)
 
 
@@ -440,6 +448,7 @@ def test_the_sums_agree_with_who_used_how_much(meter: Meter) -> None:
     _push(meter, session, shared, triggered_by=writer.id, at=meter.time(-3600))
     _key_task, keyed = meter.session("api_key")
     _push(meter, keyed, None, triggered_by=writer.id, access_origin="own")  # an own key: not on the page
+    meter.sum_hours()
     since, until = format_time(_at(10)), format_time(meter.hub.clock() + timedelta(minutes=5))
     query = urlencode({"period": "range", "since": since, "until": until})
     page = writer.browser.get(f"/v1/me/subscriptions/usage?{query}")

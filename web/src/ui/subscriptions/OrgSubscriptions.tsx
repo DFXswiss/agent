@@ -1,26 +1,26 @@
-// The subscriptions of the user's organizations that wait for an admin's login or check, on "My subscriptions"
-// (ADR-1892, behind the hub's switch `org_subscriptions`): for every organization the user is an active admin of
-// (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` - exactly the
-// cases the tile "Needs a decision" counts -, each titled with its address, its own name beside it, what it needs and
-// since when, and its
-// actions: "Log in now" (the login of KOR-69 on a device of the organization's key, automatic with its own mailbox, so
-// the provider's check for humans is shown here and the admin's click goes to the device, `SubscriptionLogin` with
-// `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox` with `org`). A key that waits for
-// its rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
-// signature of some records yet (`unchecked`), the section says how many and offers to read again. Nobody but an active
-// admin sees anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are counted per kind with the step
-// above the rows (`AddressOutcomes`), and each record whose address was not stored says why on its own row
-// (`AddressNote`): a waiting one on its row, any other one on a row of its own after the waiting ones, titled by the
-// address its opened record names, without actions. On the landing page at most `limit` rows, then "Show all" to the
-// full list, where every row stands in a windowed list with the page's search and order and its count line (calm
-// pages C4).
+// The subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892, behind the hub's
+// switch `org_subscriptions`), as the list of its page `/subscriptions/orgs` (`OrgSubscriptionsScreen.tsx`): for
+// every organization the user is an active admin of (`adminOrgIds`), the rows the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions` -
+// exactly the cases the tile "Needs a decision" counts (`useOrgSubscriptions`).
+//
+// - `OrgEntryRow`: one of them in the list - titled with its address, its own name beside it, its organization, what it
+//   needs and since when, and its actions: "Log in now" (the login of KOR-69 on a device of the organization's key,
+//   automatic with its own mailbox, so the provider's check for humans is shown here and the admin's click goes to the
+//   device, `SubscriptionLogin` with `org`) and "Own mailbox" (set, replace, remove and check it, `SubscriptionMailbox`
+//   with `org`).
+// - `OrgNotices`, above the list: per organization what concerns its records as a whole. A key that waits for its
+//   rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
+//   signature of some records yet (`unchecked`), it says how many and offers to read again. A failed read says why.
+//
+// Nobody but an active admin sees anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are
+// counted per kind with the step in the notices (`AddressOutcomes`), and each record whose address was not stored says
+// why on its own row (`AddressNote`): a waiting one on its row, any other one on a row without actions, titled by the
+// address its opened record names.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
 import {
-  adminOrgIds,
   loadOrgSubscriptions,
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
@@ -29,15 +29,13 @@ import {
 } from '../../core/subscriptions/orgs';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
-import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { TimeLabel } from '../calm/TimeLabel';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
-import { type AddressIssue, AddressNote, AddressOutcomes, notesById } from './AddressOutcomes';
+import { type AddressIssue, AddressNote, AddressOutcomes, issueLines, notesById } from './AddressOutcomes';
+import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
@@ -47,7 +45,6 @@ import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
 type OrgState =
-  | { readonly kind: 'loading' }
   | {
       readonly kind: 'ready';
       readonly found: Loaded;
@@ -60,15 +57,8 @@ type OrgState =
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
 type Open = { readonly key: string; readonly what: 'login' | 'mailbox'; readonly round: number } | null;
 
-const LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline';
-/** The list of the full list of an organization's waiting subscriptions (`core/lists/ids.ts`). */
-const LIST_ID = 'subscriptions.org-waiting';
-/** The rows a move of the window adds, and the most it renders (as the page's own waiting list). */
-const FULL_PAGE = 25;
-const FULL_MAX_ROWS = 200;
-
-/** The organizations' subscriptions, read when shown and again on `reload` (one read per organization). */
-function useOrgSubscriptions(orgs: readonly string[]): {
+/** The answers of the organizations, read when shown and again on `reload` (one read per organization). */
+function useOrgAnswers(orgs: readonly string[]): {
   readonly states: ReadonlyMap<string, OrgState>;
   readonly reload: () => void;
 } {
@@ -88,14 +78,11 @@ function useOrgSubscriptions(orgs: readonly string[]): {
           // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again, every other
           // record that was not stored is counted in its organization's section with the step and says why on its row
           const opened = new Map<string, OpenedAddress>();
-          void syncOrgAddresses(app.tasks, found, () => current, opened).then(
-            (addresses) => {
-              if (!current) return;
-              setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
-              if (reloadAfter(addresses)) reload();
-            },
-            () => undefined,
-          );
+          void syncOrgAddresses(app.tasks, found, () => current, opened).then((addresses) => {
+            if (!current) return;
+            setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
+            if (reloadAfter(addresses)) reload();
+          });
         },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
@@ -108,10 +95,10 @@ function useOrgSubscriptions(orgs: readonly string[]): {
   return { states, reload };
 }
 
-/** One row with what it needs to show its actions (the item of the full list, `WindowedList`). */
-interface Entry {
+/** One subscription of an organization in the list, with what its row needs. */
+export interface OrgEntry {
   readonly row: OrgSubscriptionRow;
-  readonly now: number;
+  /** Its login or its mailbox form, while one of them is open. */
   readonly open: Open;
   readonly onOpen: (key: string, what: 'login' | 'mailbox') => void;
   readonly onChanged: () => void;
@@ -122,18 +109,12 @@ interface Entry {
   readonly waits: boolean;
 }
 
-const entryKey = (entry: Entry): string => entry.row.key;
-
-/** A row of the full list (`WindowedList`). */
-function EntryRow({ item }: RowProps<Entry>) {
-  return <Row {...item} />;
-}
-
-function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
+/** One subscription of an organization (module comment). */
+export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly now: number }) {
+  const { row, open: running, onOpen, onChanged, issues, waits } = entry;
   const { t } = useI18n();
   const { recordTitle } = useTexts();
   const reason = useReason();
-  const running = open !== null && open.key === row.key ? open : null;
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
@@ -145,7 +126,7 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
   // of `orgsubs.py`), its own name as second line; one that did not open or names none says why with its ID
   const title = recordTitle(row.key, row.email, row.code);
   return (
-    <div className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
+    <div className="flex flex-col gap-2 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
         <span className="font-medium" data-testid="orgsubs.row.name">
           {title}
@@ -162,6 +143,9 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}
       </div>
+      <span className="text-gray-700" data-testid="orgsubs.row.org" data-org={row.org}>
+        {t('subscription-login.org.of')} <OrgName org={row.org} />
+      </span>
       <AddressNote id={row.key} issues={issues} testId="orgsubs.row.address" />
       {row.code !== null ? (
         <p className="text-gray-700" data-testid="orgsubs.row.unopened" data-code={row.code}>
@@ -201,6 +185,7 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
           }}
           onDone={done}
           onClose={toggleLogin}
+          onLeft={onChanged}
         />
       )}
       {running?.what === 'mailbox' && (
@@ -216,72 +201,7 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
   );
 }
 
-/** The search and the order of the full list of the waiting ones (`/subscriptions/all?waiting=1`). */
-export interface OrgView {
-  readonly query: string;
-  /** `name`: by name; anything else: the longest waiting first (the order the hub's set is shown in). */
-  readonly order: string;
-}
-
-/** The rows of the full list the search and the order of the page leave, in that order. */
-function viewed(waiting: readonly OrgSubscriptionRow[], view: OrgView, locale: string): OrgSubscriptionRow[] {
-  const needle = view.query.trim().toLocaleLowerCase(locale);
-  const shown = waiting.filter(
-    (row) =>
-      needle === '' ||
-      [row.name, row.email].some((text) => text !== null && text.toLocaleLowerCase(locale).includes(needle)),
-  );
-  if (view.order === 'name') shown.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', locale));
-  return shown;
-}
-
-/** The full list of one organization's waiting subscriptions (calm pages C4): its count line ("x of y entries" while
- *  the page's search narrows it) and the rows the search and the order leave, windowed. */
-function FullList({
-  org,
-  waiting,
-  view,
-  entry,
-}: {
-  readonly org: string;
-  readonly waiting: readonly OrgSubscriptionRow[];
-  readonly view: OrgView;
-  readonly entry: (row: OrgSubscriptionRow) => Entry;
-}) {
-  const { t, locale } = useI18n();
-  const items = viewed(waiting, view, locale).map(entry);
-  const count = (value: number) => formatNumber(value, locale);
-  return (
-    <>
-      <p className="px-4 text-sm text-gray-600" role="status" data-testid="orgsubs.count">
-        {view.query.trim() !== ''
-          ? t('calm.list.count.filtered', { shown: count(items.length), total: count(waiting.length) })
-          : waiting.length === 1
-            ? t('calm.list.count.one')
-            : t('calm.list.count', { count: count(waiting.length) })}
-      </p>
-      <WindowedList
-        listId={LIST_ID}
-        items={items}
-        getKey={entryKey}
-        Row={EntryRow}
-        newest="start"
-        page={FULL_PAGE}
-        maxRows={FULL_MAX_ROWS}
-        byHand
-        testId={`orgsubs.list.${org}`}
-        className="flex flex-col divide-y divide-gray-100"
-        empty={
-          <p className="px-4 pb-2 text-sm text-gray-600" data-testid="orgsubs.none">
-            {t('calm.list.none')}
-          </p>
-        }
-      />
-    </>
-  );
-}
-
-/** The row of a record that waits for nothing but whose address the admin's write could not store (`OrgSection`):
+/** The row of a record that waits for nothing but whose address the admin's write could not store (`entriesOf`):
  *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here. */
 function addressRow(org: string, key: string, opened: OpenedAddress | undefined): OrgSubscriptionRow {
   return {
@@ -300,67 +220,105 @@ function addressRow(org: string, key: string, opened: OpenedAddress | undefined)
   };
 }
 
-function OrgSection({
-  state,
+/** The rows of one organization's answer: the hub's waiting ones, then each record whose address the admin's write could
+ *  not store for the members and that waits for nothing - its own row says why (`AddressNote`), titled by the address
+ *  its opened record names, or saying that it did not open. */
+function entriesOf(
+  org: string,
+  state: Extract<OrgState, { readonly kind: 'ready' }>,
+  rest: Pick<OrgEntry, 'onOpen' | 'onChanged'> & { readonly open: Open },
+): OrgEntry[] {
+  const waiting = orgWaiting(state.found);
+  const notes = notesById(state.addresses);
+  const named = new Set(waiting.map((row) => row.key));
+  const others = [...notes.keys()].filter((id) => !named.has(id));
+  return [...waiting, ...others.map((id) => addressRow(org, id, state.opened.get(id)))].map((row) => ({
+    ...rest,
+    row,
+    open: rest.open?.key === row.key ? rest.open : null,
+    issues: notes.get(row.key) ?? [],
+    waits: named.has(row.key),
+  }));
+}
+
+/** What the page has of the organizations the user is an active admin of. */
+export interface OrgList {
+  /** Every organization with its answer, null while it is read. */
+  readonly orgs: readonly { readonly org: string; readonly state: OrgState | null }[];
+  /** Their subscriptions (`entriesOf`), the same objects while nothing of them changes. */
+  readonly entries: readonly OrgEntry[];
+  /** Some organization is not read yet: nothing says that no subscription waits. */
+  readonly pending: boolean;
+  readonly reload: () => void;
+}
+
+/** The subscriptions of the organizations (module comment); nothing for a person who is no active
+ *  admin of one. */
+export function useOrgSubscriptions(): OrgList {
+  // a stable list: a new one of the same organizations is no new value (no read again)
+  const ids = useAdminOrgs();
+  const { states, reload } = useOrgAnswers(ids);
+  const [open, setOpen] = useState<Open>(null);
+  // a second click on the open action closes it
+  const onOpen = useCallback(
+    (key: string, what: 'login' | 'mailbox') =>
+      setOpen((current) =>
+        current !== null && current.key === key && current.what === what
+          ? null
+          : { key, what, round: (current?.round ?? 0) + 1 },
+      ),
+    [],
+  );
+  return useMemo(() => {
+    const orgs = ids.map((org) => ({ org, state: states.get(org) ?? null }));
+    return {
+      orgs,
+      entries: orgs.flatMap(({ org, state }) =>
+        state?.kind === 'ready' ? entriesOf(org, state, { open, onOpen, onChanged: reload }) : [],
+      ),
+      pending: orgs.some(({ state }) => state === null),
+      reload,
+    };
+  }, [ids, states, open, onOpen, reload]);
+}
+
+/** Whether there is something to say about the records of an organization as a whole. */
+const noticed = (state: OrgState | null): boolean =>
+  state !== null &&
+  (state.kind === 'error' ||
+    state.found.rotationDue ||
+    state.found.unchecked > 0 ||
+    issueLines(state.addresses).length > 0);
+
+/** What concerns the records of one organization as a whole. */
+function OrgNotice({
   org,
-  now,
-  limit,
-  view,
-  open,
-  onOpen,
-  onChanged,
+  state,
+  onRead,
 }: {
-  readonly state: OrgState | undefined;
   readonly org: string;
-  readonly now: number;
-  readonly limit: number;
-  readonly view: OrgView | null;
-  readonly open: Open;
-  readonly onOpen: (key: string, what: 'login' | 'mailbox') => void;
-  readonly onChanged: () => void;
+  readonly state: OrgState;
+  readonly onRead: () => void;
 }) {
   const { t, locale } = useI18n();
   const reason = useReason();
-  if (state === undefined || state.kind === 'loading') return null;
   if (state.kind === 'error')
     return (
       <p className="text-sm text-red-800" data-testid="orgsubs.failed" data-org={org} data-code={state.code}>
         {t('subscription-login.org.load-failed', { reason: reason(state.code) })}
       </p>
     );
-  // the hub's waiting ones, then each record whose address the admin's write could not store for the members and that
-  // waits for nothing: its own row says why (`AddressNote`), titled by the address its opened record names, or saying
-  // that it did not open
-  const asking = orgWaiting(state.found);
-  const notes = notesById(state.addresses);
-  const named = new Set(asking.map((row) => row.key));
-  const waiting = [
-    ...asking,
-    ...[...notes.keys()].filter((id) => !named.has(id)).map((id) => addressRow(org, id, state.opened.get(id))),
-  ];
-  const { unchecked } = state.found;
-  if (waiting.length === 0 && !state.found.rotationDue && unchecked === 0) return null;
-  const shown = waiting.slice(0, limit);
-  const entry = (row: OrgSubscriptionRow): Entry => ({
-    row,
-    now,
-    open,
-    onOpen,
-    onChanged,
-    issues: notes.get(row.key) ?? [],
-    waits: named.has(row.key),
-  });
+  const { unchecked, rotationDue } = state.found;
   return (
     <section
-      className="flex flex-col gap-2 rounded-lg border border-red-200 bg-white"
+      className="flex flex-col gap-2 rounded-lg border border-red-200 bg-white pb-2"
       data-testid="orgsubs.org"
       data-org={org}
-      data-total={waiting.length}
     >
       <h2 className="px-4 pt-3 font-semibold">
         {t('subscription-login.org.title')} – <OrgName org={org} />
       </h2>
-      {state.found.rotationDue && (
+      {rotationDue && (
         // in words what an admin does; the command (with the organization's ID) only behind its copy control (C9)
         <div className="flex flex-wrap items-center gap-2 px-4 text-sm text-gray-700" data-testid="orgsubs.rotation">
           <span>{t('subscription-login.org.rotation-due')}</span>
@@ -376,74 +334,22 @@ function OrgSection({
       {unchecked > 0 && (
         <div className="flex flex-wrap items-center gap-2 px-4 text-sm text-gray-700" data-testid="orgsubs.unchecked">
           <span>{t('subscription-login.org.checks-open', { count: formatNumber(unchecked, locale) })}</span>
-          <button type="button" className={BUTTON} onClick={onChanged} data-testid="orgsubs.unchecked.read">
+          <button type="button" className={BUTTON} onClick={onRead} data-testid="orgsubs.unchecked.read">
             {t('subscription-login.org.read-again')}
           </button>
         </div>
       )}
       <AddressOutcomes outcomes={state.addresses} testId="orgsubs.addresses" />
-      {view !== null && waiting.length > 0 && <FullList org={org} waiting={waiting} view={view} entry={entry} />}
-      {view === null && shown.length > 0 && (
-        <ul className="flex flex-col divide-y divide-gray-100" data-testid="orgsubs.list">
-          {shown.map((row) => (
-            <li key={row.key}>
-              <Row {...entry(row)} />
-            </li>
-          ))}
-        </ul>
-      )}
-      {view === null && shown.length < waiting.length && (
-        <Link className={`${LINK} px-4 pb-2`} to="/subscriptions/all?waiting=1" data-testid="orgsubs.show-all">
-          {t('calm.overview.show-all', { count: formatNumber(waiting.length, locale) })}
-        </Link>
-      )}
     </section>
   );
 }
 
-/** The waiting subscriptions of every organization the user is an active admin of (module comment): on the landing page
- *  `limit` rows per organization at most with "Show all"; with `view` the full list of the waiting ones with the
- *  page's search and order (`FullList`). */
-export function OrgSubscriptions({
-  now,
-  limit = OVERVIEW_LIMIT,
-  view = null,
-}: {
-  readonly now: number;
-  readonly limit?: number;
-  readonly view?: OrgView | null;
-}) {
-  const { app } = useAppEnv();
-  // the joined IDs: a new list of the same organizations is no new value (no read again)
-  const joined = useStore((state) => adminOrgIds(state).join(','), app.store);
-  const orgs = useMemo(() => (joined === '' ? [] : joined.split(',')), [joined]);
-  const { states, reload } = useOrgSubscriptions(orgs);
-  const [open, setOpen] = useState<Open>(null);
-  const onOpen = useCallback(
-    (key: string, what: 'login' | 'mailbox') =>
-      setOpen((current) =>
-        current !== null && current.key === key && current.what === what
-          ? null
-          : { key, what, round: (current?.round ?? 0) + 1 },
-      ),
-    [],
-  );
-  if (orgs.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-4" data-testid="orgsubs">
-      {orgs.map((org) => (
-        <OrgSection
-          key={org}
-          state={states.get(org)}
-          org={org}
-          now={now}
-          limit={limit}
-          view={view}
-          open={open}
-          onOpen={onOpen}
-          onChanged={reload}
-        />
-      ))}
-    </div>
+/** Whether some organization has a notice (`OrgNotices`). */
+export const hasNotices = (list: OrgList): boolean => list.orgs.some(({ state }) => noticed(state));
+
+/** The notices of the organizations above the list (module comment). */
+export function OrgNotices({ list }: { readonly list: OrgList }) {
+  return list.orgs.map(({ org, state }) =>
+    state === null || !noticed(state) ? null : <OrgNotice key={org} org={org} state={state} onRead={list.reload} />,
   );
 }

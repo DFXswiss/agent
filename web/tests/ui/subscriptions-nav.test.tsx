@@ -178,6 +178,7 @@ describe('the category "AI subscriptions"', () => {
     const entry = (id: string) => nav.find((found) => found.id === id)!;
     expect(isCurrent(entry('subscriptions'), '/subscriptions')).toBe(true);
     expect(isCurrent(entry('subscriptions'), '/subscriptions/all')).toBe(true);
+    expect(isCurrent(entry('subscriptions'), '/subscriptions/orgs')).toBe(true);
     // the other pages of the category lie below `/subscriptions` as well: they are not its sub-pages
     expect(isCurrent(entry('subscriptions'), '/subscriptions/usage')).toBe(false);
     expect(isCurrent(entry('subscriptions'), '/subscriptions/manage/all')).toBe(false);

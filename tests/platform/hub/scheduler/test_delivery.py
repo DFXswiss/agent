@@ -8,13 +8,17 @@ import logging
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
-from agent_hub.billing import credit
+from agent_hub.billing import binding, credit
 from agent_hub.capacity import room, starts
+from agent_hub.models import moves
 from agent_hub.operations import placement
 from agent_hub.scheduler import delivery, health, jobs, load
 from agent_hub.scheduler.core import Candidate, Placement, choose
@@ -23,6 +27,7 @@ from agent_hub.sessions import prompts
 from agent_hub.storage import textfile
 from agent_hub.storage.jobs import TEXTFILE_INTERVAL_SECONDS
 from agent_hub.workplace import store as workplace
+from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_watchdog import child_of, order_waits, placed_on, waiting_with_a_prompt
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -140,6 +145,22 @@ def test_a_chosen_device_is_left_while_it_is_delayed() -> None:
 
 
 # --- the measurement in the process ---
+
+
+def test_the_running_vm_of_a_delayed_device_is_no_reason_to_wait_for_its_runner() -> None:
+    """ADR-3028: a new session joins a running session VM first, but not behind a delayed runner while another device
+    can make a VM; where every device is delayed, the running VM counts again."""
+    joinable = replace(late(A), vms=dev(A, vm="running").vms)
+    decision = choose([joinable, dev(B, load=90)], now=NOW)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == B
+    decision = choose([late(B, load=1), joinable], now=NOW)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == A
+    # the device an earlier attempt failed on offers its VM no more while another one is there, delayed or not
+    decision = choose([late(B, load=1), joinable], now=NOW, avoid=A)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == B
 
 
 def test_a_measurement_counts_for_three_intervals_and_then_says_nothing() -> None:
@@ -286,31 +307,181 @@ def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
     assert measured(two) == {}
 
 
+def priced(two: Desk) -> None:
+    """Billing is active from now on: the first price list comes into force."""
+    now = two.hub.clock()
+    two.execute(
+        "INSERT INTO hub.price_list (version, valid_from, document, created_at) VALUES (1, %s, %s, %s)",
+        now,
+        Jsonb(price_list()),
+        now,
+    )
+
+
+def balance(two: Desk, usd: int) -> None:
+    """The operator sets the balance of the organization now."""
+    with two.hub.pool.connection() as connection, connection.transaction():
+        credit.set_balance(connection, two.org, Decimal(usd), "test", two.hub.clock())
+
+
+def charged(two: Desk, session: str, by: str = "access") -> None:
+    """The session costs the credit of its organization: by its platform access, or by its device, a platform one."""
+    if by == "access":
+        two.execute("UPDATE hub.session SET model_access = 'platform' WHERE id = %s", session)
+    else:
+        two.execute(
+            "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", placed_on(two, session).id
+        )
+
+
+@pytest.mark.parametrize(
+    ("before", "change", "waited"),
+    [
+        (0, "set", 14.0),  # it was used up
+        (-1, "set", 14.0),
+        (10, "set", 74.0),  # some was left: nothing waited for it (Review 2)
+        (None, "start credit", 74.0),  # without an account the organization counted with it already
+        (0, "before the prices", 74.0),  # billing was not active, so nothing waited for credit (Review 2)
+        (0, "by hand before the prices", 74.0),  # the settle finds it only once billing is active (Review 2)
+    ],
+)
+def test_a_waiting_prompt_counts_from_the_end_of_the_used_up_credit(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, before: int | None, change: str, waited: float
+) -> None:
+    """Reviews of #3290: a session paused for model quota could take its prompt only from the time on when the used up
+    credit of its organization was filled up again. Any other change of the balance hid a prompt that waited for its
+    runner, from the placement as well."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(5))
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    device = placed_on(two, session)
+    two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
+    charged(two, session)
+    if change == "set":
+        priced(two)
+    if before is not None:
+        balance(two, before)
+    pass_time(two, 60)
+    assert measured(two) == ({} if waited < 60 else {device.id: delivery.Waits(1, 60.0)})
+    if change in ("set", "before the prices"):
+        balance(two, 12)
+    elif change == "by hand before the prices":
+        two.execute("UPDATE hub.credit_account SET balance_micro_usd = 12000000 WHERE org_id = %s", two.org)
+    pass_time(two, 1)
+    if change != "set":
+        priced(two)
+    pass_time(two, 1)
+    with two.hub.pool.connection() as connection, connection.transaction():
+        credit.settle(connection, two.org, two.hub.clock())
+    pass_time(two, 7)
+    assert measured(two) == ({} if waited < 60 else {device.id: delivery.Waits(1, 69.0)})
+    pass_time(two, 5)
+    assert measured(two) == {device.id: delivery.Waits(1, waited)}
+
+
+@pytest.mark.parametrize("by", ["access", "device"])
 def test_a_session_suspended_for_model_quota_counts_once_nothing_holds_it(
-    two: Desk, monkeypatch: pytest.MonkeyPatch
+    two: Desk, monkeypatch: pytest.MonkeyPatch, by: str
 ) -> None:
     """Review 2 of #3095: the reason `model_quota_exhausted` outlives the wait. Such a session holds its prompt while
-    its access waits and while its organization's credit is used up, as the watchdog judges it; then its prompt waits
-    for the runner like every other one."""
-    unpaid = {"value": True}
-    monkeypatch.setattr(
-        credit, "exhausted_orgs", lambda _connection, orgs, _now: {str(org): unpaid["value"] for org in orgs}
-    )
+    its access waits and, since it costs credit, while that of its organization is used up; then its prompt waits for
+    the runner like every other one."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0))
     _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    priced(two)
     device = placed_on(two, session)
     two.execute(
         "UPDATE hub.session SET state_reason = 'model_quota_exhausted', wait_until = %s WHERE id = %s",
         two.hub.clock() + timedelta(hours=1),
         session,
     )
+    charged(two, session, by)
     pass_time(two, 60)
     assert measured(two) == {}
     two.execute("UPDATE hub.session SET wait_until = NULL WHERE id = %s", session)
     assert measured(two) == {}  # lifted, but the credit is used up
-    unpaid["value"] = False
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(5))
     assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
     order_waits(two, session)
     assert measured(two) == {}
+
+
+@pytest.mark.parametrize("start", [0, 5])
+def test_a_first_credit_by_hand_ends_the_wait_only_without_a_start_credit(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, start: int
+) -> None:
+    """Review 2 of #3481: without an account and without a start credit the first credit entered in the database ends
+    the wait, and the time before it is no delay of the device. With a start credit nothing waited for it. The same
+    while the prompt waits and at the step."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(start))
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
+    charged(two, session)
+    device = placed_on(two, session)
+    priced(two)
+    began = two.hub.clock()
+    pass_time(two, 60)
+    assert measured(two) == ({} if start == 0 else {device.id: delivery.Waits(1, 60.0)})
+    two.execute(  # the trigger keeps the database's time (`test_credit.py`), here it is the hub's
+        "INSERT INTO hub.credit_account (org_id, balance_micro_usd, opened_at) VALUES (%s, 12000000, %s)",
+        two.org,
+        two.hub.clock(),
+    )
+    pass_time(two, 9)
+    assert measured(two) == ({} if start == 0 else {device.id: delivery.Waits(1, 69.0)})
+    pass_time(two, 5)
+    late = {device.id: delivery.Waits(1, 14.0 if start == 0 else 74.0)}
+    assert measured(two) == late
+    two.transition(session, "resuming", device=device)
+    assert taken(two, began) == late
+
+
+@pytest.mark.parametrize(
+    ("reason", "access"),
+    [(None, "subscription"), (None, "platform"), ("model_quota_exhausted", "subscription")],
+)
+def test_used_up_credit_holds_only_a_session_paused_for_model_quota_that_costs_some(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, reason: str | None, access: str
+) -> None:
+    """Reviews of #3481: a session suspended for want of prompts (without a reason) takes its prompt also while the
+    credit is used up, whatever its access, and so does one paused for model quota with an access of its own on a device
+    of its organization. A late delivery of it counts, while it waits and at the step."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0))
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    priced(two)
+    device = placed_on(two, session)
+    two.execute("UPDATE hub.session SET state_reason = %s, model_access = %s WHERE id = %s", reason, access, session)
+    began = two.hub.clock()
+    pass_time(two, 60)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    two.transition(session, "resuming", device=device)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 60.0)}
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_credit_that_comes_during_the_measurement_makes_no_late_prompt(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, by_hand: bool
+) -> None:
+    """Review 2 of #3481: the time since when the session could take its prompt was read before the credit came, and
+    whether it is used up after it."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0))
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
+    charged(two, session)
+    _late_task, _late, device = ready(two)  # another prompt that is late in any case
+    priced(two)
+    balance(two, 0)
+    pass_time(two, 60)
+    read = delivery._pending
+
+    def paid(connection: Any, mains: Any) -> dict[str, datetime]:
+        if by_hand:
+            two.execute("UPDATE hub.credit_account SET balance_micro_usd = 9 WHERE org_id = %s", two.org)
+        else:
+            balance(two, 12)
+        return read(connection, mains)
+
+    monkeypatch.setattr(delivery, "_pending", paid)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
 
 
 def test_a_first_prompt_held_by_the_model_access_does_not_count(two: Desk) -> None:
@@ -521,6 +692,120 @@ def test_what_no_runner_delayed_is_no_late_delivery(two: Desk) -> None:
     two.transition(late_one, "working", device=other)
     assert taken(two, began) == {other.id: delivery.Waits(1, 60.0)}
     two.offline(other)
+    assert taken(two, began) == {}
+
+
+@pytest.mark.parametrize("then", ["failed", "stopped", "paused", "ordered", "connected"])
+def test_what_follows_a_late_delivery_does_not_hide_it(two: Desk, then: str) -> None:
+    """Review 2 of #3212: a session that failed two seconds after it took its prompt was read no more, and a pause, an
+    order or a connection after the delivery passed for the end of a hold before it."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    pass_time(two, 600)
+    began = two.hub.clock()
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 14)
+    two.transition(session, "working", device=device)
+    pass_time(two, 2)
+    now = two.hub.clock()
+    if then == "failed":
+        two.transition(session, "failed", "agent_exited", device=device)
+    elif then == "stopped":
+        two.walk(session, "idle", "stopping", "stopped", device=device)
+    elif then == "paused":
+        two.transition(session, "idle", device=device)
+        wait = (now + timedelta(hours=1), False)
+        two.transition(session, "suspended", "model_quota_exhausted", device=device, wait=wait)
+    elif then == "ordered":
+        order_waits(two, session)
+    else:
+        two.execute("UPDATE hub.device_presence SET connected_at = %s WHERE device_id = %s", now, device.id)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 14.0)}
+
+
+@pytest.mark.parametrize(
+    "hold",
+    [
+        "lifted before",
+        "lifted meanwhile",
+        "still held",
+        "still used up",
+        "never any credit",
+        "paid meanwhile",
+        "paid with credit left",
+        "paid without prices",
+        "paid before the prices",
+    ],
+)
+def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, hold: str
+) -> None:
+    """Review 2 of #3212: the reason `model_quota_exhausted` outlives the wait, so no resume from such a pause counted.
+    The resume itself overwrites when the wait was lifted. Review 1 of #3290: a monitor run wakes the session also
+    while the credit of its organization is used up, which holds its prompt still."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0 if hold == "never any credit" else 5))
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    began = two.hub.clock()
+    wait = (began + timedelta(hours=1), False)
+    two.transition(session, "suspended", "model_quota_exhausted", device=device, wait=wait)
+    charged(two, session)
+
+    def lift() -> None:
+        with two.hub.pool.connection() as connection, connection.transaction():
+            assert moves.wait(connection, UUID(session), None, False, two.hub.clock())
+
+    pass_time(two, 60)
+    if hold not in ("lifted meanwhile", "still held"):
+        lift()
+    pass_time(two, 60)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    if hold in ("paid meanwhile", "paid with credit left", "still used up", "never any credit"):
+        priced(two)
+    if hold.startswith("paid") or hold == "still used up":
+        balance(two, 10 if hold == "paid with credit left" else 0)
+    pass_time(two, 60)
+    if hold == "lifted meanwhile":
+        lift()
+    elif hold.startswith("paid"):
+        balance(two, 12)
+    pass_time(two, 4)
+    if hold == "paid before the prices":
+        priced(two)
+    pass_time(two, 10)
+    two.transition(session, "resuming", device=device)
+    if hold in ("still held", "still used up", "never any credit"):
+        assert taken(two, began) == {}
+    else:
+        waited = 14.0 if hold in ("lifted meanwhile", "paid meanwhile") else 74.0
+        assert taken(two, began) == {device.id: delivery.Waits(1, waited)}
+
+
+@pytest.mark.parametrize("hold", ["order", "move", "interruption"])
+def test_a_prompt_taken_up_during_a_hold_is_no_late_delivery(two: Desk, hold: str) -> None:
+    """Review 1 of #3290: a session that held its prompts until the step it took one up with stores no time for it."""
+    _task, session, device = ready(two)
+    began = two.hub.clock()
+    pass_time(two, 60)
+    now = two.hub.clock()
+    if hold == "order":
+        order_waits(two, session)
+    elif hold == "move":
+        two.execute(
+            "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+            " release_need_mib = 4096 WHERE id = %s",
+            now,
+            device.id,
+            session,
+        )
+    else:
+        two.execute("UPDATE hub.session SET interrupted_at = %s WHERE id = %s", now, session)
+    two.transition(session, "working", device=device)
+    assert two.rows(
+        "SELECT ready_since FROM hub.session_transition WHERE session_id = %s ORDER BY seq DESC LIMIT 1", session
+    ) == [(None,)]
     assert taken(two, began) == {}
 
 

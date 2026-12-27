@@ -44,7 +44,7 @@ import psycopg
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
-from agent_hub.device.access import DeviceView, device_view
+from agent_hub.device.access import DeviceView, device_view_read
 from agent_hub.device.row import DeviceRow
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent
@@ -118,9 +118,10 @@ class PushContext:
             raise EventsFirst
 
     def view(self) -> DeviceView:
-        """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""
+        """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
+        statement."""
         if self._view is None:
-            self._view = device_view(self.connection, self.device, self.root_key)
+            self._view = device_view_read(self.connection, self.device, self.root_key)
         return self._view
 
     def device_row(self) -> DeviceRow | None:

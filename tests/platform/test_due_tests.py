@@ -4,6 +4,7 @@ and enters its row. The commands of these tests are real processes in a small re
 from __future__ import annotations
 
 import fcntl
+import functools
 import hashlib
 import importlib.util
 import io
@@ -520,20 +521,21 @@ def test_a_newer_pass_of_develop_hides_no_failure_of_the_branch(
     assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
 
 
+@pytest.mark.parametrize("ran", ["2026-12-24T10:00:00Z", "2026-12-24T10:00:00"], ids=["UTC", "without a time zone"])
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_row_of_develop_is_no_run_of_the_branch_without_a_merge_either(
-    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool
+    repository: Repository, capfd: pytest.CaptureFixture[str], moved: bool, ran: str
 ) -> None:
     repository.commit()
     repository.git("branch", "topic")
-    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = f"{ran},1.000,4,pass"
     develop = repository.commit()
     if moved:
         repository.rows[UNITS] = "2026-12-24T12:00:00Z,1.000,4,pass"
         develop = repository.commit()
     repository.git("checkout", "--quiet", "topic")
     repository.write(PAGE, "it('adds', () => {});\n\n")
-    repository.rows[UNITS] = "2026-12-24T10:00:00Z,1.000,4,pass"
+    repository.rows[UNITS] = f"{ran},1.000,4,pass"
     assert call(repository, "check", "--base", develop) == 1  # not committed yet
     repository.commit()
     assert call(repository, "check", "--base", develop) == 1
@@ -628,6 +630,170 @@ def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
     due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)  # repeats the run of develop
     repository.commit()
     assert "not renewed, ignored until" in judged(develop)[1]
+
+
+def test_a_file_that_is_not_named_as_an_entry_holds_the_branch_only_until_it_is_removed(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Also when the commit that removes it ignores a row, which is compared with the list before that commit."""
+    folder = RESULTS.removesuffix(".csv")
+    repository.write(f"{folder}/README.md", "What these files are.\n")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-b", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.write(f"{folder}/results.csv", "")
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 2
+    (repository.root / folder / "results.csv").unlink()
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)
+    repository.commit()
+    capfd.readouterr()
+    call(repository, "check", "--base", develop, now=NOW)
+    assert f"- {UNITS}: not renewed, ignored until 2026-12-25T00:00:00Z ({PAGE})" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("commits", [0, 1, 2], ids=["not committed", "in one commit", "in two commits"])
+def test_a_failure_the_branch_ignored_stays_its_result_after_a_newer_pass_of_develop(
+    repository: Repository, capfd: pytest.CaptureFixture[str], commits: int
+) -> None:
+    """The pass takes the ignored time back, but no list before the entry holds the failure."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    base = repository.commit()
+
+    def ran(at: str, result: str) -> None:
+        run = due.results.Run(at, "1.000", "4", result)
+        due.results.save(file, due.results.held(file) | {UNITS: run}, NOW)
+
+    ran("2026-12-24T11:00:00Z", "pass")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-b", "topic", base)
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    ran("2026-12-24T09:00:00Z", "pass")
+    repository.commit()
+    ran("2026-12-24T10:00:00Z", "fail")
+    if commits == 2:
+        repository.commit()
+    due.results.ignore(file, UNITS, "2026-12-25T00:00:00Z", NOW)
+    if commits:
+        repository.commit()
+    repository.git("merge", "--quiet", "--message", "take develop", develop)
+    assert rows(repository)[UNITS].result == "pass"
+    capfd.readouterr()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
+    assert f"- {UNITS}: fail ({PAGE})" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("after", ["committed", "not committed", "rebased"])
+@pytest.mark.parametrize("in_file", [False, True])
+def test_a_failure_of_develop_the_branch_only_ignored_is_none_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str], after: str, in_file: bool
+) -> None:
+    """Also when develop passed since and removed the entry of its failure, so no list before the entry holds it."""
+    file, folder = repository.root / RESULTS, repository.root / RESULTS.removesuffix(".csv")
+
+    def ran(at: str, result: str) -> None:
+        if in_file:
+            repository.rows[UNITS] = f"{at},1.000,4,{result}"
+        else:
+            run = due.results.Run(at, "1.000", "4", result)
+            due.results.save(file, due.results.held(file) | {UNITS: run}, NOW)
+
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    ran("2026-12-24T09:00:00Z", "fail")
+    failed, row = repository.commit(), repository.rows[UNITS]
+    old = set(folder.glob("*.csv"))
+    ran("2026-12-24T11:00:00Z", "pass")
+    develop, passed = repository.commit(), repository.rows[UNITS]
+    assert not old & set(folder.glob("*.csv"))
+    repository.git("checkout", "--quiet", "-b", "topic", failed)
+    repository.rows[UNITS] = row
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.commit()
+    due.results.ignore(file, UNITS, "2026-12-25T00:00:00Z", NOW)
+    if after == "rebased":
+        ignoring = repository.commit()
+        repository.git("checkout", "--quiet", "-B", "topic", develop)
+        repository.git("cherry-pick", f"{failed}..{ignoring}")
+    else:
+        repository.git("merge", "--quiet", "--message", "take develop", develop)
+        repository.rows[UNITS] = passed
+        if after == "committed":
+            repository.commit()
+    assert list(folder.glob("*.csv"))
+    capfd.readouterr()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
+
+
+@pytest.mark.parametrize("in_file", [False, True])
+def test_a_run_of_develop_whose_clock_was_ahead_is_none_of_the_branch(
+    repository: Repository, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, in_file: bool
+) -> None:
+    """Its commit is older than the run, by less than the clocks may lie apart (`CLOCKS`)."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    base = repository.commit()
+    committed = datetime(2026, 12, 24, 10, tzinfo=UTC)
+    monkeypatch.setenv("GIT_COMMITTER_DATE", committed.isoformat())
+    row = "2026-12-24T10:01:00Z,1.000,4,pass"
+    if in_file:
+        repository.rows[UNITS] = row
+    else:
+        due.results.save(file, due.results.held(file) | {UNITS: due.results.Run(*row.split(","))}, committed)
+    develop = repository.commit()
+    monkeypatch.delenv("GIT_COMMITTER_DATE")
+    repository.git("checkout", "--quiet", "-b", "topic", base if in_file else develop)
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    if not in_file:
+        due.results.ignore(file, UNITS, "2026-12-24T10:10:00Z", committed)
+    repository.commit()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
+
+
+def test_the_history_of_develop_is_fetched_at_once(
+    repository: Repository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The light check has the history without the contents of its files, and git fetches each one it lacks alone."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.commit()
+    for minute in range(12):
+        run = due.results.Run(f"2026-12-24T10:{minute:02}:00Z", "1.000", "4", "pass")
+        due.results.save(file, due.results.held(file) | {ONE: run}, NOW)
+        develop = repository.commit()
+    repository.git("config", "uploadpack.allowFilter", "true")
+    repository.git("config", "uploadpack.allowAnySHA1InWant", "true")
+    clone = tmp_path / "clone"
+    repository.git("clone", "--quiet", "--no-checkout", "--filter=blob:none", f"file://{repository.root}", str(clone))
+    trace = tmp_path / "trace"
+    monkeypatch.setenv("GIT_TRACE", str(trace))
+    ask = functools.partial(due.git, clone)
+    asked = {(ONE, "2026-12-24T10:03:00Z"), (UNITS, "2026-12-24T10:02:00Z")}
+    found = due.results.times.held_by(ask, Path(RESULTS), due.results.entries.TESTS, develop, asked)
+    assert found == {(ONE, "2026-12-24T10:03:00Z")}
+    assert trace.read_text("utf-8").count("built-in: git fetch") == 1
+
+
+def test_an_entry_that_is_no_text_holds_the_branch_only_until_it_is_removed(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    folder = RESULTS.removesuffix(".csv")
+    repository.write(f"{folder}/README.md", "What these files are.\n")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-b", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    wrong = repository.root / folder / "20261224T093000Z-0011aabb.csv"
+    wrong.write_bytes(b"\xff\xfe\n")
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 2
+    wrong.unlink()
+    repository.commit()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", develop, now=NOW) == 1
+    assert f"- {UNITS}: not renewed ({PAGE})" in capfd.readouterr().out
 
 
 def test_a_row_that_cannot_be_compared_is_not_taken_as_renewed(

@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubfacts, mirrored, standing
+from agent_hub.automerge import hubfacts, mirrored, standing, unchanged
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.deliveryledger import ledger
 from agent_hub.ghmirror import ci, sessionread
@@ -56,15 +56,17 @@ def at(minute: int) -> str:
     return checks.at(minute)
 
 
-def flow(attempt: int, action: str, minute: int, **more: Any) -> dict[str, Any]:
+def flow(attempt: int, action: str, minute: int, sha: str = HEAD, **more: Any) -> dict[str, Any]:
     """A workflow run of the pull request: the runs of another one are none of its required workflow."""
-    return checks.workflow_run(attempt, action, minute, pulls=(NUMBER,), **more)
+    found = checks.workflow_run(attempt, action, minute, pulls=(NUMBER,), **more)
+    return {**found, "workflow_run": {**found["workflow_run"], "head_sha": sha}}
 
 
 @dataclass
 class State:
     """GitHub's state of the pull request: its fields beside the usual ones, the comments, the reviews, the draft events
-    (action, actor, minute), the check runs of the head and of the merge commit, the statuses and the workflow runs."""
+    (action, actor, minute), the check runs of the head and of the merge commit, the merge commit's workflow runs, the
+    statuses and the workflow runs of the head."""
 
     pull: dict[str, Any] = field(default_factory=dict)
     comments: list[dict[str, Any]] = field(default_factory=list)
@@ -72,6 +74,7 @@ class State:
     drafts: list[tuple[str, dict[str, Any], int]] = field(default_factory=list)
     runs: list[dict[str, Any]] = field(default_factory=lambda: [checks.run(1, "completed", 4, conclusion="success")])
     merged: list[dict[str, Any]] = field(default_factory=list)
+    merged_flows: list[dict[str, Any]] = field(default_factory=list)
     statuses: list[dict[str, Any]] = field(default_factory=list)
     flows: list[dict[str, Any]] = field(
         default_factory=lambda: [flow(1, "completed", 4, conclusion="success", suite=500)]
@@ -96,7 +99,9 @@ class State:
             "sha": HEAD, "statuses": list(newest.values()), "total_count": len(newest),
         }  # fmt: skip
         found.lists[f"/repos/{REPO}/commits/{MERGE}/check-runs"] = [item["check_run"] for item in self.merged]
-        found.lists[f"/repos/{REPO}/actions/runs?head_sha={MERGE}"] = []
+        found.lists[f"/repos/{REPO}/actions/runs?head_sha={MERGE}"] = [
+            item["workflow_run"] for item in self.merged_flows
+        ]
         found.lists[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = self.reviews
         found.lists[f"/repos/{REPO}/issues/{NUMBER}/comments"] = self.comments
         kinds = mirrored.DRAFTS
@@ -131,7 +136,7 @@ class State:
             sent = {**review, "state": str(review["state"]).lower()}
             named = {"number": NUMBER, "id": 1207}
             found.append(("pull_request_review", {"action": "submitted", "review": sent, "pull_request": named}))
-        found += [("workflow_run", payload) for payload in self.flows]
+        found += [("workflow_run", payload) for payload in [*self.flows, *self.merged_flows]]
         found += [("check_run", payload) for payload in [*self.runs, *self.merged]]
         found += [("status", payload) for payload in self.statuses]
         return found
@@ -142,7 +147,11 @@ class State:
             item["check_run"]["conclusion"] if item["check_run"]["status"] == "completed" else None
             for item in self.runs
         ]
-        newest = {item["context"]: item["state"] for item in self.statuses}
+        newest = {
+            item["context"]: item["state"]
+            for item in self.statuses
+            if derive.counts_as_check("status", item["context"])
+        }
         results += [None if state == "pending" else state for state in newest.values()]
         state, counts = derive.rollup(results)
         return state, counts
@@ -181,7 +190,7 @@ class Scene:
             " listed_at, first_floor) VALUES (%s, 'app', %s, %s, %s, %s, %s, %s) ON CONFLICT (hook) DO UPDATE SET"
             " compared_at = EXCLUDED.compared_at, compared_through = EXCLUDED.compared_through,"
             " listed_at = EXCLUDED.listed_at",
-            HOOK, now, now, now, through, now, checks.when(0),
+            HOOK, now, now, now, through, now, checks.when(0) - timedelta(seconds=mirrored.BEFORE_S),
         )  # fmt: skip
 
     def reader(self, **columns: Any) -> None:
@@ -217,6 +226,8 @@ def failed(name: str = "lint", ident: int = 1, **more: Any) -> dict[str, Any]:
     return checks.run(ident, "completed", 4, conclusion="failure", name=name, **more)
 
 
+GREEN = [checks.run(1, "completed", 4, conclusion="success")]
+DONE = flow(1, "completed", 4, conclusion="success", suite=500)
 HUMAN = {"id": 77, "created_at": at(3), "updated_at": at(3), "user": PERSON, "body": "A remark."}
 STATES = {
     "plain": State(),
@@ -243,6 +254,24 @@ STATES = {
     "migrations": State(statuses=[checks.status(1, "failure", 1, context="agent/migrations")]),
     "no-checks": State(runs=[], flows=[]),
     "merge-commit-red": State(merged=[failed("integration", 9, sha=MERGE)]),
+    "light-status": State(statuses=[checks.status(9, "pending", 2, context=derive.LIGHT_STATUS)]),
+}
+ALONE = {
+    "startup_failure": ("completed", "startup_failure"),
+    "action_required": ("completed", "action_required"),
+    "queued": ("requested", None),
+}
+"""A workflow run of a commit that has no check run and no status, by its action and its conclusion."""
+STATES |= {
+    f"{commit}-with-a-run-alone-{name}": State(
+        runs=[] if commit == "head" else GREEN,
+        flows=[flow(1, action, 4, conclusion=conclusion, suite=500)] if commit == "head" else [DONE],
+        merged_flows=[]
+        if commit == "head"
+        else [flow(1, action, 4, conclusion=conclusion, suite=600, run_id=990, sha=MERGE)],
+    )
+    for commit in ("head", "merge")
+    for name, (action, conclusion) in ALONE.items()
 }
 
 
@@ -255,9 +284,14 @@ def test_the_same_rows_give_the_same_facts_as_github_s_answers(
     assert json.dumps(told.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
     assert told.checked.read == asked.checked.read
     assert told.head_sha == asked.head_sha
-    # no list of the pull request, its head or its merge commit is asked, and the pull request itself once
+    # no list of the pull request, its head or its merge commit is asked, and the pull request itself once; the checks
+    # of a commit that has a workflow run alone are GitHub's to tell
     own = ("/check-runs", "/status", "/statuses", "/actions/runs", "/timeline", "/comments", "/reviews")
-    assert not [path for path in counted if path.endswith(own)]
+    lists = {path for path in counted if path.endswith(own)}
+    alone, sha = "run-alone" in name, HEAD if name.startswith("head") else MERGE
+    kinds = {f"/repos/{REPO}/commits/{sha}/{kind}" for kind in ("check-runs", "status", "statuses")}
+    assert not lists - kinds - {f"/repos/{REPO}/actions/runs"}
+    assert bool(lists) is alone
     assert counted.count(PULL) == 1
     assert requests < 20
 
@@ -270,17 +304,20 @@ def gap(
     event: str | None,
     *,
     closed_by: str | None = None,
-    minute: int = 3,
+    minute: float = 3,
     repository: int | None = checks.REPO_ID,
+    reason: str = "size",
 ) -> None:
-    """A delivery of the pull request's life that never arrived: its gap is open, or closed without it."""
+    """A delivery of the pull request's life that never arrived: its gap is open, or closed without it; `reason`: why
+    the route refused a `settled` one."""
     settled = closed_by == "settled"
+    status = {"size": 413, "owner": 403, "request": 400}[reason] if settled else 500
     scene.execute(
         "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
         " repository_id, closed_at, closed_by) VALUES (%s, gen_random_uuid()::text, %s, %s, %s, %s, now(), %s,"
         " CASE WHEN %s::text IS NOT NULL THEN now() END, %s)",
-        HOOK, event, 413 if settled else 500, "size" if settled else "failed", checks.when(minute), repository,
-        closed_by, closed_by,
+        HOOK, event, status, reason if settled else "failed",
+        checks.when(0) + timedelta(minutes=minute), repository, closed_by, closed_by,
     )  # fmt: skip
     if closed_by is None:
         scene.execute("UPDATE hub.gh_hook_health SET open_failed = 1 WHERE hook = %s", HOOK)
@@ -420,6 +457,77 @@ def test_what_was_lost_before_the_opening_or_is_of_no_fact_changes_nothing(
     assert not unproven(scene)
 
 
+def own_hook_only(scene: Scene) -> None:
+    """The route holds one hook since long before the pull request: an `owner` hook of the repository's owner."""
+    scene.execute(
+        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by)"
+        " VALUES (gen_random_uuid(), %s, decode(repeat('ab', 32), 'hex'), %s, gen_random_uuid())",
+        STORED.partition("/")[0], checks.when(0) - timedelta(days=30),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize("event", mirrored.EVENTS)
+def test_a_refusal_of_a_repository_github_names_as_another_one_is_no_loss(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """The App's webhook also brings the deliveries of its other installations, which the route refuses; the only
+    evidence that one is another repository's is the repository GitHub's list names."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    own_hook_only(scene)
+    for reason in ("owner", "request"):
+        gap(scene, event, closed_by="settled", reason=reason, repository=checks.REPO_ID + 1)
+    assert not unproven(scene)
+    assert scene.held().whole
+    assert scene.held().merge_of(MERGE) is not None
+
+
+@pytest.mark.parametrize("event", [*mirrored.EVENTS, None])
+@pytest.mark.parametrize("repository", [checks.REPO_ID, None])
+@pytest.mark.parametrize("reason", ["owner", "request"])
+def test_a_refusal_that_may_be_of_the_repository_counts_whatever_hook_the_route_held(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str | None, repository: int | None, reason: str
+) -> None:
+    """Review 2 of #3406: the one hook, of the repository's own owner, shows who signed and not whose repository the
+    delivery names - the route also refused an own review whose owner it could not read, `403` until 2026-12-27 and
+    `400` since. So a refusal that names this repository or none leaves the lists to GitHub."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    own_hook_only(scene)
+    assert not unproven(scene)
+    gap(scene, event, closed_by="settled", reason=reason, repository=repository)
+    assert unproven(scene)
+    assert not scene.held().whole
+
+
+@pytest.mark.parametrize("repository", [checks.REPO_ID, None])
+def test_a_push_too_large_to_store_counts_until_the_reader_read_the_repository(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, repository: int | None
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    pushed = scene.clock()
+    minute = (pushed - checks.when(0)) / timedelta(minutes=1)
+    gap(scene, "push", closed_by="settled", repository=repository, minute=minute)
+    scene.clock.advance(mirrored.PROVEN_S + 1)
+    scene.healthy()
+    stored.reconciled(pushed + timedelta(seconds=mirrored.PROVEN_S))
+    assert unproven(scene)
+    stored.reconciled(pushed + timedelta(seconds=mirrored.PROVEN_S + 1))
+    assert not unproven(scene)
+    assert scene.held().whole
+
+
+@pytest.mark.parametrize(
+    ("event", "closed_by"), [("pull_request", "settled"), (None, "settled"), ("push", "expired"), ("push", "import")]
+)
+def test_only_a_push_refused_for_its_size_is_made_good_by_the_reader(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str | None, closed_by: str
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, "push", closed_by="settled")
+    assert not unproven(scene)
+    gap(scene, event, closed_by=closed_by)
+    assert unproven(scene)
+
+
 def test_a_loss_the_ledger_has_not_looked_for_yet_leaves_the_lists_to_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -455,8 +563,6 @@ def scene_facts(scene: Scene) -> Any:
     return scene.built(None)[0].facts
 
 
-GREEN = [checks.run(1, "completed", 4, conclusion="success")]
-DONE = flow(1, "completed", 4, conclusion="success", suite=500)
 # (what the mirror got, what GitHub has, the fact `checks` GitHub gives): one delivery between the two was lost
 FLOWS = {
     "a newer run that failed to start": (
@@ -495,6 +601,23 @@ def test_a_lost_workflow_run_still_reaches_the_facts(
     assert (f"/repos/{REPO}/actions/runs" in counted) is (closed_by is not None)
 
 
+def test_a_check_that_runs_again_is_not_read_as_its_old_green_result(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second attempt began and its check runs are not delivered yet: the workflow run alone keeps the head from
+    being green, as with GitHub's own answers."""
+    scene = Scene(stored, monkeypatch, State())
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    again = flow(2, "in_progress", 5, suite=500)
+    stored.deliver(("workflow_run", again))
+    scene.state = State(flows=[again])
+    held = scene.held()
+    assert held.whole
+    asked, told = scene.built(None)[0].facts, scene.built(held)[0].facts
+    assert json.dumps(told, sort_keys=True) == json.dumps(asked, sort_keys=True)
+    assert told["checks"] == "failure"
+
+
 @pytest.mark.parametrize("event", ["check_run", "status", "workflow_run"])
 def test_a_check_the_ledger_has_not_reached_leaves_the_workflow_runs_to_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
@@ -521,15 +644,126 @@ def test_a_check_the_ledger_has_not_reached_leaves_the_workflow_runs_to_github(
     assert scene.held().answer(path, (("head_sha", HEAD),)) is not None
 
 
-def test_a_status_that_does_not_count_is_never_read_as_none(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub's own entry of the light checks is no check, and GitHub lists it all the same."""
+# a delivery that no check of a commit without checks counts
+BARELY = {
+    "a status that does not count": ("status", checks.status(9, "pending", 2, context=derive.LIGHT_STATUS), "sha"),
+    **{
+        f"a run {name}": ("workflow_run", flow(1, action, 4, conclusion=conclusion, suite=500), "head_sha")
+        for name, (action, conclusion) in ALONE.items()
+    },
+}
+
+
+@pytest.mark.parametrize("name", BARELY)
+def test_a_commit_with_anything_stored_is_never_read_as_one_without_checks(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """GitHub lists what no count of the hub holds, and `ci.head_checks` calls such a commit `not_held`."""
+    event, payload, key = BARELY[name]
     scene = Scene(stored, monkeypatch, State(runs=[], flows=[]))
-    assert scene.held().head is not None
-    assert scene.held().merge_of(MERGE) is not None
-    light = checks.status(9, "pending", 2, context=derive.LIGHT_STATUS)
-    stored.deliver(("status", light), ("status", {**light, "id": 10, "sha": MERGE}))
-    assert scene.held().head is None
+    before = scene.held()
+    assert before.whole
+    merged = unchanged.merged_of(before, MERGE)
+    assert merged is not None
+    stored.deliver((event, payload))
+    scene.healthy()
+    after = scene.held()
+    assert after.head is None
+    assert not after.whole
+    assert after.digest != before.digest
+    assert after.merge_of(MERGE) is not None  # the other commit still has nothing
+    of_merge = json.loads(json.dumps(payload))
+    (of_merge if event == "status" else of_merge[event]).update({key: MERGE, "id": 991})
+    stored.deliver((event, of_merge))
+    scene.healthy()
     assert scene.held().merge_of(MERGE) is None
+    assert unchanged.merged_of(scene.held(), MERGE) != merged
+
+
+def test_every_news_of_a_commit_the_mirror_cannot_say_changes_the_digest(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["head-with-a-run-alone-queued"])
+    first = scene.held().digest
+    assert scene.held().digest == first
+    scene.clock.advance(1)
+    stored.deliver(("workflow_run", flow(1, "completed", 5, conclusion="startup_failure", suite=500)))
+    assert scene.held().digest != first
+
+
+@pytest.mark.parametrize("event", ["check_run", "status", "workflow_run"])
+def test_a_check_of_the_merge_commit_the_ledger_has_not_reached_is_github_s(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    news = {
+        "check_run": checks.run(9, "completed", 4, conclusion="success", sha=MERGE),
+        "status": {**checks.status(9, "success", 4), "sha": MERGE},
+        "workflow_run": flow(1, "completed", 4, conclusion="success", suite=500, run_id=990, sha=MERGE),
+    }
+    green = checks.run(8, "completed", 4, conclusion="success", name="other", sha=MERGE)
+    scene = Scene(stored, monkeypatch, State(merged=[green]))
+    scene.clock.advance(100)
+    stored.deliver((event, news[event]))
+    stored.reconciled(scene.clock())
+    scene.healthy(ahead=0)
+    assert scene.held().timeline  # nothing of the pull request itself changed
+    assert scene.held().merge_of(MERGE) is None
+    scene.healthy()
+    assert scene.held().merge_of(MERGE) is not None
+
+
+HEAD_LISTS: tuple[tuple[str, Any], ...] = (
+    (f"commits/{HEAD}/check-runs", ()),
+    (f"commits/{HEAD}/status", (("per_page", "100"),)),
+    (f"commits/{HEAD}/statuses", ()),
+    ("actions/runs", (("head_sha", HEAD),)),
+)
+
+
+def told(scene: Scene) -> list[bool]:
+    """Which of the lists of the head's checks the mirror answers."""
+    found = scene.held()
+    return [found.answer(f"/repos/{STORED}/{path}", query) is not None for path, query in HEAD_LISTS]
+
+
+# (the state, which lists the mirror still answers where the ledger proves nothing of the head's checks)
+ABSENT = {
+    "no check at all": (State(runs=[], flows=[]), [False] * 4),
+    "no status": (State(), [True, False, False, False]),
+    "no entry of the light checks": (STATES["statuses"], [True, False, False, False]),
+    "the entry of the light checks": (STATES["light-status"], [True, True, True, False]),
+    "no check run": (State(runs=[], flows=[], statuses=[checks.status(1, "success", 1)]), [False] * 4),
+}
+
+
+@pytest.mark.parametrize("name", ABSENT)
+def test_what_a_head_lacks_is_an_answer_only_where_the_ledger_proves_it(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The reader's row of a head just pushed comes from deliveries as well, so it shows no lost one."""
+    state, unproven_lists = ABSENT[name]
+    scene = Scene(stored, monkeypatch, state)
+    assert told(scene) == [True] * 4
+    scene.healthy(ahead=mirrored.PROVEN_S - 1)
+    assert told(scene) == unproven_lists
+    scene.healthy()
+    # a branch pushed and checked before its pull request was opened
+    gap(scene, "workflow_run", closed_by="expired", minute=-60)
+    assert told(scene) == unproven_lists
+    assert scene.held().timeline  # nothing of the pull request itself was lost
+
+
+def test_the_checks_of_a_head_are_proven_from_before_its_pull_request(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    early = checks.when(0) - timedelta(seconds=mirrored.BEFORE_S)
+    gap(scene, "workflow_run", closed_by="expired", minute=-mirrored.BEFORE_S // 60 - 1)
+    gap(scene, "pull_request_review", closed_by="expired", minute=-1)  # tells of no commit
+    assert scene.held().whole
+    scene.execute("UPDATE hub.gh_hook_health SET first_floor = %s", early + timedelta(minutes=1))
+    assert scene.held().timeline
+    assert not scene.held().whole
 
 
 # (what the hub's own rows know of the merge commit's check, whether the mirror's rows stand)

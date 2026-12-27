@@ -244,7 +244,7 @@ Every pull request text starts with the same short summary in English and in Ger
    The labels alone on their lines stay valid.
 3. **What a missing block holds.**
    A missing `DE:` block is `summary_missing` and a text without a label `EN:` is `summary_labels`, both marked as holding no merge (`text_rules.Broken.holds` false).
-   A label without words under it (nothing, or only tags, punctuation, list marks, a link or image without text, or a placeholder) and a text without any summary are a missing block as well; a wholly empty text holds the merge as before.
+   A label without words under it (nothing, or only tags, punctuation, list or quote marks, a link or image without text, or a placeholder) and a text without any summary are a missing block as well; a wholly empty text holds the merge as before.
    A text that reports review results, misplaces its labels or leaves a `<details>` open is held for that as before, and a missing block is named beside it.
    A new text or a change of the text without a block is refused, as for every broken rule.
    The pull request does not leave draft: the hub keeps the fact `summary_both` (`hubfacts.SUMMARY_BOTH`), sets no Ready without it and refuses a requested one with `ready_rule=summary_missing`.

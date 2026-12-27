@@ -48,13 +48,14 @@ def _second(meter: Meter, owner: str, *, primary: bool = True, organization: boo
     return record
 
 
-def _record(meter: Meter, owner: Actor, *, primary: bool) -> str:
+def _record(meter: Meter, owner: Actor, *, primary: bool, kind: str = "claude_subscription") -> str:
     record = new_id()
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, %s)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
         record,
         owner.id,
+        kind,
         secrets.token_bytes(32),
         secrets.token_bytes(64),
         meter.hub.clock(),
@@ -184,8 +185,9 @@ def test_the_use_of_an_organizations_second_program_subscription_is_attributed(m
     assert [(row[0], row[1], row[2], row[3]) for row in _rows(meter)] == [(record, org, writer.id, session)]
     assert _access(meter, session) == ["shared"]
     tokens = sum(COUNTS.values())
-    [entry] = _usage(writer, "period=week")["subscriptions"]
+    [entry] = _usage(writer, f"period=week&subscription={record}")["subscriptions"]
     assert (entry["subscription_id"], entry["owner_id"], entry["workspace"]) == (record, org, True)
+    assert entry["provider"] == "openai"
     assert (entry["total"]["requests"], entry["total"]["tokens"], entry["total"]["sessions"]) == (1, tokens, 1)
     [person] = entry["people"]
     assert [row["session_id"] for row in person["by_session"]] == [session]
@@ -220,6 +222,7 @@ def test_the_use_of_a_persons_second_program_subscription_is_attributed(meter: M
         (first, True, 0),
         (second, True, 1),
     ]
+    assert [item["provider"] for item in found] == ["claude", "openai"]
     assert found[0]["measured"] is None
     assert (found[1]["measured"]["used_percent"], found[1]["measured"]["resets_at"]) == (40, resets)
     assert [person["estimated_percent"] for person in found[1]["people"]] == [40.0]
@@ -227,7 +230,10 @@ def test_the_use_of_a_persons_second_program_subscription_is_attributed(meter: M
     [_first, ranged] = _usage(writer, f"period=range&since={meter.time(-3600)}")["subscriptions"]
     assert (ranged["subscription_id"], ranged["measured"], ranged["total"]["requests"]) == (second, None, 1)
     hours = writer.browser.get(f"/v1/me/subscriptions/usage/hours?since={meter.time(-3600)}").json()
-    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", sum(COUNTS.values()))]
+    assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
+        ("workspace", "claude", 0),
+        ("workspace", "openai", sum(COUNTS.values())),
+    ]
 
 
 def test_a_second_program_subscription_of_somebody_else_records_nothing(meter: Meter) -> None:
@@ -282,6 +288,7 @@ def test_the_owner_sees_every_person_with_the_estimated_share(meter: Meter) -> N
         True,
         True,
     )
+    assert entry["provider"] == "claude"
     reset = datetime.fromisoformat(resets.replace("Z", "+00:00"))
     assert entry["since"] == format_time(reset - timedelta(hours=5))
     assert entry["until"] <= meter.time()
@@ -323,6 +330,7 @@ def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
     tokens = sum(COUNTS.values())
     [theirs] = _usage(writer, "period=week")["subscriptions"]
     assert (theirs["own"], theirs["workspace"], theirs["owner_id"]) == (False, True, reader.id)
+    assert theirs["provider"] == "claude"
     assert theirs["total"] == {
         "requests": 2,
         **{name: value * 2 for name, value in COUNTS.items()},
@@ -332,8 +340,9 @@ def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
     assert sorted((p["user_id"], p["token_share"]) for p in theirs["people"]) == sorted(
         [(writer.id, 0.5), (reader.id, 0.5)]
     )
-    # every person's sessions as well
-    assert {p["user_id"]: [row["session_id"] for row in p["by_session"]] for p in theirs["people"]} == {
+    # every person's sessions as well, when asked for this subscription
+    [asked] = _usage(writer, f"period=week&subscription={shared}")["subscriptions"]
+    assert {p["user_id"]: [row["session_id"] for row in p["by_session"]] for p in asked["people"]} == {
         writer.id: [session],
         reader.id: [session],
     }
@@ -411,6 +420,33 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
     [seen] = _usage(admin, "period=week")["subscriptions"]
     assert (seen["subscription_id"], seen["total"]["tokens"]) == (shared, 100)
     assert [p["user_id"] for p in seen["people"]] == [reader.id]
+
+
+def test_every_entry_names_the_provider_also_of_a_record_the_caller_cannot_open(meter: Meter) -> None:
+    """ADR-1882 as amended on 2026-12-27: `provider` is the family of the record's kind, also of another owner's record
+    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub keeps
+    no use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    records = {
+        _record(meter, reader, primary=True): "claude",
+        _record(meter, reader, primary=True, kind="openai_subscription"): "openai",
+    }
+    for record in records:
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 1, 7, 0, 0, 0)",
+            record,
+            reader.id,
+            writer.id,
+            meter.desk.org,
+            new_id(),
+            slot_of(meter.hub.clock() - timedelta(minutes=10)),
+        )
+        assert writer.browser.get(f"/v1/subscriptions/{record}").status_code == 404
+    listed = _usage(writer, "period=week")["subscriptions"]
+    assert {entry["subscription_id"]: entry["provider"] for entry in listed} == records
+    assert [(entry["own"], entry["workspace"], entry["total"]) for entry in listed] == [(False, False, None)] * 2
 
 
 def test_another_persons_window_counts_from_its_start(meter: Meter) -> None:
@@ -537,8 +573,8 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     ]
     # the detail: the subscriptions of a person, the largest estimated share first (a tie: the most tokens)
     assert people[0]["subscriptions"] == [
-        {"subscription_id": primary, "tokens": 300, "token_share": 0.75, "estimated_percent": 30.0},
-        {"subscription_id": shared, "tokens": 100, "token_share": 0.5, "estimated_percent": 30.0},
+        {"subscription_id": key, "provider": "claude", "tokens": count, "token_share": share, "estimated_percent": 30.0}
+        for key, count, share in ((primary, 300, 0.75), (shared, 100, 0.5))
     ]
     assert [s["subscription_id"] for s in people[2]["subscriptions"]] == [primary]
     total = answer["people_total"]
@@ -625,7 +661,7 @@ def test_people_of_without_use_and_without_consumption() -> None:
         "token_share": 0.0,
         "estimated_percent": 0.0,
     }
-    entry = {"subscription_id": "01930050-0000-7000-8000-000000000050", "people": [person]}
+    entry = {"subscription_id": "01930050-0000-7000-8000-000000000050", "provider": "openai", "people": [person]}
     [found], total = usage.people_of([entry], {user: {"s"}})
     assert (found["quota_percent"], found["quota_share"], found["token_share"], found["sessions"]) == (0.0, 0.0, 0.0, 1)
     assert (total["quota_percent"], total["sessions"]) == (0.0, 1)
@@ -652,16 +688,21 @@ def test_people_of_orders_the_unmeasured_last() -> None:
     entries = [
         {
             "subscription_id": s2,
+            "provider": "openai",
             "people": [person(a, 900, None), person(e, 900, None), person(d, 900, None), person(c, 9000, None)],
         },
-        {"subscription_id": s1, "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
+        {"subscription_id": s1, "provider": "claude", "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
     ]
     people, total = usage.people_of(entries, {})
     # c, d and e used only the unmeasured subscription: after everybody measured, by tokens, then by user ID
     assert [p["user_id"] for p in people] == [b, a, c, d, e]
     assert [p["quota_percent"] for p in people] == [5.0, 1.0, None, None, None]
     assert [p["quota_share"] for p in people] == [5 / 6, 1 / 6, None, None, None]
-    assert [s["subscription_id"] for s in people[1]["subscriptions"]] == [s1, s2]
+    # each with the provider of its own entry
+    assert [(s["subscription_id"], s["provider"]) for s in people[1]["subscriptions"]] == [
+        (s1, "claude"),
+        (s2, "openai"),
+    ]
     assert [p["sessions"] for p in people] == [0] * 5
     assert total["quota_percent"] == 6.0
 
@@ -671,12 +712,11 @@ def test_an_entry_of_nobody(meter: Meter) -> None:
     record = _record(meter, writer, primary=False)
     now = meter.hub.clock()
     with meter.hub.pool.connection() as connection:
-        entry = usage.subscription_usage(
+        [entry] = usage.subscription_usage(
             connection,
-            record=UUID(record),
-            owner=UUID(writer.id),
-            primary=False,
-            span=usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""}),
+            [usage.Wanted(UUID(record), UUID(writer.id), False, "claude")],
+            [usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""})],
             caller=UUID(writer.id),
         )
+        assert usage.subscription_usage(connection, [], [], caller=UUID(writer.id)) == []
     assert (entry["people"], entry["total"]) == ([], dict.fromkeys((*FIGURES, "tokens", "sessions"), 0))

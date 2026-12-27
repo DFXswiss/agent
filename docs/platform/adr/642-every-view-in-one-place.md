@@ -79,7 +79,8 @@ Tasks                                   (category `work`)
 Orchestrator                            /orchestrator
 AI subscriptions ("KI-Abos")            (category `ai`)
   ├─ My subscriptions                   /subscriptions              (the entry said "Overview" until ADR-796)
-  │    └─ every subscription             /subscriptions/all          categories, three levels
+  │    ├─ every subscription             /subscriptions/all          the one list (ADR-796 §13)
+  │    └─ the organizations' that wait   /subscriptions/orgs         for an admin (ADR-1892)
   ├─ Who used how much                  /subscriptions/usage        one row per person (ADR-103 §7)
   │    ├─ every person                   /subscriptions/usage/people
   │    ├─ every subscription             /subscriptions/usage/all
@@ -279,7 +280,7 @@ also opens that page of the chosen one.
   where a record is used include "Telegram" on "Connections"; the register's row of the kind `telegram_bot` names the
   record with a link to its one place, the section "Telegram", instead of "delete", as that section connects,
   links and disconnects the bot.)
-- The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
+- The subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
   (its chat, its work VM, what served it); the tab is the task's account of all its sessions.
   The same facts at
@@ -308,6 +309,7 @@ also opens that page of the chosen one.
   [ADR-703](703-subscriptions-my-tasks-may-use.md), 2026-12-07: the members now also see the pool's further
   subscription records on the overview, under "Used by your tasks, owned by others"; the token files, which have no
   record ID, stay on the overview for the operator only, so the section remains the members' one view of them.)
+  Amended 2026-12-26: "on the overview" is the list `/subscriptions/all` here and in the entries above on "Needs a decision", "Manage subscriptions" and the readings; the overview `/subscriptions` keeps the totals and the course ([ADR-796](796-calm-pages.md) section 13).
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.

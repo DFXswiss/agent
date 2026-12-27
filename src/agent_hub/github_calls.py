@@ -44,7 +44,10 @@ The labels:
   `<kind> <name>` for work of the process of every kind of `timing.OWNER_KINDS` - `job <name>` for a periodic job
   (`job pulls.read`, `job merging.execute`, `job release.facts`, `job glance.stages`, ...), `signal <area>`, `thread
   <name>` and `task <name>` -, `request <METHOD> <template>` for a request of the Agent API - which never sends to
-  GitHub (ADR-1191), so such a line is a defect to look at - and `none` without an owner.
+  GitHub (ADR-1191), so such a line is a defect to look at - and `none` without an owner. Work that counts its own
+  requests (`SHARE`) adds its name after a dot: `job pulls.ready.changed` is a build of the facts of a merge for a pull
+  request that changed (`agent_hub.automerge.buildhours`, six triggers in two jobs), `job pulls.read` every other
+  request of that job.
 - `resource`: the limit GitHub counts the request against (`resource_of`): `app` for a request with the App's own
   JWT (the token exchange `POST /app/installations/*/access_tokens`, `GET /app`, `GET /app/installations...`, `GET
   /repos/{r}/installation`) and for every path below `/app`, which spend the App's own limit; else `graphql` for `POST
@@ -86,6 +89,7 @@ import functools
 import re
 import threading
 from collections.abc import Awaitable, Mapping
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -181,6 +185,7 @@ WORDS = frozenset(
         "runs",
         "status",
         "statuses",
+        "tarball",
         "timeline",
         "trees",
         "user",
@@ -291,7 +296,34 @@ def caller() -> str:
         return NO_CALLER
     if owner.method:
         return f"request {owner.method} {owner.route}"
-    return f"{owner.kind} {owner.route}"
+    share = SHARE.get()
+    return f"{owner.kind} {owner.route}" + ("" if share is None else f".{share.name}")
+
+
+class Share:
+    """The requests of one piece of work of a job, beside the counter of the process (`Calls.count`): `name` stands in
+    their `caller`. Requests with the App's own JWT spend the App's own limit and are left out. Safe for the threads a
+    request runs on."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self._lock = threading.Lock()
+        self._by_outcome = dict.fromkeys(OUTCOMES, 0)
+
+    def add(self, resource: str, outcome: str) -> None:
+        if resource != APP:
+            with self._lock:
+                self._by_outcome[outcome] += 1
+
+    def counts(self) -> tuple[int, int, int]:
+        """All requests, the ones GitHub counted and the free ones (`304`)."""
+        with self._lock:
+            found = self._by_outcome
+            return sum(found.values()), found[COUNTED], found[NOT_MODIFIED]
+
+
+SHARE: ContextVar[Share | None] = ContextVar("agent_hub_github_share", default=None)
+"""The piece of work whose requests this context sends, None for the job as a whole."""
 
 
 class Calls:
@@ -311,14 +343,17 @@ class Calls:
         (`outcome_of`); never raises."""
         try:
             method, path = request.method, request.url.path
-            resource = resource_of(method, path, request.headers.get("authorization"))
+            resource, outcome = resource_of(method, path, request.headers.get("authorization")), outcome_of(status)
+            share = SHARE.get()
+            if share is not None:
+                share.add(resource, outcome)
             key = (
                 exit_name,
                 identity_of(request),
                 caller(),
                 resource,
                 endpoint_of(method, path),
-                outcome_of(status),
+                outcome,
                 status,
             )
             with self._lock:

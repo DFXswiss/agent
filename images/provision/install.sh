@@ -403,7 +403,9 @@ log "services"
 sysctl -q -p /etc/sysctl.d/60-agent-guest.conf
 [ "$(cat /proc/sys/vm/memfd_noexec)" = 2 ] || die "vm.memfd_noexec is not 2"
 systemd-tmpfiles --create /etc/tmpfiles.d/agent-guest.conf
-systemctl enable --now nftables.service
+# enabled for every boot and loaded now by the restart; no `--now`, which needs a running service manager, so the same
+# step also runs in the chroot of a build VM (agent_runner.vm.golden_chroot), where the restart is a no-op
+systemctl enable nftables.service
 systemctl restart nftables.service
 systemctl enable agent-guest-harden.service agent-guest-control.service agent-guest-api.service
 

@@ -388,31 +388,7 @@
             "need": {
               "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "cause": {
-                      "type": "string",
-                      "enum": [
-                        "provider_refused",
-                        "unreadable"
-                      ]
-                    },
-                    "blocker": {
-                      "type": "string",
-                      "enum": [
-                        "manual"
-                      ]
-                    },
-                    "since": {
-                      "$ref": "../common.json#/$defs/time"
-                    }
-                  },
-                  "required": [
-                    "cause",
-                    "blocker",
-                    "since"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "objects.json#/$defs/subscription_need"
                 },
                 {
                   "type": "null"
@@ -440,6 +416,35 @@
         "figure",
         "factors",
         "uncounted"
+      ],
+      "additionalProperties": false
+    },
+    "left_out": {
+      "description": "SUB-OVERVIEW-COUNTS: how many subscriptions the headline leaves out, per reason of `subscriptions[].left`; an older hub sends none",
+      "type": "object",
+      "properties": {
+        "unverifiable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unmeasured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unreadable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no-figure": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "unverifiable",
+        "unmeasured",
+        "unreadable",
+        "no-figure"
       ],
       "additionalProperties": false
     },
@@ -500,6 +505,19 @@
         },
         "next_release": {
           "$ref": "#/$defs/time_or_null"
+        },
+        "total": {
+          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`; an older hub sends none",
+          "type": "integer",
+          "minimum": 0
+        },
+        "asking": {
+          "description": "SUB-OVERVIEW-COUNTS: how many of them ask the caller to act, by the rule of `owner_requests`; an older hub sends none",
+          "type": "integer",
+          "minimum": 0
+        },
+        "left_out": {
+          "$ref": "#/$defs/left_out"
         },
         "subscriptions": {
           "type": "array",
@@ -610,6 +628,19 @@
         "next_release": {
           "$ref": "#/$defs/time_or_null"
         },
+        "total": {
+          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`; an older hub sends none",
+          "type": "integer",
+          "minimum": 0
+        },
+        "asking": {
+          "description": "SUB-OVERVIEW-COUNTS: how many of them ask the caller to act, by the rule of `owner_requests`; an older hub sends none",
+          "type": "integer",
+          "minimum": 0
+        },
+        "left_out": {
+          "$ref": "#/$defs/left_out"
+        },
         "subscriptions": {
           "type": "array",
           "items": {
@@ -674,6 +705,11 @@
       "description": "every figure with the switch \"Fable\" off or on: the subscriptions, the categories (`sections`, `workspace` first) with their providers, the preview of the next 7 days and, when asked for, the course",
       "type": "object",
       "properties": {
+        "total": {
+          "description": "SUB-OVERVIEW-COUNTS: how many subscriptions it holds, the number of `subscriptions`; an older hub sends none",
+          "type": "integer",
+          "minimum": 0
+        },
         "subscriptions": {
           "type": "array",
           "items": {

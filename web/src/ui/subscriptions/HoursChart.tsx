@@ -1,8 +1,8 @@
 // The token use per hour on "My subscriptions" and on the start page, below the course of "net free" and on its time axis (SUB-HOURS,
 // ADR-896, `core/subscriptions/hours.ts`): per hour of the range of the course's switch one bar per line of the course –
-// "DFX Workspace · Claude", "View only · Claude", in its colours and order – stacked, its height the tokens of
+// "DFX Workspace · Claude", "DFX Workspace · ChatGPT", in its colours and order – stacked, its height the tokens of
 // everybody's use of that line's subscriptions in that hour as the hub sums them, and the user's own use of
-// subscriptions the page does not list as a line of its own; the hours of the viewer's clock, an hour without use an
+// subscriptions the page does not list as one more line per provider; the hours of the viewer's clock, an hour without use an
 // empty slot. The chart of the monitoring screens (`Chart`: uPlot with legend, tooltip and keyboard on wide screens, a
 // drawing over the full width of the card below 861 px, the data table with one column per line and the exact values), the value axis in short numbers ("2B"); loading,
 // failure with reload and the empty state as the course shows them. Read when shown (or with the page that shows it,
@@ -12,6 +12,7 @@ import '../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCompact, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
+import { refreshed } from '../../core/subscriptions/orders';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
 import {
@@ -28,6 +29,7 @@ import { Chart } from '../charts/Chart';
 import { RangeSwitch } from '../charts/RangeSwitch';
 import type { ChartAxis } from '../charts/types';
 import { useI18n } from '../i18n';
+import { COMPUTED_PALETTE } from '../screens/costs/palette';
 import { useUnits } from '../screens/monitoring/units';
 import { useAppEnv } from '../shell/context';
 import { ChartInfo } from './FreeChart';
@@ -42,7 +44,7 @@ interface Read {
   readonly hours: Hours;
 }
 
-/** The hours of `range`, read at once and every `REFRESH_MS` (`read` false: nothing is read - the chart shows the
+/** The hours of `range`, read at once and every `REFRESH_MS` (`refreshed`; `read` false: nothing is read - the chart shows the
  *  hours its page read, `HoursChart`'s `hours`). */
 export function useHours(range: HistoryRange, read = true) {
   const { app } = useAppEnv();
@@ -51,24 +53,15 @@ export function useHours(range: HistoryRange, read = true) {
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!read) return;
-    let live = true;
-    const load = () => {
-      const at = app.tasks.now();
-      return loadHours(app.tasks, range, at).then(
-        (hours) => {
-          if (!live) return;
-          setFound({ range: range.id, hours });
-          setError(null);
-        },
-        (failure: unknown) => live && setError(requestErrorCode(failure)),
-      );
-    };
-    void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
+    return refreshed(
+      (live) => loadHours(app.tasks, range, app.tasks.now(), live),
+      REFRESH_MS,
+      (hours) => {
+        setFound({ range: range.id, hours });
+        setError(null);
+      },
+      (failure) => setError(requestErrorCode(failure)),
+    );
   }, [app, range, round, read]);
   const reload = useCallback(() => {
     setError(null);
@@ -184,6 +177,8 @@ export function HoursChart({
           formatTime={(seconds) => hourLabel(seconds * 1000, time)}
           formatTick={units.tick}
           bars={HOUR_MS / 1000}
+          // the first four are the colours of the course; a line per category and provider can be more than four
+          palette={COMPUTED_PALETTE}
           formatAxis={(value) => formatCompact(value, locale)}
           axis={axis}
         />

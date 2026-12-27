@@ -22,9 +22,9 @@
 // - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
 //   use (the operator's pool, an organization's share); one shared with an organization names its owner by ID
 //   (ADR-754), the pool's names nobody. The hub counts them in "DFX Workspace" like the own ones (the headline, "usable
-//   now"), each once; the page lists them apart ("Used by your tasks, owned by others"), grouped by the organization
-//   they are usable through (`sharedGroups`), and the user's own use of them and tasks on them are on "Who used how
-//   much" (rule E-61).
+//   now"), each once; the page lists them after the own ones, by the organization they are usable through
+//   (`sharedOrg`, `inOrder` of `overview-view.ts`), and the user's own use of them and tasks on them are on "Who used
+//   how much" (rule E-61).
 //
 // What stays here: loading and opening the records, their status and need, the way to a login, the age of a read and
 // the colour of a share left (30 % left or less amber, 10 % or less red, `freeLevel`). The time to a reset is written
@@ -239,6 +239,8 @@ export function need(value: unknown): Need | null {
 /** An item of `GET /v1/me/subscriptions`. */
 export interface Listed {
   readonly id: string;
+  /** The provider family as the hub names it (SUB-PROVIDER); an older hub names none and lists the first one's. */
+  readonly provider: string;
   readonly primary: boolean;
   readonly reading: Reading | null;
   readonly updatedAt: number | null;
@@ -260,6 +262,7 @@ export function listedItems(body: unknown): Listed[] {
       ? [
           {
             id: item.id,
+            provider: typeof item.provider === 'string' ? item.provider : 'claude',
             primary: item.primary,
             reading: reading(item.reading),
             updatedAt: time(item.updated_at),
@@ -311,8 +314,9 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
-        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25); an older hub names none and lists
-        // no other program's
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
+        // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
+        // here; the pages show the provider the hub's summary names for the entry, not this one
         provider: typeof item.provider === 'string' ? item.provider : 'claude',
         source: 'shared',
         primary: false,
@@ -397,21 +401,10 @@ export async function syncOwnAddresses(
 
 /** The organization a shared row is listed under (ADR-754): the first of the organizations its use names (by ID), null
  *  when only the operator's pool makes it usable – the rule of the agent tool (`shared_org` of
- *  `agent_platform/subscriptions.py`), so page and tool group alike. */
+ *  `agent_platform/subscriptions.py`), so page and tool order alike. */
 export function sharedOrg(row: SubscriptionRow): string | null {
   const orgs = row.use === null || row.use === 'own' ? [] : [...row.use.orgs].sort();
   return orgs[0] ?? null;
-}
-
-/** The shared rows of a list by the organization they are usable through (`sharedOrg`): one group per organization,
- *  ordered by organization ID, then the operator's pool (`org` null); each row once, in the order given. */
-export function sharedGroups(
-  rows: readonly SubscriptionRow[],
-): { readonly org: string | null; readonly rows: readonly SubscriptionRow[] }[] {
-  const groups = new Map<string | null, SubscriptionRow[]>();
-  for (const row of rows) groups.set(sharedOrg(row), [...(groups.get(sharedOrg(row)) ?? []), row]);
-  const orgs = [...groups.keys()].filter((org): org is string => org !== null).sort();
-  return [...orgs, ...(groups.has(null) ? [null] : [])].map((org) => ({ org, rows: groups.get(org)! }));
 }
 
 /** What the opened body says: name, note, address, token or none, use (lenient: a field it cannot read is null). */
@@ -474,7 +467,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   if (opened === null) {
     return {
       key: item.id,
-      provider: 'claude',
+      provider: item.provider,
       source: 'record',
       primary: item.primary,
       name: null,
@@ -496,7 +489,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
   return {
     key: item.id,
-    provider: 'claude',
+    provider: item.provider,
     source: 'record',
     primary: item.primary,
     name: opened.name,
@@ -521,7 +514,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
 function unloadedRow(item: Listed, code: string): SubscriptionRow {
   return {
     key: item.id,
-    provider: 'claude',
+    provider: item.provider,
     source: 'record',
     primary: item.primary,
     name: null,
@@ -717,7 +710,7 @@ export async function listSubscriptions(context: RequestsContext): Promise<Subsc
 function listedRow(item: Listed): SubscriptionRow {
   return {
     key: item.id,
-    provider: 'claude',
+    provider: item.provider,
     source: 'record',
     primary: item.primary,
     name: null,
@@ -852,17 +845,17 @@ export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly
   return rows.filter(ownerAsks(asking)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
 }
 
-/** The search parameter of "My subscriptions" that starts the login of one subscription at once. */
+/** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
- *  "My subscriptions" (started at once), the own subscription's in its credentials on the page "Model access"
- *  (ADR-642), a token file's page. */
+ *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
+ *  (ADR-642), a token file's place in the list. */
 export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
-  if (row.source === 'operator') return '/subscriptions';
+  if (row.source === 'operator') return '/subscriptions/all';
   // the second program's login is logged in on the same page as the own subscription (its section "Model access")
   if (row.primary || row.source === 'program') return '/subscriptions/access#settings-credentials';
-  return `/subscriptions?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
+  return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
 
 /** The search parameter of the page "Model access" that opens the own subscription's login at once ("Log in again"). */

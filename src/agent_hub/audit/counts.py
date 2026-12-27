@@ -24,7 +24,9 @@ log faster than the disk took them, and then a step waited for the disk after al
   so the bound leaves no row out, and with it the plan reads only the rows behind it. For the same reason the
   statement is never prepared (`prepare=False`, as `agent_hub.prflow.view.read`): a plan kept for all values knows
   neither the bound nor the period and read every row of the period, 83 to 110 ms instead of 4 to 5 ms at 500,000 rows.
-- `scoped` counts the rows of a task or a session from the index of that scope alone.
+- `scoped` counts the rows of a task or a session from the index of that scope alone. Its statement is never prepared
+  either: the plan kept for all values also collected every row of the organization from an index, up to 137 ms instead
+  of 2 ms at 500,000 rows.
 - `page` reads one page. `hub.audit_prefix_count` holds the counts of each filter a page can have (`''` every row,
   `read.` the action `read` and its group), so the few rows of one prefix tell between which `seq` the rows of the
   period lie and from which `seq` on it holds a page of them (`_PARTS`), however many actions the workgroup has. A rare
@@ -171,6 +173,7 @@ def scoped(
         f"SELECT action, result, sum(rows)::bigint FROM ({every}) AS counted GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2"
         " LIMIT %(limit)s",
         {**params, "limit": limit},
+        prepare=False,
     ).fetchall()
 
 

@@ -2221,7 +2221,7 @@ class _Handler(DoubleHandler):
         """The CI controller's open pulls (`_ci_open_pulls`) and the hub reader's queries (`_hub_reader`)."""
         if query.startswith(f"query {CI_OPEN_PULLS}("):
             return self._ci_open_pulls(call, variables)
-        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(")):
+        if query.startswith(("query Reconcile(", "query Pull(", "query Lists(", "query MergeSettings(")):
             return self._hub_reader(call, query, variables)
         return None
 
@@ -2229,7 +2229,8 @@ class _Handler(DoubleHandler):
         """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
         open pull requests, on the first page the default branch, the open issues, the listed branches' heads and the
         IDs of the lists and their folders, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull
-        request with its comments and its head) and ``query Lists`` (blobs and trees by their IDs, ADR-2784), with
+        request with its comments and its head), ``query Lists`` (blobs and trees by their IDs, ADR-2784) and ``query
+        MergeSettings`` (`Repo.merge_settings`, which GitHub names here also to a token that only reads, #3336), with
         ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The
         repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV
         or STG hub reads its synthetic repositories here with the same code as PRD."""
@@ -2258,15 +2259,24 @@ class _Handler(DoubleHandler):
         if query.startswith("query Lists("):
             blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
             trees = {key: self._hub_tree(repo, sha) for key, sha in variables.items() if key.startswith("entries")}
-            return 200, {"data": {"rateLimit": rate, "repository": blobs | trees}}, []
-        return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+            found: dict[str, Any] = blobs | trees
+        elif query.startswith("query MergeSettings("):
+            found = {
+                "mergeCommitAllowed": repo.merge_settings.get("allow_merge_commit", True),
+                "squashMergeAllowed": repo.merge_settings.get("allow_squash_merge", True),
+                "rebaseMergeAllowed": repo.merge_settings.get("allow_rebase_merge", True),
+            }
+        else:
+            found = self._hub_reconcile(repo, variables)
+        return 200, {"data": {"rateLimit": rate, "repository": found}}, []
 
     def _hub_tree(self, repo: Repo, sha: object) -> dict[str, Any] | None:
-        """A folder of ``query Lists`` with its files; null for an ID the repository does not have."""
+        """A folder of ``query Lists`` with its files, empty for an ID of a file; null for one the repository does not
+        have."""
         try:
             entries = repo.objects.tree(str(sha))
         except ObjectError:
-            return None
+            return None if self._hub_blob(repo, sha) is None else {}
         return {
             "entries": [
                 {"name": entry.name, "object": {} if entry.is_tree else self._hub_blob(repo, entry.sha)}
@@ -2342,8 +2352,8 @@ class _Handler(DoubleHandler):
             while isinstance(variables.get(f"entries{index}"), str):  # `<branch>:<folder>`, ADR-3245
                 branch, _, path = str(variables[f"entries{index}"]).removeprefix("refs/heads/").partition(":")
                 tip = repo.branch(branch)
-                tree = None if tip is None else self._tree_at(repo, repo.tree_of(tip), path)
-                data[f"entries{index}"] = None if tree is None else {"oid": tree}
+                found_at = None if tip is None else self._object_at(repo, repo.tree_of(tip), path)
+                data[f"entries{index}"] = None if found_at is None else {"oid": found_at}
                 index += 1
         if variables.get("guard") is True:
             tip = repo.branch(repo.default_branch)
@@ -2354,13 +2364,18 @@ class _Handler(DoubleHandler):
         return data
 
     @staticmethod
-    def _tree_at(repo: Repo, tree: str, path: str) -> str | None:
-        """The ID of the folder `path` below a tree, None when it has none."""
-        found: str | None = tree
-        for part in path.split("/"):
-            entries = repo.objects.tree(found) if found is not None else ()
-            found = next((entry.sha for entry in entries if entry.name == part and entry.is_tree), None)
-        return found
+    def _object_at(repo: Repo, tree: str, path: str) -> str | None:
+        """The ID of the folder or file `path` below a tree, None when it has none."""
+        *folders, last = path.split("/")
+        found = tree
+        for part in folders:
+            below = next(
+                (entry.sha for entry in repo.objects.tree(found) if entry.name == part and entry.is_tree), None
+            )
+            if below is None:
+                return None
+            found = below
+        return next((entry.sha for entry in repo.objects.tree(found) if entry.name == last), None)
 
     def _hub_pull(self, repo: Repo, pull: Pull, variables: dict[str, Any]) -> dict[str, Any]:
         node = self._hub_listed(repo, pull)

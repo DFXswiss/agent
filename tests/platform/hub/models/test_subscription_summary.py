@@ -455,6 +455,8 @@ def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: K
     def requests() -> int:
         response = writer.browser.get("/v1/me/attention/summary")
         assert response.status_code == 200, response.text
+        # own ones and token files: none of them is an organization's, whatever the page folds into a record
+        assert response.json()["org_subscription_requests"] == 0
         return int(response.json()["subscription_requests"])
 
     # the scene's token files can be read, and without the role nobody is shown a token file

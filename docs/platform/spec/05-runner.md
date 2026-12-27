@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`,
+  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -691,7 +691,7 @@ Steps (each idempotent):
 - WebSocket: signed upgrade; heartbeat every 15 s with capacity, sessions, VMs; reconnect backoff 1 s doubling to
   30 s, ±20 % jitter, reset after 30 s stable.
   Order on reconnect: reconcile → push outbox → pull.
-  A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`) is handled as it arrives, also while the reconnect steps run.
+  A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`, `work.call`) is handled as it arrives, also while the reconnect steps run.
   The others (`prompt`, `session.control`, `credentials`, `ping`, `browser`, `hello`) wait in arrival order, at most 256; beyond, they become one `reconcile` (`hints_overflow buffer=256`).
   Before (2026-12-26, intern#800) all of them waited in that one line behind handlers that ask the hub and the guests, so the line overflowed on every device and dropped the hints of new sessions.
   The features of
@@ -913,7 +913,7 @@ point 9).
   Paused sessions of the
   VM move with their next prompt and continue from their checkpoints (§6.3, ADR-072).
   A failed replacement ends the
-  session `vm_set_aside`; no slot or no ready golden stays `capacity_exhausted`.
+  session `vm_set_aside`; no room or no ready golden stays `capacity_exhausted`.
   Alert: log line
   `runner.alert vm_broken vm_id=… code=… sessions=…` once per VM, gauge `agent_runner_device_vms_broken`, Grafana
   rule `agent-runner-vm-broken` (08-monitoring.md).
@@ -942,7 +942,7 @@ point 9).
   (`03-api.md` §4.6.2).
   The size of a new VM is the placement's: the hub sends `vm_cpus` (the workgroup's `session_vm_cpus`, 1-12, required) with every session, and a new VM has N = `vm_cpus` cores and `2048 * N` MiB RAM (`agent_runner.vm_size`); "the current size" below is that size, and a VM of another size keeps its sessions (a shared VM is never resized).
   Order (deterministic): (1) the VM the hub names
-  (`vm_id_pref`, a user's choice) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
+  (`vm_id_pref`: an operator's choice, else the running VM the hub named with the placement, ADR-3028) when it is a live VM of the workgroup; (2) for a subagent the VM of its parent,
   for a main session with `resume_from` the VM of that session, for a resume the session's own VM – regardless of
   their size; a running one gets the room check of (3) and is taken when it has room; without room the session leaves
   it for the next step when nothing live ties it there, else it stays (§3.3.1 "Preferred VMs", HOT-48).
@@ -951,14 +951,17 @@ point 9).
   is passed over before any room is measured (`size`, `golden`; a stopped one is left to step 4), like a full one; (3) for
   a new task a running VM of the workgroup of the current size whose room was measured **before** the placement and
   that still takes one more task as large as its largest one, subagents included (§3.3.1) - no fixed number of
-  sessions per VM (ADR-075 addendum 2, HOT-32) -, smallest VM ID first.
+  sessions per VM (ADR-075 addendum 2, HOT-32) -, in the hub's order (§3.3.3), else smallest VM ID first.
+  A VM that holds a session of another agent program than the new one is passed over in every step, running or stopped, preferred or not, and nobody waits for one on its way (`program`, ADR-3028).
+  The one exception is a session that resumes on its own VM.
+  The program of a session on a VM is the one the device recorded (`runner.session.agent_program`), before that the one its placement named (`VmEnv.programs`), after a restart of the runner the hub's entry (`agent_program` of the device state), else the first program.
   A VM keeps the size it started with (it does
   not grow, ADR-075 addendum 3), so its fixed RAM and CPUs and its tasks' measured use decide how many tasks it takes.
   A running VM of an older golden than the newest ready one takes no new task either: its guest validates against
   older contracts (an operation type added later, e.g. `github.bundle`, is `unknown_type` there), and a VM that keeps
   taking tasks never drains to move to the newest golden (§3.6); it keeps its sessions and the preferences (2) of
   resumes and main sessions - not of a new subagent, which passes it over like a new task (ADR-075 addendum 9).
-  No VM with room: the order goes on - a stopped VM, then a further VM of the workgroup on a free slot of the
+  No VM with room: the order goes on - a stopped VM, then a further VM of the workgroup in the free room of the
   device (§3.4, §3.8); only when that ends `capacity_exhausted` does a running VM of an older golden with room take
   the task (for a new subagent its parent's VM first, where it stays with `stay=capacity_exhausted`), else
   `capacity_exhausted` and the hub places the next attempt, ADR-013, ADR-049;
@@ -968,7 +971,7 @@ point 9).
   VM of an older size whose sessions may move by the rule of §3.6: a new VM of the current size replaces it
   (`vm.size_replaced`);
   one whose sessions may not move is left for them (their preference restarts it); (5) a new VM of the current size
-  from the pool, else a clone, when a slot is free (§3.4) – without a ready golden yet (a device just added still
+  from the pool, else a clone, when there is room for it (§3.4) – without a ready golden yet (a device just added still
   builds it) `capacity_exhausted` (`golden`), not `vm_start_failed` (KOR-67); (6) else the session fails
   `capacity_exhausted`.
   A VM closed for new sessions by an operator (`agent-runner vm cordon`, or a requested
@@ -979,7 +982,7 @@ point 9).
   `wg_wait_ms` the workgroup's lock, `joined_ms` VMs others of the workgroup were making or restarting, `vm_ms` its own
   clone or restart -, the chosen
   VM, its size, the room measured there (with `disk_free_mib=` and, below the minimum, `disk=low`), the VMs passed over
-  with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned|busy`, a preferred VM left without room or closed
+  with their result (`<vm_id>:full|disk|unmeasured|size|golden|cordoned|busy|program`, a preferred VM left without room or closed
   included), `cordoned=` when the chosen VM is closed for new sessions (a session tied to it, or a resume's last
   resort) or a resume refused with `vm_full` waits for a closed VM, and the reason `preferred`, `room`
   (room measured on a running VM), `restart`, `replaced`, `new_vm` (pool or clone; the start's `start_step path=`
@@ -991,7 +994,7 @@ point 9).
   runner writes the alert line `runner.alert vm_full_wait vm_id= wg_id= stay= [session_id=] fits= …`.
   Metrics
   `agent_runner_vm_placements_total{reason}` and `agent_runner_vm_room_checks_total{result}` (`room`, `full`, `disk`,
-  `unmeasured`, `size`, `golden`, `cordoned`; 08-monitoring.md §3).
+  `unmeasured`, `size`, `golden`, `cordoned`, `program`; 08-monitoring.md §3).
 
 #### 3.3.1 Room of a running VM (HOT-32)
 
@@ -1030,6 +1033,9 @@ now still fits - **both** hold:
     The guest frees space itself (§6.3), and the room is measured anew before every placement, so the VM takes sessions again once it is above the minimum - no operator step.
     The disk of a stopped VM is not measured: a restart for a session (step 3, a preferred stopped VM) checks no disk - RAM and load are fresh after a restart, the disk is not (ADR-539 §4 names this limit).
 
+**The hub judges by the same formula** ([ADR-3028](../adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md), `agent_hub.scheduler.sessionroom`): it names a running VM for a session by the RAM, pressure and load rules above and the pending sessions below, from the newest samples.
+The swap and the disk of the guest are not in its samples; only the runner judges them, when the session arrives.
+
 **Sessions placed but not started yet.**
 The placement names the VM of a session (`records.assign_session`) under
 the workgroup lock, long before the guest starts it and reports it in `GET /v1/metrics`.
@@ -1038,7 +1044,7 @@ has not ended and that its guest does not report yet holds one more largest task
 512 MiB (`PENDING_MIB`, the largest session of 2026-11-26) and a load of 0.5 (`PENDING_LOAD`, a starting agent) -, so
 a burst of new tasks of one workgroup does not land in one VM before any of them can be measured (`pending=` in
 `runner.vm.session_room`).
-An empty 4 vCPU VM takes at most six starting tasks this way; once the guest reports them,
+An empty 4 vCPU VM takes at most seven starting tasks this way; once the guest reports them,
 their measured use counts instead.
 A session the guest reports while it still starts (up to `prompt_delivering`, or
 `resuming`) below 512 MiB has not loaded its agent yet and holds its room the same way, and so does every resume
@@ -1070,7 +1076,7 @@ A task whose new subagents outgrow its VM gets them on another VM
 (`reason=moved`); a resumed one that finds its VM full is logged (`reason=refused code=vm_full stay=subagent_resume`),
 alerted (`runner.alert vm_full_wait`) and counted (`agent_runner_vm_placements_total`).
 
-**Preferred VMs** (the user's choice `vm_id_pref`, the parent's VM of a subagent, the VM of the `resume_from`
+**Preferred VMs** (`vm_id_pref`, an operator's choice or the VM the hub named, the parent's VM of a subagent, the VM of the `resume_from`
 session, the own VM of a resumed session) get the same room check as a new task (HOT-48, ADR-075 addendum 6).
 Owner,
 2026-12-01: "warum sollte das system eine aufgabe in einem überlasteten vm starten? wenn das system nicht von alleine
@@ -1216,21 +1222,18 @@ This follows the golden switch (ADR-093, §3.6): the old VM keeps what runs on i
 
 #### 3.3.3 The hub's order of the running session VMs (ADR-1872)
 
-The hub decides which running session VMs of a workgroup take a new session and in which order, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8 GiB; `agent_hub.placement.density`, rule E-76: a device decides nothing).
+The hub decides in which order the running session VMs of a workgroup take a new session, by its soft target of open sessions per VM of a package (today 12 for 4 cores and 8 GiB; `agent_hub.placement.density`, rule E-76: a device decides nothing).
 It names the result in the device state as `session_vm_order`: per workgroup ID `{order, withheld}`.
 The runner carries it out in step 2 of the placement (`VmManager._choose_once`, `lifecycle.hub_vm_order`) and decides nothing of it:
 
 - the running VMs of `order` come first, in that order, then every other running VM of the workgroup by VM ID (one the hub does not know yet, for example);
-- a VM of `withheld` is passed over (`passed_over=<vm>:withheld`, `agent_runner_vm_room_checks_total{result="withheld"}`), so steps 3 and 4 take the session;
-  while one is there they stop no VM of another workgroup for a slot;
-  when they give no VM for any reason the withheld VMs are taken in the hub's order, each through the room check (`_withheld_last`);
-  when none of them has room and the refusal was for lack of capacity, steps 3 and 4 run once more with eviction (`_beyond_running`), so the hub's order never refuses or evicts a session the order by ID would have placed;
-  a withheld VM of another size or an older golden is passed over for that, as without the hub's order;
-- every VM still passes the room check of §3.3.1 before it is taken, and the size, golden and cordon rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
+- `withheld` is always empty: the hub withholds no running VM from a new session (ADR-3028), so a running VM with room is taken before a stopped or a new one;
+  a VM an older hub names there is passed over (`passed_over=<vm>:withheld`) and taken, through the room check, only when steps 3 and 4 give no VM (`_withheld_last`, `_beyond_running`);
+- every VM still passes the room check of §3.3.1 before it is taken, and the size, golden, cordon and program rules stay; the placement line names the chosen VM's place in the hub's order (`hub_order=`).
 
 Without the field (an older hub), or for a workgroup it does not name, step 2 keeps the order by VM ID.
 The preferred VMs of step 1 (§3.3: a resume's own VM, a pinned VM, a parent's VM) are not affected.
-How the hub decides - open sessions, crowded VMs, when it withholds and when it names a crowded VM last instead - is ADR-1872.
+How the hub decides - open sessions, crowded VMs and when it names a crowded VM last - is ADR-1872.
 
 ### 3.4 Capacity
 
@@ -1257,8 +1260,8 @@ they gave way the workgroup VM's start reads the room again and is refused with 
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
-`vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
-the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8).
+`vm_memory_budget_mib` the RAM above the reserve, `vm_memory_used_mib` the real use and `pool_ready` the warm VMs that are ready.
+It names no number of VMs the device could hold (`contracts/changes/VM-SLOTS.md`).
 **Disk (#1855, `contracts/changes/DISK-MEASURED.md`, ADR-1085 addendum of 2026-12-19 to D3):** the device measures and the hub decides (rule E-76), the same on every class: no host reserve, no class exception and no quota of the device's own.
 The runner reports per volume the free space of the APFS container of the VM storage (the one of `$LIMA_HOME`, which the volume of the work VM slot homes shares); what the host holds (macOS, the images, the store) is already out of it.
 The room of a new VM is that free space less a reserve and less the VMs being made since the measurement ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `vm.diskfit.Figures.room_mib`):
@@ -1282,7 +1285,7 @@ request fails with `capacity_exhausted` and the reason `memory` (the hub then
 re-schedules: a new main session of the task, `03-api.md` §4.6.2, ADR-049; the refused session ID is never started
 again).
 A device without a ready golden and without a VM (a new one that
-still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0), `vm_slots_free = 0` and
+still builds its first golden, ADR-074 amendment KOR-67) reports no free RAM (`memory_free_mib` and `memory_measured_free_mib` 0) and
 `pool_ready = 0`, so the hub places nothing on it until the golden is ready.
 
 **Own devices build on demand** (rule of HOT-50: a VM when one is needed; `agent_runner/vm/on_demand.py`).
@@ -1307,17 +1310,20 @@ The capacity report also carries (all optional for the hub, ADR-075): `cpus` and
 `work_vms_running` (VMs of other runner areas, e.g. work VMs; areas report them through
 `<area>/capacity.py:USAGE`, which returns their VM count and the memory they hold, both counted against the
 budget), and every input of the capacity warning (`contracts/changes/CAPACITY-STATE.md`):
-`memory_free_mib` (the room as far as the memory goes, at most the RAM above the reserve - the room
-`vm_slots_free` is derived from; the CPU takes no slot), `memory_measured_free_mib` (the real room alone),
+`memory_free_mib` (the room as far as the memory goes, at most the RAM above the reserve), `memory_measured_free_mib`
+(the real room alone),
 `memory_promised_mib` with its bound `memory_promise_max_mib`, and the work and CI VMs waiting in this device's queue
 with their RAM (`vms_queued`, `memory_queued_mib` - `Admission.queued`, `Admission.queued_mib`; the hub names the
 queue as a reason of the capacity warning when it leaves too little, and orders no devices by it).
 The former
-settings `sessions_per_vm` and `vms_max` are no longer reported (the hub treats their absence as no limit), and the
+settings `sessions_per_vm` and `vms_max` and the counters `vm_slots_total` and `vm_slots_free` are no longer reported
+(the hub drops those of an older runner, `contracts/changes/VM-SLOTS.md`), and the
 two counters of DEVICE-CPU, `cpu_load_pct` and `cpu_load_max_pct` (the 1-minute load average per core and the
 admission's bound), left the heartbeat with ADR-819: the runner sends no verdict of its own about its CPU.
 The
-enrollment body keeps the five base counters.
+signed enrollment body keeps the five former counters, with 0 for `vm_slots_total` and `vm_slots_free`, until every
+runner verifies the form with three (`agent_runner.decisions.UNKNOWN_SLOTS`, `contracts/changes/VM-SLOTS.md` step 2).
+The runner announces `log.capacity` for that, and the hub keeps a certification with three counters out of the platform log until every active device does.
 The live channel announces `log.org_assign` and `vm.choice`
 (`Agent-Features`, ADR-075).
 
@@ -1486,7 +1492,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    ended first, no other child) and
    each such session has a checkpoint of itself or its task to continue from (`vm.guest_outgrown`, HOT-38); a session
    without any checkpoint still needs a request by hand;
-2. a stopped VM held only by due or missing checkpoints is started to take them (when a slot is free without
+2. a stopped VM held only by due or missing checkpoints is started to take them (when there is room without
    stopping another workgroup's VM; attempts 5 min apart, doubling, at most 3 until a new request by hand or until
    the VM ran for its sessions; kept across restarts in `runner.golden_switch_attempt`, HOT-24);
 3. a running VM is stopped – the retire hooks take the final checkpoints of its sessions – and judged again; a hold
@@ -1557,8 +1563,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   slot under the device's lock and gives room back (Lima stops, pool deletions, idle work VMs) outside it, under its
   own `room_lock`: no work VM start waits for another VM's stop.
 - **Idle and speculative VMs give way**: the running task and session work VMs and the work VM pool are reported as yielding
-  (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no workgroup slot (`vm_slots_free` of
-  the capacity report is not reduced by them; `work_vms_running` still counts them).
+  (`Usage.yielding_vms`/`yielding_mib`, `workvm/capacity.py:USAGE`): they take no room of a workgroup VM (`memory_free_mib` of
+  the capacity report counts what they give back as free; `work_vms_running` still counts them).
   A workgroup VM start (§3.4
   `_free_slot`) whose slot is free only because of them asks the areas' `RECLAIM` for the RAM of a pool VM (`decisions.vm_size.cpus`)
   (`vm.slot_from_work_vms released_mib=`): `WorkVms.give_way` drops ready work VM pool entries (not while the volume of
@@ -1786,7 +1792,7 @@ use it up to 100 %.
   or call in progress, and unused for `decisions.idle.workvm_s` or without a working session; stopped with their disk,
   started again on demand) - for a workgroup VM, for a work VM request whose RAM is short before it waits, and every
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
-- A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no slot; never `cpu`), the hub
+- A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no room; never `cpu`), the hub
   places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
   golden (§3.3, §3.3.1); a work VM request of a connected runner gives its grant back to the hub (§3.7).
   The start of a session of a task or of a dedicated VM goes back to the hub at its first `capacity_exhausted` (WORK-START, `VmManager` with `central`): the hub places the next attempt by its central order, here or on a device with room, so the device's own wait below would only hold the attempt back.
@@ -2361,8 +2367,10 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
   - Budget: pool 0.1 s / restart ≤ 6 s / clone ≤ 6 s
 - Step: 2
   - State pushed (`session_transition`): `vm_ready`
-  - Action: guest health assigned to this wg
-  - Budget: –
+  - Action: guest health assigned to this wg; the start goes on once the hub took this state (`start.confirmed`, `sync/confirm.py`, ADR-2928): a session the hub ended meanwhile ends here and no program of it ever ran.
+    When the answer to the state does not tell it (`replayed`, or none within 10 s), the runner reads the session in its device state; while the hub is unreachable the start waits.
+    A subagent's start taken up again after a restart of the daemon ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)) asks the same way before it goes to another VM.
+  - Budget: one answer of the hub
 - Step: 3
   - State pushed (`session_transition`): –
   - Action: choose model access (§10.1), decrypt credential
@@ -2538,13 +2546,20 @@ processed (a child: its inherited stamp), for a work VM the acting user when it 
 
 **Served by (ADR-103 §1).**
 To a hub whose device state has `subscriptions.api >= 2`, `usage` items carry
-`subscription_id` (`model.served`): the record of a shared pool entry `sub-<id>`, the cached primary record of the
-session's owner for the own subscription, null for a token file of the operator and for any other access.
-For a session of the second program, and for a pool session in the relay form, which keeps no access key, it is `runner.session.served_record`: the record the last carried out order names or was opened from (`model.served.keep`, runner migration `20261227103522_session_served_record`; ADR-1882 amendment of 2026-12-27).
-A pool
-session whose binding the renewal dropped (it is not live any more) still names the entry its stored access key names
-(`runner.session.model_label` `operator`, `model_key` `operator:<entry>`; ADR-103 §5), so its last requests are kept;
-null only for such a session resolved before the label was stored.
+`subscription_id` (`model.served`): the subscription record that served the request, for both programs.
+The record is bound to the request, never read from what the session runs on when its usage record is processed, because the session may have moved to another subscription meanwhile:
+
+- Direct form: every delivered credential names the record it was opened from (`subscription_id` of `session-credential.request.json`, `model.served.marked`; only to a guest with the change `USAGE-SERVED-BY`): a shared pool entry's `sub-<id>`, the owner's own record or the record the order names, null for an access without one.
+  The gateway keeps it with that credential and names it in the `usage` record of every request the credential served, also when it was replaced before the answer ended.
+- Relay form: the relay names the record in its answer (`x-agent-subscription-id`, §10.2a; `none` for an access without one), because it follows the session's newest order under one grant.
+- `runner.session.held_records` keeps the records the session may have been served by, also over a restart of the daemon: the one of every credential, written before its delivery (`model.served.note`), in the relay form the one of every order this device saw (`note_order`).
+- A named record counts only when the session held it.
+  In the relay form, and for a session from before the column, the runner does not know the whole set and takes the record as named; the hub keeps it only when it may serve the session.
+- A `usage` record with null gives null: a token file of the operator, any other access.
+- A `usage` record without the field (an older guest or relay, an entry from before the change, a request nothing was sent for) counts for the session's record while the session held exactly one and never an access without one.
+  Otherwise it gives null and nothing is guessed.
+- Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
+
 Deltas of different subscriptions are not merged.
 
 ### 6.3 Control, idle, resume, stop
@@ -3190,7 +3205,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
     The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
-  - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
+  - The process of a pull request stands in nine topics: `pull-requests`, `run-order`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
@@ -3600,6 +3615,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
   (`model.retry`, the section on model rate limits below).
   A request the gateway answered itself - a missing credential (`503`), the turn gate (`403`), a model outside the allow-list (`400`), the daily budget (`429`), a provider it could not reach (`502`) - adds `gateway_refusal: true` (guest change `OWN-REFUSAL`).
+  `subscription_id` names the subscription record whose credential served the request (guest change `USAGE-SERVED-BY`, §6.2 "Served by").
   Its status is no answer of the provider: the runner sends no `access_observation` for it and brings no quota read forward (`model.orders.observation`, `model.usage`).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
@@ -3640,9 +3656,12 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
   it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
   carries no list, resolves the credential of each session's current access order in every pass (after each desired
-  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family,
+  streams the answer unchanged - to a session with the header `x-agent-subscription-id`, the subscription record whose credential served the request, or `none` for an access without one (`relay.server`; one a provider sends is dropped) -, and reports `access_observation`, `access_refused` and the
   windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
   observation.
+  A guest with the change `USAGE-SERVED-BY` keeps `x-agent-subscription-id` back from the program; the gateway of an older guest passes it on (a record ID, no secret).
+  An answer to a placed test run never carries it, because the run's program calls the relay without a gateway.
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
   bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
   executor's.
@@ -3910,7 +3929,7 @@ Otherwise the runner provisions the direct form:
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
-  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
+  Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` (its pending renewal in `runner.program_renewal`, one row per record) and reports per record ID what it needs (`quota.need` with `unavailable`, no quota reading; §10.6a).
   The hub keeps one change notice for all of them, which the list and the read of the primary record both clear.
   So the device reads the list first and the primary record only once the list was read; a list that failed, or a hub whose level the device does not know yet, leaves the notice to the next reconcile (`program_records.reread`).
   The list clears the notice before the listed records and the primary one are read.
@@ -4054,7 +4073,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
   the rules of the schedule are the first program's, per record (900 s, `429`, 24 h after a refusal of the login unless a new login, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
   A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
-  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10);
+  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10; what the login needs is an item of its own, §10.6a);
   the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
 - A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
@@ -4159,13 +4178,16 @@ from the usage endpoint's answer (`quota/need.py`):
 
 - **cause** - why it is, or soon will be, not measurable: `token_expiring` (a token without refresh token - a
   `login_token` of the agent tool, a full login without one - ends within 6 h), `token_expired` (`expires_at` passed),
-  `token_refused` (the endpoint refuses a token that has not ended by its own time), `renewal_failed` (the refresh token
-  was refused - `relogin`, no token any more - or the renewed login is still refused).
+  `token_refused` (the endpoint answers `401` for a token that has not ended by its own time and that nothing renews),
+  `renewal_failed` (the refresh token was refused - `relogin`, no token any more - or the renewed login still gets `401`).
+  A `403` of the usage endpoint is no cause, for both programs: it refuses the reading and proves no dead login (a setup token, §10.6).
+  The record is reported `unavailable` without a need for it and stays in service; a need its own time or an earlier `401` of the same version gives stays, and only the metric below names it (`token_refused`).
   A full login with a refresh
   token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
-  its owner logs it in).
+  its owner logs it in; every record of the second agent program: its login is a code its owner, or an admin of the
+  organization, enters at the provider).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes, and a
@@ -4186,6 +4208,18 @@ names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (
 The device
 keeps since when each record could not be measured: `agent_runner_subscription_unmeasurable_seconds{subscription,
 cause,blocker}` (08-monitoring.md section 3), alert after 30 minutes.
+
+The records of the second agent program are judged by the same rule, a person's and an organization's alike (`quota/program_renewal.py`, ADR-1882, section "Built: the need of every login").
+The device that renews them reports by record ID towards a hub with `subscriptions.api >= 9`: `quota {owner_id, subscription_id, unavailable: true, fetched_at, need?}` without `family`, an item of its own beside the reading, which carries no `need`.
+Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` does neither.
+After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
+A further record of the first program is handled the same way.
+Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again before the next reading, 24 h later.
+A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports nothing, and what was reported before stays (`renewal.Outcome`).
+The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
+The metric counts that time as well, from the first `401` on (`renewal_failed`, blocker `none`), until a reading settles.
+A record that does not open in a read (its key is missing) withdraws nothing.
+Where the device reads the quota, only a settled reading of the current version withdraws a need, so neither a restart nor a new login the endpoint refuses as well ends it.
 
 ### 10.7 Fallback, exhaustion and waits (ADR-081 sections 1–5)
 
@@ -4281,8 +4315,9 @@ what the runner does: it carries the order out and reports facts.
   a new order of the kind the session runs on is provisioned in place by the gateway renewal
   (`model.gateways.ordered_target`: another subscription of the organization, or the owner's record after one; the
   model stays, and the session's row then names the access it runs on - `runner.session.model_label` and
-  `model_key`, `gateways.taken` -, so the usage of its requests, the continuation sentence and its next pause never
-  name the former subscription); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
+  `model_key`, `gateways.taken` -, so the continuation sentence and its next pause never name the former subscription;
+  the usage of each request names the record that served that request, also the former one for a request it still
+  served, §6.2 "Served by"); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
   `switch`; interrupt, suspend under the deliverer's lock) and resumes it at once on the ordered access after the
   runner's check - also when the catalog of that kind does not serve the session's required model
   (`ordered.outcome`: `Unserved`, told apart from an order without an access): the session never keeps running on
@@ -4700,7 +4735,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   runner log names how the check ended with the kind of the page seen last (`verify_passed kind=…`,
   `verify_timeout kind=… why=…`, `verify_relayed`, `verify_frames_used`).
 - **VNC** (ADR-106, a root with `vnc: true`): the check first answers `{step:"needs_human", vnc_available}` and, when
-  the sandbox has a screen (a login VM), offers it to the owner (`vnc/screens.py`) until the check is gone or given
+  the sandbox has a screen (a login VM, or a login container whose image has the label `agent.login.vnc=x11vnc`), offers it to the owner (`vnc/screens.py`) until the check is gone or given
   up; while a VNC connection is open no picture is sent and the 180 s start again at every look.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
@@ -4726,6 +4761,7 @@ Hermetic tests only (login-CLI double
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
 > On the hub host each login runs in a container of its own (`LOGIN_SANDBOX=container`, built as an opt-in setting by pull request #1860, proposed by pull request #1448 and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, ADR-538 §2), never in a nested VM.
+> Its screen is served by the image's own helper `/opt/login/vnc.sh`, which the executor calls with `docker exec` (`login.container.login_screen`, ADR-106 §2).
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
@@ -5043,7 +5079,7 @@ central pull request state; the device reads nothing of GitHub for it and only h
 The daemon task `github_fix_orders` fetches `GET /v1/device/fix-orders` with every hint `fix_order_now {}` and, for a
 lost hint, with the conflict watch's tick (`events.TICK_S`).
 The answer is `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`: `text`
-the instruction the hub built (v2 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
+the instruction the hub built (v3 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
 for that session; `chat` `{repo, number, head_sha, base_ref, base_sha}` for the chat event; `rehand_after_s` and
 `hold_s` whole seconds (1 to 86400) the hub sets.
 An order that is malformed, has another priority than 1, or names a session this device does not run as the task's
@@ -5089,6 +5125,12 @@ stored for nobody with the cause of its kind (`monitor` for the notices of monit
 Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
 `held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
 is reported with the next fetch.
+The `delivered` of a job of the coordinator, of an answer to a turn end and of a note is reported so also once the hub no
+longer lists it, as its session works.
+A notice the hub lists although its session accepted the prompt before (`runner.platform_prompt.accepted_at`) is not
+handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
+That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
+others again.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 
@@ -5441,7 +5483,9 @@ Pipeline for every `request_operation`:
     A hub out of reach, `429` or `5xx` fails the read `hub_unreachable` (retried); another refusal or an answer outside the contract fails it `upstream_error`.
     A full read asks the hub's mirror the same way (ADR-2032 S9b, #3054, `github.mirror`): the pull request from `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}`, its comments from `.../issues/{number}/comments`.
     Its files with their patches then come from `GET /repos/{r}/compare/{base}...{head}` with both commits named by their SHA, which the response cache keeps for good, so one head costs one request and a second read none;
-    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before.
+    a comparison that does not list exactly the pull request's `changed_files`, or a pull request of more than 300, is read from `/files` as before, and so is one whose identity has no right to the `contents` (#3069).
+    Each question names `right_age`, the seconds since GitHub answered the read it replaces to the same token in the same repository (`github.rights`, #3069): GitHub's own answer, a `304` included, is the only proof of the account's right, and a refusal ends it.
+    Without one the hub answers `access`, the read goes to GitHub, and that answer is the next proof; the hub takes one of at most 600 seconds.
     `github.list_reviews` takes the head and GitHub's reviews from the mirror (`.../pulls/{number}/reviews`, S9c).
     Each part the hub does not answer is read at GitHub as described above; `projecting` is asked again after 1 s and 2 s first.
 - Type: `github.create_branch`
@@ -6205,9 +6249,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   the scheduler's candidates and so has no room; a child in a task's dedicated VM (§3.10) or of a task that holds a dedicated Mac (ADR-325, ADR-631
   addendum 5) always stays with its parent.
   While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), the hub instead places the child on the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule E-92, ADR-1774 gap V5).
-  With none, no device is named: the child is accepted as a child on another device that waits (`child_elsewhere`, listed `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room, never its parent's, which starts only children it requested itself.
+  With none, no device is named: the child is accepted as a child on another device that waits (`child_elsewhere`, listed `requested`, with its `reason` to a runner of `subagent.retry`) until the hub places it on a device with room, its parent's like every other one to a runner of `subagent.beside` ("Beside its parent", below); an older runner starts only children it requested in that moment.
   The hub ends such a child `stopped` once its request ended, whether the switch is on or off, and while the switch is on with the reason `capacity_exhausted` once it waited 12 hours (`child_retry.OVERDUE`), well before this runner drops the request's parameters (`KEEP_PARAMS`, a day), so its parent's request fails.
-  When the switch is turned off while such a child waits with its request still open, the hub's 15 s background job ends it `stopped` with the reason `capacity_exhausted` (at most 20 such children per pass, never inside a request): its parent's runner follows it as a child on another device and starts no child it did not request itself, and with the switch off nothing else places it.
+  When the switch is turned off while such a child waits with its request still open, the hub's 15 s background job ends it `stopped` with the reason `capacity_exhausted` (at most 20 such children per pass, never inside a request): its parent's runner follows it as a child on another device, and with the switch off nothing else places it.
   Where it could never start (the parent's runner has not announced `capacity.move`, or no other active device of the workgroup did that the scheduler could take for the task and that runs the program the task is pinned to), the request is denied with `workvm_unavailable`.
   Where its task has as many sessions that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` (default 20, a bound per task, ADR-088 section 2), it is denied with `limit_exceeded`, whose sentence names the setting `subagent_max_task_live` (`agent_runner.subagents.limits.denied_message`).
   It is denied the same way where as many first children of the sessions of the parent's device wait without a device as the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (default 100, at most 1000), whose sentence names `subagent_max_device_waiting`; each setting is named only when the hub sent it.
@@ -6226,7 +6270,10 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `subagent.request` and names them in the registration answer - `child_access`, the child's access order, and
   `child_model {model_id, required}`, the model that order was decided for (03-api.md §8.3) -, because the child
   starts before a device state lists it.
-  The runner keeps both for the child (`model.orders.remember`) and starts
+  That holds for a child on its parent's device.
+  For a child placed on another device (`child_elsewhere`) the hub decides the access right after the answer, and for one that waits without a device once it is placed (03-api.md §8.3).
+  The parent's runner remembers neither the order nor the model of the answer for such a child; the child's device starts it from its own device state, which lists the child only once its order exists.
+  The runner keeps both for the child on its own device (`model.orders.remember`) and starts
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.
@@ -6398,10 +6445,15 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
+  The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
+  The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.
+  Until it is listed there it is followed through `remote_children` like a child on any other device.
 - **A child refused for capacity** (the owner's order of 2026-12-15, `subagents/retries.py`, contracts/changes/SUBAGENT-RETRY.md): the runner announces `subagent.retry`.
-  A child a device fails `capacity_exhausted` before it ever started gets a next attempt from the hub on another device (`agent_hub.sessions.child_retry`), never on its parent's device, with the request as its first instruction.
+  A child a device fails `capacity_exhausted` before it ever started gets a next attempt from the hub on another device (`agent_hub.sessions.child_retry`), with the request as its first instruction; so does one whose start the hub ended `stalled` before it worked (ADR-2928).
+  Its parent's device takes the attempt like every other one once its runner announced `subagent.beside`.
   The parent's device records the attempt `remote_children` lists with `retry_of` and `operation_id` as a remote child, and `get_subagent_result`, `subagent.instruct` and `subagent.stop` with the first child's ID act on the newest attempt.
-  The hub decides in the refusal's transaction whether an attempt follows - only while another active device of the workgroup announced `subagent.retry` - and lists its decision in `refused_children` (the refused child with `attempt_id`, or without one); the device keeps no clock of its own.
+  The hub decides in the refusal's transaction whether an attempt follows - only while another active device of the workgroup announced `subagent.retry`, or the parent's device `subagent.beside` - and lists its decision in `refused_children` (the refused child with `attempt_id`, or without one); the device keeps no clock of its own.
   The hub lists the decision as long as the parent has not ended, also to a device that reads its state only much later; the device keeps it with the session once first seen (`runner.session.retry_decided`), so it still counts after a restart and after the parent's end.
   A refused local child the hub has not listed yet is answered `requested` and its end is not pinged; listed with an attempt its own end is never pinged, listed without one its end counts as before and the answer says that no other device can take it.
   The answer of a failed child and of a child that waits for capacity carries `reason` (`{code, detail?}`, e.g. `capacity_exhausted`, `disk`) and `cause` for a guest with the change `SUBAGENT-RETRY`; an older guest gets its answer as before.

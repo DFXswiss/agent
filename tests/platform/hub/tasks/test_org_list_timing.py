@@ -16,15 +16,18 @@ kinds of pages find few tasks in the whole volume: the own tasks of the third pe
 reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
 slowest trees of the query language found on this route are four of the filters, one that half of the tasks match, two
 that none does and one of 49 different `linkedTasks` that few tasks match; two more hold 24 pairs of such a list and
-another clause. All the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
-inventory (`V-PR3275.md`).
+another clause, and two 15 pairs of such a list or a topic and another clause, which no single test of the lists
+decides. Two more hold lists as long as they get, 49 tasks with nearly `links.LIST_MAX` links each: one list or the
+other, and 24 pairs of two such lists. All the worst trees are in `test_query_cost.py`. The history of the figures is
+in the hub call inventory (`V-PR3275.md`).
 """
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -42,7 +45,7 @@ CALLS = 20
 WARM = 2
 WORKGROUPS = 450
 READABLE = 400
-TASKS = 40_000
+TASKS = 100_000
 _ID = "('0193{kind}-0000-7000-8000-' || lpad(to_hex({value}), 12, '0'))::uuid"
 WG, TASK, SESSION, EVENT, TOPIC, PERSON, LINK = (_ID.replace("{kind}", f"c00{index}") for index in range(7))
 VOLUME = f"""
@@ -98,6 +101,10 @@ INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_b
 SELECT {LINK.format(value="n")}, %(org)s, {TASK.format(value="13 + 898 * n")},
   {TASK.format(value="13 + 898 * (n + 1)")}, 'blocks', %(writer)s, %(now)s
 FROM generate_series(0, (%(tasks)s - 13) / 898 - 1) n;
+INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)
+SELECT {LINK.format(value="1000 * (n + 1) + g")}, %(org)s, {TASK.format(value="13 + 898 * (50 + n)")},
+  {TASK.format(value="50000 + 1000 * n + g")}, 'relates', %(writer)s, %(now)s
+FROM generate_series(0, 48) n, generate_series(1, 998) g;
 DROP TABLE seed;
 SET session_replication_role = origin
 """
@@ -118,9 +125,14 @@ ENDS: dict[str, tuple[dict[str, Any], str]] = {
     "done": ({"work_state": "done"}, "t.state = 'closed'"),
 }
 """The lists whose last page is measured, each with the condition of its tasks in the volume."""
-NO_MATCH = ("no match", "a tree without a match", "either of two without a match")
-"""The filters that leave nothing: a topic no task has, a tree over the attention record, and one that joins another
-field to it with `or`."""
+NO_MATCH = (
+    "no match",
+    "a tree without a match",
+    "either of two without a match",
+    "one of 15 pairs of a list or a topic, and low",
+)
+"""The filters that leave nothing: a topic no task has, a tree over the attention record, one that joins another field
+to it with `or`, and pairs of which no task has both halves."""
 SEEDED = (
     "hub.wg",
     "hub.wg_access",
@@ -159,6 +171,24 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
     in_pairs = json.dumps({"where": {"or": [others, *pairs]}}, separators=(",", ":"))
     outside = [{"or": [{**leaf, "op": "not_in"}, urgent]} for leaf in linked[: query.MAX_LEAVES // 2 - 1]]
     in_none = json.dumps({"where": {"and": outside}}, separators=(",", ":"))
+    low = {"field": "priority", "op": "=", "value": "low"}  # no task of the volume has a topic and this priority
+    either_way = [
+        {"or": [leaf, {"field": "topic", "op": "=", "value": f"0193c004-0000-7000-8000-{n:012x}"}]}
+        for n, leaf in enumerate(linked[: query.MAX_LEAVES // 3 - 1])
+    ]
+    of_low, of_others = (
+        json.dumps({"where": {"or": [others, *({"and": [one, clause]} for one in either_way)]}}, separators=(",", ":"))
+        for clause in (low, {**low, "op": "!="})
+    )
+    # the tasks with 998 links each to tasks of all workgroups, no two of them to the same one: a pair of them
+    # leaves only the tasks linked to both in the row of the small workgroup (`VOLUME`)
+    long = [
+        {"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [{"number": 1013 + 898 * (50 + n)}]}}
+        for n in range(query.MAX_LEAVES - 1)
+    ]
+    long_lists = json.dumps({"where": {"or": [*long, others]}}, separators=(",", ":"))
+    both = [{"and": long[n : n + 2]} for n in range(0, query.MAX_LEAVES - 2, 2)]
+    in_both = json.dumps({"where": {"or": [others, *both]}}, separators=(",", ":"))
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -184,6 +214,10 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "one of 49 lists of few tasks": {"query": lists},
         "one of 24 pairs of a list and a clause": {"query": in_pairs},
         "in none of 24 lists, or urgent": {"query": in_none},
+        "one of 15 pairs of a list or a topic, and low": {"query": of_low},
+        "one of 15 pairs of a list or a topic, and not low": {"query": of_others},
+        "one of 49 long lists": {"query": long_lists},
+        "one of 24 pairs of two long lists": {"query": in_both},
     }
 
 
@@ -197,6 +231,32 @@ def near_the_end(desk: Desk, condition: str) -> str:
         desk.org,
     )
     return encode_cursor(*found[0])
+
+
+class Planned:
+    """A connection that keeps the plan of every statement run through it."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection = connection
+        self.plans: list[str] = []
+
+    def execute(self, statement: str, params: Any = None, **options: Any) -> Any:
+        plan = self.connection.execute(f"EXPLAIN {statement}", params, prepare=False).fetchall()
+        self.plans.append("\n".join(row[0] for row in plan))
+        return self.connection.execute(statement, params, **options)
+
+
+def reads_the_records_from_the_index(database: HubDatabase, desk: Desk) -> None:
+    """The list of one task state takes the attention records from `task_attention_org_reason` alone: read from the
+    table, its first call fetched up to 22 MB from the disk and took up to 542 ms (`V-PR3275.md`)."""
+    readable = [row[0] for row in desk.rows("SELECT wg_id FROM hub.wg_access WHERE user_id = %s", desk.scene.writer.id)]
+    ticket = read.TicketFilter(work_state="merge")
+    with database.admin() as admin:
+        planned = Planned(admin)
+        read.list_org_tasks(
+            cast(Any, planned), UUID(str(desk.org)), readable, state=None, before=None, limit=10, ticket=ticket
+        )
+    assert "Index Only Scan using task_attention_org_reason" in planned.plans[0], planned.plans[0]
 
 
 @pytest.mark.timing
@@ -246,7 +306,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
                 following = first["next_before"]
                 assert (first["total"] == 0) == (name in NO_MATCH), (who, name)  # the filter reaches tasks
                 if following is None:
-                    assert (who, limit) != ("many", "10") or name in NO_MATCH, name
+                    assert (who, limit) != ("many", "10") or first["total"] <= 10, name
                 else:
                     bench.routes[f"{who}: {name}, {limit}, next page"] = call(actor, {**asked, "before": following})
     for name, (params, left) in FEW.items():
@@ -275,3 +335,4 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         if seconds >= BOUND_SECONDS
     ]
     assert not late, late
+    reads_the_records_from_the_index(migrated_db, desk)  # last: before the requests it would warm the first of them

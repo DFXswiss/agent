@@ -66,7 +66,7 @@ const QUOTAS = {
   operator: {
     granted: true,
     subscriptions: [
-      subscription({ free_percent: 0, release_at: LATER }),
+      subscription({ provider: 'claude', free_percent: 0, release_at: LATER }),
       subscription({
         label: 'team-b',
         state: 'usable',
@@ -313,10 +313,10 @@ describe('model access and quotas', () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/quotas`)).toHaveLength(0);
     act(() => setActiveOrg(t.store, t.org));
     const rows = await screen.findAllByTestId('model-quotas.subscription');
-    // the subscriptions with what is left, the own one included, are on the overview only (rule E-61, ADR-642): a link,
-    // never the card "My subscriptions", the own subscription's windows or a count of this answer (an older hub still
+    // the subscriptions with what is left, the own one included, are on their list only (rule E-61, ADR-796 section
+    // 13): a link, never the card "My subscriptions", the own subscription's windows or a count of this answer (an older hub still
     // sends one)
-    expect(screen.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions');
+    expect(screen.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions/all');
     expect(screen.getByTestId('model-quotas.subscriptions')).toHaveTextContent('Go to your AI subscriptions');
     expect(screen.queryByTestId('subscriptions.card')).toBeNull();
     expect(screen.queryByTestId('model-quotas.own.bars')).toBeNull();
@@ -383,6 +383,10 @@ describe('model access and quotas', () => {
     act(() => setActiveOrg(t.store, t.org));
     const rows = await screen.findAllByTestId('model-quotas.subscription');
     expect(within(rows[1]!).getByTestId('model-quotas.subscription.meter')).toHaveAttribute('value', '0.6');
+    // each names its provider (ADR-1882); an entry of an older hub says that none is reported
+    const provider = (row: HTMLElement) => within(row).getByTestId('model-quotas.subscription.provider');
+    expect(provider(rows[0]!)).toHaveTextContent('· Claude');
+    expect(provider(rows[1]!)).toHaveTextContent('· Provider not reported');
   });
 
   it('says it is loading until the first answer', async () => {

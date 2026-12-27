@@ -223,7 +223,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The work VM time reads "at least" when the hub cut its list of the task's work VMs (1,000), since it is counted from the listed ones alone; it is a dash when none of the listed ones belongs to the session.
   - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines.
   - The page of the task's main session has the task's composer above its chat for writers (§5.2), since a prompt to the task goes to its main session; a subagent's page has no composer, a person does not prompt a subagent.
-  - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
+  - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the subscriptions that served it, each named as in §5.2c with its provider, tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
     below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure the hub decided with, written as "My subscriptions" writes a figure
     (`free_percent`: for an eligible candidate the selection figure of ADR-818 §3, the product of its 5-hour and week share, since 2026-12-16);
     "the most" only when the hub says so (`most_free`); for a decision logged before the amendment of 2026-12-16 of ADR-818 whose starts in flight decided (`in_flight`, false for every newer one) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
@@ -231,8 +231,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it:
     DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone);
     a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible";
-    then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording).
-    The other subscriptions are counted, never listed: their list is `/subscriptions` (E-61; `one-place.test.tsx` holds the link).
+    then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" to that list, `/subscriptions/all` (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording).
+    The other subscriptions are counted, never listed: their list is `/subscriptions/all` (E-61; `one-place.test.tsx` holds the link).
     The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
     The client computes and compares no figure (E-58).
     Nothing is shown for a session the hub never decided for.
@@ -285,6 +285,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
+- Route: `/o/:org/repos/measuring`
+  - Screen: the measuring runs of develop: the repositories a run can be started for, the setting, the newest runs with their state, counts and pull request (§5.5b, ADR-2852)
+  - Right: org:member (start, stop and setting: org:admin)
+- Route: `/o/:org/repos/measuring/runs/all`
+  - Screen: every measuring run, the newest first, with search and the filters repository and state (§5.5b, ADR-2852)
+  - Right: org:member (stop: org:admin)
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
@@ -397,12 +403,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
   - Right: user
 - Route: `/subscriptions`
-  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
-  - Screen: right below the header and the state of the load, above the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
+  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, how many subscriptions wait for the user, the totals per category and provider, one link to the list of the subscriptions and the two charts, no list (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: below the hub's figures the line of the urgency rule while its switch is on (ADR-1148).
   - Right: user
 - Route: `/subscriptions/all`
-  - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
+  - Screen: the one list of the subscriptions, one row each: the user's own and those of another owner the user's sessions may use, each with its state, login, row menu and windows; search, filters and "Sort by" (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
   - Right: user
+- Route: `/subscriptions/orgs`
+  - Screen: the subscriptions of the user's organizations that wait for a login or check, one row each with its login and own mailbox, above them the notices of the organizations; search, "Sort by" and, with several organizations, their filter (§4.0 "My subscriptions", ADR-1892, ADR-796)
+  - Right: active admin of an organization, while the hub has `org_subscriptions` on (else the not-found page; a user who is no admin reads that the page is for admins)
 - Route: `/subscriptions/limits/:subscription`
   - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time while scrolling, search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
   - Right: user
@@ -441,7 +450,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/merge-rules`, `…/all`
-  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendment of 2026-12-26)
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule, which offers the release gate for `main` alone (ADR-1153, amendments of 2026-12-26 and 2026-12-27)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
@@ -867,7 +876,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
   The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
-  For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to "My subscriptions" with the hub's number.
+  For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
@@ -945,19 +954,38 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   tasks in the states "Waiting" and "Waiting for merge", `mine` with the overview `waiting`), so the two never differ.
   Home shows that card in both states of the feature `start_net_free`, so the badge stays on Home in both; while the feature is on, the navigation entry "Tasks" also carries the count of decisions on the user's own tasks (`needs_decision_mine`, §5.1a, ADR-1189 §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
-  link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
+  link "Go to your AI subscriptions" to the page `/subscriptions`, with the list `/subscriptions/all` the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
   first two levels).
   While the feature `start_net_free` is on, the start page shows no such link, and the navigation entry "My subscriptions" leads there (ADR-1189 §1).
   By the owner's order of 2026-12-14 its figure "Net free (DFX Workspace)" and its chart "Net free over time" also stand on the start page of net free while the feature `start_net_free` is on, as the same components from the same reads (ADR-1189 §2 and §7).
   Its chart "Token use per hour" stands there too, directly below that chart (ADR-1189 §11).
-  **A calm page with its full list** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
+  **A calm page with its list on a page of its own** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
-  The landing page
-  `/subscriptions` opens with six figures, each the hub's or counted from the hub's answer: subscriptions, usable now ("12 of 40",
-  the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
-  a check: the number of the page's rows whose key the hub names in `owner_requests` of its summary), the next release, and how many are only to look at.
+  The overview `/subscriptions` holds no list; every single subscription stands on `/subscriptions/all` (ADR-796 §13).
+  The overview is the card "Model availability": the "net free" of "DFX Workspace", how many of its subscriptions are usable now and the next release, then the totals of every category with those of its providers (level 1 below), then one link "Show all {n} subscriptions" (`subscriptions.all.link`) to `/subscriptions/all`, then the charts.
+  Its {n} is the hub's `total` of the shown variant (SUB-OVERVIEW-COUNTS).
+  A number the page does not know - from an older hub, or while the summary failed - is left out, never counted from rows: the link then reads "Go to the list of subscriptions".
+  Beside it an active admin of an organization, while the hub has `org_subscriptions` on, has the plain link "Subscriptions of your organizations" (`subscriptions.orgs.link`) to `/subscriptions/orgs`, also while none of them waits, because the notices of the organizations stand there.
+  Without a listed subscription there is no card; such an admin then gets both links as well, the one to the list without a number, "Go to the list of subscriptions".
+  While the newest read of the summary failed, the reason and "Reload" stand above, then "Add subscription" (`subscriptions.add`), the link to the list without a number and for such an admin the one to the organizations' subscriptions.
+  Figures of an earlier read stay in the card with their time, as on the start page, and the two links stand there; without an earlier read there is no card.
+  Nothing of an earlier read asks for an action or counts the list: "Action needed" and the "action needed" of a category are absent, and a reader whose earlier answer held no subscription is not told that there is none.
+  This holds until the next good read, also while "Reload" waits for its answer, so no old number comes back in between.
+  While subscriptions wait for the user's login or check, "Action needed: {n}" (`subscriptions.waiting.link`) stands right below the heading, outside the card, and leads straight to exactly them (`/subscriptions/all?waiting=1`); none waits, no line.
+  Its number is the hub's `count` of `owner_requests` of the page's summary: the own ones, which are the rows of that list.
+  While an organization's subscription waits for its admin (ADR-1892), "Subscriptions of your organizations need action" (`subscriptions.waiting.orgs`) stands in the same red and leads to `/subscriptions/orgs`, in place of the plain link, also while the figures load or failed.
+  Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
+  A number that is not known (its newest read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
+  The number of the organizations counts only for an active admin: once that role ended, the one read before warns of nothing.
+  A read that answers after a later one has answered changes nothing, neither with its figures nor with its failure (`useRead`, for the number of the organizations `loadAcross`).
+  After a later read that failed, a late answer still brings its figures; the number of the organizations takes none then.
+  What was read before the role `operator` began or ended is dropped: it is not shown again either when the role comes back, before a new read answered.
+  A page that shows the list reads it again at once then, so a failure of before does not hold the figures until the next minute.
+  A first part of new figures that does not replace complete ones shown ends no failure; the figures taken over do.
+  The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
+  One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
@@ -968,10 +996,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Die will ich
   sehen.
   Und irgendwelche Listen, die kannst du verstecken."
-  Below the charts, the subscriptions that ask their owner for a login or a check (`waiting`) are no list of their own: each says so in its row of the card table "Subscriptions".
-  Its row menu holds "Log in now" or "Check now"; an unreadable token file of the operator has neither, as the operator replaces it on the device.
-  While some wait, the link "Waiting for you: {n}" in the head of that card leads to the list page of exactly them, `/subscriptions/all?waiting=1` (§12.3c C3).
-  While the switch `urgency_quota_pause` is on, one line right below the page's header and the state of the load, above the login and the figures (`SubscriptionsScreen`).
+  While the switch `urgency_quota_pause` is on, one line in the card, below the figures (`SubscriptionsScreen`).
   It names how many tasks the urgency rule holds now in the workgroups the user reads, per organization that holds any there, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
   The count matches the tile "Paused" it links to: a task of a workgroup the user does not read is in neither.
   For example: "Tasks paused by their urgency now, in the workgroups you read: DFX: 3 · Labs: 1 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
@@ -986,55 +1011,61 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
-  Then the list itself, the card table "Subscriptions", in the open, with "Add subscription" in its head and the way to the full list: at
-  most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
-  subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
-  ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
-  left as a bar with "net 23.5% free" and the time to its reset or until it is usable again.
+  The list `/subscriptions/all` ("All subscriptions", `SubscriptionsAllScreen`) is the one place of the single subscriptions.
+  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (with a search or a filter "x of y entries").
+  It holds nothing beside its one list: the totals of level 1 stand on the overview alone, and the organizations' waiting subscriptions with their notices on `/subscriptions/orgs`.
+  An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
+  The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
+  A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "not measured yet") with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
+  Behind the name stands its provider ("· Claude", "· ChatGPT"), the one the hub names for its figures, by which the list filters.
+  Its facts are status, note, use, listed, plan and changed.
+  The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
+  A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
+  The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
+  "Sort by" (`?sort=`): "alphabetical" (the default, by name), "least free", "usable again" (the two orders of the hub), "most free", "next reset" and "state", and the other way round "alphabetical, Z to A", "latest reset" and "state, Z to A" (`name-desc`, `reset-desc`, `state-desc`).
+  In every order the own ones come first, then those of other owners by organization, the operator's pool last, as the agent tool lists them ([ADR-703](../adr/703-subscriptions-my-tasks-may-use.md)).
+  The filters: "Action needed" (`?waiting=1`), the category (`?category=`) and the provider (`?provider=`), the last two only while there is more than one to choose from or one is chosen.
+  While the page lists nothing (no subscription, a read that runs or failed), the chosen filters alone stand, each with its chip, and "Reset".
+  A search, a filter or an order changes no figure and no (i): they stay the hub's.
   The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
   A refused subscription has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or an answered request shows its current version works.
   Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
-  In place of the time such a row shows the cause of its need when it has one, for example "the provider refused the subscription".
+  Beside it such a row shows since when, the cause of its need and what stops the platform, for example "the provider refused the subscription".
   A token file that is not readable has a need only once a device has read it, which the browser builds from its readability ("the provider does not show the quota"); one no device has read has none and shows nothing in that place.
-  A record that asks its owner for a login or a check has that one action as a button ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
+  A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
-  The figure "Action needed" and the list "Waiting for your login or check" have one source, `owner_requests` of `GET /v1/me/subscriptions/summary`: the figure is the number of the page's rows whose key the hub names there,
-  and the list, a list page of its own that the link "Waiting for you: {n}" opens, holds exactly those rows, so the browser adds none of its own.
-  The full list `/subscriptions/all` has the filter "Action needed" with the one choice "Waiting for your login or check" beside its search.
-  That list is `/subscriptions/all?waiting=1`, the full list with that filter set (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole full list): titled "Waiting for your login or check",
-  it shows in place of the three levels the number of those rows (with a search "x of y entries") and the rows as a windowed list (`subscriptions.waiting`, §12.4), each with its button where it has one.
-  Its search and "Sort by" are those of the full list and narrow and order only those rows; without a choice it orders them as the hub's order "least free first", the first choice of its "Sort by".
-  It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
-  A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
-  With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
-  ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions` (the first ten, then "Show all {n}") and on `/subscriptions/all?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
-  It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
-  While the hub has not checked the signature of some records yet (`unchecked`), the section also says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
-  Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
+  `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
+  Without a choice it orders the rows as the hub's order "least free first".
+  It says "No subscription is waiting for your login or check." when the hub's newest answer names none, and "No entry matches this selection." when a search or a filter finds none of them.
+  While the newest read of the list or of the figures failed, and without a row to show also with an older hub or while the hub names one the list does not hold, it says "It is not known right now whether a subscription is waiting for your login or check." and no number of rows; the rows of an earlier read stay.
+  That sentence and the number stand in one live region, so a screen reader hears each change.
+  A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
+  With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
+  ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
+  It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization or a chosen one, the filter of it (`?org=`).
+  A chosen organization of which the reader is no admin any more stays chosen as "Not available" / "Nicht verfügbar", never as its ID; no row matches it, and "Reset" leads back to the others.
+  Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, and after them each record whose address could not be stored for the members, which waits for nothing.
+  A row is titled with the address, opened with the organization's key, and shows its own name, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
+  What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due, open signature checks and addresses that could not be stored for the members.
+  The page says that none waits only once every organization is read and none has an open signature check.
+  Opening it stores the addresses of the organizations' records for their members (`syncOrgAddresses`).
+  `/subscriptions/manage/all?org=<id>` stays another list: every subscription of one organization to manage it, without the hub's set of the waiting ones and without these notices.
+  While the hub has not checked the signature of some records yet (`unchecked`), the notice says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
+  Each waiting one has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
   The own mailbox is set, removed and checked under the organization's key.
   A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
-  A plain member, another organization and a hub with the switch off show nothing of it.
-  The number "action needed: {n}" in the line of every category and provider of `/subscriptions/all` counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows whose status asks, never a status the browser derives for itself while the hub names the set.
-  "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
-  of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
-  (unchanged), which keeps everything described below: the
-  two categories, the three levels, every (i), the order ("Sort by", in the address, `?sort=`; until ADR-796 "Sorted
-  by") and the facts of the third level.
-  It stands in the shell of every full list (`FullListPage` with a body of
-  its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
-  (`localSearch`, see C4): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
-  it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
-  their subscriptions.
+  A plain member and another organization show nothing of it, and with the switch off the address is the not-found page.
+  The number "action needed: {n}" in the line of every category and provider of the overview is the hub's `asking` of that line (SUB-OVERVIEW-COUNTS): its subscriptions whose key `owner_requests` names; an older hub sends none, so the line then has no such number.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
   Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
-  A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order, the range and the preview of the charts and a login running on the page stay; the figures, the charts and the lists of the variant show again with its answer, the levels of the full list closed and the data tables of the charts hidden.
+  A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order, the range and the preview of the charts and a login running on the page stay; the figures, the charts and the list of the variant show again with its answer, the rows of the list closed and the data tables of the charts hidden.
   A page with a chart asks for the chart's code when it opens on a wide screen, beside its data (section 12.2a); a phone draws a sparkline and never asks for it.
   The
   parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
-  open, so an older link with it shows the page as it is, and nothing replaces it; what can be closed now is the list,
-  with `?list=1`.
-  `?login=<id>` opens a login on either page.
+  open, so an older link with it shows the page as it is.
+  An address of `/subscriptions` that named something of the list while it stood there keeps working: `?login=<id>`, `?waiting=1`, `?sort=` and `?list=` lead at once, before anything is read, to `/subscriptions/all` with every parameter that page reads, `?fable=1` included (`movedToList`; `list` and `charts` are dropped).
+  `?login=<id>` opens that login on `/subscriptions/all` at once and is then removed from the address.
   Every percentage follows the locale
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
@@ -1064,12 +1095,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
      right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
-  2. a click opens the list of its subscriptions, per subscription ONE line: its name (and address), "usable" or "not
+  2. on `/subscriptions/all`, per subscription ONE row: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
      as time of day and the time to it ("in 1 hr 30 min"), a bar and "net x% free" – the product of the shares left of the counted windows
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable.
      A
      subscription only to look at shows, in place of "usable" or "not usable", what is left and when it resets ("resets 14:05 (in 1 hr 30 min)"), and is never marked red.
+     Each names its provider behind its name and address ("· Claude", "· ChatGPT"), as the hub names it in `provider`.
      One that does not verify is named
      "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
      offered to no session, and the error catalog's text of the code (§2.5);
@@ -1083,7 +1115,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
      Amber at 30 % left or less, red at 10 % or
      less, a reading older than 60 minutes marked old.
-     Data: `GET /v1/me/subscriptions` and every record opened in the
+     Data of the list: `GET /v1/me/subscriptions` and every record opened in the
      browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
      /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
      not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
@@ -1091,17 +1123,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
      (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
      "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-     by a sentence ("Shared subscription"), each with its ID behind the copy control beside the name (`NameWithId`,
-     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well, the
-     (i) of a total with a copy control per shared subscription; the accessible name of its bars keeps the ID, so a
+     by a sentence ("Shared subscription"), each with its ID behind a copy control ("Copy ID" of the row menu,
+     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well;
+     the accessible name of its bars keeps the ID, so a
      screen reader tells several apart), counted once in
-     the totals of "DFX Workspace" and listed apart below the own ones under "Used by your tasks, owned by others",
-     grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
-     their use names, by organization ID) and the operator's pool last, without any action that changes them, their
-     third level with a link to "Who used how much",
-     the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
-     cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute.
-     Target (§12.3c C3): each group shows its first ten here, and "Show all {n}" leads to the list page of the group, where every one can be reached.
+     the totals of "DFX Workspace" and listed as a row of the one list, which says through which organization they are
+     usable ("Shared with the organization <name>", the first organization their use names, by organization ID) or that
+     they are of the operator's pool, without any action that changes them, their details with a link to "Who used how
+     much", the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one,
+     never cut, ADR-788 §2 l); refreshed every minute.
      While the hub has `multi_agent` on, the summary also names the user's own subscription login of the second agent
      program (source `program`): the page shows it with the components of every other row (`programRow` from the
      summary, as a token file's row comes from its entry), named by its provider's name ("Your <provider> subscription",
@@ -1110,7 +1140,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      "Model access" (`/subscriptions/access`) when its need asks for one, and "not verifiable" when the hub's verdict
      does not verify it; the hub names none while the switch is off, so the page shows none.
      Every account names the source of its
-     reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
+     reading (device or token file); a line of a total one of whose counted headline readings is older than 60
      minutes is marked old.
      "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
      place of its forms (ADR-642).
@@ -1122,13 +1152,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
      5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sort by" ("Sortieren nach"; 2026-12-04 as "Sorted by", the shared control of a full list since ADR-796; sorting only: "alphabetical" – the default,
      the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
-     usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
-     The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
+     usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders` -; since 2026-12-26 also "most free", "next reset" and "state", and the names, the resets and the states the other way round, which the heads of the former table gave).
+     The pages show every subscription once (§12.3b, 2026-12-02), counted in two categories by its use alone – "DFX Workspace"
      (own sessions, the pool or organizations) and "View only" (the hub's category `view`, "Nur Ansicht") –, each with
      its own first level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
      "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
-     release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
-     one with several lists a provider line each.
+     release and the old mark; a category with one provider names it in its line,
+     one with several has a line per provider below.
      The third level of the page adds what the former table showed and the
      levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
      (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
@@ -1141,8 +1171,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
      less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
      the sum, the count and the subscriptions left out and why (the hub's `factors` and the `subscriptions` of each
-     total, with their parts and why one is left out).
-     The lines open and close with a button
+     total, with their parts and why one is left out); on the overview, which names no subscription, without the lines per
+     subscription.
+     A row opens and closes with a button
      (`aria-expanded`).
      A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
      it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
@@ -1172,9 +1203,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
      subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
      the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
-     into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+     into one stacked part per line of the course (category and provider): "DFX Workspace · Claude", "DFX Workspace · ChatGPT", "View only · Claude", in the course's
      colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-     of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)".
+     of subscriptions the page does not list follows as the last parts, one per provider: "Other subscriptions (your use) · Claude".
+     Each part is named after the provider the hub sends with it, one the page has no name for by its ID, so a further provider needs no change of the chart (SUB-HOURS-PROVIDER).
+     The chart names six series colours, whose first four are those of the course, so with up to six parts no two share one.
      The note behind
      the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool).
      The
@@ -1192,8 +1225,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      keyboard).
      Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
      shows them.
-     Every read asks with `partial=true` and so gets an answer in time, also while the hub still sums hours of the range; a hub that refuses the parameter is asked once more without it.
-     While the hub still sums them (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
+     The hub makes the figures after the request (SUB-HOURS-ORDER, ADR-2880 point 9): the chart shows its loading state until they are there and asks again with the order of the answer before (`web/src/core/subscriptions/orders.ts`, as the figures of the page), for about a minute at most, then the failure with reload.
+     The rest of the page does not wait for it.
+     When a read is still on its way at the next one, the newer one counts: a result or failure of the older one that comes after it changes nothing (`refreshed`).
+     While the hub has still to sum past hours that hold use of the chart (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
+     Nothing else causes it: late use and the hours of a late job are in the figures, however many wait.
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may
@@ -1232,18 +1268,19 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
      being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
-     for a login); the provider line names how many of them ask their owner ("action needed: 2", the ones the hub names
-     in `owner_requests`, by the rule of this section above, `ownerAsks`) instead of "n not readable", and such a line is never marked old.
-     The button opens the login on the page: automatic for a subscription with its own mailbox, so the
+     for a login); the provider line names how many of them ask their owner ("action needed: 2", the hub's `asking`
+     of that line, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
+     The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
-     `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
+     `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
      sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-     they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to this
-     page with the hub's number, `home.situation.subscriptions`) as long as the hub names the need; a `subscription.attention`
+     they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to
+     exactly them (`/subscriptions/all?waiting=1`) with the hub's `count` of `owner_requests`, `home.situation.subscriptions`, beside it for an
+     admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
@@ -1298,6 +1335,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   minute), and only while one is open; "My subscriptions" itself reads only the hourly sums of its bar chart
   (SUB-HOURS, `GET /v1/me/subscriptions/usage/hours`).
   They load lazily.
+  A chosen span is ordered and its answer fetched (ADR-103 §9, SUB-USAGE-ORDER); the page says "Loading" until the figures are there.
   The period is the running 5-hour window, the
   running week or a span of days the user chooses (at most 92; an invalid span is refused before any request); it
   stands in the address (`?period=week`, a chosen span as `&from=&to=`, nothing for the 5-hour window) and the links
@@ -1336,12 +1374,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     every person as the same row, the hub's order (most consumed) first, with a search by name and the orders most
     consumed, most tokens and name.
   - **The view per subscription** `/subscriptions/usage/all` (`FullListPage`, list `subscriptions.usage`), reached only
-    through the secondary link: every subscription of the answer, one row each – the name (one of another owner
+    through the secondary link: every subscription of the answer, one row each – the name with the provider beside it (one of another owner
     outside the user's workspace marked "your use only"; one of the workspace, `workspace` of the hub, shows everybody
     of its organizations, ADR-896), the used share of the measured window as a bar ("no measurement of this window"
     without a reading; coloured as the share left is on "My subscriptions", no level of its own, rule E-58), the time
     to its reset and the three people who used most of it with their share of the tokens, the others as "+n" –, the
-    fullest first, with a search (names of subscriptions and people), the orders fullest, most tokens and name, and
+    fullest first, with a search (names of subscriptions, providers and people), the orders fullest, most tokens and name, and
     the filters use (in use, unused) and owner (my subscriptions, other people's: the hub's `own`); a row leads to the
     page of its subscription.
   - **One subscription** `/subscriptions/usage/:subscription` (list `subscriptions.usage.people`): the span, the
@@ -1370,15 +1408,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     What the usage through DFX access is stands behind the i symbol of its heading (`subusage.dfx.info`, C15).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
   The sub-page of the situations shows every entry of it (the subscriptions above the tasks of "Needs a
-  decision" are no entries of the list and lead to "My subscriptions") in the shared windowed list of §12.4 (`attention.list`), paged by
+  decision" are no entries of the list and lead to their login on `/subscriptions/all`) in the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, the next one while scrolling; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line.
   It carries no number of its own: the tile does.
   The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
   split (`tileSplit`, the shown organization's count and the hub's `total` of `GET /v1/me/attention/summary`: "55
-  here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
-  Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
+  here, 2 in other organizations – 57 together" / "55 hier, 2 in anderen
+  Organizations – zusammen 57"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
   title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
@@ -1524,6 +1562,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
   "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
+  Below its two charts a platform admin also sees the chart "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's order of 2026-12-27): the share of the hourly GitHub quota left over the chosen period, one line per App installation and account with its name, from `GET /v1/platform/github-quota`.
+  It follows the period of the section and its time axis, names the scarcest credential's current share and the requests held back in the period above the lines, and writes 0 % as a line on the ground of the axis, never as a gap.
+  Nobody else sees it or asks for it, because the route's right is `platform:admin`; it has no feature switch.
+  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
   The hours are asked for beside the figures, the code of the charts beside both: no part of the page waits for them, and a failed read of the hours is one line with "Reload" in place of that chart.
   Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone with its own range switch, as there; a locked session signs in again.
@@ -1541,7 +1583,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
   - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
-  - the subscriptions that wait for a login on "My subscriptions", and the milestones on their navigation entry "Milestones".
+  - the subscriptions that wait for a login: "Action needed: {n}" on "My subscriptions", and the milestones on their navigation entry "Milestones".
     The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
 
 ### 4.0a Main agents, their people and their names (KOR-52, [ADR-095](../adr/095-main-agents-with-names.md))
@@ -1860,9 +1902,13 @@ While that feature is on, the pages around it also keep what the start page offe
 - the full list `/o/:org/tasks/all` shows the same empty state, through the same component (`FirstTask`);
 - the link names the workgroup as the composer of the situation view did (`workgroupLabel`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other;
 - the sub-page `/o/:org/situation?show=<tile>` names below the name of the situation the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
-- that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
+- that split line names no tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`);
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
-- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
+- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
+  while that number is not known (its newest read failed, or the read of the list it waits for; an older hub) and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
+- for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one;
+  while that number is not known (its newest read failed, or an older hub) the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
+  a user who is no active admin (any more) sees neither, whatever number was read before;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
@@ -2139,7 +2185,7 @@ table (`TableView`) or the board as further modes of the same view:
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
   the dashboard's GitHub filters; the title column the dashboard's search (a view's `search`; the search field above is
   hidden while the column is shown, one control per job); text fields a text, labels, choice fields and the
-  workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
+  workgroup one or more options (the shared searchable picker: at most ten at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search.
   While the hub has work management on (WM-25a), the ranges of the number, the creation and the last activity are
@@ -2267,7 +2313,7 @@ someone else).
 A view of another member is never changed: an event of another author on its `ref` is ignored (an
 agent of the owner writes for the owner).
 The views are the shared searchable picker (`views.option`, "No saved view" first; at
-most 20 at a time, a search narrows them, ADR-086).
+most ten at a time, a search narrows them, ADR-086).
 Whenever a view is applied, one line above the picker names it
 ("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
 its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on; a form
@@ -2828,7 +2874,7 @@ The task list links here
   a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
   label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
   when the read of every label of the organization stopped before the start: `names_unchecked`);
-  the labels of both are a searchable list of at most 20 at a time.
+  the labels of both are a searchable list of at most ten at a time.
   "Fields of this topic" and "Manage labels" are the
   modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
   being saved).
@@ -3080,7 +3126,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
 - **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
   The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
-  The sheet also names the Claude subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
+  The sheet also names the subscriptions that served the session, each with its provider (`consumption.session.subscriptions`, ADR-103 §5).
   An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
@@ -3451,7 +3497,7 @@ The Browser tab of the session detail (§5.5) shows:
 - the button **"Take over the screen"** (`src/ui/browser/TakeOver.tsx`, `src/core/browser/takeover.ts`, ADR-106 section 3a), also on the chat card of an open browser, for the task owner only and only while the browser is open:
   it sends `vnc.open` for exactly the shown browser (`browser_id`) with the person's own session, shows the one-time password with a copy button, asks for a pass (`POST /v1/vnc/{request}/passes`) and follows `dfx-agent://screen?…`, which the helper of `agent-platform window install` opens in Screen Sharing (`src/ui/window-link.ts`, shared with "tmux starten").
   When no program takes the link, it names that command; the end of the connection stays visible with its reason and "start again".
-  A question of a session with the reason `sign_in` on the start page links to this tab;
+  A question of a session with the reason `sign_in` on the start page links to this tab; a subscription login that waits for a person has the same button (§8.2);
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
@@ -3525,6 +3571,19 @@ The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on ea
 the ignored ones.
 Every frame `pulls` of the org reads the pages again; the pages compute no figure (owner rule 2026-12-10).
 
+The measuring runs ([ADR-2852](../adr/2852-the-hub-measures-develop-every-night.md)) have their page `/o/:org/repos/measuring`, which the head of the landing page links.
+It reads `GET /v1/orgs/{org}/measuring-runs` and again every 20 s while it is visible, since the hub sends no frame for a run.
+The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
+A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
+A reason without a sentence of its own says so and shows its code on demand.
+The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/runs/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
+It has no opening summary (§12.3c C14): the newest runs with their counts are the summary, and the hub sends no figures over all runs.
+On the desktop the repositories stand in two columns, so that the page keeps the height of C2 with seven of them.
+The list page has the search, the filters repository and state and the orders newest first and repository, all over the runs read so far; the next ten come while scrolling.
+An administrator of the organization starts a run of one repository or of all, stops one that is under way and does not publish yet, and changes the setting, each in a dialog; a start says for each repository whether a run began, one was under way already, or why none began.
+The dialog of a start says that its VMs are billed to the task of the setting, and what a start gave is said until the newest runs show the end of that run.
+Until the setting names a task no run can start, and the page says so.
+
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
 - **Links.**
@@ -3551,7 +3610,6 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task.
-  On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
   A failed read says "State not readable" in the row and its reason in the row's "Details" (ADR-796 C6), so ten rows of the landing page stay within three phone screens (C2).
@@ -3738,7 +3796,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; calm pages WP-6:
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
-  `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
+  `pulls.link.close`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
   `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
   `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`
@@ -3900,7 +3958,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
-- Ignored test runs and endpoints: at most eight of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
+- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row for every maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
+  Each number is the link to its entries (`/github/:owner/endpoints?state=ignored&repo=<name>`, `/github/:owner/tests?state=skipped&repo=<name>`), with the time it was read beside it.
+  A number that is not the newest says why in a word (being read, newer state to follow, last read failed); "none kept here" stands where the repository has no such list and, for the tests, no marker, and "not read yet" where the hub knows nothing, never a 0.
+- Ignored test runs and endpoints: at most five of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
   The expiry is the local date itself (`10.1.2027`, in English `1/10/2027`; `shortDate`) and beside it the time left ("in 2 Wochen", "in 2 wk."), here and in the lists.
   The time of an ignored endpoint has a neutral mark, because the hub does not judge it.
 - One card per repository: its open pull requests, each counted in one state (conflict, red, ready, in review, in progress), the CI of its branches (`develop`, `staging`, `main`, then the others by name), its open release pull requests, and the test runs and endpoints of `develop` by state with those that expire within 12 hours.
@@ -3919,14 +3980,16 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories that keep no list, those the hub holds no row of in any list asked for, and those with a list that is not up to date.
   A row shows its result or time beside the reason it does not pass; the rows of another filter never stand under a new one while that is read.
+  With the state "ignored, also in the code" (`?state=skipped`, test runs only) the list also has the tests skipped in the code, each with its file, line and kind and without a date; the filter by branch is left out, as the hub answers these of `develop` alone (ADR-3234).
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`),
+  `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
   `github-owner.failed` (`data-org`), `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`).
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`, `.marker`).
 
 ## 6. Whiteboards and notifications
 
@@ -4206,25 +4269,23 @@ The measured values open by themselves only for the warnings of the host beside 
   age) is greyed with "no current measurement", a device that never reported one shows a dash ("Load –"); no second
   card, list or page shows the score.
   Then the memory bar of the VM budget ("229 of 488 GiB memory in use"), red
-  while the hub names the really free memory (or an older runner's VM slots) short
+  while the hub names the really free memory short
   (`capacity_reasons`, CAPACITY-STATE; the figure and its verdict are the hub's `memory_use`: room, not load) – and
   under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
-  short (one "Capacity low: …" for the host - "memory", "VM places" -, then "All VM places
-  promised" and "VMs waiting for memory", joined by " · "; red while the host itself is short, amber for the promise
-  and the queue alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
+  short ("Capacity low: memory", "All memory for VMs promised" and "VMs waiting for memory", joined by " · ", and "Free
+  memory not reported" for a runner that reports none; red while the host itself is short, amber for the promise, the
+  queue and the missing report alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
   and the memory bar takes its red from the same reasons; the CPU is no reason of the warning any more - the reason
   `cpu` ended with E-71, and a hub that still names it is read without it) and its (i): the rule with the device's
   really free memory, promise, queue and threshold, each with the hub's verdict (a hub that names no reasons is said
   to be older instead; an (i) still open when a poll ends the
-  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) names the same reasons in its badge, the
-  queue there with its number ("VMs waiting for memory: 2", the card has it in its queue line), and on the page of
-  one device (`/platform/fleet/:device`) beside the badge
-  the device's load score through the card's own component (`LoadFigure`, `web/tests/ui/one-place.test.tsx`), and the
+  warning stays and says that the warning has ended); the fleet page (`/platform/fleet`) shows no such badge: low
+  capacity is one of the hub's reasons of a device's one state there, and its load is the hub's `load_use` (§7.6); and the
   details CPUs (always: the CPU bar shows percent and names no cores), free disk (only while there is no disk bar), running
-  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
-  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
+  VMs and active sessions - never a number of VMs or sessions the device could hold (`contracts/changes/VM-SLOTS.md`;
+  the VMs themselves with their workgroup and "Sessions (3)" are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them).
   The rows come from the verified log, the presence from the hub's list (pages of
@@ -4274,7 +4335,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Runner below the minimum version (KONZEPT E-89).**
   The card of a device whose `runner_version` the hub judged `below_minimum_version` shows the red badge "Outdated" / "Veraltet" followed by the running and the minimum version, "Runner 1, minimum version 2 – gets no new work" / "Runner 1, Mindestversion 2 – bekommt keine neuen Aufträge".
   A runner that reported no valid version (none, or one out of form) reads "Runner version unknown, minimum version 2 – gets no new work" / "Runner-Version unbekannt, Mindestversion 2 – bekommt keine neuen Aufträge".
-  The platform overview (§7.6) shows the same badge with the same texts (`ui/screens/devices/RunnerBelow.tsx`).
+  The platform overview (§7.6) shows no badge: there an outdated runner is one of the hub's reasons of the device's one state, and the page of one device names both versions under "Runner version".
   A device that meets the minimum, a malformed value or an older hub without the field shows nothing; the client judges nothing itself.
 - **Names of devices without a label.**
   The runner proposes a name from the hardware (`name_hint` of the hub's device
@@ -4312,8 +4373,8 @@ list open/used/revoked/expired (windowed, newest first, further pages while scro
 
 ### 7.5 Org switcher
 
-Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
-reconnects the stream.
+Header control listing the orgs from `GET /v1/me` with decrypted names (more than ten are searched, §12.4); switching
+changes the SSE `org` parameter and reconnects the stream.
 "Create organization" (non-private genesis with a new default workgroup) is available to
 every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so.
@@ -4327,25 +4388,18 @@ main navigation, next to the platform invitations ([ADR-765](../adr/765-header-w
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
-**Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, state, notice, badge, bars, "needs attention", order and filters - comes from its physical host only.
+**Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, its one state, its load, "needs attention", order and filters - comes from its physical host only.
 A VM's guest values (memory light, alarms, pressure, OOM kills, swap) and its lifecycle events (set aside, failed start) belong to that VM; the pages show them only on the page of one device, in its VM groups and VM lines after the drill-down, never as a value of the device.
 The landing page and the full list are device lists: they show no guest memory alarm and no VM attention anywhere - no banner or warning sentence, no figure of VMs that need attention, no red or warning tone for set-aside VMs -, also not labelled as about VMs; their VM inventory, counts and navigation stay, in a neutral tone.
 
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet` (the figures, the order "most VMs", the VMs of a row and the columns restored
-  by #1952 on the owner's order of 2026-12-21, as they stood before #1608): the tiles – devices, online, active
-  sessions, VMs (the hub's `summary`), the test VMs (`summary.test_vms`, while the hub sends them) and devices with low
-  capacity (the listed devices the hub flags `capacity_low`; the hub sends no such summary figure, and while it cut the
-  list the note of the cut stands above) – and at most ten devices as one row each: name with the row menu's "Copy
-  ID" (or "Device without a readable name"), the state in words (online or offline, and a certification state other than active),
-  the number of its VMs (the sum of the hub's `group_counts` over its groups, the counts the device page shows
-  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU as a bar of the hub's share.
-  The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
-  Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  No tile counts the rows by presence: the select "State" among the filters below the head of the devices card shows only the listed devices online, limited or offline, without a number.
-  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions"; the figure online takes the warning tone while it is below the figure devices.
+- **The landing page** `/platform/fleet`: the tiles, the charts, the filters, at most five devices as one row each, "Show all" and the work starts, in this order.
+  The tiles are the four states of the hub's `summary.states` (offline, paused, restricted, online), then active sessions and VMs: six figures (C14).
+  The four state counts are the hub's and add up to its `summary.devices`, which stands once below the first of them ("of 9 devices"); the page counts no state of its own (E-58).
+  A state tile that counts a device takes the tone of its state (offline bad, paused and restricted a warning); a tile at zero and the tile online stay calm.
+  An older hub without `summary.states` shows a dash in each of the four tiles, never a zero it did not count.
   The figure VMs reads "VMs in total": the hub's `summary.vms`, the whole inventory; that it also counts reserve, stopped and set-aside VMs stands behind the i symbol of the page (`platform-fleet.info`).
   A figure an older hub does not send (active sessions) reads "–", never zero.
   A line above the tiles says that the page is read again every 15 s ("Live: updated every 15 s").
@@ -4364,84 +4418,109 @@ all still shown, in these places:
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14); from `lg` the tile of the active sessions, which holds the longest of them, takes two columns of the row.
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
   While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
-  Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
-  Below test VMs: "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
+  Below VMs: "warm pool ready: n" (the hub's `hardware_total.pool_ready`), the hub's test VMs per kind (`summary.test_vms`) and "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
   A line the hub does not send (an older hub) is absent, never zero.
-  Beside online or offline a row says "Paused" for a device with a `pause`.
-  Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
-  A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
-  The page compares no numbers: the state is the hub's, and a device whose `runner_version` is missing (an older hub) or malformed shows no badge.
-  A row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
-  The page compares no devices; without the field, or with a malformed one, it shows no badge.
+  The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
+  **The charts** stand between the tiles and the devices, in a disclosure "Load over time" that is open at load, an exception to C6 by the owner's order of 2026-12-26 ("Here I miss the charts", ADR-3035).
+  A person can still close it; the choice stands in the address (`?charts=0` closed, `?charts=1` open) and its padlock keeps it.
+  The charts of one device on its page stay in a disclosure closed by default (C6).
+  Opened, it reads `GET /v1/platform/fleet/series?range=` and shows two compact charts with the shared chart component, side by side from `lg` on, and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`) on the line of its heading, only while it is open.
+  The first chart is the platform's load in percent per step (`load_pct`), one line of the hub's total.
+  Its data table also names the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load; they are no chart of their own.
+  The second shows the work the platform carried per step in CPU core hours (`core_hours`).
+  On the wide screens both plots are 80 px high with their time axis (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page, in compact cards (the chart's `compact`) without a legend (`legend` false): each has one line, whose name repeats its title, and the tooltip and the data table still name it; a phone shows the shared small sparklines.
+  These charts and the five rows of the devices (below) keep the landing page with the charts open and drawn within C2 (§12.3c), measured in the volume gate with the app shell and a day of the hub's fleet steps; ADR-3035 names the figures.
+  Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
+  A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
+  A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
+  **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".
+  The name column shows only the device's own name (or "Device without a readable name"); the hardware model of the runner stands smaller below it, where the name does not already say it.
+  A label that also writes hardware (the hardware name, a chip or a size such as "96 GB") is shown without it, for example "runner-07" for "runner-07 Mac Studio M3 Ultra" (`shortLabel`).
+  The whole label stays the title of the name's link, a term of the search and a value "Label" on the device's page.
+  A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
+  Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name the value "Hardware" there.
+  A hardware name that is only the host name is no hardware: it stands neither below the name nor as the hardware on the device's page.
+  The search and the order by name use the shown name; "· no. n" remains only for names that are truly equal.
+  **One state**: a row shows exactly one state label, the hub's `status.state` in words: "Online", "Restricted", "Paused" or "Offline" ("Online", "Eingeschränkt", "Pausiert", "Offline").
+  No second label stands beside it: what made the state - offline, paused, low capacity, the runner below the minimum version, failing starts, a device state other than active, not reachable by its newest sample - are the hub's `status.reasons`.
+  The reasons are the hint of the label in words, each with since when where the hub names it (its title, read by a screen reader after the label); the page of one device lists them.
+  A low capacity names what is short in the words of the capacity badge of the devices pages, from the hub's `capacity_reasons` and `capacity.vms_queued`.
+  For example "Capacity low: memory · All memory for VMs promised · VM starts queued: 3" ("Kapazität knapp: Arbeitsspeicher · Arbeitsspeicher für VMs ganz zugesagt · VM-Starts in der Warteschlange: 3").
+  An older hub without `capacity_reasons` reads "Little room left for new VMs".
+  Failing starts name the hub's `start_failures`: their count, the window they were counted in and what that means for the placement, in the words of the devices pages.
+  For example "Its VMs fail to start: 4 failed starts in the last 30 minutes – gets no new sessions while another device can take them".
+  In German "Seine VMs starten nicht: 4 gescheiterte Starts in den letzten 30 Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann".
+  A device state other than active names the hub's device `state`: "Its device state is not active: Waiting for certification" apart from "…: Decertified" ("Wartet auf Zertifizierung", "Dezertifiziert"); any other state reads "Another state", never its code.
+  A reason the page does not know reads "Another reason"; an older hub without `status` reads "Not known", never a state of the page's own.
+  Below the name and the model a row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
+  That is no state and no reason of one: it describes the device, so it stands with its name, never beside its one state.
+  The page compares no devices; without the field, or with a malformed one, it shows nothing.
+  **One load figure**: the column "Load" shows the hub's `load_use.pct` as one percentage with one bar; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
+  The i symbol beside the head of the column says in one sentence what the figure is (C15).
+  A load whose measurement is not fresh (`load_use.fresh` false) or of a device that is not online is greyed with the words "(last report)", never shown as current; a device without `load_use` shows a dash.
+  The rows show no CPU, RAM, disk, cores or installed sizes: these stand on the page of one device.
+  The switch `fleet_device_hardware` stays in the hub's `agent_hub/features.json`, on in every environment (dev, stg, prd, local), and `GET /v1/config` still names it.
+  The fleet page no longer reads it: the rows, the full list, the page of one device and the hardware sums in the i symbol show the hub's values whatever the switch.
+  The hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch as well (`agent_hub/platform/fleet.py`).
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
-  The live values come first, in this order: the name, the state, the capacity (or RAM and disk while `fleet_device_hardware` is on, below), the CPU and the last contact; then the active work.
-  The number of VMs with its groups and the notice follow them.
-  After them a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
-  The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
-  The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
-  A label that is nothing but hardware, and the hardware name of a device without a label, stay whole, and a name that more than one listed device shows gets its number as before.
-  Since ADR-3033 a platform device whose label is missing or nothing but hardware is named by the host name the hub serves (`host_name`), so devices of one model read apart without a number; a hardware-only label then stays the title of the link and the value "Label" on the device's page, and the hardware name a value of its own there.
-  The search and the order by name use the shown name; "· no. n" remains only for names that are truly equal.
-  Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
-  The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
-  These totals stand apart from the bars of the use, and a value the device did not report is a dash.
-  From `md` on the table takes the width of its cells and scrolls sideways inside its card (`data-scroll-ok`, §12.3c C12), and the name keeps its line, never cut; a phone's card shows the hardware columns nowhere but a disclosure "Hardware" below the name with the line of the full list, which shows them in a line of each row.
-  At the page's full width (the table's frame of about 968 px beside the navigation, for example at 1470 px) the live values stand in sight without scrolling, and only the hardware columns lie beyond the frame's right edge; on a narrower window the frame scrolls sideways with the name first.
-  The last row "Total" holds the hub's `hardware_total` (`03-api.md` §4.11): the listed devices, the sum of their logical CPU cores and the sum of their installed RAM in GiB, never a share or a percentage.
-  Each sum is shown once at every width (§12.3b): from `md` on below the word "Total", in sight without scrolling, while the row's cells of the CPU cores and the total memory stay empty; on a phone as lines of the total's card.
-  A sum no device reported is no line below the word: its dash stays in its column at every width.
-  It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
-  While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
-  A click on a column orders the rows (a number with the most first, a second click turns it).
-  While the hub has the switch `fleet_device_hardware` on (`src/agent_hub/features.json`, contracts/changes/FLEET-HARDWARE.md), the column "RAM" ("RAM") stands in place of "Capacity" ("Kapazität"), which showed the VM memory budget.
-  It shows the physical RAM of the host: the hub's `mem_share` of the newest device sample as the bar, and `mem_used_bytes` of `mem_limit_bytes` below it ("17 GiB of 32 GiB in use"), measured on the host as macOS counts it (ADR-953).
-  The column "Disk" ("Speicherplatz") after "CPU" shows the hub's `disk_share` of the volume the VMs write to as the bar and the hub's `disk_free_bytes` below it ("90 GiB free"), the size in the bar's title.
-  A device without such a share shows a dash in either column, never a full disk; both columns order the rows by the hub's share, as the sort choices "RAM" and "Disk" do.
-  The RAM and the disk of a device that is offline or whose sample is old are greyed with "(last report)", like the CPU of the table with or without the switch and the bars of the full list.
-  The total row then adds the hub's free space of the disks of their size (`disk_free_bytes` of `disk_total_bytes` of `hardware_total`), with "reported by {n} of {m} devices" from `disk_devices` while not every listed device reported it; the hub counts only online devices with a fresh sample there.
+  Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
+  **The filters** below the head of the devices card: a search by name, the order, the state with exactly the four states and the kind; each applies on change to the loaded rows, without a count of them.
+  A click on the head of a sortable column orders the rows, a number with the most first, a second click turns it; the order "State" follows the precedence of the hub, offline first, then paused, restricted and online.
+  There is no total row: the number of devices stands below the first state tile.
+  The installed hardware of the listed devices stands in the i symbol beside the heading of the devices (`platform-fleet.devices.info`), below where the values come from.
+  It is the hub's `hardware_total`: the logical CPU cores, the RAM and the free of the total disk, each with "reported by n of m devices" while not every listed device reported it.
+  A sum no device reported is left out, and an older hub without `hardware_total` adds nothing.
+  These sums stand there only: the i symbol of the full list names the source of the rows alone, and no row or tile holds them (one place per figure, rule E-61).
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
-  Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
+  The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`), as stacked cards below `md`, and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
+  "Show all {n}" takes the chosen search, state, kind and order along to the full list (`showAllAddress`: `#q=`, `?state=`, `?kind=`, `?sort=` with the column), so each filtered match the five rows do not show is reached there; the full list orders a column in its one direction, a number with the most first.
+  The search, the filters and an order chosen work on all the rows the page holds.
   What the hub cut stands above the rows.
-  The i symbol of the card of the rows names their source: each row shows the physical host, measured by its runner; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.info`, C15).
-  The CPU, memory and disk bars and the notice "Unreachable" of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)"; the last reachability the device reported still counts for "needs attention", its order and its filter.
+  The i symbol of the card of the rows names their source: each row is a physical host with its one state and its load, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
-  The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
-  its own.
+  The page holds the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (rows of the hub's `work_starts`, no total of the page's own).
   Opened, it lists at most ten devices with waits, the oldest first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
   With more devices "Show all {n}" leads to `/platform/fleet/work-starts` (`FullListPage`, list `platform.fleet.work-starts`): every device with waits in the same row, the oldest wait first, with a search by name, hardware name or ID and the orders "most central waits" and name.
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
-- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
-  hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
-  "needs attention first", name, most VMs, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
-  kind and "needs attention" (behind "More filters").
-  A device needs attention only for its host: offline, a certification state other than active, unreachable, the capacity-low badge, or "Outdated" (its runner below the minimum runner version); a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
+- **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device - name with its model, one state, one load figure, active work and VMs - in the hub's order, the newest enrolment first (the default, "newest first").
+  It has a search by name, the further orders by state (offline first), name, highest load, most active sessions and most VMs, and the filters state (the four states, visible), kind and "needs attention" (`?attention=yes`, the host needs attention as before the one state; both behind "More filters").
+  It keeps the orders it had before the one state, with their address values (`FULL_LIST_SORTS`): type, model, chip, variant, most CPU cores (`cores`), most memory (`ram`), largest disk (`disk`), highest CPU, memory and disk use (`cpu`, `memory`, `disk_use`).
+  A device without the value comes last in an order of a number and first in an order of a text.
+  These orders and the filter stand on the full list only: its rows show no column of them, and the landing page offers neither.
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
-  The text of the landing page that names the source of the rows stands behind the i symbol beside the heading of the list as well (C15).
-  The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
-  Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
-- **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
-  capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
-  the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
-  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the seven groups, each a disclosure
-  with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
-  raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
-  by state apply to all groups, and a group with a match opens.
-  A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
+  The text of the landing page that names the source of the rows stands behind the i symbol beside the heading of the list as well (C15), without the hardware sums of the landing page.
+  An older address with the filter `online` of the list before the one state (`?online=online`, `offline` or `paused`) opens with the filter of the same state, and the old key leaves the address.
+  The search also finds the hardware name and the ID of a device (pasted from its copy control).
+- **One device** `/platform/fleet/:device`: below its name its one state, then the region "Load and resources", the charts, its values and its VMs in the seven groups.
+  Below the name, apart from the state, it says "Differs from the other devices" with the features, as in its row (rule E-78); that is no state.
+  The region "Load and resources" lists the reasons of the state in words, each with since when, and shows the load with the resource that binds and the time of its measurement.
+  Beside the load it shows CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's share, and the time of the measurement.
+  Where the sample has no CPU, the CPU is the hub's load measurement (`load.cpu_pct`): "17% of the whole device" with "from its load measurement, 08:00" (the time of that measurement) in the small line below, greyed with "(last report)" while `load.fresh` is false or the device is offline.
+  On a wide screen these values stand in five columns: the ones with a second line (load, CPU, memory, disk, reachability) in the first row, the time of the sample and the hardware in the second, so the page keeps within the calm-page height (C2).
+  Below the disk stands its free space from the same sample (`disk_free_bytes`, "90 GiB free").
+  "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)" and no longer red.
+  The reason `not_reachable` of the state stays.
+  It also shows the hardware: the hardware model, the logical CPU cores (`capacity.cpus`), the installed memory (`capacity.memory_total_mib`) and the size of the VM volume (`disk_limit_bytes` of the newest sample); a value the device did not report is a dash.
+  A value of a sample past its `stale_at`, or of a device that is offline, is greyed with the words "(last report)"; a missing load reads "Not known".
+  The charts follow in a disclosure "Load and resources over time", closed by default: `GET /v1/platform/fleet/{device}/series?range=` as one chart of its load, CPU, memory and disk in percent per step, with the same range switch as the landing page.
+  Its values (a disclosure closed while the device is calm, open by itself while it needs attention) show kind, the age of its values, version, uptime, the last contact as a relative time with the exact time on demand, network and the organizations.
+  The values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the whole label where the title shows it shortened, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  The VMs stand in the seven groups, each a disclosure with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory raised an alarm – or the address names it (`?pool=1`).
+  A search (kind, state, organization, workgroup) and a filter by state apply to all groups, and a group with a match opens.
+  A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's state nor its load.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
-  Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   Its queue has one place, "VMs waiting (reserved)" of the room for VMs: the queued VMs and their memory, and below them the hub's fresh `vm_queue` as "waiting for a VM - work: n, CI: n, sessions: n" with "reasons - memory: n, …" while any is named, then "oldest waiting since" and "queue reported" with their times; a queue older than 60 s is no line.
   A work, CI or test VM shows what it does now beside its state (executing, idle, starting or not known, the hub's `assignment.activity`) and the check of a CI VM ("Check light", with "dfxswiss/agent #1888" only where the hub names the pull request for the reader's own organization).
   Among its values it shows its role, work image, core limit, the time of the report they come from ("Reported") and task (an ID with its copy control); a value the hub did not send reads "Not known".
-  An outdated device shows the badge "Outdated" with its running and minimum version beside its states as on the landing page, and the two numbers stand only there (§12.3b).
-  Every other device shows the value "Runner version" among its values as the hub judged it: "Runs 6, minimum version 5", or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`.
+  The value "Runner version" stands among its values as the hub judged it: "Runs 6, minimum version 5", "Runs 4, below the minimum version 5" for an outdated runner, or "Not known (the hub sent no runner version)" for a missing or malformed `runner_version`; the page compares no numbers.
   The values are those of the host (`08-monitoring.md` §1.2), and the i symbol beside them says so (`platform-fleet.device.values.info`, C15): values of the physical host, measured by its runner, while the VMs below have their own.
-  Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
+  Beside the network they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.
-  The host values of the sample (reachability, CPU, memory, disk, network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
+  The host values of the sample (network, uptime) while the sample is past its `stale_at` or the device is offline, and the free disk of the last heartbeat while the device is offline, are greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value the sample does not carry stays a dash without them.
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
   A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
@@ -4483,14 +4562,15 @@ The data behind these three pages, as the hub delivers it (where each value stan
 
 - Every device of the platform, platform and org devices of every org, newest enrolment first: name (the decrypted
   label where the admin reads the device's org, else the runner's hardware name, else "Device without a readable
-  name" with the copy control of its ID), kind, state other than active, online/offline, reachable, capacity-low
-  badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
+  name" with the copy control of its ID), kind, the one state with its reasons (`status`), the load figure with the
+  resource that binds (`load_use`), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves.
   A device whose name is missing, or whose name more than one listed device shows without regard to case, carries its number among the listed devices of that name in the order of their enrolment, the oldest first: "Mac mini M4 · no. 2" (never a part of its ID, C9).
   A device enrolled later takes the next number, so the numbers of the others stay; only a device that leaves the list moves the numbers of the devices of its name enrolled after it.
-  The hub's `summary`: devices, online, VMs of the whole platform, counted
+  The hub's `summary`: devices, the devices per state (`states`), VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.
+  The series of the platform and of each device (`GET /v1/platform/fleet/series`, `GET /v1/platform/fleet/{device}/series`) are the hub's per step; the page computes no step and no figure of its own.
   The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.
 - Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, reserve /
   pool, work VMs, CI VMs (empty until a runner reports them), stopped, set aside (`runner.vm_broken`).
@@ -4725,11 +4805,11 @@ German addresses the person as "du" and says "Session".
   no `fallback` (an older release).
 - **Model access of the organization** (section `model-quotas`, ADR-081 §6; titled "Model access and quotas" before
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
-  active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the page
-  "My subscriptions", the one place of the subscriptions with what is left, the own one included (ADR-642: the card
+  active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the list
+  `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on "My subscriptions"), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, state, what is left
+  on that list), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, provider, state, what is left
   of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
   access over OpenRouter is available.
   Shares and the time named are the hub's (`free_percent`, `release_at` of each
@@ -4970,6 +5050,10 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`.
   The text says the owner does the check and the platform only carries the click.
+  To a device with `can` `subscription_screen` an automatic login says `vnc: true`; while its check waits and its newest `needs_human` says `vnc_available: true`, the button "Take over the screen" of §5.4b stands below the picture (`LoginTakeOver`).
+  It sends `vnc.open {kind: "login", id}` with the login's request to the login's device (ADR-106 section 3a); while the person works on the screen no picture comes, and the login goes on by itself.
+  The login of one subscription closes by itself once it is done; when its screen was taken over it stays with the reason of the connection's end until the person closes it, and the list is read again then.
+  The organizations' list reads itself again also when another action takes the login's place; `/subscriptions/all` has its own refresh for that.
   A
   fallback names its `reason`.
 - The subscription card shows the address of the own mailbox (never its password) and offers "Mailbox": set or
@@ -5266,7 +5350,8 @@ the client shows nothing of this section and sends no `handling`.
   log plus the rows of the open cards).
   An open card shows the first ten of these rows, and "Show all {n}" leads to their list page (§12.3c C3).
   On the subpage the unassigned VMs and sessions are shown the same way as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered.
+  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 150 rendered (`TREE_MAX_ROWS`, ADR-086 §1
+  "Weight, not only rows"): 200 rows measured 6 258 elements, over the page budget of 6 000 (KOR-35).
   Rows are memoized on their
   content.
   The ages ("Updated 5 s ago") count in their
@@ -5556,8 +5641,8 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
   The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
-  Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
-  The search filters by that name.
+  Each row also shows its provider, its stored tier, when its record was created, its active days, its cost and why it is counted.
+  The search filters by that name and the provider.
   An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.
@@ -6054,8 +6139,9 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
   A row's menu of these pages opens above its button where below it it would end under the phone's bottom navigation,
   the viewport's lower edge or the lower edge of the scroll frame that clips it, and only where above it, 8 px from
   the button, it stays inside that frame (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered or clipped.
-  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only these rows set; every other
-  menu of the client opens below as before, also while the switch is off.
+  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that these rows, those of a topic's
+  settings and the rows of the pull requests (`PullRow`, #3485) set; every other menu of the client opens below as
+  before, also while the switch is off.
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, the four routes are the not-found page, the two navigation entries do not render and
   nothing of them is read.
@@ -6973,9 +7059,8 @@ renderings: the landing page shows the total and the first rows of that presenta
 order, and the sub-page is its one place in full – every row, with the search, the sort and the filters.
 A row of the
 overview is the row of the full list, with the same fields (a device with its state, its VMs, its notice and CPU and
-memory as bars; a subscription of "Who used how much" with its bar, its reset and its top three people); where the
-full list has levels of its own ("My subscriptions", ADR-091 §3) it is the line of one item of them (name, state, "net
-free", reset).
+memory as bars; a subscription of "Who used how much" with its bar, its reset and its top three people); "My
+subscriptions" shows no rows of its list `/subscriptions/all`, only its totals.
 The overview is the beginning of the list, not a second form of it: a level of one presentation, as a
 total is.
 No field is rendered twice on one page – "each field on one level only" above is a rule of one page –, and
@@ -7044,9 +7129,10 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs.
     For an explanation the disclosure is the i symbol of C15.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
-    Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
+    Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
+    It holds as well, by the owner's order of 2026-12-26, for the charts "Load over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
     Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only.
@@ -7162,6 +7248,21 @@ A large single text shows 20 000 characters at
 a time ("Show more"); "Download the full text" saves it as a file made in the browser (`blob:` URL of a download
 link; the CSP of §10.2 restricts fetches and embedded content, not downloads); JSON is pretty-printed before it is
 clipped.
+
+A choice that can grow with the organization is no list but a searched field, one building block in three forms (`ui/lists`):
+
+- `Picker`: rows of its caller's own (radios, links, an access per workgroup); at most `PICKER_LIMIT` (ten) of them, a search field beyond that.
+- `CheckPicker`: several names to tick, on the `Picker`.
+- `PickerSelect`: the one choice of a form field; the native select up to ten options, beyond that a combobox whose choices open below it.
+  Opened, it marks the chosen option where that is among the ten shown and none otherwise, so Enter alone never changes a choice; a search marks its first match, and the marked option is kept in the window while the arrow keys move it.
+  A live update never moves the mark to another option: when the marked one is gone, none is marked.
+  A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
+  The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
+  Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
+
+Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
+The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, keeps its own "Load more" below the `Picker`, and the search matches the loaded ones.
+Enter in the search never sends the form around it, and Escape closes the choices of a `PickerSelect` before the dialog it stands in.
 
 Time is shown for people, never with milliseconds (rule [E-70](../KONZEPT.md#e-70), §12.3c C7,
 [ADR-796](../adr/796-calm-pages.md); until 2026-12-08 event times were `HH:MM:SS.mmm` and a relative label was only

@@ -70,5 +70,6 @@
       }
     }
   ],
-  "subscription_requests": 0
+  "subscription_requests": 0,
+  "org_subscription_requests": 0
 }

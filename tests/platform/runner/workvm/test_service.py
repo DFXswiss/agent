@@ -1659,6 +1659,27 @@ def test_the_lease_reads_the_hub_client_and_the_desired_state(monkeypatch: pytes
     assert workvms.deps.hub_lease() is True
 
 
+def test_a_start_asks_for_another_device_only_once_the_connection_announced_the_feature(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """ML-18: `Deps.asks_elsewhere` follows what the current connection announced; no runner announces `work.placed`
+    yet, so a device that can start no work VM refuses it as before."""
+    import agent_runner.sync.runtime as sync_runtime  # noqa: PLC0415
+
+    env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
+    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
+    found: list[Any] = [None]
+    monkeypatch.setattr(sync_runtime, "runtime", lambda ctx: found[0])
+    workvms = service.workvms_for(context(tmp_path))
+    assert workvms is not None
+    assert workvms.deps.asks_elsewhere() is False  # not enrolled
+    ws = SimpleNamespace(announced=("run.placed",))
+    found[0] = SimpleNamespace(ws=ws)
+    assert workvms.deps.asks_elsewhere() is False
+    ws.announced = ("run.placed", "work.placed")
+    assert workvms.deps.asks_elsewhere() is True
+
+
 def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """ADR-1824: the work VM pool keeps entries only while the hub's device state names `warm_pool` true; a state
     without the field (an older hub) is off, and before the first device state the pool is held (None)."""
@@ -1944,10 +1965,17 @@ def test_the_host_tells_what_the_vm_of_a_slot_account_holds() -> None:
         text = listed[argv[-1]]
         return subprocess.CompletedProcess(list(argv), 0 if text else 1, text, "")
 
+    readers: list[int] = []
+
     async def look(slots: Sequence[int], named: Sequence[str] = names, text: str = table) -> dict[int, int]:
-        return await service.footprints_of(named, Tools(run=run), lambda: text)(slots)
+        def read() -> str:
+            readers.append(threading.get_ident())
+            return text
+
+        return await service.footprints_of(named, Tools(run=run), read)(slots)
 
     assert asyncio.run(look([0, 1, 2, 3, 4, 5, 6])) == {0: 8192, 1: 512}
+    assert readers != [threading.get_ident()]  # the wrapper is a file: read beside the event loop
     assert calls[:-1] == [["/usr/bin/pgrep", "-l", "-u", uid] for uid in listed]
     assert calls[-1] == list(top_argv([52, 70, 4243]))
     assert asyncio.run(look([3])) == {}

@@ -7,26 +7,33 @@ left for it (`ItemContext.together`).
   for the server once.
 - What the server refuses inside the pipeline is answered as before: a value it refuses as data rejects the item at
   fault alone, a deadlock runs the push once more, any other failure fails the push and stores nothing.
+- A `usage` or `run_usage` item whose date does not exist is refused alone.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.billing.outbox import measured
+from agent_hub.central import runs
 from agent_hub.consumption import outbox as consumption
 from agent_hub.costs import record
+from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.outbox import process, routes
+from agent_hub.outbox.base import session_facts
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.subscriptions import tokens
 from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import DELTA, Outbox, item
 from tests.platform.hub.outbox.test_early_items import Runtime, held, metrics
 
 TABLES = ("usage_counter", "usage_model_counter", "cost_hour", "usage_daily", "token_usage", "reservation_counter")
@@ -139,7 +146,9 @@ def test_a_push_without_rejections_and_common_rows_opens_no_pipeline(outbox: Out
     session = outbox.session()[1]
     outbox.ok(metrics(1, outbox, session))  # no event: a push with one takes its scope heads in the pipeline
     assert process.RECEIPTS in sent.all
-    assert timing.PIPELINE_WAIT not in sent.all
+    # the two writes of the `metrics` item share one; the bookkeeping behind them runs without
+    assert sent.all.count(timing.PIPELINE_WAIT) == 1
+    assert sent.all.index(timing.PIPELINE_WAIT) < sent.all.index(process.RECEIPTS)
 
 
 @pytest.mark.parametrize("table", ["usage_counter", "token_usage"])
@@ -168,6 +177,37 @@ def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", other) == [(3,)]
     assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [3, 4]
     assert outbox.position() == 5
+
+
+@pytest.mark.parametrize("kind", ["usage", "run_usage"])
+def test_a_usage_item_with_an_impossible_date_is_refused_alone(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The form of `at` is right and its date does not exist. Before, the push failed, and every retry with it."""
+    session = outbox.session()[1]
+    # a placed run of the session whose grant this device issued (`agent_hub.central.runs.facts`)
+    monkeypatch.setattr(runs, "facts", lambda context, _placement: session_facts(context, session))
+    impossible = outbox.usage(2, session)
+    if kind == "run_usage":
+        run = {"placement_id": new_id(), "model": "m-1", "delta": DELTA, "cost_basis": "provider"}
+        impossible = item(2, kind, {**run, "access_origin": "platform"})
+    impossible["body"]["at"] = "2026-02-31T00:00:00.000Z"
+    items = [outbox.usage(1, session), impossible, outbox.usage(3, session)]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
+    assert sent.runs == [True]
+    assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
+    assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": kind, "code": "request_invalid"}]
+    assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
+
+
+def test_the_time_of_a_charge_refuses_an_impossible_date() -> None:
+    """The handlers of the billing and the subscriptions area read the same `at` behind the base handler."""
+    now = datetime(2026, 11, 20, tzinfo=UTC)
+    context: Any = SimpleNamespace(now=now)
+    assert measured(context, None) == measured(context, "2026-11-21T00:00:00.000Z") == now
+    with pytest.raises(HubError) as refused:
+        measured(context, "2026-02-31T00:00:00.000Z")
+    assert refused.value.code == "request_invalid"
 
 
 def _failing(monkeypatch: pytest.MonkeyPatch, sqlstate: str, times: int) -> list[int]:

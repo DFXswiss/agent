@@ -377,7 +377,9 @@ def test_metric_samples(outbox: Outbox) -> None:
     outbox.ok(outbox.vm(1, vm))
     ts = outbox.now(-15)
     samples = [
-        sample("device", outbox.device.id, ts, free_vm_slots=6, free_mem_bytes=2**40),
+        # an older runner's sample still counts free VMs (contracts/changes/VM-SLOTS.md): accepted up to the largest
+        # count of the contract, the count dropped
+        sample("device", outbox.device.id, ts, free_vm_slots=2**53 - 1, free_mem_bytes=2**40),
         sample("device", outbox.device.id, outbox.now()),
         sample("vm", vm, ts, cpu_ratio=1.5),
         sample("session", session, ts, cpu_ratio=None, state="working"),
@@ -388,7 +390,7 @@ def test_metric_samples(outbox: Outbox) -> None:
         " ORDER BY entity_kind, ts"
     )
     assert rows == [
-        ("device", outbox.device.id, outbox.device.id, 0.5, 6, "running"),
+        ("device", outbox.device.id, outbox.device.id, 0.5, None, "running"),
         ("device", outbox.device.id, outbox.device.id, 0.5, None, "running"),
         ("session", session, outbox.device.id, None, None, "working"),
         ("vm", vm, outbox.device.id, 1.5, None, "running"),

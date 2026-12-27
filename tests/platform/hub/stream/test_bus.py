@@ -1,6 +1,6 @@
 """U-HUB-stream (bus): the `hub_stream` message format, oversized frames, own and invalid messages, the wake-up on
-stop, a failing sender and the reconnect of a broken listening connection with its gap report (03-api.md section 5,
-00-overview.md section 4)."""
+stop, a failing sender, the event notifications it keeps, also over the stop, the bound of its queue, and the
+reconnect of a broken listening connection with its gap report (03-api.md section 5, 00-overview.md section 4)."""
 
 from __future__ import annotations
 
@@ -16,9 +16,11 @@ import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db.pool import open_pool
+from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended
+from agent_hub.http import timing
 from agent_hub.stream import bus as bus_module
-from agent_hub.stream.bus import NOTIFY_LIMIT, STREAM_CHANNEL, Bus, BusMessage, decode, encode
+from agent_hub.stream.bus import NOTIFY_ALL, NOTIFY_LIMIT, STREAM_CHANNEL, Bus, BusMessage, decode, encode
 from agent_hub.stream.publish import Audience, Published
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.stream.support import wait_for
@@ -113,6 +115,12 @@ def _notify(db: HubDatabase, channel: str, payload: str) -> None:
         connection.execute("SELECT pg_notify(%s, %s)", (channel, payload))
 
 
+def _event(seq: int) -> str:
+    """The notification of the organization's event `seq`."""
+    ids = {"org_id": str(ORG), "scope": "org", "scope_id": str(ORG)}
+    return json.dumps({**ids, "scope_seq": seq, "kind": "org.profile", "session": None})
+
+
 def test_messages_of_other_instances_events_and_invalid_payloads(migrated_db: HubDatabase) -> None:
     recorder = Recorder()
     with running_bus(migrated_db, recorder) as bus:
@@ -120,10 +128,8 @@ def test_messages_of_other_instances_events_and_invalid_payloads(migrated_db: Hu
         _notify(migrated_db, STREAM_CHANNEL, "not json")
         _notify(migrated_db, STREAM_CHANNEL, encode("me", item))  # own message: skipped
         _notify(migrated_db, STREAM_CHANNEL, "")  # wake-up: ignored
-        event = {"org_id": str(ORG), "scope": "org", "scope_id": str(ORG), "scope_seq": 3, "kind": "org.profile"}
-        event["session"] = None
-        _notify(migrated_db, "hub_events", json.dumps(event))
-        _notify(migrated_db, "hub_events", "{}")
+        _notify(migrated_db, EVENT_CHANNEL, _event(3))
+        _notify(migrated_db, EVENT_CHANNEL, "{}")
         bus.send(encode("other", item))
         assert recorder.next() == ("event", Appended(ORG, "org", ORG, 3, "org.profile"))
         assert recorder.next() == ("message", BusMessage("other", item))
@@ -142,6 +148,89 @@ def test_a_failing_sender_is_logged(migrated_db: HubDatabase, caplog: pytest.Log
         bus._pool = Broken()  # type: ignore[assignment]
         bus.send("x")
         assert wait_for(lambda: "could not be sent" in caplog.text)
+
+
+class NoConnection:
+    """A pool that lends no connection."""
+
+    def connection(self) -> Any:
+        raise RuntimeError("no connection")
+
+
+def test_an_event_notification_outlives_a_failed_batch(migrated_db: HubDatabase) -> None:
+    recorder = Recorder()
+    with running_bus(migrated_db, recorder) as bus:
+        pool, bus._pool = bus._pool, NoConnection()  # type: ignore[assignment]
+        bus.send_events([_event(3), _event(4)])
+        with pytest.raises(queue.Empty):
+            recorder.next(0.5)
+        bus._pool = pool
+        assert [recorder.next()[1].scope_seq for _ in range(2)] == [3, 4]
+
+
+def test_an_overfull_queue_gives_way_to_one_gap(
+    migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While nothing can be sent, the queue stays within its bound and no caller waits, whatever is queued, frames that
+    end the streams of a revoked key included. Afterwards the process that gave up messages and every other one learn
+    of the gap, and the bus works as before."""
+    monkeypatch.setattr(bus_module, "QUEUE_MAX", 150)
+    mine, others = Recorder(), Recorder()
+    keys = Published(Audience("user", ORG), "close_keys", {"key_ids": ["a key"]})
+    with running_bus(migrated_db, others, "other"), running_bus(migrated_db, mine) as bus:
+        pool, bus._pool = bus._pool, NoConnection()  # type: ignore[assignment]
+        bus.send_events([_event(seq) for seq in range(1, 101)])
+        assert wait_for(lambda: "100 message(s) could not be sent" in caplog.text)  # from here on it takes nothing more
+        for seq in range(101, 1101):
+            bus.send_events([_event(seq)])
+            bus.send(encode("me", keys))
+            assert bus._queue.qsize() <= 150
+        assert "unsent message(s) given up" in caplog.text
+        bus._pool = pool
+
+        def until_the_gap(recorder: Recorder) -> list[tuple[str, Any]]:
+            return list(iter(lambda: recorder.next(10), ("gap", None)))
+
+        assert [item.scope_seq for _, item in until_the_gap(mine)] == list(range(1, 101))
+        assert [item.scope_seq for _, item in until_the_gap(others)] == list(range(1, 101))
+        bus.send_events([_event(1101)])
+        for recorder in (mine, others):
+            while getattr(recorder.next()[1], "scope_seq", None) != 1101:
+                pass  # what was still queued behind the gap
+
+
+def test_the_stop_sends_what_is_unsent_and_what_comes_after_it(
+    migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both go out on a connection of their own, whose statements the hub's timing counts like those of the pool
+    (ADR-1191 section 7): the sender's under its thread, a late job's under the job."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    notify_all = timing.shape_of(NOTIFY_ALL)
+
+    def sends() -> dict[str, int]:
+        return {found.owner: found.count for found in figures.snapshot().statements if found.shape == notify_all}
+
+    with psycopg.connect(migrated_db.writer_url, autocommit=True) as listener:
+        listener.execute(f"LISTEN {EVENT_CHANNEL}")
+        with running_bus(migrated_db, Recorder()) as bus:
+            bus._pool = NoConnection()  # type: ignore[assignment]
+            bus.send_events([_event(3)])
+            bus.stop()
+            assert sends() == {"thread live_bus.send": 1}
+            with timing.attributed("test.late"):  # a job that outlived the stop
+                bus.send_events([_event(4)])
+            assert sends() == {"thread live_bus.send": 1, "job test.late": 1}
+            found = [notification.payload for notification in listener.notifies(timeout=5, stop_after=2)]
+            assert found == [_event(3), _event(4)]
+            assert "lost at the stop" not in caplog.text
+
+            def refused(**_kwargs: Any) -> Any:
+                raise psycopg.OperationalError("refused")
+
+            bus._connect = refused
+            bus.send_events([_event(5)])  # never an error of the caller, whose event is committed
+            assert "1 message(s) are lost at the stop" in caplog.text
 
 
 def test_a_broken_listener_reconnects_and_reports_the_gap(

@@ -154,7 +154,7 @@ def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Mete
     assert access == "shared"
     # the record's owner (a member of the organization) sees the person's use: IDs and figures, no workgroup or
     # organization of the private one, which the owner does not read
-    owned = reader.browser.get("/v1/me/subscriptions/usage?period=week").json()
+    owned = reader.browser.get(f"/v1/me/subscriptions/usage?period=week&subscription={record}").json()
     [entry] = [item for item in owned["subscriptions"] if item["subscription_id"] == record]
     [person] = entry["people"]
     assert (person["user_id"], person["requests"]) == (admin.id, 1)

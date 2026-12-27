@@ -111,6 +111,14 @@ async def add(
     )
 
 
+async def starts_on(conn: AsyncConnection[Any], operation_id: str, model: str) -> None:
+    """The model a child the hub placed beside its parent starts on (`remote.Remote._start`): its request was recorded
+    before the hub placed it, without a model (`requested_model`)."""
+    await conn.execute(
+        "UPDATE runner.subagent_instruction SET requested_model = %s WHERE operation_id = %s", (model, operation_id)
+    )
+
+
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
     """The model the child of a `subagent.request` that named a `model_id` runs on, None for a request that named
     none: the `requested_model` kept with its first instruction, whether or not an operation row of the request is
@@ -234,26 +242,23 @@ async def undelivered(conn: AsyncConnection[Any], operation_id: str) -> None:
 
 
 def awaits(found: Instruction | None, child_id: str) -> bool:
-    """`found` is an instruction of the child handed over and not accepted yet (`accepted` moves it): one still open, or
-    one that ended without a turn (`refused`, `Instruction.not_taken`)."""
-    return (
-        found is not None
-        and found.child_session_id == child_id
-        and found.delivered_at is not None
-        and found.accepted_at is None
-    )
+    """`found` is an instruction of the child it has not accepted yet (`accepted` moves it): one still open, one that
+    ended without a turn (`refused`, `Instruction.not_taken`), or one the runner had given up (`accepted`)."""
+    return found is not None and found.child_session_id == child_id and found.accepted_at is None
 
 
 async def accepted(
     conn: AsyncConnection[Any], child_id: str, prompt_id: str, at: datetime, turn_floor: int | None = None
 ) -> None:
     """The child accepted the prompt `prompt_id` (a UUID): the turn on that instruction began, its messages from the
-    transcript turn `turn_floor` on (module docstring). One that had ended without a turn is open again."""
+    transcript turn `turn_floor` on (module docstring). One that had ended without a turn is open again. An acceptance
+    proves the hand-over, also of an instruction the runner had given up because the guest's answer to its registration
+    never came."""
     await conn.execute(
-        "UPDATE runner.subagent_instruction SET accepted_at = %s, turn_floor = %s, ended_at = NULL"
-        " WHERE operation_id = %s"
-        " AND child_session_id = %s AND delivered_at IS NOT NULL AND accepted_at IS NULL",
-        (at, turn_floor, prompt_id, child_id),
+        "UPDATE runner.subagent_instruction SET accepted_at = %s, turn_floor = %s, ended_at = NULL,"
+        " delivered_at = COALESCE(delivered_at, %s) WHERE operation_id = %s"
+        " AND child_session_id = %s AND accepted_at IS NULL",
+        (at, turn_floor, at, prompt_id, child_id),
     )
 
 

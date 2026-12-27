@@ -170,7 +170,7 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
 - names: `agent_runner.workvm.manager:WorkVms._fits`, `agent_runner.workvm.manager:WorkVms._disk_fits`, `agent_runner.workvm.manager:WorkVms.can_start`, `agent_runner.workvm.service:workvms_for`
 - kind: admit, measure-decide, threshold
-- decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
+- decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot account.
 - inputs: measured host memory and CPU, local rows, `MEMORY_RESERVE_MIB`, the measured disk figures, the admission (other group).
 - hub knows today: the inputs (the `device.capacity` heartbeat) and it decides the same thing for session placement in `src/agent_hub/scheduler/core.py` (`Capacity.host_free_mib`, `cpu_short`), but not for work, run, browser and CI VMs.
 - two devices differ: other reserves or quotas admit or hold the same order, and the hub's view and the device's verdict can disagree.
@@ -185,7 +185,7 @@
 - kind: choose
 - decides: which free slot account (Lima home) a new VM uses: the one with the fewest stopped VMs.
 - inputs: local rows.
-- hub knows today: `vm_slots_free` and `vm_slots_total` only.
+- hub knows today: nothing of the accounts; the device's RAM, CPU and disk only.
 - two devices differ: no effect outside the device.
 - verdict: stays
 - why: slots are the device's own isolation accounts and ports; only the device can name them.
@@ -235,7 +235,7 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.idle.workvm_s`; `WORKVM_IDLE_SECONDS` is not read.
 
 ### WV-15  Idle stop and deletion of stopped VMs
-- where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms.stop` (2509)
+- where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
 - names: `agent_runner.workvm.manager:WorkVms.idle_pass`, `agent_runner.workvm.manager:WorkVms._idle_one`, `agent_runner.workvm.manager:Settings.idle_seconds`, `agent_runner.workvm.manager:Settings.keep_stopped_seconds`, `agent_runner.config:Config.workvm_idle_seconds`, `agent_runner.config:Config.workvm_keep_stopped_seconds`, `agent_runner.workvm.manager:WorkVms.last_call`
 - kind: threshold, schedule, local-state
 - decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).
@@ -307,7 +307,7 @@
 ### WV-20  Boundary check and guard
 - where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601)
 - names: `agent_runner.workvm.service:Boundary`, `agent_runner.workvm.service:BOUNDARY_TTL`, `agent_runner.workvm.service:WATCHER_GRACE`, `agent_runner.workvm.service:WATCHER_RECHECK`, `agent_runner.workvm.manager:WorkVms.guard_pass`, `agent_runner.workvm.manager:FLUSH_SECONDS`, `agent_runner.workvm.manager:HELD_SECONDS`, `agent_runner.workvm.manager:LOCK_SECONDS`,
-  `agent_runner.workvm.manager:STORE_SECONDS`, `agent_runner.workvm.firewall:check`, `agent_runner.workvm.firewall:LISTING_READS`, `agent_runner.workvm.firewall:STATE_FRESH_SECONDS`
+  `agent_runner.workvm.manager:STORE_SECONDS`, `agent_runner.workvm.manager:END_AGAIN_SECONDS`, `agent_runner.workvm.firewall:check`, `agent_runner.workvm.firewall:LISTING_READS`, `agent_runner.workvm.firewall:STATE_FRESH_SECONDS`
 - kind: measure-decide, threshold
 - decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
 - inputs: `pfctl` reads, the watcher's state file.
@@ -387,7 +387,8 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._boot` (1838), `WorkVms._start_stopped` (2615), `WorkVms._keep_stopped` (2653), `WorkVms._wait_ready` (2022), `WorkVms.stop` (2531-2535), `WorkVms._settle_slot` (2850)
 - names: `agent_runner.workvm.manager:WorkVms._boot`, `agent_runner.workvm.manager:WorkVms._start_stopped`, `agent_runner.workvm.manager:WorkVms._keep_stopped`, `agent_runner.workvm.manager:RESUME_KEEPS`, `agent_runner.workvm.manager:READY_TIMEOUT`, `agent_runner.workvm.manager:START_REASON_TEXT`, `agent_runner.workvm.manager:WorkVms.resume_failures`
 - kind: fallback, retry-policy, threshold, local-state
-- decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure (one whose start the network guard ended is kept); a failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
+- decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure (one the network guard ended during its start or stop is kept).
+  A failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
 - inputs: Lima's failure reason, the in-memory failure counter.
 - hub knows today: the outcome only.
 - two devices differ: a restart resets the counter; a busy device refuses a session's stopped VM that an idle device would have started.
@@ -429,7 +430,7 @@
 - kind: estimate, threshold
 - decides: how many isolation accounts exist (RAM above the reserve times the overcommit, at most 250) and which accounts are retired; install kills their processes.
 - inputs: physical RAM, `MEMORY_RESERVE_MIB`, the overcommit constant (`vm.capacity`, other group).
-- hub knows today: `vm_slots_total` and `vm_slots_free`.
+- hub knows today: nothing of the accounts; the device's RAM, CPU and disk only.
 - two devices differ: none; they are hardware-derived units, not a limit.
 - verdict: stays
 - why: accounts, UIDs and ports are the device's own hardware layout, created by root on the device; the reserve and overcommit that feed it are policy and belong to the `vm.capacity` group's item.
@@ -641,10 +642,12 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
-- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
+- names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_guard`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`,
+  `agent_runner.workvm.tasks:run_workvm_untaken`, `agent_runner.workvm.tasks:UNTAKEN_INTERVAL`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
 - kind: schedule
-- decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
+- decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them,
+  the look for placed test runs nobody took up (`workvm_untaken`) every 5 s, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.

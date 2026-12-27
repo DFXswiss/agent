@@ -162,7 +162,7 @@ def test_the_device_view_is_loaded_once_per_push(outbox: Outbox, monkeypatch: py
         loaded.append(device)
         return SimpleNamespace(orgs=[])
 
-    monkeypatch.setattr("agent_hub.outbox.base.device_view", view)
+    monkeypatch.setattr("agent_hub.outbox.base.device_view_read", view)
     push = PushContext(connection=None, device=UUID(outbox.device.id), now=outbox.hub.clock(), root_key=b"")  # type: ignore[arg-type]
     item = ItemContext(push=push, origin_seq=1, item_kind="usage")
     assert item.view() is item.view() is push.view()

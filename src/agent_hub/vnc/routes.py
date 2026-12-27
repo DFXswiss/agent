@@ -50,6 +50,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests import store
+from agent_hub.stream.service import ended_keys
 from agent_hub.vnc import relay
 from agent_hub.vnc.passes import PASS_BYTES, PASS_SECONDS, PASSES
 
@@ -160,7 +161,19 @@ async def _tunnel(
         await websocket.close(relay.POLICY_VIOLATION)
         return
     seconds = (row.expires_at - now).total_seconds()
-    await relay.TUNNELS.run(side, websocket, row.id, seconds=seconds, audit=auditor(context, row), key=key)
+
+    async def valid() -> bool:
+        return not await asyncio.to_thread(ended_keys, context, [] if key is None else [key])
+
+    await relay.TUNNELS.run(
+        side,
+        websocket,
+        row.id,
+        seconds=seconds,
+        audit=auditor(context, row),
+        key=key,
+        valid=None if key is None else valid,
+    )
 
 
 @router.hub_websocket("/v1/vnc/{request}", auth="browser", right="owner")

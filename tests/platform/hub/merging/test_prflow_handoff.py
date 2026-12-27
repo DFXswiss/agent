@@ -1,7 +1,7 @@
 """U-HUB-merging prflow handoff (ADR-1661 step 4, ADR-1660 section 3): the shadow job of the hub's pull request
 orchestration hands a merge request it has just recorded to the hub's merge queue, end to end against a real
-PostgreSQL with the merge suites' scene (a pull request of a repository the organization keeps, linked to a task of the
-scene's workgroup).
+PostgreSQL with the merge suites' scene (a pull request of a repository the organization keeps, whose link a task of the
+scene's workgroup owns).
 
 Covered: the handoff enqueues once with the origin `coordinator` and the intent's key; a repeated pass enqueues nothing
 more; off, nothing is enqueued while the intent is still recorded; a release step and an unlinked pull request are never
@@ -22,7 +22,7 @@ from agent_hub.merging import executor
 from agent_hub.prflow import jobs, store
 from agent_hub.prflow.plan import Assessment, intent_key
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
+from tests.platform.hub.merging.support import HEAD, own, pull, repo_id, set_pull
 
 BOTH = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_MERGE_HANDOFF}))
 SHADOW_ONLY = features.Switches("local", frozenset({features.HUB_PR_ORCHESTRATION}))
@@ -69,7 +69,7 @@ def _recorded(checkpoints: Checkpoints, kind: str) -> int:
 
 
 def test_a_recorded_merge_request_enters_the_queue_once(checkpoints: Checkpoints) -> None:
-    pull(checkpoints, 7)
+    own(checkpoints, 7, pull(checkpoints, 7))
     counted = _sweep(checkpoints)
     assert counted["handoff:enqueued"] == 1
     key = intent_key("dfxswiss/agent", 7, HEAD, "merge_request")
@@ -80,7 +80,7 @@ def test_a_recorded_merge_request_enters_the_queue_once(checkpoints: Checkpoints
 
 
 def test_off_the_intent_is_recorded_and_nothing_is_enqueued(checkpoints: Checkpoints) -> None:
-    pull(checkpoints, 7)
+    own(checkpoints, 7, pull(checkpoints, 7))
     counted = _sweep(checkpoints, SHADOW_ONLY)
     assert not any(name.startswith("handoff:") for name in counted)
     assert _recorded(checkpoints, "merge_request") == 1
@@ -122,7 +122,7 @@ def test_an_unlinked_pull_request_is_never_enqueued(checkpoints: Checkpoints) ->
 
 
 def test_a_refusal_of_the_queue_keeps_the_recorded_intent(checkpoints: Checkpoints) -> None:
-    pull(checkpoints, 7)
+    own(checkpoints, 7, pull(checkpoints, 7))
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
@@ -138,7 +138,7 @@ def test_a_refusal_of_the_queue_keeps_the_recorded_intent(checkpoints: Checkpoin
 def test_the_shipped_executor_merges_nothing_it_was_handed(checkpoints: Checkpoints) -> None:
     """The executor's shipped writer (`Unconfigured`, restored by the suite's `fail_closed`) claims nothing: the
     enqueued request waits as it is and is never merged."""
-    pull(checkpoints, 7)
+    own(checkpoints, 7, pull(checkpoints, 7))
     _sweep(checkpoints)
     hub = checkpoints.outbox.hub
     assert executor.run_pass(hub.pool, hub.clock) == 0

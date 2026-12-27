@@ -61,6 +61,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 TARGET = "/v1/device/central-builds/steps"
 SPOOL = "central-builds"
 """The executor's spool below its home; the building device's is another one (`agent_runner.ci.central_build.SPOOL`)."""
+IMAGES = "vm-images"
+"""The executor's images of the VMs below its home (`agent_runner.central.imagerun`), never in the spool, whose
+`builds.Spool.keep` removes every file of a build no longer ordered in `central.builds`."""
 API_URL, WEB_URL = "https://api.github.com", "https://github.com"
 CONTENTS_READ = {"contents": "read"}
 KIND = "central_build"
@@ -233,6 +236,11 @@ def state_of(context: Any) -> State:
     return found
 
 
+def existing(context: Any) -> State | None:
+    """The executor's state if a pass made it already, without making one."""
+    return _state.get(id(context))
+
+
 def spool_of(context: Any) -> Path:
     """The executor's spool directory, made on first use."""
     root = Path(context.config.home) / SPOOL
@@ -297,13 +305,30 @@ def steps_of(context: Any, kept: State, build: str) -> builds.Steps:
     )
 
 
-def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
-    """The archive channel of this executor (module docstring, **The channel**): started once, then handed the orders
-    of every pass."""
+def images_of(context: Any) -> Path:
+    """The executor's directory of the images of the VMs (`archive.ImageStore`), beside the spool, made on first use."""
+    root = Path(context.config.home) / IMAGES
+    root.mkdir(mode=0o700, exist_ok=True)
+    return root
+
+
+def image_store(context: Any) -> archive.ImageStore:
+    """The store the executor's archive channel takes and serves the images of the VMs in, without a touch of the disk:
+    the pass of the images makes its directory (`images_of`, `agent_runner.central.imagerun`), so a channel started for
+    the image builds alone makes none."""
+    return archive.ImageStore(Path(context.config.home) / IMAGES)
+
+
+def set_up(config: Any) -> bool:
+    """The archive channel is set up (`ARCHIVE_LISTEN`, `ARCHIVE_TLS`)."""
+    return getattr(config, "archive_listen", None) is not None and getattr(config, "archive_tls", None) is not None
+
+
+def channel_of(context: Any, kept: State) -> archive.Channel:
+    """The archive channel of this executor (module docstring, **The channel**), started on its first use; the caller
+    checks that it is set up (`set_up`, `buildseams.channel_ready`)."""
     config = context.config
     if kept.channel is None:
-        if getattr(config, "archive_listen", None) is None or getattr(config, "archive_tls", None) is None:
-            return  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
         identity = context.identity
         devices = device_keys(context)
 
@@ -318,6 +343,8 @@ def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
             devices=keys,
             spool=builds.Spool(spool_of(context)),
             verify_rule=functools.partial(buildseams.verify, context),
+            images=image_store(context),
+            host=archive.signed_host(getattr(config, "archive_url", None)),
         )
         host, port = config.archive_listen
         server = archive.Server(channel, host, port, archive.tls_context(Path(config.archive_tls)))
@@ -325,7 +352,14 @@ def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
         kept.channel, kept.server = channel, server
         context.log.write(f"runner.central archive_listening port={server.port}\n")
         context.log.flush()
-    kept.channel.update(orders)
+    return kept.channel
+
+
+def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
+    """The archive channel of this executor (`channel_of`), handed the orders of every pass."""
+    if kept.channel is None and not set_up(context.config):
+        return  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
+    channel_of(context, kept).update(orders)
 
 
 async def builds_step(run: Run) -> None:
@@ -337,7 +371,9 @@ async def builds_step(run: Run) -> None:
     orders = list(section.get("builds", []))
     kept = state_of(context)
     kept.rules.listing(section.get("build_rules", []))
-    serve(context, kept, orders)
+    # in a thread, as the pass of the images does: the channel's lock is held by an upload thread while it opens,
+    # writes, cuts or renames a partial file of up to 64 GiB, and the first call starts the channel
+    await asyncio.to_thread(serve, context, kept, orders)
     for order in orders:
         key = (str(order["build_id"]), str(order["step"]), int(order["attempt"]))
         if order.get("step") is None or key in kept.reported:
@@ -356,5 +392,11 @@ async def builds_step(run: Run) -> None:
         kept.reported.add(key)
         kept.images.pop(key[0], None)
     ordered = [str(order["build_id"]) for order in orders]
-    builds.Spool(spool_of(context)).keep(ordered)
+    await asyncio.to_thread(keep_spool, context, ordered)
     buildseams.keep(context, ordered)
+
+
+def keep_spool(context: Any, ordered: list[str]) -> None:
+    """The spool keeps the files of the ordered builds alone (`builds.Spool.keep`), made on first use (`spool_of`); in a
+    thread, since it lists the spool and removes archives of up to 64 GiB."""
+    builds.Spool(spool_of(context)).keep(ordered)

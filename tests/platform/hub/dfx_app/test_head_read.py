@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
@@ -35,7 +36,7 @@ from agent_hub.dfx_app.reader_app import HeadReaderApp, ReaderApp
 from agent_hub.features import HEAD_READ_INSTALLATION, Switches
 from agent_hub.github_access import MAX_INSTALLED
 from agent_hub.github_budgets import hub_meter
-from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.pulls.github_app import GitHubAppError, RateGuard
 from tests.platform.hub.dfx_app.support import (
     ACCOUNT_ID,
     APP_ID,
@@ -218,6 +219,63 @@ def test_the_head_read_installation_s_requests_count_for_it_in_the_hub_s_meter(
     own = found.get(own_identity)
     assert own is None or own.limit != 5000  # the provider's own installation never takes the other one's word
     assert made.app_meter_identity in found  # the mints of both reads, with the App's JWT
+
+
+def _rated(remaining: int, reset: float, limit: int = 5000) -> dict[str, str]:
+    return {
+        "x-ratelimit-limit": str(limit),
+        "x-ratelimit-remaining": str(remaining),
+        "x-ratelimit-reset": str(int(reset)),
+    }
+
+
+def test_the_head_read_installation_has_a_guard_of_its_own_before_its_verification(key: rsa.RSAPrivateKey) -> None:
+    """Review of #3241: the answers to its verification and to the branch read fed the guard of the provider's own
+    installation, so the other installation's budget braked or released the pull reader and `pulls.ready`."""
+    accounts = Accounts()
+    now = accounts.primary.clock[0]
+    listed = accounts.second._default("GET", "/installation/repositories")
+    accounts.second.answers[("GET", "/installation/repositories")] = (listed[0], listed[1], _rated(900, now + 1200))
+    path = f"/repos/{RECIPE}/branches/main"
+    accounts.second.answers[("GET", path)] = (200, {"commit": {"sha": RECIPE_HEAD}}, _rated(150, now + 1200))
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    before = dict(made.guard.windows)
+    made.verify_head_read()
+    own = made.guard_of(SECOND_INSTALLATION)
+    assert own is not made.guard
+    assert own.reading("core", now).remaining == 900  # already the verification's own answer
+    reader = HeadReaderApp(made)
+    _branch(reader)
+    assert reader.guard_on(RECIPE) is own
+    assert own.paused_until(now) == now + 1200
+    assert _refused(reader, path).code == "throttled"
+    assert made.guard.windows == before
+    assert (made.guard.state(now), made.guard.left_below(0.5, now), made.guard.hold_until) == ("ok", False, None)
+    assert made.guard_of(INSTALLATION) is made.guard_of(None) is made.guard
+
+
+def test_a_hold_of_either_installation_never_holds_the_other(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    now = accounts.primary.clock[0]
+    made = _provider(accounts, key, Authorized())
+    made.verify()
+    accounts.second.answers[("GET", "/installation/repositories")] = (
+        403,
+        {"message": "API rate limit exceeded"},
+        _rated(0, now + 300),
+    )
+    with pytest.raises(DfxAppError):
+        made.verify_head_read()  # refused by a rate limit of the other installation, before any verification of it
+    assert made.guard_of(SECOND_INSTALLATION).paused_until(now) == now + 300
+    assert made.guard.paused_until(now) is None
+    # no verified head read installation: a guard without a reading, never the provider's
+    assert HeadReaderApp(made).guard_on(RECIPE) == RateGuard()
+    accounts.primary.clock[0] = now + 301
+    del accounts.second.answers[("GET", "/installation/repositories")]
+    made.verify_head_read()
+    made.guard.hold(now + 900)
+    assert _branch(HeadReaderApp(made)).data == {"commit": {"sha": RECIPE_HEAD}}
 
 
 def test_the_providers_own_installation_and_reader_are_unchanged(key: rsa.RSAPrivateKey) -> None:
@@ -628,6 +686,24 @@ def test_a_pass_reads_the_recipe_head_and_refuses_it_after_the_setting_dropped_i
         assert (found["rule-1"].head, found["rule-1"].code, found["rule-1"].status) == (None, "not_found", 404)
     finally:
         heads.loop.close()
+
+
+def test_a_failed_head_read_records_the_quota_of_the_installation_that_read(key: rsa.RSAPrivateKey) -> None:
+    accounts = Accounts()
+    now, soon = time.time(), int(time.time()) + 1800
+    made = _verified(accounts, key)
+    made.guard.observe(7000, soon, now=now, limit=7850)
+    path = ("GET", f"/repos/{RECIPE}/branches/main")
+    accounts.second.answers[path] = (404, {"message": "Branch not found"}, _rated(4321, soon))
+    rule = SimpleNamespace(id="rule-1", field=lambda name: {"repo": RECIPE, "branch": "main"}[name])
+    # outside every scope nothing is sent, and the record shows the hub's own quota; else that of the one that read
+    for allowed, quota in ((frozenset(), (7000, 7850)), (frozenset({RECIPE}), (4321, 5000))):
+        heads = _heads(made, {RECIPE}, allowed)
+        try:
+            found = heads.read([rule], {"rule-1": TENANT})["rule-1"]  # type: ignore[list-item]
+        finally:
+            heads.loop.close()
+        assert (found.code, found.status, (found.remaining, found.limit)) == ("not_found", 404, quota)
 
 
 # --- every further branch of the changed code -------------------------------------------------------------------------

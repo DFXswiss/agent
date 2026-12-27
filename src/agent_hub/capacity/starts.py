@@ -150,7 +150,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 import psycopg
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from agent_hub.audit.chain import without_audit_lock
 from agent_hub.auth.fields import ModelId
@@ -283,9 +283,23 @@ class Request(BaseModel):
     """The run's resource declaration (kind `run` only; null without one)."""
     model: RunModel | None = None
     """The model access the run asks for (kind `run` only; absent: none)."""
+    unready: Literal["image", "volume", "boundary"] | None = None
+    """Why the caller's own device can start no new work VM now (a `poll` of the kind `work` only; ML-18): its work
+    image is missing, the volume of its slot homes is away or its network boundary does not hold. The judgement leaves
+    that device out (`agent_hub.workplace.store.admit`)."""
     _grant: datetime | None = PrivateAttr(None)
     """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
     `hub.work_start.granted_at`, which only a new grant changes, never a renewal. Never part of a request."""
+
+    @model_validator(mode="after")
+    def _unready_poll(self) -> Request:
+        """As the contract: only the poll of a work start names `unready`, and then a reason, never null. A poll the hub
+        itself goes on with as a kept refusal (`refusing`, a copy) keeps it."""
+        if "unready" not in self.model_fields_set:
+            return self
+        if self.unready is None or self.kind != "work" or self.action != "poll":
+            raise ValueError("unready is given with the poll of a work start and names a reason, never null")
+        return self
 
     @property
     def kept(self) -> bool:
@@ -1308,6 +1322,44 @@ def close_or_leave(
     return later.waits(req)
 
 
+def _started(db: room.Connection, seq: int, now: datetime) -> dict[str, Any]:
+    """The answer of the closed ticket `seq` whose VM started on a placement, its live placement settled under the
+    ticket's row first (`work.closed_poll`); `Ended` while a report or a cancel holds that row: the next poll reads how
+    the placement stands."""
+    with db.transaction():
+        row = db.execute("SELECT 1 FROM hub.work_start WHERE seq=%s FOR UPDATE SKIP LOCKED", (seq,)).fetchone()
+        if row is None:
+            raise Ended
+        return work.closed_poll(db, seq, now)
+
+
+def _close_unready(
+    db: room.Connection, req: Request, key: tuple[Any, ...], now: datetime, *, leave: bool
+) -> dict[str, Any]:
+    """A poll that names `unready` where no other device may take the start either (`work_vm_anywhere` off, or a caller
+    without `work.placed`): it ends the ticket as a `close` does, so no ticket opens, no grant is given and the runner
+    refuses with its own reason. But a ticket whose VM started on a placement while the switch was on answers that
+    placement, as every poll of a closed ticket does (`_unjudged`): the VM runs on and its session keeps it. Read after
+    the close, so a VM that starts right before it is not missed."""
+    from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
+
+    closed = close_or_leave(db, req, key, now, leave=leave)
+    if later.POLL_AFTER in closed:
+        return closed
+    peek = db.execute(PEEK_SQL, (now, now, *key)).fetchone()
+    if peek is None:
+        return closed
+    *_head, seq, _memory, _placed, started, _cpus = peek
+    if not started:
+        return closed
+    try:
+        return _started(db, seq, now)
+    except Ended:
+        if not leave:
+            raise
+    return later.waits(req)
+
+
 TEST_RUNNING = (
     "SELECT 1 FROM hub.operation WHERE task_id=%s AND session_id=%s AND device_id=%s AND type='test.run'"
     " AND state IN ('accepted','executing') LIMIT 1"
@@ -1471,14 +1523,8 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
     closed, live, due, held, seq, memory, placed, started, cpus = peek
     if closed is not None:
         # a closed ticket never opens again; one whose VM started on a placement answers it, its live placement settled
-        # under the ticket's row first (`work.closed_poll`: a running VM on a silent target ends `lost`)
-        if not started:
-            return {"state": "closed"}
-        with db.transaction():
-            row = db.execute("SELECT 1 FROM hub.work_start WHERE seq=%s FOR UPDATE SKIP LOCKED", (seq,)).fetchone()
-            if row is None:
-                raise Ended  # a report or a cancel ends that placement right now: the next poll reads how it stands
-            return work.closed_poll(db, seq, now)
+        # under the ticket's row first (`_started`: a running VM on a silent target ends `lost`)
+        return _started(db, seq, now) if started else {"state": "closed"}
     if req.kind == "work" and (placed or memory != _need(req, vm_class)):
         # a ticket the hub placed while `work_vm_anywhere` was on, now on this path (module docstring, "Room
         # elsewhere"): its grant and its size are not the caller's own, so it is judged anew under the placement lock
@@ -1547,12 +1593,28 @@ def _unjudged_locked(
         (now + LEASE, disk_need, seq),
     )
     if held:
-        if now - _rollout(db, seq, created, now)[1] >= BACKSTOP:
-            answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
-            return _end(db, seq, MOVING, answer, now)
-        db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
-        return {"state": "moving"}
+        return _held_move(db, device, req, seq=seq, created=created, disk_need=disk_need, now=now)
     return {"state": "waiting"}
+
+
+def _held_move(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    *,
+    seq: int,
+    created: datetime,
+    disk_need: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """The answer to a ticket whose task's release is still open: `moving`, with `rollout` like every wait, until the
+    backstop ends it. The caller holds the ticket's row."""
+    rollout, counted_from = _rollout(db, seq, created, now)
+    if now - counted_from >= BACKSTOP:
+        answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
+        return _end(db, seq, MOVING, answer, now)
+    db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
+    return {"state": "moving", **rollout}
 
 
 RUN_PEEK = (
@@ -1667,7 +1729,9 @@ def dispatch(
     if req.action == "close":
         # only ends the caller's own ticket (and a run's live attempt, or a work VM's placement that has not started):
         # no placement lock (module docstring)
-        return close_or_leave(db, req, key, now)
+        return close_or_leave(db, req, key, now, leave=leave)
+    if req.unready is not None and not placed:  # the caller's own device can start no work VM now
+        return _close_unready(db, req, key, now, leave=leave)
     if req.kind == "run" and (switches is None or not switches.enabled(PLACED_TEST_RUNS)):
         # the switch `placed_test_runs` is off: no kind `run`, as before ADR-1776; a close above still ends a ticket
         # from before the switch went off
@@ -1762,7 +1826,7 @@ def _under_lock(
     )
 
 
-def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and `ci`, unchanged
+def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
     db: room.Connection,
     device: UUID,
     req: Request,
@@ -1813,11 +1877,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         (now + LEASE, disk_need, need, seq),
     )
     if held:
-        if now - _rollout(db, seq, created, now)[1] >= BACKSTOP:
-            answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
-            return _end(db, seq, MOVING, answer, now)
-        db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
-        return {"state": "moving"}
+        return _held_move(db, device, req, seq=seq, created=created, disk_need=disk_need, now=now)
     if retry > now and not refused:
         return {"state": "waiting"}
     # While an older ticket of the same device is due (its retry time passed within the last interval and its runner
@@ -1920,7 +1980,7 @@ def _judged(
             seq,
         ),
     )
-    return {"state": result, **(rollout if result == "waiting" else {})}
+    return {"state": result, **rollout}
 
 
 ROLLOUT_SQL = (

@@ -4,6 +4,7 @@ writer."""
 
 from __future__ import annotations
 
+import base64
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -94,6 +95,60 @@ def pull(
         task,
     )
     return task
+
+
+def involve(
+    checkpoints: Checkpoints,
+    number: int,
+    task: str,
+    tag: str,
+    role: str,
+    *,
+    repo: str | None = None,
+    wg: str | None = None,
+) -> None:
+    """`task` involved in the pull request `number` by `role` under `tag` in the workgroup `wg` (the scene's by
+    default): a row of `hub.pr_involvement` and its task link of `hub.core_pull_task` under the same ID, as
+    `contexts.involvement.register` writes them, for the repository row `repo` (the listed one by default)."""
+    desk, ident = checkpoints.outbox.desk, uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, %s, %s, now(), now())",
+        ident,
+        wg or desk.wg,
+        tag,
+        task,
+        uuid7(),
+        role,
+        "A" * 379,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'operation', now())",
+        ident,
+        desk.org,
+        repo or repo_id(checkpoints),
+        number,
+        task,
+        ident,
+        role,
+    )
+
+
+def own(checkpoints: Checkpoints, number: int, task: str, *, repo: str | None = None) -> str:
+    """The link of the pull request in the scene's workgroup, owned by `task`, which created it; the link's tag."""
+    desk = checkpoints.outbox.desk
+    tag = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s,"
+        " now())",
+        desk.wg,
+        tag,
+        task,
+        uuid7(),
+    )
+    involve(checkpoints, number, task, tag, "created", repo=repo)
+    return tag
 
 
 def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:

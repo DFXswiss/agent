@@ -47,7 +47,7 @@ from typing import Any
 from agent_cli.a38_review import REVIEW_BEGIN, parse_review_block
 from agent_runner.github import review_records
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.label_names import adds_ci_text, has_ci
+from agent_runner.github.label_names import adds_ci_text, has_ci, person_text
 
 ReviewFacts = Callable[[str, str, int], Awaitable[review_records.Reviews]]
 """Reads the hub's review facts of `(repository, head, number)` (`review_records.read` with the runner's context)."""
@@ -68,6 +68,8 @@ COMMENT_PAGES = 10
 """At most 1000 comments of a pull request are read for its Review 1 comment (as the CI controller)."""
 HUB_API = 2
 """`limits.api` of a hub that takes `label_ci` in a registration."""
+PERSON_API = 19
+"""`limits.api` of a hub that takes `person` in `label_ci`."""
 
 TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"})
 PLATFORM_APPS = frozenset({"dfx-agent[bot]"})
@@ -76,11 +78,20 @@ COMPACT = '"defects":0'
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `label_ci` in a registration (`limits.api` `HUB_API` or more)."""
+def _hub_api(desired: Mapping[str, Any] | None, least: int) -> bool:
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
+    return isinstance(value, int) and not isinstance(value, bool) and value >= least
+
+
+def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `label_ci` in a registration (`limits.api` `HUB_API` or more)."""
+    return _hub_api(desired, HUB_API)
+
+
+def hub_takes_person(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `person` in `label_ci` (`limits.api` `PERSON_API` or more)."""
+    return _hub_api(desired, PERSON_API)
 
 
 @dataclass(frozen=True)
@@ -93,6 +104,8 @@ class Facts:
     requested: bool
     present: bool | None = None
     review1: bool | None = None
+    person: bool = False
+    """The labels name a person to wait for (`label_names.names_person`, #3317)."""
     head: str | None = field(default=None, compare=False)
     reviewed: tuple[str, ...] | None = field(default=None, compare=False)
     unwritable: bool = field(default=False, compare=False)
@@ -103,7 +116,7 @@ class Facts:
 
     def registration(self) -> dict[str, bool | None]:
         """`label_ci` of the registration (`contracts/api/device-operations.request.json`)."""
-        return {"requested": self.requested, "present": self.present, "review1": self.review1}
+        return {"requested": self.requested, "present": self.present, "review1": self.review1, "person": self.person}
 
     def detail(self) -> dict[str, Any]:
         """The facts behind a refusal, kept in the pre-check data (`DETAIL`) for its message."""
@@ -289,10 +302,20 @@ def _short(heads: object) -> str:
     return ", ".join(found)
 
 
+PERSON_REFUSED = (
+    "Label waits-for:<login> not set: who waits for whom stands only on agent.dfx.swiss, never on GitHub. Leave every"
+    " label that starts with waits-for: out of the labels and ask again only for the rest of the change. Wait for no"
+    " person: do the work, and say in your last answer in one plain sentence what was impossible for you and why."
+)
+"""The sentence of a refusal for a label that names a person (#3317)."""
+
+
 def message(op_type: str, facts: object, detail: object, repo: object, number: object) -> str:
     """The sentence of the hub's refusal `label_forbidden` (which answers only the code): the fact that is missing,
     read from the pre-check data (`DATA`, `DETAIL`), printable ASCII, at most 1024 characters."""
     known = facts if isinstance(facts, Mapping) else {}
+    if known.get("person") is True:
+        return PERSON_REFUSED
     more = detail if isinstance(detail, Mapping) else {}
     head = more.get("head")
     if op_type == WEB:
@@ -340,5 +363,5 @@ def web_facts(params: Mapping[str, Any]) -> Facts:
 
     found = target(params.get("url"))
     path, _mark, query = ("", "", "") if found is None else found.path.partition("?")
-    requested = adds_ci_text(str(params.get("method", "GET")), path, str(params.get("body", "")), query)
-    return Facts(requested=requested, present=None, review1=False)
+    request = (str(params.get("method", "GET")), path, str(params.get("body", "")), query)
+    return Facts(requested=adds_ci_text(*request), present=None, review1=False, person=person_text(*request))

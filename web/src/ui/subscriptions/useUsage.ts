@@ -79,9 +79,10 @@ export interface UsageState {
   readonly reload: () => void;
 }
 
-/** The hub's answer for `period` (and `range` for a chosen span), read now and every `REFRESH_MS`; an answer that
- *  arrives after the period changed or the page was left is dropped. */
-export function useUsage(period: UsagePeriod, range: DayRange): UsageState {
+/** The hub's answer for `period` (and `range` for a chosen span), of one `subscription` with the sessions of its
+ *  people, read now and every `REFRESH_MS`; an answer that arrives after the period changed or the page was left is
+ *  dropped. */
+export function useUsage(period: UsagePeriod, range: DayRange, subscription?: string): UsageState {
   const { app } = useAppEnv();
   const [answer, setAnswer] = useState<{ key: string; value: UsageAnswer } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,13 +90,19 @@ export function useUsage(period: UsagePeriod, range: DayRange): UsageState {
   const span = period === 'range' ? rangeOf(range.from, range.to) : null;
   const since = span?.since ?? null;
   const until = span?.until ?? null;
-  const key = `${period}:${since ?? ''}:${until ?? ''}`;
+  const key = `${period}:${since ?? ''}:${until ?? ''}:${subscription ?? ''}`;
   const invalid = period === 'range' && span === null;
   useEffect(() => {
     if (invalid) return;
     let live = true;
     const read = () =>
-      loadUsage(app.tasks, period, since === null || until === null ? undefined : { since, until }).then(
+      loadUsage(
+        app.tasks,
+        period,
+        since === null || until === null ? undefined : { since, until },
+        subscription,
+        () => live,
+      ).then(
         (value) => {
           if (!live) return;
           setAnswer({ key, value });
@@ -109,7 +116,7 @@ export function useUsage(period: UsagePeriod, range: DayRange): UsageState {
       live = false;
       clearInterval(timer);
     };
-  }, [app, period, since, until, key, invalid, round]);
+  }, [app, period, since, until, subscription, key, invalid, round]);
   const reload = useCallback(() => {
     setError(null);
     setRound((value) => value + 1);

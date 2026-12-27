@@ -51,6 +51,7 @@
   "org.operator": "The organization's subscriptions",
   "org.operator.not-granted": "No shared subscriptions are released for this organization.",
   "org.operator.empty": "No subscription of the organization reported.",
+  "org.provider.unknown": "Provider not reported",
   "org.state.usable": "available",
   "org.state.exhausted": "used up",
   "org.state.blocked": "blocked",

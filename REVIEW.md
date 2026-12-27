@@ -245,12 +245,13 @@ For a change of the web client each of these is a defect:
 - Detail is open by default (charts, explanations, per-item breakdowns), or a deep link that worked before no longer
   opens its target (C6).
   Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`)
-  the two charts stand open at the top and the list is closed instead (ADR-796 section 8); that is no defect.
+  the two charts stand open (ADR-796 section 8) and the list is a page of its own, `/subscriptions/all` (ADR-796 section 13); that is no defect.
   The same exception holds for the chart "Net free over time" on the start page `/o/:org` while the feature switch `start_net_free` is on, by the owner's order of 2026-12-14 ([ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 1, ADR-796 section 9; the exception is recorded at [KONZEPT E-61](docs/platform/KONZEPT.md#e-61)); that is no defect.
   It holds for both charts of the subscriptions on the start page whatever that switch, and the page may be higher than C2 allows for them (ADR-1189 section 11).
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  The same holds, by the owner's order of 2026-12-26, for the two charts of the platform overview `/platform/fleet` open at load ([ADR-3035](docs/platform/adr/3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4, ADR-796 amendment "the charts of the platform overview"); that is no defect, the page keeps the height of C2, and the chart of one device's page stays closed.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead

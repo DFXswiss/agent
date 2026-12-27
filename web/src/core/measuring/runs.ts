@@ -1,0 +1,204 @@
+// The measuring runs of an organization (ADR-2852; twin of `agent_platform.measuring`): each measures every test run and
+// every endpoint of a repository's develop. The hub plans, counts and judges them; this module checks the form of an
+// answer and computes no figure.
+//
+// - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
+// - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
+//   started for and the setting, without which no run starts.
+// - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
+// - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
+//
+// The writes are for the administrators of the organization; the hub refuses everyone else.
+import { isUuid7 } from '../encoding/ids';
+import { isRecord } from '../registry';
+import type { TasksContext } from '../tasks/pull';
+
+export const RUN_STATES = ['listing', 'measuring', 'entering', 'publishing', 'done', 'failed', 'stopped'] as const;
+export type RunState = (typeof RUN_STATES)[number];
+/** The states of a run that goes on. */
+export const UNDER_WAY: ReadonlySet<RunState> = new Set(['listing', 'measuring', 'entering', 'publishing']);
+/** Free memory of every device while nobody chose another share, as in the agent tool. */
+export const FREE_PERCENT = 30;
+export const FREE_PERCENT_MAX = 90;
+
+/** A repository by its name, or by its alias while the hub knows no more; one of both is there. */
+export interface Measured {
+  readonly repo: string | null;
+  readonly alias: string | null;
+}
+
+export interface Run extends Measured {
+  readonly id: string;
+  readonly head: string;
+  /** The night the hub's clock started it for, null for a start by hand. */
+  readonly night: string | null;
+  readonly startedBy: string | null;
+  readonly state: RunState;
+  readonly reason: string | null;
+  readonly stoppedBy: string | null;
+  /** The number of the pull request with the results. */
+  readonly number: number | null;
+  readonly createdAt: string;
+  readonly endedAt: string | null;
+  readonly vms: Readonly<Record<'waiting' | 'placed' | 'done' | 'unfinished', number>>;
+  readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
+}
+
+export interface Setting {
+  readonly taskId: string;
+  readonly freePercent: number;
+}
+
+export interface RunPage {
+  readonly runs: readonly Run[];
+  readonly next: string | null;
+  readonly repositories: readonly Measured[];
+  readonly setting: Setting | null;
+}
+
+/** What a start gave for one repository: the run that began, the one under way (`joined`), or why there is none. */
+export interface Start extends Measured {
+  readonly id: string | null;
+  readonly joined: boolean;
+  readonly reason: string | null;
+}
+
+/** A refused answer: the hub sent something outside the API form. */
+export class MeasuringError extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = 'MeasuringError';
+  }
+}
+
+function invalid(): never {
+  throw new MeasuringError('response_invalid');
+}
+
+type Json = Readonly<Record<string, unknown>>;
+
+const record = (value: unknown): Json => (isRecord(value) ? value : invalid());
+const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : invalid());
+const str = (value: unknown): string => (typeof value === 'string' ? value : invalid());
+const uuid = (value: unknown): string => (isUuid7(value) ? (value as string) : invalid());
+const flag = (value: unknown): boolean => (typeof value === 'boolean' ? value : invalid());
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : invalid();
+const orNull = <T>(value: unknown, read: (value: unknown) => T): T | null => (value === null ? null : read(value));
+
+function counts<K extends string>(value: unknown, names: readonly K[]): Record<K, number> {
+  const found = record(value);
+  return Object.fromEntries(names.map((name) => [name, count(found[name])])) as Record<K, number>;
+}
+
+function measured(found: Json): Measured {
+  const named = { repo: orNull(found.repo, str), alias: orNull(found.alias, str) };
+  return named.repo === null && named.alias === null ? invalid() : named;
+}
+
+function run(value: unknown): Run {
+  const found = record(value);
+  const state = RUN_STATES.find((name) => name === found.state);
+  return {
+    ...measured(found),
+    id: uuid(found.id),
+    head: str(found.head),
+    night: orNull(found.night, str),
+    startedBy: orNull(found.started_by, str),
+    state: state ?? invalid(),
+    reason: orNull(found.reason, str),
+    stoppedBy: orNull(found.stopped_by, str),
+    number: orNull(found.number, count),
+    createdAt: str(found.created_at),
+    endedAt: orNull(found.ended_at, str),
+    vms: counts(found.vms, ['waiting', 'placed', 'done', 'unfinished']),
+    rows: counts(found.rows, ['total', 'passed', 'failed']),
+  };
+}
+
+function setting(value: unknown): Setting {
+  const found = record(value);
+  return { taskId: uuid(found.task_id), freePercent: count(found.free_percent) };
+}
+
+/** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
+export const nameOf = (found: Measured): string => (found.repo ?? found.alias)!;
+
+const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/measuring-runs`;
+
+/** One page of runs; `before` is the `next` of the page before. */
+export async function loadRuns(context: TasksContext, org: string, before?: string): Promise<RunPage> {
+  const query = before === undefined ? '' : `?${new URLSearchParams({ before }).toString()}`;
+  const body = record(await context.client.request('GET', `${path(org)}${query}`));
+  return {
+    runs: list(body.runs).map(run),
+    next: orNull(body.next_before, uuid),
+    repositories: list(body.repositories).map((item) => measured(record(item))),
+    setting: orNull(body.setting, setting),
+  };
+}
+
+/** The newest page read again, with the pages after it as far as a run shown under way (`shown`) stands on one of them:
+ *  an ended run changes no more, so only for such a run an older page is read again. */
+export async function rereadRuns(context: TasksContext, org: string, shown: RunPage | null): Promise<RunPage> {
+  const open = new Set((shown?.runs ?? []).filter((item) => UNDER_WAY.has(item.state)).map((item) => item.id));
+  let read = await loadRuns(context, org);
+  for (const item of read.runs) open.delete(item.id);
+  while (open.size > 0 && read.next !== null) {
+    const further = await loadRuns(context, org, read.next);
+    for (const item of further.runs) open.delete(item.id);
+    read = extended(read, further);
+  }
+  return read;
+}
+
+/** The runs shown after the newest page was read again: its rows as they are now, then the older ones shown before.
+ *  Without a row in both there may be runs between the two, so only the newest page stays. */
+export function refreshed(shown: RunPage, newest: RunPage): RunPage {
+  const now = new Set(newest.runs.map((item) => item.id));
+  const older = shown.runs.filter((item) => !now.has(item.id));
+  if (older.length === shown.runs.length || older.length === 0) return newest;
+  return { ...newest, runs: [...newest.runs, ...older], next: shown.next };
+}
+
+/** The runs shown with the page after them. */
+export function extended(shown: RunPage, further: RunPage): RunPage {
+  const known = new Set(shown.runs.map((item) => item.id));
+  return { ...further, runs: [...shown.runs, ...further.runs.filter((item) => !known.has(item.id))] };
+}
+
+/** Starts a run of `repo` (`nameOf`), or of every measured repository with null. */
+export async function startRuns(context: TasksContext, org: string, repo: string | null): Promise<readonly Start[]> {
+  const body = record(await context.client.request('POST', path(org), { body: { repo } }));
+  return list(body.runs).map((item) => {
+    const found = record(item);
+    return {
+      ...measured(found),
+      id: orNull(found.id, uuid),
+      joined: flag(found.joined),
+      reason: orNull(found.reason, str),
+    };
+  });
+}
+
+/** Stops a run; the results it has stay. */
+export async function stopRun(context: TasksContext, org: string, id: string): Promise<void> {
+  await context.client.request('POST', `${path(org)}/${encodeURIComponent(id)}/stop`, { body: {} });
+}
+
+/** Names the task the runs' VMs belong to and the share of each device's VM memory they leave free. */
+export async function saveSetting(context: TasksContext, org: string, chosen: Setting): Promise<void> {
+  await context.client.request('PUT', `/v1/orgs/${encodeURIComponent(org)}/measuring-setting`, {
+    body: { task_id: chosen.taskId, free_percent: chosen.freePercent },
+  });
+}
+
+/** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none.
+ * The browser reads the address, so it is the task a click on it would open. */
+export function taskIn(text: string): string | null {
+  const said = text.trim();
+  const address = URL.canParse(said) ? new URL(said) : null;
+  if (address !== null && !/^https?:$/.test(address.protocol)) return null;
+  const id = address === null ? said : (/^\/o\/[^/]+\/t\/([^/]+)/.exec(address.pathname)?.[1] ?? '');
+  return isUuid7(id.toLowerCase()) ? id.toLowerCase() : null;
+}

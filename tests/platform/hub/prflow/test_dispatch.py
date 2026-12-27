@@ -25,9 +25,10 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.operations import readying
-from agent_hub.prflow import dispatch, jobs, live
+from agent_hub.prflow import dispatch, jobs, live, store
 from agent_hub.prflow.dispatch import Dispatcher
 from agent_hub.prflow.live import OrgWriters, Write, WriteRefused
+from agent_hub.prflow.plan import CI_WAIT_SECONDS
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.prflow.test_live import (
     ALLOWING,
@@ -86,6 +87,10 @@ class Provider:
         self.clients: list[tuple[str, str, str, str]] = []
         self.answers = answers or {}
         self.refuse = refuse
+        self.pausing = False
+
+    def paused(self) -> bool:
+        return self.pausing
 
     def role(self, role: str) -> Any:
         def client(operation: str, repo: str, *, tenant: str) -> Client:
@@ -203,6 +208,9 @@ def test_the_hub_holds_what_it_cannot_write_now() -> None:
     assert _dispatcher(Provider()).held(UUID(int=7)) == "other_org"
     assert _dispatcher(Provider(), Coordinating(known=False)).held(ORG) == "scope_unknown"
     assert [_dispatcher(Provider()).decides(repo) for repo in (REPO, UNDECIDED)] == [True, False]
+    limited = Provider()
+    limited.pausing = True  # a rate limit: the start waits instead of being spent on it
+    assert _dispatcher(limited).held(ORG) == "throttled"
 
 
 def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
@@ -255,6 +263,24 @@ def test_a_refusal_of_github_or_the_provider_is_recorded_by_its_code(answer: Any
     provider = Provider({_path(REPO, "pr-check.yml"): answer})
     with pytest.raises(WriteRefused, match=f"^{code}$"):
         _dispatcher(provider).write(_write())
+
+
+@pytest.mark.parametrize(
+    ("provider", "unsent"),
+    [
+        (None, True),  # gone since the hold was read
+        (Provider(refuse=DfxAppError("timeout")), True),  # no token, so no request
+        (Provider(refuse=DfxAppError("cross_tenant")), False),  # it stays
+        (Provider({_path(AGENT, "platform-pr-check.yml"): DfxAppError("throttled", unsent=True)}), True),
+        (Provider({_path(AGENT, "platform-pr-check.yml"): DfxAppError("timeout")}), False),  # perhaps sent
+        (Provider({_path(AGENT, "platform-pr-check.yml"): 422}), False),
+    ],
+)
+def test_a_start_that_never_left_the_hub_is_refused_as_unsent(provider: Provider | None, *, unsent: bool) -> None:
+    """The provider's `unsent` reaches the outcome, so the planner may record the start again."""
+    with pytest.raises(WriteRefused) as raised:
+        _dispatcher(provider).write(_write(repo=AGENT))
+    assert raised.value.unsent is unsent
 
 
 def test_the_call_sends_nothing_but_a_dispatch() -> None:
@@ -405,7 +431,7 @@ def test_a_held_start_gets_no_record_and_is_tried_again(
 ) -> None:
     """Limit 3 of the order of #2441: without the provider, for another organization or before the scope is known the
     start is held - counted and logged, no claim - and every pass tries it again; once the hub can write, it is
-    carried out. After `store.LIVE_WINDOW` the planner recovers it and asks (`test_facts`)."""
+    carried out. After `store.LIVE_WINDOW` the planner records it again (`test_facts`)."""
     repo = _seed(owner)
     start = _start(owner, repo, clock())
     dispatcher = Dispatching("scope_unknown")
@@ -597,7 +623,7 @@ def test_an_error_after_the_claim_still_counts_towards_the_limit(
     for n in range(2):
         _start(owner, repo, clock() - timedelta(seconds=2 - n))
     monkeypatch.setattr(dispatch, "LIMIT", 1)
-    monkeypatch.setattr(live, "_one", lambda *_args: "error")
+    monkeypatch.setattr(live, "_one", lambda *_args, **_kwargs: "error")
     assert dispatch.run_pass(hub_pool, clock(), Dispatching(), Assessing()) == {"error": 1}
 
 
@@ -619,6 +645,78 @@ def test_a_pass_that_stops_after_its_outcomes_goes_on_after_them_next_time(
     assert _runs(owner) == {first: "done", second: "done"}
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {}  # the end: the oldest again next time
     assert _position() is None
+
+
+def test_a_start_in_the_last_minute_of_its_window_is_left_to_the_planner(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The planner counts a start without a record as lost after `store.LIVE_WINDOW` and plans the next one."""
+    repo = _seed(owner)
+    edge = clock() - live.LIVE_WINDOW + live.MARGIN
+    _start(owner, repo, edge)
+    sent = _start(owner, repo, edge + timedelta(seconds=1))
+    dispatcher = Dispatching()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing(), clock=clock) == {"done": 1}
+    assert (_runs(owner), _claims(owner)) == ({sent: "done"}, {sent})
+
+
+def test_each_start_is_judged_and_recorded_at_its_own_time(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The first start's call takes ten minutes: the second one's window ends meanwhile, so it is not sent and keeps no
+    record; the third is claimed and recorded at its own times."""
+    start = clock()
+    repos = [_seed(owner, name=f"invented-org/slow-{n}") for n in range(3)]
+    ages = (55, 50, 10)
+    keys = [_start(owner, repo, start - timedelta(minutes=age)) for repo, age in zip(repos, ages, strict=True)]
+    dispatcher = Dispatching()
+    dispatcher.then = lambda: clock.advance(600)
+    assert dispatch.run_pass(hub_pool, start, dispatcher, Assessing(), clock=clock) == {"done": 2}
+    assert _runs(owner) == {keys[0]: "done", keys[2]: "done"}
+    assert _claims(owner) == {keys[0], keys[2]}
+    times = owner.execute(
+        "SELECT outcome, ran_at FROM hub.core_pull_intent_run WHERE key = %s ORDER BY ran_at", (keys[2],)
+    ).fetchall()
+    assert times == [("claimed", start + timedelta(minutes=10)), ("done", start + timedelta(minutes=20))]
+
+
+@pytest.mark.parametrize(("minutes", "sent"), [(8, True), (9, False)])
+def test_a_start_whose_window_ends_while_it_is_checked_is_not_claimed(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, minutes: int, sent: bool
+) -> None:
+    """The start is 50 minutes old when the pass takes it, and the check before its claim takes `minutes`."""
+
+    class Slow(Assessing):
+        def assess(self, connection: Any, pull: Any) -> Any:
+            clock.advance(minutes * 60)
+            return super().assess(connection, pull)
+
+    key = _start(owner, _seed(owner), clock() - timedelta(minutes=50))
+    dispatcher = Dispatching()
+    counted = dispatch.run_pass(hub_pool, clock(), dispatcher, Slow(), clock=clock)
+    assert counted == ({"done": 1} if sent else {"deferred": 1})
+    assert (_runs(owner), len(dispatcher.writes)) == (({key: "done"}, 1) if sent else ({}, 0))
+
+
+def test_a_slow_check_before_the_claim_shortens_no_wait_of_the_planner(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """The check takes longer than `plan.CI_WAIT_SECONDS`: the wait for the runs still begins with the claim, so no
+    recovery is planned at once."""
+    began = clock()
+    slow = timedelta(seconds=CI_WAIT_SECONDS + 60)
+
+    class Slow(Assessing):
+        def assess(self, connection: Any, pull: Any) -> Any:
+            clock.advance(slow.total_seconds())
+            return super().assess(connection, pull)
+
+    repo = _seed(owner)
+    _start(owner, repo, began)
+    assert dispatch.run_pass(hub_pool, began, Dispatching(), Slow(), clock=clock) == {"done": 1}
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert store.read_done(owner, pull, clock(), records=True).dispatched_at == began + slow
 
 
 def test_a_start_is_revalidated_as_prflow_live_revalidates_it(
@@ -704,4 +802,5 @@ def test_the_job_is_registered_beside_the_other_jobs_of_the_flow() -> None:
         "prflow.ready",
         "prflow.dispatch",
         "prflow.ci_status",
+        "prflow.parity",
     ]

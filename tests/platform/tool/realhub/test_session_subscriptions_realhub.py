@@ -83,6 +83,9 @@ def test_every_session_names_its_subscriptions(real: RealHub) -> None:
 
     overview = run_ok(ada.tool, "subscriptions", "usage", "--period", "week")
     [entry] = [item for item in overview["subscriptions"] if item["subscription_id"] == team]
+    # the sessions come for one subscription, never for all of them at once (ADR-103 section 8)
+    assert (entry["people"][0]["sessions"], entry["people"][0]["by_session"]) == (1, None)
+    [entry] = run_ok(ada.tool, "subscriptions", "usage", "--period", "week", "--subscription", team)["subscriptions"]
     [mine] = entry["people"]
     [row] = mine["by_session"]
     assert (row["session_id"], row["task_id"], row["readable"], row["title"], row["tokens"]) == (

@@ -9,7 +9,9 @@ Amended 2026-12-26 by [ADR-1189](1189-start-page-net-free.md) section 11 (sectio
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
 Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
+Amended 2026-12-26 for `/subscriptions` (section 13): the list of the subscriptions left the page; `/subscriptions/all` is its one place, as one windowed list.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
+Amended 2026-12-26 by the owner's order of the charts of the platform overview ([ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4; the amendment "the charts of the platform overview" at the end of the decision): the landing page `/platform/fleet` shows its two charts open at load (C6); every other criterion stays.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -291,6 +293,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
   level or a sum the client makes up; sorting by a value of the hub is presentation.
   From a hub that sends `owner_requests` with its summary that figure is the number of the page's rows whose key the hub names in `owner_requests`.
+  Since section 13 `/subscriptions` lists no rows: the figure is the hub's own `count` of `owner_requests`, and from a hub without it there is none.
   *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 - **C15 – Explanations behind the i symbol.**
@@ -387,7 +390,8 @@ C15 is checked by the review and by the unit test `web/tests/core/explanations.t
 - Route: `/subscriptions`
   - Before (measured): the subscriptions below two charts and a table; decimal point in percentages; six periods without a label
   - After: usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login.
-    Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line
+    Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line.
+    Amended 2026-12-26 (section 13): no list on the page, one link to it
 - Route: `/platform/fleet`
   - Before (measured): 68 screens, no control, raw states, IDs between names
   - After: one row per device with its state in words, its number of VMs, its notice and CPU and memory as bars; the VMs of a device on a sub-page; IDs behind the copy control
@@ -398,8 +402,11 @@ The sub-pages built here:
 
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/all`
-  - What it is: every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total;
-    the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared
+  - What it is: the one list of the subscriptions (section 13): one windowed list (`subscriptions.all`) with one row per subscription, the user's own and those of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l).
+    It has "Fable", "Add subscription", "Sort by", the filters and a search over the names, and nothing beside its list
+- Landing page: `/subscriptions`
+  - Sub-page: `/subscriptions/orgs`
+  - What it is: the subscriptions of the reader's organizations that wait for an admin (section 13, [ADR-1892](1892-subscriptions-owned-by-an-organization.md)): one windowed list (`subscriptions.org-waiting`) with the login and the own mailbox in every row, and the notices of the organizations above it
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/limits/:subscription`
   - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is
@@ -631,6 +638,32 @@ Where a section above or an older decision gives a list on a page with other con
 The web client is brought to the rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
 Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
 
+### 13. Amendment 2026-12-26: the list of the subscriptions is a page of its own
+
+The single subscriptions stand on a page of their own, not on `/subscriptions`.
+
+1. `/subscriptions` holds no list any more: neither the table of the least free ones nor the ones waiting for a login or a check (section 8 points 2 and 3 no longer hold).
+   It keeps the figures, the totals per category and provider and the two charts (section 8 points 1, 4 and 6 stay).
+2. One link "Show all {n} subscriptions" leads to `/subscriptions/all`.
+   While subscriptions wait for the reader, "Action needed: {n}" below the heading leads straight to exactly them (`/subscriptions/all?waiting=1`), so no expired login goes unseen.
+   When some of what waits is an organization's ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), a second red link beside it leads its admin to `/subscriptions/orgs`.
+   Both numbers are the hub's own counters (rule E-58): `count` of `owner_requests` for the reader's own ones, `org_subscription_requests` for those of the organizations; the page counts and compares nothing.
+   A number that is not known gives a plain link without a number and no warning.
+   While the figures failed, the ways to the list and to the organizations' subscriptions and "Add subscription" stay.
+   That holds for a failed refresh too: the earlier figures stay with their time, but no number of them warns or counts the list until the next good read.
+   An active admin always has the way to that page, in the state without a subscription of their own as well, and there also the link to the list, without a number.
+3. `/subscriptions/all` is the one list: one windowed list that loads while the reader scrolls, without "show more" and without numbered pages, with everything the table and the former three levels offered: search, "Sort by", the filters "Action needed", category and provider, "Add subscription", the row menu, and in every row its windows and facts on a click.
+   "Sort by" has every order the column heads of the former table gave, in both directions.
+   It holds this list with its search, filters, order and actions and nothing else (criterion C3, [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages)).
+   The totals per category and provider filter nothing, so they stand on the overview alone; the filters of the list narrow it by category and provider.
+   The (i) of a total gives the figures, the sum and how many subscriptions are left out for which reason, and names none: the row of each one on the list says its figure or why it has none.
+   The subscriptions of an organization that wait for its admin are a second list, so they are a page of the same kind, `/subscriptions/orgs`, with its own search, order, filter by organization and row actions.
+   An active admin finds a plain link to it on the list too, because an address from outside (`/subscriptions?waiting=1`) leads there also when an organization's subscription waits.
+   What concerns an organization's records as a whole (a rotation that is due, open signature checks, addresses not stored, a failed read) stands above that list as a notice with its step.
+   The list of one organization on "Manage subscriptions" (`/subscriptions/manage/all?org=<id>`) does not take their place: it names one organization, neither what waits nor since when, and none of these notices.
+4. Former addresses keep working: `/subscriptions` with `?login=`, `?waiting=`, `?sort=` or `?list=` leads to the list with its parameters.
+5. `/subscriptions` reads the hub's summary and no list, and opens no record (exception: the holder of the role `operator`, 06-web.md §4.0).
+
 ### Amendment 2026-12-26: explanations stand behind the i symbol
 
 The owner's order of 2026-12-26, verbatim:
@@ -648,7 +681,14 @@ The owner's order of 2026-12-26, verbatim:
 - What a text says is kept where a person needs it, shortened; a text nobody needs is deleted, which section 1 rule 3 does not forbid, because it carries no information about the data and no function.
 - The existing pages are changed in pull requests of their own; until then a visible explanation is open work and no exception.
 
-## Consequences
+### Amendment 2026-12-26: the charts of the platform overview
+
+The owner ordered on 2026-12-26 that the platform overview show its charts ("Here I miss the charts", [ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4).
+The landing page `/platform/fleet` therefore shows its two charts, the platform's load and the work it carries, open at load below the tiles, with the range switch on the line of their heading.
+That is an exception to C6 for these two charts on this one page, as on "My subscriptions" (section 8): a click closes them, and the address keeps that choice (`?charts=0`).
+Every other criterion of the page stays, the height of C2 at both sizes included: the volume check measures it with the charts drawn.
+The chart of one device on its page `/platform/fleet/:device` has no exception: it stays closed until asked for (C6).
+
 
 - A person who opens a page sees its answer within one and a half screens; the long list is one click away and has a
   search.

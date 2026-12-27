@@ -23,8 +23,10 @@ def text(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
 
 
 def write(github: GitHub, *changes: Change) -> writer.Written:
+    """One pass of a run; the stand-in keeps the commit of the last pass, as the hub does with the run."""
     repository = github.repository("org", CORE)
-    return repository.write(repository.standing(), {TESTS: changes}, "Enter the results.", text)
+    proposal = writer.Proposal("Enter the results.", text, github.kept, github.keep)
+    return repository.write(repository.standing(), {TESTS: changes}, proposal)
 
 
 def refusal(github: GitHub, *changes: Change) -> str:
@@ -60,6 +62,43 @@ def test_a_row_renewed_on_develop_meanwhile_stays_and_is_named() -> None:
     assert github.pulls[0]["body"] == "newer: ['a']"
 
 
+def test_a_row_only_an_entry_has_gets_a_line_where_the_list_has_entries() -> None:
+    new = Change(A.list, "c", "c,0,0,", "c,1,2,pass")
+    folder = TESTS.removesuffix(".csv")
+    entered = {**FILES, f"{folder}/README.md": "What these files are."}
+    for files, lines in ((entered, RUNS + "c,1,2,pass\n"), (FILES, RUNS), ({**FILES, folder: "a file"}, RUNS)):
+        github = GitHub(files)
+        write(github, B, new)
+        assert github.branch().files[TESTS] == lines.replace("b,pass", "b,fail")
+
+
+def test_a_run_of_both_lists_sends_at_most_the_requests_of_the_inventory() -> None:
+    """At most 12 (`docs/platform/github-request-inventory/hub.md`, H-113), with the folders of the entries as well."""
+    folders = {f"{path.removesuffix('.csv')}/README.md": "What these files are." for path in (TESTS, TIMES)}
+    github = GitHub({**FILES, **folders})
+    slow = Change("response-times", "x", "x", "x,120")
+    for tests in ([A], [A, B]):
+        github.asked.clear()
+        repository = github.repository("org", CORE)
+        proposal = writer.Proposal("Enter the results.", text, github.kept, github.keep)
+        repository.write(repository.standing(), {TESTS: tests, TIMES: [slow]}, proposal)
+    assert github.branch().files[TIMES] == "endpoint\nx,120\n"
+    assert len(github.asked) == 12, github.asked
+
+
+def test_a_list_develop_does_not_have_is_named() -> None:
+    beside = TESTS.replace("test-results.csv", "other.csv")
+    assert refusal(GitHub({beside: RUNS}), A) == "list_missing"
+    assert refusal(GitHub({"README.md": "of develop"}), A) == "list_http_404"
+    assert refusal(GitHub({TESTS.rpartition("/")[0]: "a file in place of the directory"}), A) == "list_missing"
+
+
+def test_a_list_that_is_no_text_is_named_before_anything_is_written() -> None:
+    github = GitHub({**FILES, TESTS: RUNS + "\udcff"})
+    assert refusal(github, A) == "list_unreadable"
+    assert github.writes == []
+
+
 def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() -> None:
     github = GitHub(FILES)
     write(github, A)
@@ -68,13 +107,31 @@ def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() ->
     assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
 
 
-def test_the_same_files_in_a_commit_github_did_not_verify_get_a_commit_of_the_run() -> None:
+def test_a_commit_that_looks_like_the_one_of_the_run_gets_a_commit_of_the_run() -> None:
+    """The same files, parents and message prove nothing: only the ID the hub kept does."""
+    github = GitHub(FILES)
+    develop = github.refs["develop"]
+    github.refs[BRANCH] = other = github._commit(
+        {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}, (develop,), "Enter the results."
+    )
+    written = write(github, A).commit
+    assert (written != other, github.branch().parents) == (True, (other, develop))
+    assert write(github, A).commit == written
+
+
+def test_a_commit_of_the_run_on_an_older_develop_gets_another_one() -> None:
     github = GitHub(FILES)
     first = write(github, A).commit
-    github.unverified.add(first)
-    second = write(github, A).commit
-    assert github.branch().parents == (first, github.refs["develop"])
-    assert write(github, A).commit == second
+    moved = github.develop(FILES)
+    assert write(github, A).commit != first
+    assert github.branch().parents == (first, moved)
+
+
+def test_the_hub_keeps_the_commit_before_the_branch_moves_to_it() -> None:
+    github = GitHub(FILES)
+    github.refused["POST git/refs"] = 502
+    assert refusal(github, A) == "branch_http_502"
+    assert (github.kept in github.commits, BRANCH in github.refs) == (True, False)
 
 
 @pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])

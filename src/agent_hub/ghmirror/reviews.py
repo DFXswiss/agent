@@ -166,7 +166,7 @@ def read(event: str, payload: Mapping[str, Any]) -> Facts:
         return Facts(repo=repo, skipped=f"{event}.{name}")
     found = _need(repo, "repository")
     if event == "pull_request_review":
-        return Facts(repo=found, pull_review=_review(payload, found.id, action))
+        return Facts(repo=found, pull_review=_review(payload, found.id, action), edited=action == "edited")
     if event == "pull_request_review_comment":
         return Facts(repo=found, thread=_comment_thread(payload, found.id))
     return Facts(repo=found, thread=_thread(payload, found.id, action))

@@ -235,7 +235,8 @@ export const taskTodosOn = (state: StoreState): boolean => featureOn(state.confi
 export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
 
 /** The subscriptions owned by an organization (ADR-1892): the switch the organization's KAS login needs, since an
- *  admin's organizations come from it (`adminOrgIds` of `core/subscriptions/orgs.ts`, which also names the switch). */
+ *  admin's organizations come from it (`adminOrgIds` of `core/subscriptions/orgs.ts`, which also names the switch), and
+ *  the route `/subscriptions/orgs`, the organizations' subscriptions that need an admin. */
 export const ORG_SUBSCRIPTIONS_ROUTE: FeatureHandle = { feature: 'org_subscriptions' };
 
 /** The organization's KAS login (ADR-418 as amended on 2026-12-23, `core/credentials/orgkas.ts`, which also names the

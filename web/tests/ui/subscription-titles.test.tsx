@@ -106,12 +106,12 @@ describe('the one name of every subscription', () => {
       `Address not stored (pool subscription ${POOLED}) – only the platform operator who owns this subscription ` +
         `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
         `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
-        `to “My subscriptions” stores it.`,
+        `to “All subscriptions” stores it.`,
     );
     // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
     expect(titleOf(CLEARED)).toBe(
       `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the ` +
-        `organization opens “My subscriptions”, which stores the new one for every member.`,
+        `organization opens “Organization subscriptions that need action”, which stores the new one for every member.`,
     );
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
@@ -145,17 +145,17 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My ` +
-          `subscriptions”, which stores it for every member.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens ` +
+          `“Organization subscriptions that need action”, which stores it for every member.`,
       ),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
       `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens ` +
-        `“My subscriptions”, which stores it for the members.`,
+        `“All subscriptions”, which stores it for the members.`,
     );
     expect(titleOf(CLEARED)).toBe(
       `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the ` +
-        `subscription opens “My subscriptions”, which stores the new one for the members.`,
+        `subscription opens “All subscriptions”, which stores the new one for the members.`,
     );
     expect(titleOf(PROGRAM)).toBe(
       `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again ` +
@@ -192,8 +192,8 @@ describe('the one name of every subscription', () => {
     );
     expect(titleOf(PERSON_SHARE)).toBe(
       `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever ` +
-        `stores it (an admin for an organization's subscription, else its owner) opens “My subscriptions”, ` +
-        `which stores it anew.`,
+        `stores it opens a page, which stores it anew: an admin “Organization subscriptions that need action” ` +
+        `for an organization's subscription, else its owner “All subscriptions”.`,
     );
     expect(document.body).not.toHaveTextContent('elsewhere@example.com');
     expect(document.body).not.toHaveTextContent('moved@example.com');
@@ -229,6 +229,29 @@ describe('the one name of every subscription', () => {
       expect(hubAddress(malformed)).toBeNull();
   });
 
+  it('says why a row that lacks its part names no address: another owner, a file, a login, a record', async () => {
+    const t = await credWorld({ member: true });
+    setPhase(t.store, 'unlocked');
+    const row = (key: string, extra: Partial<SubscriptionRow>) =>
+      ({ ...base, key, source: 'record', use: 'own', ...extra }) as SubscriptionRow;
+    const rows = [
+      row(ORG_OWNED, { source: 'shared' }),
+      row('operator:seat-file', { source: 'operator' }),
+      program(undefined),
+      row(OWN, { status: 'unverifiable' }),
+    ];
+    mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
+    await waitFor(() =>
+      expect(titleOf(ORG_OWNED)).toBe(`Address not loaded (subscription ${ORG_OWNED}) – reload the page.`),
+    );
+    // a token file without a label is named by its key
+    expect(titleOf('operator:seat-file')).toContain('Token file operator:seat-file');
+    expect(titleOf(PROGRAM)).toBe('Loading the address …');
+    expect(titleOf(OWN)).toBe(
+      `Address cannot be read: the subscription does not verify (subscription ${OWN}) – log it in again.`,
+    );
+  });
+
   it('titles a served subscription of another owner by the address its entry carried', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
@@ -253,7 +276,8 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, ` +
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet ` +
+          `„Organisations-Abos mit Handlungsbedarf“, ` +
           `dann wird sie für alle Mitglieder hinterlegt.`,
       ),
     );

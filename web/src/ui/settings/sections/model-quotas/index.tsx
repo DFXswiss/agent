@@ -3,7 +3,7 @@
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
 // only), then the operator's subscriptions when the organization may use
-// them (state, what is left of the binding window and the time named – both the hub's `free_percent` and `release_at`
+// them (provider, state, what is left of the binding window and the time named – both the hub's `free_percent` and `release_at`
 // – or "quota not readable"), the last observed limit time of each, and whether DFX access over OpenRouter is
 // available. Read when the organization changes, on "Reload" and again while the page is open (`useFreshReload`). The
 // organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
@@ -19,6 +19,7 @@ import {
 } from '../../../../core/credentials/orgQuotas';
 import { formatPercent } from '../../../../core/monitoring/units';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
@@ -52,7 +53,13 @@ function Subscription({ row }: { readonly row: OperatorSubscription }) {
   return (
     <li className="flex flex-col gap-1" data-testid="model-quotas.subscription" data-state={row.state}>
       <div className="flex flex-wrap justify-between gap-2">
-        <span className="font-medium">{row.label}</span>
+        <span>
+          <span className="font-medium">{row.label}</span>
+          <span className="text-gray-700" data-testid="model-quotas.subscription.provider">
+            {' · '}
+            {row.provider === null ? t('model.org.provider.unknown') : providerName(row.provider)}
+          </span>
+        </span>
         <span data-testid="model-quotas.subscription.state">
           {t(known ? `model.org.state.${row.state}` : 'model.org.state.unknown')}
         </span>
@@ -96,16 +103,16 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
   const { own, operator } = quotas;
   return (
     <>
-      {/* every subscription of the user with what is left, the own one included, is on the overview of the category
-          "AI subscriptions" only (rule E-61, ADR-642): here a link to it, never a second rendering */}
+      {/* every subscription of the user with what is left, the own one included, is on the list of the category
+          "AI subscriptions" only (rule E-61, ADR-796 section 13): here a link to it, never a second rendering */}
       <Link
-        to="/subscriptions"
+        to="/subscriptions/all"
         className="flex min-h-11 items-center self-start underline"
         data-testid="model-quotas.subscriptions"
       >
         {t('shell.link.subscriptions')}
       </Link>
-      {/* the last observed limit of the own subscription is shown here only (the overview shows its windows) */}
+      {/* the last observed limit of the own subscription is shown here only (the list shows its windows) */}
       {own.limited !== null && (
         <section className="flex flex-col gap-1" data-testid="model-quotas.own">
           <h3 className="font-semibold">{t('model.org.own')}</h3>

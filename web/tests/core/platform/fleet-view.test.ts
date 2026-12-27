@@ -10,6 +10,7 @@ import {
   deviceNeedsAttention,
   deviceOrder,
   fleetCounts,
+  FULL_LIST_SORTS,
   groupNeedsAttention,
   hardwareHint,
   hardwareOf,
@@ -23,7 +24,7 @@ import {
   vmNeedsAttention,
   vmStateKey,
 } from '../../../src/core/platform/fleet-view';
-import { DEVICE, deviceJson, GIB, NO_GROUPS, sample, vmJson } from './fleet-fixtures';
+import { DEVICE, deviceJson, GIB, loadJson, NO_GROUPS, sample, statusJson, vmJson } from './fleet-fixtures';
 
 const OTHER = '01930014-0000-7000-8000-000000000015';
 const THIRD = '01930014-0000-7000-8000-000000000016';
@@ -53,9 +54,16 @@ const fleet = parseFleet({
       capacity_low: true,
       cpu_share: null,
       latest: null,
+      status: statusJson('offline', [{ code: 'offline' }, { code: 'capacity_low' }]),
+      load_use: null,
       group_counts: { ...NO_GROUPS, broken: 2 },
     }),
-    deviceJson({ device_id: THIRD, cpu_share: 0.5, latest: sample('2026-12-01T10:00:00.000Z', { mem_share: 0.2 }) }),
+    deviceJson({
+      device_id: THIRD,
+      cpu_share: 0.5,
+      latest: sample('2026-12-01T10:00:00.000Z', { mem_share: 0.2 }),
+      load_use: loadJson(20, 'cpu'),
+    }),
   ],
   vms: [
     vmJson('vm-1', { latest: pressed }),
@@ -178,11 +186,11 @@ describe('the values of the host', () => {
 });
 
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
-/** The five base counters of a capacity, without any optional figure. */
-const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+/** The three base counters of a capacity, without any optional figure. */
+const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
 
 describe('the figures of the page', () => {
-  it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
+  it("are the hub's (rule E-58): its summary with its devices per state – no sum, no count of the page's own", () => {
     // the hub's count of VMs with a memory alarm (3) is VM monitoring: no figure of the device lists (08-monitoring.md
     // section 1.2); the three VMs set aside count in the VMs only
     expect(fleetCounts(fleet)).toEqual({
@@ -195,8 +203,15 @@ describe('the figures of the page', () => {
       // ADR-1836: this hub sends no test VMs per kind - not known, never zero
       testVms: null,
       activeTestVms: null,
-      low: 1,
+      // this hub sends no devices per state: not known, never counted from the rows
+      states: null,
     });
+    // a hub that counts the devices per state: its counts as they came
+    const counted = parseFleet({
+      ...EMPTY,
+      summary: { ...EMPTY.summary, devices: 7, states: { online: 3, paused: 1, restricted: 2, offline: 1 } },
+    });
+    expect(fleetCounts(counted).states).toEqual({ online: 3, paused: 1, restricted: 2, offline: 1 });
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
       devices: 0,
@@ -207,7 +222,7 @@ describe('the figures of the page', () => {
       activeSessions: null,
       testVms: null,
       activeTestVms: null,
-      low: 0,
+      states: null,
     });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });
@@ -256,23 +271,48 @@ describe('the orders of the devices', () => {
   const order = (column: (typeof DEVICE_SORTS)[number]) =>
     [...fleet.devices].sort(deviceOrder(column, name, 'en')).map((device) => device.device_id);
 
-  it('are ascending: by name, by state with the ones that need attention first, by VMs and by the shares', () => {
+  it("are ascending: by name, by the hub's state in its precedence, by VMs and by the hub's load figure", () => {
     expect(order('name')).toEqual([OTHER, DEVICE, THIRD]);
-    // only the offline host needs attention; the device with a VM set aside and a VM's memory alarm is ordered like the
-    // device that is fine (08-monitoring.md section 1.2), both in the hub's order
+    // the offline host first; the device with a VM set aside and a VM's memory alarm is online like the device that is
+    // fine (08-monitoring.md section 1.2), both in the hub's order
     expect(order('state')).toEqual([OTHER, DEVICE, THIRD]);
     expect(order('vms')).toEqual([THIRD, OTHER, DEVICE]);
-    // a device without a share before every other
-    expect(order('cpu')).toEqual([OTHER, DEVICE, THIRD]);
-    expect(order('memory')).toEqual([OTHER, THIRD, DEVICE]);
-    expect(first.cpu_share).toBeCloseTo(0.0625);
-    expect(second.latest).toBeNull();
-    expect(third.latest?.mem_share).toBe(0.2);
+    // a device without a load figure before every other; the shares of CPU and memory order nothing any more
+    expect(order('load')).toEqual([OTHER, THIRD, DEVICE]);
+    expect(first.load_use?.pct).toBe(75);
+    expect(second.load_use).toBeNull();
+    expect(third.load_use).toMatchObject({ pct: 20, binding: 'cpu' });
   });
 
-  it('names the columns that hold a number', () => {
-    expect(DEVICE_SORTS).toEqual([
-      'name',
+  it('orders by the state in the precedence offline, paused, restricted, online, an unknown state last', () => {
+    const FOURTH = '01930014-0000-7000-8000-000000000017';
+    const FIFTH = '01930014-0000-7000-8000-000000000018';
+    const listed = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ status: statusJson('online') }),
+        deviceJson({ device_id: OTHER, status: statusJson('restricted', [{ code: 'below_minimum_version' }]) }),
+        // an older hub sent no state for this device
+        deviceJson({ device_id: THIRD, status: undefined }),
+        deviceJson({ device_id: FOURTH, status: statusJson('paused', [{ code: 'paused' }]) }),
+        deviceJson({ device_id: FIFTH, status: statusJson('offline', [{ code: 'not_reachable' }]) }),
+      ],
+    }).devices;
+    expect([...listed].sort(deviceOrder('state', () => '', 'en')).map((device) => device.device_id)).toEqual([
+      FIFTH,
+      FOURTH,
+      OTHER,
+      DEVICE,
+      THIRD,
+    ]);
+  });
+
+  it('names the columns of the rows, the further orders of the full list and those that hold a number', () => {
+    // the landing page's table: its columns only, no hardware, CPU, memory or disk column
+    expect(DEVICE_SORTS).toEqual(['name', 'state', 'load', 'active', 'vms']);
+    // the full list: those, then the orders it had before the one state, under their old address values
+    expect(FULL_LIST_SORTS).toEqual([
+      ...DEVICE_SORTS,
       'type',
       'model',
       'chip',
@@ -280,60 +320,80 @@ describe('the orders of the devices', () => {
       'cores',
       'ram',
       'disk',
-      'state',
-      'active',
-      'vms',
       'cpu',
       'memory',
       'disk_use',
     ]);
-    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory', 'disk_use']);
+    expect(NUMERIC_SORTS).toEqual(['load', 'active', 'vms', 'cores', 'ram', 'disk', 'cpu', 'memory', 'disk_use']);
   });
 
-  it('orders by the parts of the hardware name and by its figures, a device without them first', () => {
-    const FOURTH = '01930014-0000-7000-8000-000000000017';
+  it('orders the full list by the hardware and by the use of CPU, memory and disk, a device without the value first', () => {
+    const at = '2026-12-01T10:00:00.000Z';
+    const base = deviceJson().capacity as Record<string, unknown>;
+    const capacity = (cpus: number, memory?: number) => ({ ...base, cpus, memory_total_mib: memory });
     const listed = parseFleet({
       ...EMPTY,
       devices: [
-        deviceJson({ name_hint: 'Mac Studio M3 Ultra', capacity: { ...CAPACITY, cpus: 28, memory_total_mib: 98_304 } }),
+        deviceJson({
+          name_hint: 'Mac Studio M10 Ultra',
+          capacity: capacity(32, 262_144),
+          cpu_share: 0.5,
+          latest: sample(at, { mem_share: 0.3, disk_share: 0.9, disk_limit_bytes: 2000 * GIB }),
+        }),
         deviceJson({
           device_id: OTHER,
-          name_hint: 'MacBook Pro M10 Max',
-          capacity: { ...CAPACITY, cpus: 14, memory_total_mib: 36_864 },
-          latest: sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: 2000 * GIB }),
+          name_hint: 'MacBook Air M3',
+          capacity: capacity(8, 16_384),
+          cpu_share: 0.9,
+          latest: sample(at, { mem_share: 0.8, disk_share: 0.2, disk_limit_bytes: 500 * GIB }),
         }),
-        deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4', capacity: { ...CAPACITY, cpus: 10 } }),
-        // a name that is no Mac's and no figures at all
-        deviceJson({ device_id: FOURTH, name_hint: 'dfx-builder', capacity: CAPACITY, latest: null }),
+        // a name not of a Mac's form, no figures and no sample: before every other in each order of a value
+        deviceJson({ device_id: THIRD, name_hint: 'Linux box', capacity: capacity(0), cpu_share: null, latest: null }),
       ],
     }).devices;
-    const sorted = (column: (typeof DEVICE_SORTS)[number]) =>
+    const sorted = (column: (typeof FULL_LIST_SORTS)[number]) =>
       [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
-    expect(sorted('type')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
-    expect(sorted('model')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
-    // the model as its column shows it: here the whole name of the fourth device, which is no Mac's
-    const shownModel = (device: FleetDevice) =>
-      device.device_id === FOURTH ? 'dfx-builder' : (hardwareOf(device.name_hint)?.model ?? '');
-    expect(
-      [...listed].sort(deviceOrder('model', () => '', 'en', shownModel)).map((device) => device.device_id),
-    ).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
-    const raw = (device: FleetDevice) => (device.device_id === FOURTH ? 'Q-box' : shownModel(device));
-    expect([...listed].sort(deviceOrder('model', () => '', 'en', raw)).map((device) => device.device_id)).toEqual([
-      THIRD,
-      OTHER,
-      FOURTH,
-      DEVICE,
-    ]);
-    // the chips by their number: M3 before M4 before M10
-    expect(sorted('chip')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
-    // the base chip has no variant
-    expect(sorted('variant').slice(0, 2).sort()).toEqual([FOURTH, THIRD].sort());
-    expect(sorted('variant').slice(2)).toEqual([OTHER, DEVICE]);
-    expect(sorted('cores')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
-    // a device that reported no RAM before every other
-    expect(sorted('ram')[0]).toBe(THIRD);
-    expect(sorted('ram').slice(2)).toEqual([OTHER, DEVICE]);
-    expect(sorted('disk')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
+    expect(sorted('type')).toEqual([THIRD, DEVICE, OTHER]);
+    // the model of a Mac's name, a name of another form whole
+    expect(sorted('model')).toEqual([OTHER, THIRD, DEVICE]);
+    // the chips by their number: M3 before M10
+    expect(sorted('chip')).toEqual([THIRD, OTHER, DEVICE]);
+    // two devices without a variant keep the hub's order
+    expect(sorted('variant')).toEqual([OTHER, THIRD, DEVICE]);
+    expect(sorted('cores')).toEqual([THIRD, OTHER, DEVICE]);
+    expect(sorted('ram')).toEqual([THIRD, OTHER, DEVICE]);
+    expect(sorted('disk')).toEqual([THIRD, OTHER, DEVICE]);
+    expect(sorted('cpu')).toEqual([THIRD, DEVICE, OTHER]);
+    expect(sorted('memory')).toEqual([THIRD, DEVICE, OTHER]);
+    expect(sorted('disk_use')).toEqual([THIRD, OTHER, DEVICE]);
+  });
+
+  it('orders a device without a model or a figure before every other, in both directions of the comparison', () => {
+    const base = deviceJson().capacity as Record<string, unknown>;
+    const at = '2026-12-01T10:00:00.000Z';
+    const [known, chipOnly, unnamed] = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({
+          name_hint: 'Mac mini M4',
+          capacity: { ...base, cpus: 10, memory_total_mib: 16_384 },
+          latest: sample(at, { disk_limit_bytes: 500 * GIB }),
+        }),
+        // a Mac's name without a model, and a device without any hardware name: both without a model
+        deviceJson({ device_id: OTHER, name_hint: 'iMac M4', capacity: { ...base, cpus: 0 }, latest: null }),
+        deviceJson({ device_id: THIRD, name_hint: undefined, capacity: { ...base, cpus: 0 }, latest: null }),
+      ],
+    }).devices as [FleetDevice, FleetDevice, FleetDevice];
+    const model = deviceOrder('model', () => '', 'en');
+    expect(model(chipOnly, unnamed)).toBe(0);
+    expect(model(unnamed, known)).toBeLessThan(0);
+    expect(model(known, chipOnly)).toBeGreaterThan(0);
+    for (const column of ['cores', 'disk'] as const) {
+      const compare = deviceOrder(column, () => '', 'en');
+      expect(compare(chipOnly, unnamed)).toBe(0);
+      expect(compare(unnamed, known)).toBeLessThan(0);
+      expect(compare(known, unnamed)).toBeGreaterThan(0);
+    }
   });
 
   it('orders by the active work – sessions, then VMs, a device without the hub’s figure first – and a paused device after an open one', () => {
@@ -341,7 +401,7 @@ describe('the orders of the devices', () => {
     const listed = parseFleet({
       ...EMPTY,
       devices: [
-        deviceJson({ active: { sessions: 2, vms: 2 }, pause }),
+        deviceJson({ active: { sessions: 2, vms: 2 }, pause, status: statusJson('paused', [{ code: 'paused' }]) }),
         deviceJson({ device_id: OTHER, active: { sessions: 2, vms: 1 } }),
         deviceJson({ device_id: THIRD }),
       ],
@@ -349,8 +409,8 @@ describe('the orders of the devices', () => {
     const sorted = (column: (typeof DEVICE_SORTS)[number]) =>
       [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
     expect(sorted('active')).toEqual([THIRD, OTHER, DEVICE]);
-    // all three are fine and online: the open ones before the paused one
-    expect(sorted('state')).toEqual([OTHER, THIRD, DEVICE]);
+    // the hub's precedence: the paused device before the two online ones, which keep the hub's order
+    expect(sorted('state')).toEqual([DEVICE, OTHER, THIRD]);
     // two devices of an older hub, without the figure: equal to each other, both before every device with one, in
     // both directions of the comparison
     const FOURTH = '01930014-0000-7000-8000-000000000017';

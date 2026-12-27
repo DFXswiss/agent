@@ -36,7 +36,7 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from itertools import chain, compress, repeat
@@ -278,6 +278,17 @@ def org_row(connection: Connection, org_id: UUID, *, lock: bool = False, share: 
     suffix = " FOR UPDATE" if lock else " FOR SHARE" if share else ""
     record = connection.execute(f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = %s{suffix}", (org_id,)).fetchone()
     return None if record is None else _org(record)
+
+
+def org_row_shared(connection: Connection, org_id: UUID) -> Callable[[], OrgRow | None]:
+    """`org_row` with `share`, its answer read by the returned call, for a statement that goes out in a pipeline."""
+    asked = connection.execute(f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = %s FOR SHARE", (org_id,))
+
+    def read() -> OrgRow | None:
+        record = asked.fetchone()
+        return None if record is None else _org(record)
+
+    return read
 
 
 def org_rows(connection: Connection, org_ids: Iterable[UUID | str]) -> list[OrgRow]:

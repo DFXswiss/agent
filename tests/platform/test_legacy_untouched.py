@@ -92,8 +92,9 @@ PLATFORM_FILES = frozenset(
 # names return as the called links of one chain, ADR-957, addendum "One canceller row", whose files the CI workflow
 # table `docs/ci-workflows.md` links one by one). The workflow that runs every heavy suite, the legacy one too, and
 # enters the results came new as well (`.github/workflows/heavy-results.yml`), with a row in that table, and so did
-# the one that runs the heavy test runs a branch touches (`.github/workflows/due-tests.yml`, ADR-2968). These files may
-# change; the rest of the legacy side stays untouched.
+# the one that runs the heavy test runs a branch touches (`.github/workflows/due-tests.yml`, ADR-2968). The document
+# with the measured seconds of the automatic jobs, which every repository of the A38 rules has, came new too
+# (`docs/ci-runner-budget.md`, ADR-3413). These files may change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/workflows/ci-after-review-1.yml",
@@ -107,6 +108,7 @@ ORDERED_CI_FILES = frozenset(
         ".github/workflows/ci-cancel-test.yml",
         ".github/workflows/due-tests.yml",
         ".github/workflows/heavy-results.yml",
+        "docs/ci-runner-budget.md",
         "docs/ci-workflows.md",
         "tests/test_pr_lifecycle.py",
         ".github/a38.json",

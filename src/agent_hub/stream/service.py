@@ -7,9 +7,12 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 
 - `publish(item)` (any thread): sends the frame over the bus to the other processes and delivers it here.
 - Bus callbacks: a committed event (`hub_events`) is read once per process - only when a stream of its org is open
-  here - and offered to the org's streams; a frame of another process is delivered like a local one; an oversized
-  frame of another process becomes a `resync`/`reconcile` for its audience; a lost bus connection resyncs every
-  stream and sends every device `reconcile`.
+  here - and offered to the org's streams, those of one scope in the order of their `scope_seq` whatever the order of
+  their notifications (`_on_event`); a frame of another process is delivered like a local one; an oversized
+  frame of another process becomes a `resync`/`reconcile` for its audience; a lost bus connection, or a gap a
+  process reports whose bus gave up unsent messages, resyncs every stream and sends every device `reconcile`. A
+  `close_keys` frame may be among what was lost, so the process then looks up the keys of its open streams and screens
+  and ends those of a key that ended (`_check_keys`).
 - Watched kinds (`agent_hub.events.watched`): a committed event of a watched kind is read only when a local stream
   watches its session with the kind's parameter (the event notification names kind and session).
 - Platform browsers (KOR-44, `agent_hub.stream.browser`): the service keeps the lease of every session whose browser a
@@ -23,6 +26,8 @@ reaches it. All registries live on the event loop; publishers and the bus thread
 - `close_all()` (shutdown): every stream gets `resync {hub_restart}` and ends, every device socket is closed with
   1012; new streams are refused with `503 unavailable` and new sockets with 1012 from then on. The command `agent-hub`
   calls it before uvicorn waits for open connections (`close_streams`), so the hub stops promptly with open streams.
+  The bus outlives the channels (`end_channels`, `end_bus`): the jobs still running store events until they are stopped,
+  and the other hub processes learn of those only through it.
 """
 
 from __future__ import annotations
@@ -33,9 +38,9 @@ import contextvars
 import logging
 import math
 import threading
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from datetime import datetime, timedelta
-from typing import Any, TypeVar, cast
+from typing import Any, NamedTuple, TypeVar, cast
 from uuid import UUID
 
 import psycopg
@@ -43,8 +48,10 @@ from fastapi import FastAPI
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.auth.keys import resolver_for
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import HubPool
 from agent_hub.device import runner_version
 from agent_hub.device.features import SELF_PULL
 from agent_hub.errors import HubError
@@ -89,10 +96,40 @@ LOG = logging.getLogger("agent_hub.stream")
 LEASES_OWNER = "live.leases"
 """The owner of the statements of the watch leases (`task live.leases`, `agent_hub.http.timing`): their renewal and the
 writes a closed stream starts, which outlive the stream's request."""
+KEYS_OWNER = "live.keys"
+"""The owner of the lookups of the keys after a gap (`task live.keys`, `StreamService._check_keys`)."""
+KEYS_RETRY_SECONDS = 1.0
 FLUSH_SECONDS = 5.0
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
+FILL_LIMIT = 100
+"""The most events of a scope one notification makes the listener read (`StreamService._on_event`): as many as one batch
+of the bus holds. Past it the streams pull (`resync`)."""
 T = TypeVar("T")
+
+
+class Place(NamedTuple):
+    """Where the listener stands in a scope: it handed over every event from `first` to `last`."""
+
+    first: int
+    last: int
+
+
+def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
+    """Those of the keys the signature gate would refuse now (`agent_hub.auth.gate`), each looked up by its resolver
+    (in a worker thread)."""
+    ended: set[str] = set()
+    for key in keys:
+        resolver = resolver_for(context.resolvers, key)
+        try:
+            found = None if resolver is None else resolver(context, key)
+        except HubError as error:
+            if error.code not in ("key_revoked", "session_expired"):
+                raise
+            found = None
+        if found is None or found.refusal is not None:
+            ended.add(key)
+    return ended
 
 
 class StreamService:
@@ -126,11 +163,16 @@ class StreamService:
         self._watching: dict[str, frozenset[UUID]] = {}
         """The sessions watched by local streams per stream parameter (read by the bus and publishing threads)."""
         self._live_sent: dict[UUID, tuple[str, int]] = {}
+        self._places: dict[UUID, dict[UUID, Place]] = {}
+        """The place in each scope of the orgs with a stream here, by org and scope (listener thread alone)."""
         self._lease_lock = asyncio.Lock()
         self._swept = browser.Swept()
         """Where this process's next sweep of the leases and frames starts (`agent_hub.stream.browser.sweep`)."""
         self._tasks: set[asyncio.Task[None]] = set()
         self._renewer: asyncio.Task[None] | None = None
+        self._keys_asked = False
+        """Whether a gap waits for its lookup of the open keys, and whether a check runs (`_ask_key_check`)."""
+        self._keys_checking = False
         self._calls_lock = threading.Lock()
         self._calls: list[tuple[contextvars.Context, Callable[..., object], tuple[Any, ...]]] = []
         """The calls handed over to the event loop and not run yet (`_call`)."""
@@ -154,10 +196,18 @@ class StreamService:
         if not await asyncio.to_thread(self.bus.wait_ready):
             LOG.error("live bus: not listening yet; frames of other hub processes arrive once it is")
         LIVE.attach(self)
+        if isinstance(self.context.pool, HubPool):
+            self.context.pool.carry(self.bus.send_events)
         self._renewer = asyncio.create_task(self._renew_loop(), context=timing.owned_context("task", LEASES_OWNER))
 
     async def stop(self) -> None:
-        """Close every stream and socket, end the renewals, delete the leases, detach and stop the bus."""
+        """`end_channels`, then `end_bus`; the hub stops its jobs in between."""
+        await self.end_channels()
+        await self.end_bus()
+
+    async def end_channels(self) -> None:
+        """Close every stream and socket, end the renewals and delete the leases. The bus still sends what is published
+        and stored in this process."""
         self.close_all()
         if self._renewer is not None:
             self._renewer.cancel()
@@ -167,7 +217,13 @@ class StreamService:
             await asyncio.to_thread(self._transaction, browser.release_instance, self.instance, self.context.clock())
         except Exception:
             LOG.error("live service: the watch leases could not be deleted (they end with their time)", exc_info=True)
+
+    async def end_bus(self) -> None:
+        """Detach from the publisher and stop the bus, once nothing in this process stores events any more."""
         LIVE.detach(self)
+        pool = self.context.pool
+        if isinstance(pool, HubPool) and pool.carrier == self.bus.send_events:
+            pool.carry(None)  # what is stored from now on notifies in its own transaction
         await asyncio.to_thread(self.bus.stop)
 
     def is_closing(self) -> bool:
@@ -235,15 +291,40 @@ class StreamService:
     # --- bus callbacks (listener thread) ---
 
     def _on_event(self, appended: Appended) -> None:
-        if appended.org_id not in self._orgs:
+        """A committed event. Its notification left after the commit (`agent_hub.events.notify`), so it may arrive
+        before that of an earlier event of its scope, or that one may be lost. The `scope_seq` has no gap, and the head
+        of a scope is held to the commit, so every smaller one is committed too: the listener reads what lies between
+        its place in the scope and this event, in order, and ignores a notification it has passed. A stream drops
+        everything at or below what it sent, so an event before the first one seen here can only be pulled."""
+        org, scope, seq = appended.org_id, appended.scope_id, appended.scope_seq
+        if org not in self._orgs:
+            self._places.pop(org, None)  # a stream opened later reads the heads itself
             return
+        places = self._places.setdefault(org, {})
+        place = places.get(scope, Place(seq, seq - 1))
+        if seq <= place.last:
+            if seq < place.first:
+                places[scope] = Place(0, place.last)  # the pull brings everything before it as well
+                self._call(self._resync_scope, org, scope)
+            return
+        if seq - place.last > FILL_LIMIT:
+            places[scope] = Place(0, seq)
+            self._call(self._resync_scope, org, scope)
+            return
+        watching = self._watching
         spec = watched_kinds.BY_KIND.get(appended.kind)
-        if spec is not None and appended.session_id not in self._watching.get(spec.param, frozenset()):
-            return  # a watched kind nobody here watches: not read
-        with self.context.pool.connection() as connection:
-            found = read_event(connection, appended.scope_id, appended.scope_seq)
-        if found is not None:
-            self._call(self._deliver_event, found)
+        unwatched = spec is not None and appended.session_id not in watching.get(spec.param, frozenset())
+        # a watched kind nobody here watches is not read: this event by its notification, one before it by `read_event`
+        numbers = range(place.last + 1, seq if unwatched else seq + 1)
+        found: list[LiveEvent | None] = []
+        if numbers:
+            with self.context.pool.connection() as connection:
+                found = [read_event(connection, scope, number, watching) for number in numbers]
+        for event in found:
+            if event is not None:
+                self._call(self._deliver_event, event)
+        if unwatched or found[-1] is not None:
+            places[scope] = Place(place.first, seq)
 
     def _on_message(self, message: BusMessage) -> None:
         if not message.oversized and message.item.frame == BROWSER_LIVE_REF:
@@ -255,6 +336,7 @@ class StreamService:
             self._call(self._deliver, message.item)
 
     def _on_gap(self) -> None:
+        self._places.clear()
         self._call(self._gap)
 
     def _read_live(self, item: Published) -> None:
@@ -279,10 +361,7 @@ class StreamService:
     def _deliver(self, item: Published) -> None:
         if item.frame == CLOSE_KEYS:
             keys = set(item.data.get("key_ids", ()))
-            for stream in self._browsers(item.audience):
-                if stream.key_id in keys:
-                    stream.close()
-            TUNNELS.close_keys(keys)
+            self._end_keys(keys, self._browsers(item.audience))
             return
         if item.audience.kind == "device":
             socket = self.devices.get(item.audience.id)
@@ -315,6 +394,11 @@ class StreamService:
         for stream in list(self.by_org.get(item.org_id, ())):
             stream.offer_event(item)
 
+    def _resync_scope(self, org: UUID, scope: UUID) -> None:
+        for stream in list(self.by_org.get(org, ())):
+            if scope in stream.scopes:
+                stream.resync("buffer_overflow")
+
     def _deliver_resync(self, item: Published) -> None:
         if item.audience.kind == "device":
             socket = self.devices.get(item.audience.id)
@@ -330,6 +414,45 @@ class StreamService:
                 stream.resync("buffer_overflow")
         for socket in list(self.devices.values()):
             socket.offer("reconcile", {})
+        TUNNELS.gap()
+        self._ask_key_check()
+
+    def _ask_key_check(self) -> None:
+        """Have the keys of what is open here looked up: by the running check once more, or by a new one. So however
+        many gaps there are, one check runs at a time, and the last lookup starts after the last gap."""
+        self._keys_asked = True
+        if not self._keys_checking:
+            self._keys_checking = True
+            self._spawn(self._check_keys(), KEYS_OWNER)
+
+    @staticmethod
+    def _end_keys(keys: set[str], streams: Sequence[BrowserStream]) -> None:
+        """End those of the streams, and every screen here, that were opened with one of the keys."""
+        for stream in streams:
+            if stream.key_id in keys:
+                stream.close()
+        TUNNELS.close_keys(keys)
+
+    async def _check_keys(self) -> None:
+        """After a gap: end the streams and screens here whose key was revoked or whose session ended, since the
+        `close_keys` frame of it may be lost. A lookup that fails is repeated until it succeeds or the hub stops. A
+        screen that is not paired yet is checked at its pairing as well (`agent_hub.vnc.relay`), and a stream opened
+        soon after a gap asks for a check of its own (`open_browser`)."""
+        try:
+            while self._keys_asked and not self.closing:
+                self._keys_asked = False
+                streams = [stream for found in self.by_user.values() for stream in found]
+                keys = {stream.key_id for stream in streams} | {pair.key for pair in TUNNELS.pairs.values()}
+                try:
+                    ended = await asyncio.to_thread(ended_keys, self.context, {key for key in keys if key is not None})
+                except Exception:
+                    LOG.error("live service: the keys of the open streams could not be checked", exc_info=True)
+                    self._keys_asked = True
+                    await asyncio.sleep(KEYS_RETRY_SECONDS)
+                    continue
+                self._end_keys(ended, streams)
+        finally:
+            self._keys_checking = False
 
     # --- browser streams ---
 
@@ -383,9 +506,9 @@ class StreamService:
         if ended:
             self._spawn(self._sync(ended))
 
-    def _spawn(self, work: Any) -> None:
-        # the lease work outlives the stream or request that started it: its statements count under `task live.leases`
-        task = asyncio.get_running_loop().create_task(work, context=timing.owned_context("task", LEASES_OWNER))
+    def _spawn(self, work: Any, owner: str = LEASES_OWNER) -> None:
+        # the work outlives the stream or request that started it: its statements count under `task <owner>`
+        task = asyncio.get_running_loop().create_task(work, context=timing.owned_context("task", owner))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -442,6 +565,8 @@ class StreamService:
             raise HubError("rate_limited", headers={"Retry-After": str(max(1, math.ceil(self.heartbeat_seconds)))})
         stream = BrowserStream(user_id, query, scopes, buffer=self.buffer, key_id=key_id, browsers=query.browsers)
         self._add(stream)
+        if TUNNELS.missed():  # its key may have ended between the signature gate and a gap this stream was not open at
+            self._ask_key_check()
         try:
             if query.browsers:
                 await self._sync(query.browsers)
@@ -663,6 +788,9 @@ class StreamService:
         try:
             done, _ = await asyncio.wait({sender, receiver}, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
+            # meanwhile would stay on a socket that sends nothing more
+            socket.close(INTERNAL)
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if receiver in done and receiver.exception() is None:
             with contextlib.suppress(Exception):

@@ -14,6 +14,7 @@ import { useDirectory } from '../screens/tasks/hooks';
 import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { OrgChecks } from './OrgChecks';
 import '../../core/i18n/lazy/subscription-login';
 
 export function OrgName({ org }: { readonly org: string }) {
@@ -76,17 +77,7 @@ function Choices({
     <div className="ml-6 flex flex-col gap-1">
       <AdminPrivateNote id="subuse" />
       <PoolChoice show={showPool} pool={pool} onPool={onPool} />
-      {orgs.map((org) => (
-        <label key={org} className="flex min-h-11 items-center gap-2">
-          <input
-            type="checkbox"
-            checked={chosen.includes(org)}
-            onChange={() => onToggle(org)}
-            data-testid={`subuse.org.${org}`}
-          />
-          <OrgName org={org} />
-        </label>
-      ))}
+      <OrgChecks id="subuse.org" orgs={orgs} chosen={chosen} onToggle={onToggle} />
     </div>
   );
 }

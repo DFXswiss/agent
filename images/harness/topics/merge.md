@@ -19,7 +19,7 @@ Where this topic names an open step, a subagent reports the point to its main ag
   Request `github.merge` only when the task's instructions ask for the merge; else name it as a point for a person.
 - Where the organization's setting lets Review 2 follow the merge (entry of `github.merge`), Review 1 and green checks
   alone decide Ready and, where reviews are records, the merge; a blocking defect of any review at the head holds both.
-  Push all before Review 1; run Review 2 all the same and repair what it finds after the merge in a new pull request.
+  Push all but heavy rows before Review 1; run Review 2 all the same and repair after the merge in a new pull request.
 - No auto-merge class is needed; one the text declares (`Auto-merge class: …`) is information and must be true.
 <!-- switch end -->
 <!-- switch: !hub_self_merge -->
@@ -36,8 +36,8 @@ Where this topic names an open step, a subagent reports the point to its main ag
 
 ## What stays with a person
 
-- A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
-  the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
+- A release into `main` (one into `staging` a local agent or the hosted orchestrator merges, never you), a pull request
+  from a fork, a change of a file in `.github/` or of the merge rules (`.agent/ci.json`, the guard, auto-merge code).
 - Holding a finished pull request open: a draft alone does not hold it.
   When an instruction says draft only or no merge and the hub would merge it by itself, hold it at once.
   The main session records an open step (`person.request`) with the reason `missing_access`, that a person sets

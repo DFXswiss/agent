@@ -155,6 +155,7 @@ from agent_runner.github import (
     reach,
     ready_target,
     review_once,
+    rights,
 )
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
@@ -1011,6 +1012,7 @@ class Pipeline:
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
+                        label_person=label_ci.hub_takes_person(self.env.desired),
                         review_facts=review_once.hub_takes_facts(self.env.desired),
                         review_models=review_once.hub_takes_models(self.env.desired),
                         mac_facts=register.hub_books_macs(self.env.desired),
@@ -1022,6 +1024,7 @@ class Pipeline:
                         taken=record_fields.taken(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
+                        mirror_targets=rights.hub_takes(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1208,7 +1211,10 @@ class Pipeline:
             models = review_once.hub_takes_models(self.env.desired)
             text = review_once.message(data.get(review_once.DATA), repo, number, models=models)
         elif code == label_ci.CODE:
-            text = label_ci.message(op.type, data.get(label_ci.DATA), data.get(label_ci.DETAIL), repo, number)
+            # a web request notes no facts in its pre-check: the registration reads them from its parameters
+            web = op.type == label_ci.WEB
+            facts = label_ci.web_facts(op.params).registration() if web else data.get(label_ci.DATA)
+            text = label_ci.message(op.type, facts, data.get(label_ci.DETAIL), repo, number)
         elif (decision.state, code, op.type) == ("rejected", "rights_denied", dispatch_facts.TYPE):
             # the hub's check H4c (ADR-1259 section 3): its only rejection of this type with that code, by its reason
             text = dispatch_facts.sentence(decision.dispatch_refused, data.get(dispatch_facts.BASE))

@@ -26,8 +26,8 @@ holds two connections at once can take more; the bound does not count that, and 
 (`start_offsets`, by default `spread_offsets`: each job at the free place below the smaller of its interval and the
 start window farthest from the passes of the jobs placed before it, the places `OFFSET_STEP_SECONDS` apart), so no two
 loops begin together, whatever their intervals. The window (`start_window`) is `OFFSET_WINDOW_MIN_SECONDS` and grows
-with the jobs, so a new job needs no delay to find a place. A job that runs every 5 s or more often cannot start later
-than its own interval, so the window does not help it: 65 such jobs without a delay fill the first 5 s. With the 102
+with the jobs, so a new job needs no delay to find a place. No job starts later than its own interval after its delay,
+so a window wider than that does not help it: 65 undelayed jobs that run every 5 s fill the first 5 s. With the 102
 registered jobs no two first passes, and no two passes of one interval in phase, are within 76 ms, and never more than
 two first passes within 150 ms (halving the widest gap instead cut gaps to 62 ms while wider ones stood elsewhere: three
 within 150 ms from the 90th job on). The cadence after the first pass is the one before, the interval after each pass,

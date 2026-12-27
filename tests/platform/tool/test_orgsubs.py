@@ -336,7 +336,7 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     dfx, other = account.own("seat@example.com"), account.own("seat@elsewhere.org")
     args = SimpleNamespace(org=account.org, domain="@Example.com", dry_run=True, job=None, back=False)
     planned = orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
-    assert [item["id"] for item in planned["subscriptions"]] == [dfx]
+    assert [(item["id"], item["provider"]) for item in planned["subscriptions"]] == [(dfx, "claude")]
     assert planned["dry_run"] is True
     assert account.hub.jobs == {}
     # the organization has no key yet: the first admin makes epoch 1 (no record), then the records move
@@ -372,7 +372,8 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
     one, other = account.own("one@example.com"), account.own("two@example.com")
     planned = orgsubs.transfer(account, _one_args(account, one, dry_run=True), None)  # type: ignore[arg-type]
     assert (planned["dry_run"], planned["subscriptions"][0]["id"]) == (True, one)
-    assert planned["subscriptions"][0]["email"] == "one@example.com"
+    [shown] = planned["subscriptions"]
+    assert (shown["email"], shown["provider"]) == ("one@example.com", "claude")
     assert account.hub.jobs == {}
     moved = orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(one, "done")]
@@ -451,7 +452,7 @@ def test_a_record_that_does_not_open_is_named_and_its_item_ends_failed(account: 
     account.ck = {1: secrets.token_bytes(32)}  # the record no longer opens with the user's key
     args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
     found = orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
-    assert found["subscriptions"] == [{"id": rid, "unverifiable": "decrypt_failed"}]
+    assert found["subscriptions"] == [{"id": rid, "provider": "claude", "unverifiable": "decrypt_failed"}]
     assert account.hub.jobs == {}
     # a job whose record stopped opening in between: the item ends failed with the reason
     job = uuid7()
@@ -544,7 +545,7 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [found] = listed["program_subscriptions"]
-    expected: Json = {"kind": PROGRAM, "id": rid, "version": 1}
+    expected: Json = {"kind": PROGRAM, "id": rid, "provider": "openai", "version": 1}
     if case == "address":
         expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
     elif case == "no_address":
@@ -656,9 +657,11 @@ def test_sealed_records_out_of_form_name_each_row_as_gone(
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     assert listed == {
         "org_id": account.org,
+        "providers": {"claude": 1},
         "subscriptions": [
             {
                 "id": rid,
+                "provider": "claude",
                 "version": 1,
                 "state": None,
                 "need": None,
@@ -685,15 +688,28 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
     assert "kas" not in listed  # no KAS login of the organization: the answer of before
     # finding 7 of the second review of #2312: opened and titled, a malformed record never reported as logged in
     assert listed["program_subscriptions"] == [
-        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in", **subaddresses.missing("program", rid)},
+        {
+            "kind": PROGRAM,
+            "id": rid,
+            "provider": "openai",
+            "version": 1,
+            "status": "logged_in",
+            **subaddresses.missing("program", rid),
+        },
         {
             "kind": PROGRAM,
             "id": None,
+            "provider": "openai",
             "version": None,
             "unverifiable": "header_invalid",
             **subaddresses.missing("unverifiable", "unknown"),
         },
     ]
+    # how many of both lists each provider has; the row's own `provider` is the hub's
+    assert listed["providers"] == {"openai": 2}
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record, "provider": "named-by-the-hub"}]
+    named = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert named["providers"] == {"named-by-the-hub": 1}
     account.hub.program_rows = [{"kind": PROGRAM, "record": {"header": "sealed"}}]
     shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [broken] = shown["program_subscriptions"]
@@ -878,7 +894,7 @@ def test_the_program_login_moves_to_the_organization_without_a_new_login_and_bac
         "org_id": account.org,
         "program": True,
         "dry_run": True,
-        "subscriptions": [{"id": rid, "kind": PROGRAM, "version": 1, "renewal_due": False}],
+        "subscriptions": [{"id": rid, "kind": PROGRAM, "provider": "openai", "version": 1, "renewal_due": False}],
     }
     assert account.hub.jobs == {}
     moved = orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
@@ -1234,9 +1250,20 @@ def test_a_late_failure_of_an_item_that_failed_meanwhile_reports_the_stored_reas
     account.hub.failed_meanwhile = (rid, earlier)
     caller: Any = account
     resumed = orgsubs.transfer(caller, _resume_args(account, job), cast(Any, None))
-    assert resumed["moved"] == [{"id": rid, "state": "failed", "reason": earlier}]
+    # an older hub's items name no provider: null, never a guess
+    assert resumed["moved"] == [{"id": rid, "provider": None, "state": "failed", "reason": earlier}]
     [item] = resumed["items"]
     assert (item["state"], item["reason"]) == ("failed", earlier)
+
+
+def test_every_moved_subscription_names_the_provider_of_the_hubs_item(account: Account) -> None:
+    """ADR-1882 as amended on 2026-12-27: `moved` names the `provider` of each entry as the job's items do."""
+    _with_key(account)
+    job, rid = _started(account)
+    [item] = account.hub.jobs[job]["items"]
+    item["provider"] = "openai"
+    resumed = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert [(entry["id"], entry["provider"], entry["state"]) for entry in resumed["moved"]] == [(rid, "openai", "done")]
 
 
 @pytest.mark.parametrize(

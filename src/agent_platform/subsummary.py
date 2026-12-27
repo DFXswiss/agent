@@ -149,36 +149,44 @@ def token_files(account: Account) -> bool:
 
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
-(SUB-SUMMARY-ORDER)."""
+(SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER)."""
+ORDER_SECONDS = 60.0
+"""How long the figures are asked for again, from the first request on, however long the answers take."""
 ORDER_ASKS = 120
-"""How often the figures are asked for again: for about a minute."""
+"""How often they are asked for again at most: the pauses of about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
+ELAPSED: Callable[[], float] = time.monotonic
 
 
-def _ordered(account: Account, params: dict[str, str]) -> dict[str, Any]:
-    """The answer with the figures (SUB-SUMMARY-ORDER): the hub makes them after the request and names an `order` until
-    they are there, by which they are asked for again - with every answer's own one, as the hub starts a new order for
-    one it no longer keeps. `hub_refused` (`summary_waiting`) after `ORDER_ASKS` times."""
+def ordered(account: Account, route: str, params: dict[str, str], *, waiting: str) -> dict[str, Any]:
+    """The answer of `route` with its figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER; SUB-HOURS-ORDER,
+    `agent_platform.subhours`): the hub makes them after the request and names an `order` until they are there, by which
+    they are asked for again - with every answer's own one, as the hub starts a new order for one it no longer keeps.
+    `hub_refused` (`waiting`) after `ORDER_SECONDS` or `ORDER_ASKS` times."""
     order: dict[str, str] = {}
+    end = ELAPSED() + ORDER_SECONDS
     for turn in range(ORDER_ASKS + 1):
         if turn:
-            SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
+            pause = ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1]
+            if ELAPSED() + pause > end:
+                break
+            SLEEP(pause)
         query = urlencode({**params, **order})
         # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
-        answer: dict[str, Any] = account.call("GET", ROUTE + (f"?{query}" if query else ""))
+        answer: dict[str, Any] = account.call("GET", route + (f"?{query}" if query else ""))
         if "order" not in answer:
             return answer
         placed = answer["order"]
         if not isinstance(placed, dict) or not isinstance(placed.get("id"), str):
             raise unverified("response_invalid")
         order = {"order": placed["id"]}
-    raise PlatformError("hub_refused", reason="summary_waiting")
+    raise PlatformError("hub_refused", reason=waiting)
 
 
 def read(account: Account, entries: list[dict[str, Any]], span: dict[str, str] | None = None) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` for the listed records (and the span of the course)."""
     found = query(entries, names=bool(entries) and token_files(account))
-    answer = _ordered(account, {**found, **(span or {})})
+    answer = ordered(account, ROUTE, {**found, **(span or {})}, waiting="summary_waiting")
     if not all(isinstance(answer.get(name), dict) for name in ("general", "fable")):
         raise unverified("response_invalid")
     return answer
@@ -317,7 +325,7 @@ def _order(keys: list[str], variant: dict[str, Any], sort: str, entries: dict[st
     """The keys in the order of "Sorted by" (2026-12-04): "alphabetical" - the own subscription first, then by the name
     in lower case (code point order), then by key, as the page -, or the hub's rank of a figure, the subscriptions of
     one rank alphabetical. The subscriptions of other owners (ADR-703, source `shared`) follow the own ones apart, in
-    the same order among themselves, as the page lists them ("Used by your tasks, owned by others")."""
+    the same order among themselves, as the page lists them (`/subscriptions/all`)."""
     items = {item["key"]: item for item in variant["subscriptions"]}
     names = {key: _sort_name(item, entries) for key, item in items.items()}
 
@@ -499,12 +507,14 @@ def _sentence(
     held: list[dict[str, Any]] | None = None,
     lines: list[dict[str, Any]] | None = None,
 ) -> str:
-    """The line of a category: the figures as the page shows them, and per reason of `held` the subscriptions behind it
+    """The line of a category: the figures as the page shows them, how many subscriptions each provider has when there
+    are several (the hub's `groups`), and per reason of `held` the subscriptions behind it
     by name (`_held_text`, the tool's own: the page's sentence gives the count per reason). With `lines` (the lines of
     a category that has one per provider, `_preview_line`) the milestones and `held` of each line follow, each named by
     its provider, in place of `milestones` and `held`."""
     count = len(section["subscriptions"])
-    parts = [f"{count} subscription{'s' if count != 1 else ''}"]
+    named = [f"{len(group['subscriptions'])} {provider_name(group['provider'])}" for group in section["groups"]]
+    parts = [f"{count} subscription{'s' if count != 1 else ''}" + (f" ({' + '.join(named)})" if len(named) > 1 else "")]
     if section["counted"] > 0:
         parts.append(f"usable now: {section['usable']} of {section['counted']}")
     headline = section["headline"]
@@ -648,12 +658,13 @@ def _points(x: list[str], values: list[float | None]) -> list[dict[str, Any]]:
     return [{"at": at, "free_percent": value} for at, value in zip(x, values, strict=True)]
 
 
+def provider_name(provider: str) -> str:
+    """The name of a provider by its ID (`PROVIDER_NAMES`)."""
+    return PROVIDER_NAMES.get(provider, provider)
+
+
 def _line(line: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "category": line["category"],
-        "provider": line["provider"],
-        "name": PROVIDER_NAMES.get(line["provider"], line["provider"]),
-    }
+    return {"category": line["category"], "provider": line["provider"], "name": provider_name(line["provider"])}
 
 
 def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
@@ -704,7 +715,7 @@ def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
     sub = tree.command(
         group,
         "summary",

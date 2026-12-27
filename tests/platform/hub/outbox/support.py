@@ -61,7 +61,6 @@ def sample(entity_kind: str, entity_id: str, ts: str, **values: Any) -> Json:
         "uptime_seconds": 60,
         "reachable": True,
         "state": "running",
-        "free_vm_slots": None,
         "free_mem_bytes": None,
     }
     found.update(values)

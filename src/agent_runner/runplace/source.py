@@ -8,7 +8,10 @@ follows the answer. One path for every placement, also one on this device itself
    `QUEUE_POLL` seconds, or sooner when the hub names it (`manager.poll_after`). `unplaced` waits (the hub names why);
    `impossible` ends the run with the hub's message; `placed` names the attempt and its target. A cancel of the
    run (its session ended, its task closed, the credit ran out) is told to the hub
-   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`.
+   (`POST /v1/device/run-placements/cancel`) and ends the run `cancelled`. This and every other early end on this side
+   sends one close of the ticket (`_leave`), also when the source knows no attempt: the hub may have placed the run
+   since its last answer. A run whose attempt the hub answers as lost, cancelled or expired (`result_expired`) ends
+   without a close: the hub closed that ticket itself.
 2. **Transfer** (`_transfer`), once the target accepted the attempt (it holds the VM) and while it waits for it: the
    order and the exported workspace are sealed to the target's certified device key, which this runner reads from its
    own verified logs - never from the hub - and stream over `workspace` in the role `source` (on this daemon's device
@@ -29,6 +32,9 @@ follows the answer. One path for every placement, also one on this device itself
    follow the result on the same stream; they never decide the run's state: a device that cannot write them drops them,
    and a result whose files did not arrive before the hub closed it, the run was stopped or an ask was refused is
    taken without them (`_Follow.held`).
+
+A restart of the daemon ends none of this where the caller kept the ticket (`Source.run`, PR 3021): the next daemon asks
+for the same ticket and goes on from the attempt's state.
 
 The export is read from the run's scratch directory (sealed with the task's key, `bulkio.scratch_dir`); nothing of it
 reaches the hub but sealed parts in flight. No credential leaves this device: vault items named by the run are opened
@@ -64,6 +70,34 @@ RESULT_EXPIRED = "result_expired"
 """The hub's reason of an ended attempt whose result is no longer open (`agent_hub.runplace.store.REASON_EXPIRED`)."""
 WORK_START = "/v1/device/work-start"
 CANCEL = "/v1/device/run-placements/cancel"
+LIVE = frozenset({"placed", "accepted", "running"})
+"""The states of an attempt that goes on (`agent_hub.runplace.store.LIVE`)."""
+GONE = "The exported workspace of this test run is no longer on its device; its command did not start."
+CARRIED = "Another start of this test run carries it; it does not run twice."
+STARTED = (
+    "The command of this test run had started before the platform's runner lost it, and it never runs twice: request"
+    " this run again."
+)
+"""The sentence of a start whose operation had an attempt that started and ended under a ticket this device lost."""
+
+
+def new_ticket() -> str:
+    """A fresh ticket of a run at the hub (`Source.run`)."""
+    return secrets.token_hex(8)
+
+
+def start_of(
+    session_id: str, operation_id: str, ticket: str, cpus: int, declared: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The start of a run as every request of its ticket names it at the hub (`WORK_START`), without its `action`."""
+    return {
+        "session_id": session_id,
+        "ticket": ticket,
+        "cpus": cpus,
+        "kind": "run",
+        "operation_id": operation_id,
+        "declared": None if declared is None else dict(declared),
+    }
 
 
 @dataclass(frozen=True)
@@ -140,6 +174,8 @@ class Source:
         *,
         stopped: Callable[[], str | None],
         record: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None,
+        ticket: str | None = None,
+        goes_on: bool = False,
     ) -> dict[str, Any]:
         """The run's result as the target sealed it (`state`, `exit_code`, `duration_ms`, `summary`, `log`, `tail`,
         `reason`, `ready_ms`, `resources`), or `OperationFailed` when it could not be placed. `record` stores a target's
@@ -147,26 +183,24 @@ class Source:
         restart or a lost answer between the two loses nothing - the target offers it again. A run that ended without
         a target's result (cancelled, lost, its transfer or its result lost) is returned unrecorded. A run whose result
         only waited for its files (`_Follow.held`) ends with that result instead of any such end and of an
-        `OperationFailed`; a cancel of the daemon and every other error go on to the caller."""
-        ticket = secrets.token_hex(8)
+        `OperationFailed`; a cancel of the daemon and every other error go on to the caller.
+
+        `ticket` is the run's ticket at the hub (`new_ticket`; None: a fresh one). With `goes_on` the caller kept it
+        over a restart: a cancel of the daemon then ends neither the attempt nor the ticket, and the next daemon calls
+        this again with the same ticket, which the hub answers with the same attempt."""
         body = {
-            "session_id": order.session_id,
-            "ticket": ticket,
-            "cpus": order.cpus,
-            "kind": "run",
-            "operation_id": order.operation_id,
-            "declared": None if order.declared is None else dict(order.declared),
+            **start_of(order.session_id, order.operation_id, ticket or new_ticket(), order.cpus, order.declared),
             **({} if order.model is None else {"model": dict(order.model)}),
         }
         follow = _Follow()
         try:
             ended = await self._placed_run(run_id, order, exported, body, follow, stopped=stopped, record=record)
         except BaseException as error:
+            if goes_on and isinstance(error, asyncio.CancelledError):
+                raise
             # whatever ends the run here (a refusal of the hub, an empty export, a broken transfer, a cancel of the
             # daemon) ends its live attempt and its ticket as well, so no target keeps a VM for a run nobody follows
-            if follow.attempt is not None and not follow.attempt.get("duplicate"):
-                await asyncio.shield(asyncio.ensure_future(self._cancel(follow.attempt, "operation_ended")))
-                await asyncio.shield(asyncio.ensure_future(self._close(body)))
+            await self._leave(body, follow, "operation_ended")
             if follow.held is None or not isinstance(error, OperationFailed):
                 raise
             ended = follow.held
@@ -193,17 +227,18 @@ class Source:
         (`queue_seconds`, the runner's `WORKVM_QUEUE_SECONDS`) counts only a wait without any attempt, from the end of
         the last one: how long an attempt may take before its start the hub decides (rule E-76)."""
         deadline = self.clock() + self.queue_seconds
-        attempt: Mapping[str, Any] | None = None
         while True:
             reason = stopped()
             if reason is not None:
-                await self._cancel(attempt, reason)
-                follow.attempt = None
+                await self._leave(body, follow, reason)
                 return _ended("cancelled", reason)
+            follow.asked = True
             answer = await self._ask(body)
+            if answer is None:
+                continue
             state = str(answer.get("state"))
             if state == "placed":
-                attempt = follow.attempt = answer
+                follow.attempt = answer
                 done = await self._step(run_id, order, exported, answer, body=body, follow=follow, record=record)
                 if done is not None:
                     follow.attempt = None  # the run ended with its attempt: nothing is left to end
@@ -213,8 +248,7 @@ class Source:
             if state == "unplaced":
                 if answer.get("rollout") is True:  # a rollout holds the device closed: the wait counts from its end
                     deadline = self.clock() + self.queue_seconds
-                if self.clock() >= deadline:
-                    await self._close(body)
+                if self.clock() >= deadline:  # `run` closes the ticket, as for every end before the result
                     raise OperationFailed(
                         "timeout",
                         retryable=True,
@@ -243,9 +277,7 @@ class Source:
         placement, target = str(answer["placement_id"]), str(answer["device_id"])
         state = str(answer["placement_state"])
         if answer.get("duplicate"):
-            raise OperationFailed(
-                "upstream_error", message="Another start of this test run carries it; it does not run twice."
-            )
+            raise OperationFailed("upstream_error", message=CARRIED if state in LIVE else STARTED)
         if placement not in follow.known:
             follow.known.add(placement)
             if self.placed is not None:
@@ -281,25 +313,26 @@ class Source:
         await self.sleep(self.follow_poll if state == "running" else self.poll)
         return None
 
-    async def _ask(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    async def _ask(self, body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """The hub's answer to one ask; None after a wait of `poll` when the hub is away or busy: the caller sees
+        whether the run was stopped meanwhile before it asks again."""
         from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415
 
-        while True:
-            try:
-                answer = await self.post(WORK_START, {**body, "action": "poll"})
-            except HubTransportError:
+        try:
+            answer = await self.post(WORK_START, {**body, "action": "poll"})
+        except HubTransportError:
+            await self.sleep(self.poll)
+            return None
+        except HubRefusal as refused:
+            if refused.status == 429 or refused.status >= 500:
                 await self.sleep(self.poll)
-                continue
-            except HubRefusal as refused:
-                if refused.status == 429 or refused.status >= 500:
-                    await self.sleep(self.poll)
-                    continue
-                raise OperationFailed(
-                    "workvm_unavailable", retryable=True, retry_after=60, message="Central VM admission unavailable."
-                ) from refused
-            if answer.get("state") == "impossible":
-                raise _impossible(answer)
-            return answer
+                return None
+            raise OperationFailed(
+                "workvm_unavailable", retryable=True, retry_after=60, message="Central VM admission unavailable."
+            ) from refused
+        if answer.get("state") == "impossible":
+            raise _impossible(answer)
+        return answer
 
     async def _keep_ticket(self, body: Mapping[str, Any]) -> Mapping[str, Any] | None:
         """Ask for the ticket every `poll` seconds while the workspace streams: the hub renews the grant of the live
@@ -317,15 +350,45 @@ class Source:
             if answer.get("state") == "impossible":
                 return answer
 
+    async def _leave(self, body: Mapping[str, Any], follow: _Follow, reason: str) -> None:
+        """End what the hub may still hold for a run that ends early: the attempt this source knows, with its reason,
+        and the ticket. The hub may have placed the run after its last answer (`agent_hub.capacity.later`), so only the
+        close reaches an attempt this source never heard of. An attempt of another start (`duplicate`) is that start's
+        to end; a run that never asked has nothing at the hub.
+
+        Both requests are one task of the run (`_Follow.ending`), and the run ends only after it: a cancel of the daemon
+        meanwhile goes on after that task, and the `_leave` it leads to waits for the same one. The daemon's stop bounds
+        the wait: it cancels the task as well (`agent_runner.lifecycle`). Each request is one try. After a crash, a
+        failed close, a close that overtakes the ticket's first ask or a hub client the stop already closed
+        (`agent_runner.sync.shutdown`), the hub's lease of the ticket and `source_gone` end what is left."""
+        if follow.ending is None:
+            if not follow.asked:
+                return
+            follow.ending = asyncio.ensure_future(self._ends(body, follow.attempt, reason))
+        cancelled = False
+        while not follow.ending.done():
+            try:
+                await asyncio.wait({follow.ending})
+            except asyncio.CancelledError:
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
+        follow.ending.result()
+
+    async def _ends(self, body: Mapping[str, Any], attempt: Mapping[str, Any] | None, reason: str) -> None:
+        """The requests of `_leave`."""
+        if attempt is not None and not attempt.get("duplicate"):
+            await self._cancel(attempt, reason)
+        await self._close(body)
+
     async def _close(self, body: Mapping[str, Any]) -> None:
+        """Close the run's ticket, in one try (`_leave`)."""
         try:
             await self.post(WORK_START, {**body, "action": "close"})
         except Exception as error:
             self.log(f"runner.runplace close_failed error={type(error).__name__}")
 
-    async def _cancel(self, attempt: Mapping[str, Any] | None, reason: str) -> None:
-        if attempt is None:
-            return
+    async def _cancel(self, attempt: Mapping[str, Any], reason: str) -> None:
         wire = reason if reason in ("session_ended", "task_closed", "credit_exhausted") else "operation_ended"
         try:
             await self.post(CANCEL, {"placement_id": str(attempt["placement_id"]), "reason": wire})
@@ -347,7 +410,11 @@ class Source:
         if keys is None:  # the hub's lease or transfer window ends the attempt; this device decides nothing
             self.log(f"runner.runplace target_unverified placement_id={placement} device_id={target}")
             return False
-        size, sha = await bulkio.run(_measure, exported)
+        try:
+            size, sha = await bulkio.run(_measure, exported)
+        except FileNotFoundError:  # a run taken up after a restart whose workspace this device could not keep
+            await self._gone(placement)
+            return False
         if size == 0:
             raise OperationFailed("upstream_error", retryable=True, message="The exported workspace is empty.")
         parts = -(-size // seal.PART_BYTES)
@@ -397,6 +464,18 @@ class Source:
             f" ms={int((self.clock() - started) * 1000)}"
         )
         return True
+
+    async def _gone(self, placement: str) -> None:
+        """The workspace is gone and the attempt has not started: `GONE` once the target joins the stream, because it
+        still waits for the workspace. One that does not join may hold it already and be about to start, so its attempt
+        goes on: the next answer of the hub tells."""
+        try:
+            async with stream.opened(self.client, placement, "workspace", "source", connect=self.connect):
+                pass
+        except stream.StreamBroken as broken:
+            self.log(f"runner.runplace workspace_gone placement_id={placement} cause={broken}")
+            return
+        raise OperationFailed("upstream_error", retryable=True, message=GONE)
 
     async def _result(
         self,
@@ -506,6 +585,10 @@ class _Follow:
     """What the source knows of the attempts of one run."""
 
     known: set[str] = field(default_factory=set)
+    asked: bool = False
+    """The hub may hold a ticket of the run: true from its first ask."""
+    ending: asyncio.Future[None] | None = None
+    """The one task that ends the run's attempt and ticket at the hub (`Source._leave`), from the first early end."""
     attempt: Mapping[str, Any] | None = None
     """The newest attempt the hub answered while the run goes on (`run` ends it on any failure)."""
     held: dict[str, Any] | None = None

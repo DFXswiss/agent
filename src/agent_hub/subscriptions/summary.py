@@ -1,7 +1,7 @@
 """The figures of "My subscriptions", computed once (ADR-091 sections 3, 3b-3d as of 2026-12-04; 03-api.md section
 4.8): `GET /v1/me/subscriptions/summary`.
 
-The page "My subscriptions" (`web/src/ui/screens/subscriptions/SubscriptionsScreen.tsx`) and the agent tool
+The pages "My subscriptions" and "All subscriptions" (`web/src/ui/screens/subscriptions/`) and the agent tool
 (`agent-platform subscriptions summary`, the line of `subscriptions list`, `subscriptions history`) show these figures
 as they are; neither computes one of its own (2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich
 erwarte von dir, dass du das nachguckst.").
@@ -50,7 +50,10 @@ is usable again (the release) or its tightest counted window resets.
 **Totals** (`totals`) per category (`sections`) and per category and provider (`groups`): the headline is the mean of
 the figures of the subscriptions of the category (unreadable ones, ones without a reading and ones without a figure left
 out, `subscriptions` says why), `usable` of `counted` ("usable now: x of y", never one only to look at or one that does
-not verify), `unreadable`, `view_only`, `unverifiable` and the next release.
+not verify), `unreadable`, `view_only`, `unverifiable` and the next release; and, so that no client counts the rows
+itself (SUB-OVERVIEW-COUNTS), how many subscriptions it holds (`total`), how many of them ask the caller to act
+(`asking`) and how many its headline leaves out per reason (`left_out`). A variant names how many subscriptions it
+holds as well (`total`).
 
 **Orders** (`orders`, "Sorted by", 2026-12-04): the rank of every subscription by the figure ascending and by when it
 is usable again; subscriptions of one rank and the order by name are the client's (the names are sealed).
@@ -641,6 +644,10 @@ def reading_free(
     return product if state == "usable" else 0.0
 
 
+LEFT_OUT = ("unverifiable", "unmeasured", "unreadable", "no-figure")
+"""Why a headline leaves a subscription out (`_part`)."""
+
+
 def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
     """The totals of a set of subscriptions of one category (module docstring)."""
     counted = [row for row in members if not is_view(row) and not unverifiable(row)]
@@ -670,6 +677,9 @@ def totals(members: Sequence[Row], now: int) -> dict[str, Any]:
         "unverifiable": sum(1 for row in members if unverifiable(row)),
         "usable": sum(1 for row in counted if row.usage is not None and row.usage.state == "usable"),
         "next_release": when(min(releases)) if releases else None,
+        "total": len(members),
+        "asking": len(owner_keys(members)),
+        "left_out": {reason: sum(1 for _row, left, _free, _at in parts if left == reason) for reason in LEFT_OUT},
         "subscriptions": [{"key": row.key, "free_percent": free, "left": left} for row, left, free, _at in parts],
     }
 
@@ -1143,7 +1153,8 @@ def program_rows(
     a further subscription over that reading with the limit the hub keeps under the family's own key
     (`limits.own_key(user, family)`, `own:<family>:<owner>`; `quotas.further_state`, the state the family's own step of
     the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key; its need is
-    `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is the
+    `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the caller to act
+    as an own record does. Its verdict is the
     one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
     record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
     stored header, author key, signature and `CK` epoch are checked the same way; one that does not verify is
@@ -1163,7 +1174,7 @@ def program_rows(
         held = active.get(keys[item.family], [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
-        wanted = need_of(None, item.reading, blocked_since(held)) if known else None
+        wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
         rows.append(
             Row(
                 key=str(item.identity.id),
@@ -1389,6 +1400,7 @@ def variant(
     shown = for_fable(rows, fable)
     lines = lines_of(rows)
     return {
+        "total": len(shown),
         "subscriptions": [subscription(row, now) for row in shown],
         "orders": orders(shown, now),
         "sections": sections(shown, now),
@@ -1487,7 +1499,7 @@ def org_owner_keys(
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
     organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
     those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
-    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page `/subscriptions/orgs` lists to every admin
     (`org_asking`)."""
     return owner_keys(_org_records(connection, org, platform, now, programs=programs))
 

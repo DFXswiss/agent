@@ -48,9 +48,11 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `vm-idle` | `vm/tasks.py` | execution:VM |
 | `vm-class` | `vm/tasks.py` | execution:VM |
 | `workvm` | `workvm/tasks.py` | execution:VM |
+| `workvm_guard` | `workvm/tasks.py` | execution:VM |
 | `workvm_health` | `workvm/tasks.py` | execution:VM |
 | `workvm_disk` | `workvm/tasks.py` | execution:VM |
 | `workvm_placed` | `workvm/tasks.py` | execution:VM |
+| `workvm_untaken` | `workvm/tasks.py` | execution:VM |
 | `workvm_proof` | `workvm/tasks.py` | execution:VM |
 | `mac` | `mac/tasks.py` | execution:VM |
 | `inbox` | `inbox/tasks.py` | execution:support |
@@ -101,6 +103,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `central_builds` | `central/reconcile.py` (the central executor's steps of the image builds the hub orders, ADR-538 section 4c) | credential |
 | `central_channel` | `central/reconcile.py` (a central executor reports its archive channel's address, ADR-538 step P4) | credential |
 | `central_device_builds` | `central/reconcile.py` (a runner device's builds the hub placed on it, ADR-538 section 4c) | execution:CI |
+| `central_images` | `central/reconcile.py` (the central executor takes, reports and serves the images of the VMs, ML-05 part 2 step 2) | credential |
 | `ci_placed_checks` | `ci/reconcile.py` (a runner device's CI checks the hub placed on it from another device's controller, ML-20) | execution:CI |
 | `ci_measuring` | `ci/reconcile.py` (the VMs of the measuring runs the hub placed on a runner device, ADR-2852) | execution:CI |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |

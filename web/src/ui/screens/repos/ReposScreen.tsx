@@ -8,6 +8,7 @@
 // `/o/:org/repos/all` - and that sub-page with every repository. It reads `GET /v1/orgs/{org}/pulls/summary` (ADR-1137 section 7) and again on every
 // frame `pulls` of the org (`useSummary`). The page shows the hub's figures as they are and computes none (owner rule
 // 2026-12-10); the open pull requests the user ignores are left out by the hub, the page names how many.
+import '../../../core/i18n/lazy/measuring';
 import '../../../core/i18n/lazy/repos';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -27,6 +28,7 @@ import { useSummary } from './hooks';
 import {
   BlockedNote,
   Branches,
+  measuringPath,
   ReaderNote,
   ReadState,
   repoLabel,
@@ -73,7 +75,7 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
       summary.repos.filter(
         (row) =>
           (tile !== 'blocked' || row.blocked) &&
-          (tile !== 'superseded' || (row.counts.superseded ?? 0) > 0) &&
+          (tile !== 'superseded' || row.counts.superseded > 0) &&
           (needle === '' || repoLabel(row).toLowerCase().includes(needle)),
       ),
     [summary, tile, needle],
@@ -105,7 +107,7 @@ function Repositories({ org, summary }: { readonly org: string; readonly summary
       id: 'superseded',
       label: t('repos.figure.superseded'),
       ring: 'warn',
-      value: press('superseded', summary.totals.superseded ?? 0),
+      value: press('superseded', summary.totals.superseded),
     },
   ];
   return (
@@ -190,9 +192,14 @@ function Landing({ org }: { readonly org: string }) {
           title={t('repos.title')}
           testId="repos"
           tools={
-            <Link className={BUTTON} to={`${repoPath(org)}/all`} data-testid="repos.all.open">
-              {t('repos.all.open')}
-            </Link>
+            <>
+              <Link className={BUTTON} to={measuringPath(org)} data-testid="repos.measuring.open">
+                {t('measuring.title')}
+              </Link>
+              <Link className={BUTTON} to={`${repoPath(org)}/all`} data-testid="repos.all.open">
+                {t('repos.all.open')}
+              </Link>
+            </>
           }
         />
       }

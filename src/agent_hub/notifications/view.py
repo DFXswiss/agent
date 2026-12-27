@@ -284,7 +284,7 @@ def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | N
     """Where opening the row leads (module docstring)."""
     if kind == "subscription.attention":
         found = _subscription(ref)
-        # one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
+        # one click opens the subscription's login (and with it a new check for humans) on `/subscriptions/all`
         return (
             {"kind": "subscriptions"}
             if found is None

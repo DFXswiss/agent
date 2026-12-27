@@ -1,5 +1,5 @@
-"""`scripts/github_enforcement_inventory.py`: the read-only inventory, its findings and the dry-run plan of hub-only
-merges. GitHub is a fake opener here; no test reaches the network, and the fixtures hold no personal data."""
+"""`scripts/github_enforcement_inventory.py`: the read-only inventory and its findings. GitHub is a fake opener here; no
+test reaches the network, and the fixtures hold no personal data."""
 
 from __future__ import annotations
 
@@ -244,14 +244,32 @@ def test_an_update_ruleset_that_misses_a_branch_is_a_finding() -> None:
     ]
 
 
-def test_without_the_hub_app_and_the_outage_team_the_plan_is_blocked() -> None:
+def test_a_missing_hub_app_and_outage_team_are_findings() -> None:
     target = m.Target(None, None, TARGET.exports)
     assert {"hub_app_missing", "outage_team_missing"} <= codes(snapshot_of({}), target)
-    assert m.plan(["agent"], None, TEAM)[-1].startswith("# BLOCKED")
-    planned = "\n".join(m.plan(["agent"], HUB_APP, TEAM))
-    assert "# agent: no merge queue and no required check on develop (ADR-1921 correction of 2026-12-21)" in planned
-    assert "merge_queue" not in planned  # the owner's order of 2026-12-21: nothing plans a queue or a required check
-    assert "required_status_checks" not in planned
+
+
+def test_no_command_and_no_finding_proposes_a_ruleset_or_the_removal_of_a_bypass(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """GitHub never holds the owner's merge by hand, so nothing creates or activates a ruleset without the owner's
+    bypass (ADR-1921, amendment of 2026-12-27), whichever IDs are given."""
+    with pytest.raises(SystemExit) as end:
+        m.main(["plan", "--hub-app-id", str(HUB_APP), "--outage-team-id", str(TEAM)])
+    assert end.value.code == 2
+    assert capsys.readouterr().out == ""
+    source = (ROOT / "scripts" / "github_enforcement_inventory.py").read_text(encoding="utf-8")
+    for words in ("--method", "enforcement=", "bypass_mode="):
+        assert words not in source
+    admin = {"actor_type": "OrganizationAdmin", "actor_id": 1, "bypass_mode": "always"}
+    develop = ok({"name": "develop", "rules": [{"type": "pull_request"}], "bypass_actors": [admin]})
+    branches = {"develop": ok([{"type": "pull_request"}]), "staging": ok([{"type": "deletion"}]), "main": ok([])}
+    repo = {"ruleset_details": {"1": develop}, "branch_rules": branches}
+    found = m.judge(snapshot_of(repo), m.Target(HUB_APP, TEAM, {}, TARGET.outage_admins))
+    gaps = ("bypass_actor", "update_restriction_missing", "update_rule_missing")
+    assert {f.code: f.action for f in found} == dict.fromkeys(
+        (*gaps, "branch_unprotected", "no_pull_request_rule"), m.UNDECIDED
+    )
 
 
 def test_repository_settings_findings() -> None:
@@ -379,33 +397,11 @@ def test_org_settings_findings() -> None:
     )
 
 
-# --- plan, exports, scan and the entry point --------------------------------------------------------------------
-
-
-def test_the_update_ruleset_holds_one_rule_starts_disabled_and_bypasses_only_through_pull_requests() -> None:
-    body = m.update_ruleset(["develop", "main"], HUB_APP, TEAM)
-    assert body["enforcement"] == "disabled"
-    assert [rule["type"] for rule in body["rules"]] == ["update"]
-    assert body["bypass_actors"] == [HUB, OUTAGE]
-    assert body["conditions"]["ref_name"]["include"] == ["refs/heads/develop", "refs/heads/main"]
-
-
-def test_the_plan_respects_repositories_without_staging_and_main_only() -> None:
-    layout = m.Layout(main_only=frozenset({"main-only-repo"}))
-    text = "\n".join(m.plan(["docs", "main-only-repo", "app"], HUB_APP, TEAM, layout))
-    assert text.startswith("# DRY RUN")
-    rulesets = [json.loads(block.split("\nJSON")[0]) for block in text.split("<<'JSON'\n")[1:]]
-    assert [r["conditions"]["ref_name"]["include"] for r in rulesets] == [
-        ["refs/heads/develop", "refs/heads/main"],
-        ["refs/heads/main"],
-        ["refs/heads/develop", "refs/heads/staging", "refs/heads/main"],
-    ]
-    assert text.count("enforcement=disabled  # rollback") == 3
-    with pytest.raises(ValueError, match="not a repository name"):
-        m.plan(["../x"], HUB_APP, TEAM)
+# --- layout, exports, scan and the entry point ------------------------------------------------------------------
 
 
 def test_the_public_defaults_name_no_private_repository() -> None:
+    assert m.Layout(main_only=frozenset({"main-only-repo"})).branches("main-only-repo") == ("main",)
     assert set(m.PUBLIC_REPOS) == {"agent", "app", "front-api", "wallet-api", "packages", "docs"}
     assert m.Layout().branches("docs") == ("develop", "main")
     assert m.Layout().branches("agent") == ("develop", "staging", "main")
@@ -455,8 +451,6 @@ def test_main_runs_every_command(tmp_path: Path, capsys: pytest.CaptureFixture[s
     exports.mkdir()
     assert m.main(["findings", str(out), "--ruleset-export", str(exports), "--hub-app-id", "1"]) == 1
     capsys.readouterr()
-    assert m.main(["plan", "--repo", "x", "--main-only", "x", "--hub-app-id", "1", "--outage-team-id", "2"]) == 0
-    assert '"include": ["refs/heads/main"]' in capsys.readouterr().out
     (tmp_path / "src" / "r" / ".github" / "workflows").mkdir(parents=True)
     (tmp_path / "src" / "r" / ".github" / "workflows" / "w.yml").write_text("run: gh pr merge 1\n")
     assert m.main(["scan", str(tmp_path / "src")]) == 0

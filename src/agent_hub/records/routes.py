@@ -53,6 +53,7 @@ organization is `404 not_found` like an unknown one.
   current one, which the same transaction read. `total` counts the records of every page under the same `heads`, the
   same on each page up to a new record, at most `RECORDS_TOTAL_MAX` + 1 ("more than `RECORDS_TOTAL_MAX`"): one bounded
   range of the same index, for the earlier heads the two bounded ranges of `pull_record_head` beside the current head.
+  The page and its total are read from one snapshot, so a record written meanwhile is in both or in neither.
 - `findings`: the record (`{record, findings, next, total}`) and its findings, `limit` a page (1 to `MAX_FINDINGS`,
   `MAX_FINDINGS` without it), by position or with `order=class` by class in the order of `FINDING_CLASSES` (merge
   blockers first) and position; `after` is the `next` of the page before, the position of its last finding, and `total`
@@ -441,7 +442,7 @@ async def get_records(
         head = store.head_records(connection, org_id, row.id, wanted, row.head, outside=True)
         return {**answer, "pull": row.api(), "head_records": [record.api() for record in head]}
 
-    return await pull_routes.read_route(context, principal, org, "records", work)
+    return await pull_routes.read_route(context, principal, org, "records", work, one_state=True)
 
 
 @router.get(

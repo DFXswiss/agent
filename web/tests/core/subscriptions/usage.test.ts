@@ -1,7 +1,7 @@
 // U-WEB-subscriptions (KOR-75, ADR-103): "Who used how much" – the answer of `GET /v1/me/subscriptions/usage` checked
 // subscription by subscription and person by person (a malformed one left out, nothing twice), the request target of
 // each period, the span of chosen days and the short token numbers.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   dayOf,
@@ -76,7 +76,7 @@ const overall = (user: string, overrides: Record<string, unknown> = {}) => ({
   quota_share: 0.6,
   token_share: 0.7,
   subscriptions: [
-    { subscription_id: SUB, tokens: 1000, token_share: 0.75, estimated_percent: 30 },
+    { subscription_id: SUB, provider: 'openai', tokens: 1000, token_share: 0.75, estimated_percent: 30 },
     { subscription_id: OTHER, tokens: 150, token_share: 0.5, estimated_percent: null },
   ],
   ...overrides,
@@ -93,8 +93,9 @@ describe('parseUsage: the people across subscriptions', () => {
       [ADA, 20, 0.2, 0.7, 1150],
     ]);
     expect(found.people[0]!.subscriptions).toEqual([
-      { subscriptionId: SUB, tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
-      { subscriptionId: OTHER, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
+      { subscriptionId: SUB, provider: 'openai', tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
+      // an older hub names no provider: none, never guessed
+      { subscriptionId: OTHER, provider: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
     ]);
     expect(found.peopleTotal).toMatchObject({ people: 2, tokens: 2300, sessions: 2, quotaPercent: 80 });
   });
@@ -260,6 +261,36 @@ describe('periods and days', () => {
       '/v1/me/subscriptions/usage?period=range&since=2026-11-01T00%3A00%3A00.000Z&until=2026-11-08T00%3A00%3A00.000Z',
     );
     expect(usageTarget('range')).toBe('/v1/me/subscriptions/usage?period=range');
+    expect(usageTarget('week', undefined, 'sub')).toBe('/v1/me/subscriptions/usage?period=week&subscription=sub');
+  });
+
+  it('asks a hub that refuses the subscription once more without it, and passes every other failure on', async () => {
+    const calls: string[] = [];
+    let failure = new HubError('request_invalid', 400);
+    const context = {
+      client: {
+        request: async (_method: string, target: string) => {
+          calls.push(target);
+          if (target.includes('subscription=')) throw failure;
+          return body('week', []);
+        },
+      },
+    } as unknown as RequestsContext;
+    expect((await loadUsage(context, 'week', undefined, 'sub')).subscriptions).toEqual([]);
+    expect(calls).toEqual([
+      '/v1/me/subscriptions/usage?period=week&subscription=sub',
+      '/v1/me/subscriptions/usage?period=week',
+    ]);
+    failure = new HubError('unavailable', 503);
+    await expect(loadUsage(context, 'week', undefined, 'sub')).rejects.toBe(failure);
+    expect(calls).toHaveLength(3);
+  });
+
+  it('names the provider of every subscription, and guesses none for an older hub', () => {
+    const found = parseUsage(
+      body('week', [entry({ provider: 'openai' }), entry({ subscription_id: OTHER, provider: undefined })]),
+    );
+    expect(found.subscriptions.map((item) => item.provider)).toEqual(['openai', null]);
   });
 
   it('turns chosen days into a span of local midnights', () => {
@@ -313,5 +344,72 @@ describe('periods and days', () => {
       },
     });
     expect(calls).toEqual(['/v1/me/subscriptions/usage?period=week']);
+  });
+});
+
+describe('loadUsage: a chosen span is ordered (SUB-USAGE-ORDER)', () => {
+  const span = { since: Date.parse('2026-11-01T00:00:00.000Z'), until: Date.parse('2026-11-08T00:00:00.000Z') };
+  const asked = '/v1/me/subscriptions/usage?period=range&since=2026-11-01T00%3A00%3A00.000Z&until=2026-11-08T00%3A00%3A00.000Z'; // prettier-ignore
+  const one = asked.replace('period=range', 'period=range&subscription=sub');
+  const waiting = (name: string) => ({
+    period: 'range',
+    subscriptions: null,
+    people: null,
+    people_total: null,
+    order: { id: name.repeat(22), state: 'waiting' },
+  });
+
+  /** A hub that answers each target in turn; an error is thrown. */
+  const hub = (answers: (target: string, turn: number) => unknown) => {
+    const calls: string[] = [];
+    const request = async (_method: string, target: string) => {
+      calls.push(target);
+      const found = answers(target, calls.length - 1);
+      if (found instanceof Error) throw found;
+      return found;
+    };
+    return { calls, context: { client: { request } } as unknown as RequestsContext };
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('asks again with the order of the newest answer until the figures are there', async () => {
+    vi.useFakeTimers();
+    const { calls, context } = hub((_target, turn) => [waiting('a'), waiting('b'), body('range', [entry()])][turn]);
+    const read = loadUsage(context, 'range', span);
+    await vi.runAllTimersAsync();
+    expect((await read).subscriptions).toHaveLength(1);
+    expect(calls).toEqual(['new', 'a'.repeat(22), 'b'.repeat(22)].map((order) => `${asked}&order=${order}`));
+  });
+
+  it('stops once the read was replaced', async () => {
+    const { calls, context } = hub(() => waiting('a'));
+    await expect(loadUsage(context, 'range', span, undefined, () => false)).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('asks an older hub without the order, and one that knows neither parameter without both', async () => {
+    const unknown = new HubError('request_invalid', 400);
+    const before = hub((target) => (target.includes('order=') ? unknown : body('range', [])));
+    await loadUsage(before.context, 'range', span, 'sub');
+    expect(before.calls).toEqual([`${one}&order=new`, one]);
+    const oldest = hub((target) => (/order=|subscription=/.test(target) ? unknown : body('range', [])));
+    await loadUsage(oldest.context, 'range', span, 'sub');
+    expect(oldest.calls).toEqual([`${one}&order=new`, one, asked]);
+  });
+
+  it('passes a refused value and every other failure on at once', async () => {
+    for (const failure of [
+      new HubError('request_invalid', 400, { pointers: ['/since'] }),
+      new HubError('unavailable', 503),
+    ]) {
+      const { calls, context } = hub(() => failure);
+      await expect(loadUsage(context, 'range', span, 'sub')).rejects.toBe(failure);
+      expect(calls).toHaveLength(1);
+    }
   });
 });

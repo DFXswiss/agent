@@ -108,6 +108,7 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
+        "read.platform.github_quota",  # ADR-1914: the quota over time
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
@@ -168,6 +169,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.parity",  # ADR-1661 section 6 step 3
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.release_approval",  # ADR-1821
@@ -563,6 +565,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.waiting",
         "read.platform.ui_health",
         "read.platform.fleet",
+        "read.platform.fleet_series",
+        "read.platform.fleet_device_series",
         "read.scope.events",
         "read.scope.removed_events",
         "read.session",

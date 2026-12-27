@@ -115,11 +115,15 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
 
 ## Signals
 
-14. **`pg_notify` inside the transaction.**
-    `events/notify.py:send` issues `pg_notify('hub_events', payload)` for every
-    stored event inside the storing transaction: PostgreSQL delivers notifications only at commit and drops them on a
-    rollback, which is exactly "after commit" for every caller (also callers whose transaction is not owned by this
-    area).
+14. **One notification per stored event, after the commit (since #3300).**
+    In a hub process the storing transaction runs no `pg_notify`: the connection keeps the notifications of its
+    transaction (`http/timing.py:TimedConnection.hold`) and hands them to the process's live bus once the transaction
+    is committed, for every caller, also one whose transaction is not owned by this area; a rollback, also one of a
+    savepoint, drops them.
+    Before, the storing statement ran `pg_notify('hub_events', payload)`.
+    PostgreSQL lets only one transaction that notified commit at a time, for the whole server and until its commit is on
+    the disk, so every commit that stored an event waited for the disk time of the others before it (ADR-1191).
+    Where no live bus runs (a command, a plain connection) the storing statement still notifies itself.
     Payload `{"org_id","scope","scope_id","scope_seq"}` (canonical JSON), never content.
     `notify.parse` checks
     it for HUB-07's bus.

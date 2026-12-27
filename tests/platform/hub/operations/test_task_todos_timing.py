@@ -25,7 +25,8 @@ on the measured pull request, each with 50 to-dos on one of the further tasks (2
 measured task's last `RECORDS` to-dos are done review to-dos, one of each record, so the measured later page of its list
 reads the run of 40 records with its rows (#2413, `review_runs`).
 The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
-the hub app, every single one held to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
+the hub app, without the client's contract checks, which run right after the timer (`Clock.time`), every single one held
+to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
 own figures of every statement of those requests (`agent_hub.http.timing`) are held to it as well. The figures go to
 the job summary of the GitHub Actions run (`timing_links.job_summary`; CI captures a passing test's output) and are
 printed for `pytest -s`, for the pull request and the inventory; a failure names each request over the bound.
@@ -55,6 +56,7 @@ from agent_hub.tasks import completion
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, SignedClient
 from tests.platform.hub.contexts.support import WK
+from tests.platform.hub.contract_checks import contracts_after, held
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
 from tests.platform.hub.orgs.support import new_id
@@ -212,11 +214,30 @@ class Clock:
         return dict(response.json())
 
     def time(self, name: str, call: Callable[[], Any]) -> Any:
-        """The answer of `call`, its time kept under `name`."""
-        started = time.perf_counter()
-        found = call()
-        self.ms[name].append((time.perf_counter() - started) * 1000)
+        """The answer of `call`, its time kept under `name`. The test client's contract checks run in full right after
+        the timer (`contracts_after`), since they are no part of the hub's call (ADR-1191 section 2): the first check of
+        a process loads every schema, about 500 ms that the first timed call carried (#3332)."""
+        with contracts_after():
+            started = time.perf_counter()
+            found = call()
+            self.ms[name].append((time.perf_counter() - started) * 1000)
         return found
+
+
+def test_the_clock_keeps_a_time_before_the_clients_contract_checks_run() -> None:
+    clock = Clock()
+    kept_before: list[int] = []
+
+    def check() -> None:
+        kept_before.append(len(clock.ms["call"]))
+
+    def call() -> str:
+        if not held(check):  # as the client's hooks do (`check_contract_request`)
+            check()
+        return "answer"
+
+    assert clock.time("call", call) == "answer"
+    assert kept_before == [1]  # the check ran, once, when the call's time was already kept
 
 
 def _registration(ops: Ops, session: str, op_type: str, field: dict[str, Any]) -> dict[str, Any]:

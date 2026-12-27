@@ -7,7 +7,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 (`agent_platform.subscriptions.owner_keys`).
 
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
-  as stored comes with the rows), each row with its label and address opened with the organization's key and its one
+  as stored comes with the rows), `providers` (how many of both lists each provider has), each row with its `provider`
+  (`claude` or `openai`), its label and address opened with the organization's key and its one
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
   subscriptions of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-24: the primary
   one first, each with its name, note, status, state and need, `same_account_as` for a second login of one account;
@@ -157,6 +158,8 @@ PROGRAM_KIND = subscriptions.PROGRAM_KIND
 """The kind of the second agent program's subscription login: a person's one primary record of it moves to the
 organization - its primary record, or a further one beside it - and back (`agent_hub.subscriptions.orgowned.
 PROGRAM_KINDS`)."""
+PROGRAM_PROVIDER = "openai"
+"""The provider family of the second program's records, for a row of a hub that names none."""
 RENEW_BEFORE_S = 1800.0
 """How long before its access token expires the elected device renews the login (`agent_runner.quota.renewal.
 RENEW_BEFORE_S`, which a test keeps equal)."""
@@ -411,7 +414,8 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
     """What a dry run and an answer show of the login: its kind, ID and version and whether it may move now - never a
     token."""
     due = _renewal_due(body, now)
-    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "version": version, "renewal_due": due is not None}
+    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "provider": PROGRAM_PROVIDER, "version": version}
+    entry["renewal_due"] = due is not None
     if due is not None:
         entry["retry_after"] = format_time(datetime.fromtimestamp(due, UTC))
     return entry
@@ -544,6 +548,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         record_id = str(row.get("id"))
         entry: dict[str, Any] = {
             "id": record_id,
+            "provider": row.get("provider", subscriptions.FIRST_PROVIDER),
             "version": row.get("version"),
             "state": row.get("state"),
             "need": row.get("need"),
@@ -576,10 +581,12 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         header = record.get("header") if isinstance(record, dict) else {}
         header = header if isinstance(header, dict) else {}
         kas = {"id": header.get("id"), "version": header.get("version")}
+    program = _program_list(account, org, answer, keys)
     listed: dict[str, Any] = {
         "org_id": org,
+        "providers": subscriptions.provider_counts([*shown, *program]),
         "subscriptions": shown,
-        "program_subscriptions": _program_list(account, org, answer, keys),
+        "program_subscriptions": program,
         "rotation_due": answer.get("rotation_due") is True,
     }
     if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
@@ -624,7 +631,12 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
         record, header = item.get("record"), _header(item)
         # a record without an ID is named by the placeholder of an unknown one in its sentence
         record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
-        entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
+        entry: dict[str, Any] = {
+            "kind": item.get("kind"),
+            "id": header.get("id"),
+            "provider": item.get("provider", PROGRAM_PROVIDER),
+            "version": header.get("version"),
+        }
         entry.update({name: item[name] for name in ("primary", "state", "need") if name in item})
         try:
             owned = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
@@ -658,23 +670,24 @@ def _domain(value: str) -> str:
 
 
 def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
-    """The caller's own further subscriptions whose address ends in `@domain`, opened with its `CK` (label and
-    address only are kept)."""
+    """The caller's own further subscriptions whose address ends in `@domain`, opened with its `CK` (provider, label
+    and address only are kept)."""
     found = []
     for meta in subscriptions.listed(account):
         if meta["primary"]:
             continue
+        shown = {"id": meta["id"], "provider": meta.get("provider", subscriptions.FIRST_PROVIDER)}
         try:
             _version, body = _open(account, meta["id"], None)
         except subscriptions.Unverifiable as error:
-            found.append({"id": meta["id"], "unverifiable": error.code})
+            found.append({**shown, "unverifiable": error.code})
             continue
         email = body.get("email")
         name = body.get("name")
         body.pop("mailbox", {}).clear()
         body.clear()
         if isinstance(email, str) and email.lower().endswith(f"@{domain}"):
-            found.append({"id": meta["id"], "name": name, "email": email})
+            found.append({**shown, "name": name, "email": email})
     return found
 
 
@@ -821,7 +834,9 @@ def _transfer_one(account: Account, org: str, record_id: str, *, dry_run: bool) 
         _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
-    entry = {"id": record_id, "name": body.get("name"), "email": body.get("email")}
+    # `open_own` takes a record of the first program's kind only
+    entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
+    entry.update(name=body.get("name"), email=body.get("email"))
     body.pop("mailbox", {}).clear()
     body.clear()
     if dry_run:
@@ -865,7 +880,9 @@ def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any
     """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
     had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
     another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
-    of #2266, finding 10)."""
+    of #2266, finding 10). Each entry names its `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27),
+    null when the hub names none: an older one, or a record that is gone."""
+    providers = {str(item.get("subscription_id")): item.get("provider") for item in items if isinstance(item, dict)}
     reasons = {
         str(item.get("subscription_id")): item.get("reason")
         for item in items
@@ -874,7 +891,8 @@ def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any
     found: list[dict[str, Any]] = []
     for entry in moved:
         stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
-        found.append(entry if stored is None else {**entry, "reason": stored})
+        reason = {} if stored is None else {"reason": stored}
+        found.append({**entry, "provider": providers.get(entry["id"]), **reason})
     return found
 
 
@@ -1039,7 +1057,7 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     return epoch, key
 
 
-ROTATED_AT_ONCE = 222
+ROTATED_AT_ONCE = 100
 """The most records of one `POST .../credentials/rotate`; more go in parts (ADR-1882, "Built: a limit per program")."""
 PART_RECORDS = 100
 """The most records of one part (`org-credentials-rotation-records.request.json`)."""
@@ -1158,7 +1176,8 @@ def register(tree: Tree, group: Any) -> None:
         group,
         "org",
         org_list,
-        "the subscriptions of an organization you are an admin of (every admin sees and manages them alike)",
+        "the subscriptions of an organization you are an admin of, Claude and ChatGPT, and how many per provider (every"
+        " admin sees and manages them alike)",
         example="agent-platform subscriptions org --org <org_id>",
         words="organisation abos firma admin verwalten organization subscriptions company admin manage",
     )

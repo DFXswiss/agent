@@ -5,7 +5,9 @@
 It reads `docs/platform/test-results.csv` with its entries (`scripts/list_entries.py`), the definition
 `tests/platform/heavy-suites.json` and the source of the tests (`scripts/heavy_tests.py`), and starts no test. It needs
 no dependency of the project. The release `staging` -> `main` requires it (ADR-2559), and the release gate runs it
-there; for `develop` -> `staging` a person may start it, and it holds nothing.
+there. The light check of `develop` judges the same rows earlier (`platform-pr-check`, step "The two lists of the
+release gate"); on a pull request into `develop` that step posts them as the check `heavy test rows`, which is no light
+check (ADR-3478).
 
 With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
 data: nothing of the commit is run, and a symbolic link in it stays a plain file.
@@ -265,6 +267,19 @@ def fetched(commit: str, url: str, into: Path) -> Path:
     return into
 
 
+def read(root: Path) -> tuple[Mapping[str, Any], Any, Any]:
+    """The rows of the result file of the repository `root`, its definition and its tests; an error of `run` for a file
+    that cannot be read or has another form."""
+    definition = heavy.load(root)
+    file = root / results.RESULTS.relative_to(results.ROOT)
+    # the bytes: reading as text would turn other line ends into the ones of the script
+    text = file.read_bytes().decode("utf-8")
+    if results.text_of(results.table(text), results.apart(text)) != results.completed(text):
+        why = "a row twice, the order, the blank lines or the line ends"
+        raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
+    return results.held(file), definition, heavy.tests_of(root, definition)
+
+
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check that every heavy test run has a fresh pass.")
     parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
@@ -286,15 +301,7 @@ def run(args: argparse.Namespace, root: Path, empty: Path, now: datetime | None)
             clear(args.json)
         if args.commit is not None:
             root = fetched(args.commit, args.url, empty)
-        definition = heavy.load(root)
-        # the bytes: reading as text would turn other line ends into the ones of the script
-        text = (root / results.RESULTS.relative_to(results.ROOT)).read_bytes().decode("utf-8")
-        file_rows = results.table(text)
-        if results.text_of(file_rows, results.apart(text)) != results.completed(text):
-            why = "a row twice, the order, the blank lines or the line ends"
-            raise results.ReportError(f"not as `scripts/last_test_results.py` writes it ({why})")
-        rows = results.held(root / results.RESULTS.relative_to(results.ROOT))
-        inventory = heavy.tests_of(root, definition)
+        rows, definition, inventory = read(root)
         verdict = judge(rows, definition, inventory, now or datetime.now(UTC).replace(microsecond=0))
         if args.json:
             write(args.json, document(verdict))

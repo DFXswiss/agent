@@ -1,7 +1,8 @@
 """U-HUB-usage (ADR-103 section 6, ADR-1191): the token use of a subscription per UTC hour
-(`hub.subscription_usage_hour`), from which `shared` of `GET /v1/me/subscriptions` sums a running week. The trigger adds
-every write of the five-minute rows, also one of the previous hub code; the back-fill sums the hours stored before it,
-one per transaction, and never waits for a writer; the answer is the same before, during and after it."""
+(`hub.subscription_usage_hour`), from which `shared` of `GET /v1/me/subscriptions` sums a running week and
+`GET /v1/me/subscriptions/usage` its spans. The trigger adds every write of the five-minute rows, also one of the
+previous hub code; the back-fill sums the hours stored before it, one per transaction, and never waits for a writer;
+the answer is the same before, during and after it."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.auth.jobs import USER_ROWS
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.subscriptions import jobs, usagehours
 from agent_hub.subscriptions.outbox import slot_of
@@ -20,7 +22,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_shared import _shared
-from tests.platform.hub.usage.test_subscription_usage import _record, _use
+from tests.platform.hub.usage.test_subscription_usage import _record, _usage, _use
 
 Json = dict[str, Any]
 SUMS = "sum(requests), sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_write_tokens)"
@@ -40,6 +42,10 @@ WRITE = (
     " VALUES (%s, %s, %s, %s, %s, %s, 1, %s, 2, 3, 4) ON CONFLICT (credential_id, slot, user_id, session_id)"
     " DO UPDATE SET requests = hub.subscription_usage.requests + 1,"
     " input_tokens = hub.subscription_usage.input_tokens + EXCLUDED.input_tokens"
+)
+IN_SPAN = (
+    f"SELECT user_id::text, count(DISTINCT session_id), {SUMS} FROM hub.subscription_usage"
+    " WHERE credential_id = %s AND slot >= %s AND slot < %s GROUP BY 1 ORDER BY 1"
 )
 MARK = "SELECT filled_from, filled_to FROM hub.subscription_usage_hour_fill"
 
@@ -146,6 +152,44 @@ def test_the_answer_is_the_same_before_during_and_after_the_back_fill(meter: Met
     assert (_enter(meter), _step(meter)) == (False, False)
     used.write(used.reader, 0, 500)
     assert used.equal(end)
+
+
+def test_a_span_of_the_usage_route_equals_its_five_minute_rows(meter: Meter, used: Used) -> None:
+    """`GET /v1/me/subscriptions/usage` with `period=range`: every person's figures are those of the five-minute rows
+    before, during and after the back-fill, wherever the mark and the hours lie in the span."""
+    now = meter.hub.clock()
+    hour = usagehours.hour_of(now) - timedelta(hours=3)
+    # one hour with a row before, two in and one after the span inside it, the last at the excluded end
+    for minute, person in ((5, used.writer), (10, used.reader), (20, used.writer), (40, used.writer)):
+        meter.execute(WRITE, *used.values(person, 0, 0)[:5], hour + timedelta(minutes=minute), 100 + minute)
+    used.history()
+    spans = {
+        "the mark of 40 hours inside": (now - timedelta(hours=100), now),
+        "all before that mark": (now - timedelta(hours=120), now - timedelta(hours=60)),
+        "ends in the middle of a past hour": (hour - timedelta(hours=30), hour + timedelta(minutes=20)),
+        "within one hour": (hour + timedelta(minutes=10), hour + timedelta(minutes=40)),
+        "whole hours": (hour - timedelta(hours=20), hour),
+    }
+
+    def check() -> None:
+        for name, (since, until) in spans.items():
+            asked = f"period=range&since={format_time(since)}&until={format_time(until)}"
+            [entry] = _usage(used.reader, asked)["subscriptions"]
+            found = sorted(
+                (person["user_id"], person["sessions"], *(person[count] for count in usagehours.COUNTS))
+                for person in entry["people"]
+            )
+            wanted = meter.rows(IN_SPAN, used.record, slot_of(since), until)
+            assert found == wanted, name
+            assert [row[0] for row in found] == sorted((used.writer.id, used.reader.id)), name
+
+    check()
+    assert _enter(meter) is True
+    for _ in range(40):
+        assert _step(meter) is True
+    check()
+    assert jobs.fill_usage_hours(_context(meter)) == 8 * 24 - 40
+    check()
 
 
 def test_the_back_fill_sums_the_subscriptions_that_serve_sessions_alone(

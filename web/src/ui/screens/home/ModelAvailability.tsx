@@ -5,11 +5,12 @@
 // below the other over the full width (`NetFreeChart` in its compact form): "Net free over time" and "Token use per
 // hour", with one switch of the range and one time axis for both, first the last 24 hours.
 //
-// The figures come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`,
+// The figures come from the reads the list `/subscriptions/all` makes, with the same rights (`useSubscriptionsRead`,
 // `useTokenUse`); no figure of its own: the share is the hub's headline, the counts and the release the hub's totals of
 // the category (rule E-58). While the reads run the card says "Loading the subscriptions…", a failed read its reason
 // with "Reload"; a user without a subscription sees the empty text of that page and the token use per hour alone, with
-// its own switch of the range, as there. The hours are asked for beside the figures, and the chart's code
+// its own switch of the range, as there. A platform admin also sees the chart "GitHub quota" below them, over the same
+// period (`GitHubQuotaChart`, the owner's order of 2026-12-27). The hours are asked for beside the figures, and the chart's code
 // beside both: nothing of the page waits for them, and a failed read of the hours is that chart's line only.
 import '../../../core/i18n/lazy/home';
 import { useId, useState } from 'react';
@@ -17,14 +18,16 @@ import { Link } from 'react-router-dom';
 import { dayClock } from '../../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { overviewCounts } from '../../../core/subscriptions/overview-view';
+import { workspaceOf } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE, historyRange } from '../../../core/subscriptions/summary';
 import { CARD } from '../../calm/Card';
 import { useChartCode } from '../../charts/Chart';
+import { GitHubQuotaChart, useGitHubQuota } from '../../subscriptions/GitHubQuotaChart';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, TokenUseSection, useSubscriptionsRead } from '../../subscriptions/NetFree';
 import { useTexts } from '../../subscriptions/texts';
 import { useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
+import { usePlatformAdmin } from '../platform-fleet/usePlatformAdmin';
 
 /** A quiet link among the tools of a card's head (the prototype's "AI subscriptions"). */
 const CARD_TOOL =
@@ -38,8 +41,10 @@ export function useAvailabilityRead() {
   const [foresee, onForesee] = useState(true);
   const state = useSubscriptionsRead(rangeId, false);
   const use = useTokenUse(historyRange(rangeId));
+  // the hub answers the quota to platform admins alone: nobody else asks for it
+  const quota = useGitHubQuota(usePlatformAdmin() === true, historyRange(rangeId).id);
   useChartCode();
-  return { ...state, rangeId, onRange, foresee, onForesee, use };
+  return { ...state, rangeId, onRange, foresee, onForesee, use, quota };
 }
 
 export function ModelAvailability({
@@ -52,9 +57,10 @@ export function ModelAvailability({
   const { t, locale } = useTexts();
   const titleId = useId();
   const { page, now, rangeId, onRange, use } = state;
-  const at = page === null ? null : (state.read.summary?.at ?? null);
+  // the page holds the figures of the summary, so both are there or neither (`useSubscriptionsRead`)
+  const at = page === null ? null : state.read.summary!.at;
   const timeZone = localTimeZone();
-  const workspace = page === null ? null : overviewCounts(page.entries, page.variant, page.asking).workspace;
+  const workspace = page === null ? null : workspaceOf(page.variant);
   const headline = workspace?.headline ?? null;
   const clock = (unixMs: number) => dayClock(unixMs, { locale, timeZone, now });
   return (
@@ -87,6 +93,7 @@ export function ModelAvailability({
               {t('subscriptions.empty')}
             </p>
             <TokenUseSection rangeId={rangeId} onRange={onRange} use={use} testId={`${testId}.charts`} compact />
+            <GitHubQuotaChart state={state.quota} />
           </>
         )}
         {page !== null && page.entries.size > 0 && (
@@ -136,6 +143,7 @@ export function ModelAvailability({
               testId={`${testId}.charts`}
               use={use}
               compact
+              below={(axis) => <GitHubQuotaChart state={state.quota} axis={axis} />}
             />
           </>
         )}

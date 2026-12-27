@@ -8,7 +8,8 @@ and delete it. Further records are created without the mark and never get it.
 An organization's records of the second program (`openai_subscription`, ADR-1882) are read by the same functions: their
 readings are kept with the record (`subscription_quota`), those of its primary one too.
 
-- `subscription_meta(identity)`: the `subscription_meta` object.
+- `subscription_meta(identity)`: the `subscription_meta` object, with the provider family of the record's kind
+  (`provider_of`; no statement of its own).
 - `answer(identity)`: the body of `GET /v1/subscriptions/{id}` and `GET /v1/device/subscriptions/{id}`.
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
@@ -28,7 +29,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   `limits.own_key`) or for an unreadable reading an older device reported without a need; null when it needs nothing.
   `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
-  one read (the subscriptions of other owners of the list and the summary, ADR-703).
+  one read (the subscriptions of other owners of the list and the summary, ADR-703); `readings_for(...)` those of any
+  records, primary ones too (the usage overview).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`), by the one rule of
   `agent_hub.subscriptions.shared.released_in` (ADR-788), each with the organizations it is released for.
@@ -40,7 +42,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
   family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
-  their newest readings in one read, the rows of "My subscriptions" of the second agent program
+  their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
 """
 
@@ -60,6 +62,7 @@ from agent_hub.credentials.eligibility import eligible_users, org_key_owners
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
+    SUBSCRIPTION_KINDS,
     Identity,
     identity_of,
     load_identity,
@@ -76,12 +79,22 @@ from agent_hub.subscriptions.shared import released_in
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
+IS_SUBSCRIPTION = "c.kind IN (" + ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS)) + ")"
+"""SQL over the record `c`: it is a subscription. A row that keeps the ID of a subscription without a foreign key (a
+decision, a transfer's item, a tier) joins the record with it: the ID of a deleted one may be another record's now."""
+
+
+def provider_of(kind: str) -> str:
+    """The provider family of a subscription record by its kind (`SUBSCRIPTION_KINDS`), as every list names it
+    (`provider`)."""
+    return PROVIDER if kind == SUBSCRIPTION else KIND_FAMILIES[kind]
 
 
 def subscription_meta(identity: Identity) -> dict[str, Any]:
     """The `subscription_meta` object."""
     return {
         "id": str(identity.id),
+        "provider": provider_of(identity.kind),
         "owner_id": str(identity.owner.id),
         "primary": identity.primary,
         "version": identity.version,
@@ -182,6 +195,19 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     if not records:
         return {}
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
+
+
+def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, bool]]) -> dict[UUID, dict[str, Any]]:
+    """The newest readings of any subscription records, by record (as `reading_of` gives each; a record without one is
+    missing), each given with its owner and whether it is the primary one. The further ones are read at once. An owner
+    has one primary record and it serves its owner's sessions alone, so a list holds the caller's and, rarely, one of
+    another owner that was a further one when the caller used it: each is read on its own."""
+    found = readings_of(connection, [record for record, _owner, primary in records if not primary])
+    for record, owner, primary in records:
+        reading = _primary_reading(connection, owner) if primary else None
+        if reading is not None:
+            found[record] = reading
+    return found
 
 
 PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", "unreadable", "manual"
@@ -338,6 +364,8 @@ FAMILY_READING = (
 FAMILY_KINDS = {"openai": "openai_subscription"}
 """A further program's family -> the kind of its owner's subscription login (`QuotaBody.family`)."""
 KIND_FAMILIES = {kind: family for family, kind in FAMILY_KINDS.items()}
+PROVIDER = "claude"
+"""The provider family of the first program's records (`SUBSCRIPTION`)."""
 
 
 def store_family_reading(
@@ -390,33 +418,37 @@ def family_reading(connection: Connection, owner: UUID | str, family: str) -> di
 @dataclass(frozen=True)
 class FamilyRecord:
     """The owner's own subscription login of a further program's family (`family_records`): the family, the stored
-    record and its newest reading as `rows_for` names a reading (None before the first one)."""
+    record, its newest reading as `rows_for` names a reading (None before the first one) and the stored need of the
+    measuring device (`agent_hub.subscriptions.need`, None without one)."""
 
     family: str
     identity: Identity
     reading: dict[str, Any] | None
+    need: dict[str, Any] | None = None
 
 
 FAMILY_RECORDS = (
     "SELECT "
     + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
-    + ", q.windows, q.unreadable, q.fetched_at, q.device_id FROM hub.credential c"
+    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, n.cause, n.blocker, n.since FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
+    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id"
     " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary ORDER BY c.kind"
 )
-"""Every own subscription login of a further program's family of the owner with its newest reading, in one read
-(`family_records`): one record per kind and owner (`credential_owner_primary`)."""
+"""Every own subscription login of a further program's family of the owner with its newest reading and its stored
+need, in one read (`family_records`): one record per kind and owner (`credential_owner_primary`)."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     """The owner's own subscription logins of the further programs' families (`FAMILY_KINDS`), by kind, each with its
-    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`): the rows of
+    newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`, `windows`) and its stored
+    need: the rows of
     "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
-        windows, unreadable, fetched, device = row[width:]
+        windows, unreadable, fetched, device, cause, blocker, since = row[width:]
         reading = (
             None
             if fetched is None
@@ -427,7 +459,8 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
-        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading))
+        wanted = None if cause is None else need.body(cause, blocker, since)
+        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, wanted))
     return found
 
 

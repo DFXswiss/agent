@@ -90,7 +90,8 @@ def device_view(connection: Connection, device_id: UUID | str, root_key: bytes) 
 
 def device_view_read(connection: Connection, device_id: UUID | str, root_key: bytes) -> DeviceView:
     """`device_view` from one statement (`logs.member_orgs_at_head`: the platform log's head and the device's
-    organizations), for the device's reads of the pull request records (ADR-1191); the same view."""
+    organizations), for the device's reads of the pull request records and its outbox pushes (ADR-1191); the same
+    view."""
     device = str(device_id)
     head, orgs = logs.member_orgs_at_head(connection, device)
     return _view(connection, device, logs.platform_state_at(connection, root_key, head), orgs)

@@ -11,6 +11,7 @@
   "reads.all": "like the person",
   "name": "Name",
   "operations": "Allowed operation types",
+  "operations.search": "Search operation types",
   "save": "Save",
   "cancel": "Cancel",
   "delete": "Delete",

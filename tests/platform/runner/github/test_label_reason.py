@@ -14,13 +14,14 @@ from __future__ import annotations
 import asyncio
 import json
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_runner.github import label_ci
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.failures import HUB_REASONS, hub_reason
+from agent_runner.operations.pipeline import Pipeline
 from agent_runner.subagents import guest_features
 
 from ..operations.kit import OKit
@@ -78,7 +79,8 @@ AT_1243 = [comment(REVIEWED), comment(HEAD, second=True, comment_id=2)]
 
 def test_the_refusal_of_1128_at_1243_names_the_missing_review_1_of_the_current_head() -> None:
     facts = read(Client(AT_1243))
-    assert facts.registration() == {"requested": True, "present": False, "review1": False}  # the hub refused on it
+    # the hub refused on it
+    assert facts.registration() == {"requested": True, "present": False, "review1": False, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED], "unwritable": False}  # Review 2 is no Review 1
     text = label_ci.message("github.update_pull_request", facts.registration(), facts.detail(), REPO, 1128)
     assert text.startswith(
@@ -94,7 +96,7 @@ def test_a_review_1_comment_of_the_current_head_lets_ci_through() -> None:
     """The task's own draft with a defect-free Review 1 on its current head (#1128 after 12:51Z) gets `ci`: the facts
     name it, and the hub accepts them (`hub/operations/test_labels.py`)."""
     facts = read(Client([*AT_1243, comment(HEAD, comment_id=3)]))
-    assert facts.registration() == {"requested": True, "present": False, "review1": True}
+    assert facts.registration() == {"requested": True, "present": False, "review1": True, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED, HEAD], "unwritable": False}
 
 
@@ -126,7 +128,7 @@ def test_a_review_1_of_the_current_head_by_a_poster_without_write_access_is_name
     alone = [person(HEAD, "forker", 4)]
     for comments, reviewed in ((alone, []), ([comment(REVIEWED), *alone], [REVIEWED])):
         facts = read(Permissions(comments))
-        assert facts.registration() == {"requested": True, "present": False, "review1": False}
+        assert facts.registration() == {"requested": True, "present": False, "review1": False, "person": False}
         assert facts.detail() == {"head": HEAD, "reviewed": reviewed, "unwritable": True}
         text = label_ci.message("github.update_pull_request", facts.registration(), facts.detail(), REPO, 1128)
         assert text.startswith(
@@ -139,7 +141,7 @@ def test_a_review_1_of_the_current_head_by_a_poster_without_write_access_is_name
 
 def test_a_review_1_of_the_current_head_by_a_writer_counts_after_one_by_a_poster_without_write_access() -> None:
     facts = read(Permissions([person(HEAD, "forker", 4), person(HEAD, "maintainer", 5)], writers=("maintainer",)))
-    assert facts.registration() == {"requested": True, "present": False, "review1": True}
+    assert facts.registration() == {"requested": True, "present": False, "review1": True, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": [HEAD], "unwritable": True}
 
 
@@ -163,6 +165,20 @@ def test_every_refusal_of_the_label_names_its_reason(
     assert reason in text
 
 
+@pytest.mark.parametrize(
+    ("body", "sentence"),
+    [('["waits-for:dev-one"]', label_ci.PERSON_REFUSED), ('["ci"]', "Label ci not added: a web request never adds")],
+)
+def test_the_refusal_of_a_web_request_names_the_label_it_sends(body: str, sentence: str) -> None:
+    """A web request notes no facts of its labels in its pre-check, so the refusal reads them from its parameters."""
+    params = {"url": f"https://api.github.com/repos/{REPO}/issues/1/labels", "method": "POST", "body": body}
+    op = cast(Any, SimpleNamespace(type="web.request", params=params, checked={}))
+    decision = cast(Any, SimpleNamespace(state="rejected", error_code="label_forbidden"))
+    error = Pipeline._refusal(cast(Any, None), op, decision)
+    assert error["code"] == "label_forbidden"
+    assert error["message"].startswith(sentence)
+
+
 def test_a_new_issue_names_no_number() -> None:
     """Review 1 of #1145 at 3178c4b4: a new issue has no number yet - the message named `#None`."""
     text = label_ci.message(
@@ -178,7 +194,7 @@ def test_a_new_issue_names_no_number() -> None:
 
 def test_comments_that_do_not_read_leave_the_reason_unknown() -> None:
     facts = read(Client(None))
-    assert facts.registration() == {"requested": True, "present": False, "review1": None}
+    assert facts.registration() == {"requested": True, "present": False, "review1": None, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": None, "unwritable": False}
 
 

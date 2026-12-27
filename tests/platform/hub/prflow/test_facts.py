@@ -13,7 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import holds, hubfacts, review_columns
-from agent_hub.automerge.rules import draft_hold
+from agent_hub.automerge.rules import checks, draft_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
@@ -56,6 +56,22 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
     # only the verdict on A38 is red: no light check failed, so nothing is re-run
     assert facts.assessment_of(replace(CLASSED, checks="failure", red_checks=False), NOW).light == "pending"
     assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "pending"
+
+
+@pytest.mark.parametrize(
+    ("red", "state", "light"),
+    [(False, "success", "passed"), (True, "failure", "failed"), (False, "pending", "pending")],
+)
+def test_the_rows_of_the_heavy_runs_are_no_light_check(red: bool, state: str, light: str) -> None:
+    """ADR-3478: the red check of the rows holds Ready and the merge, and the light checks are judged without it."""
+    draft = replace(CLASSED, checks="failure", red_checks=True, draft=True)
+    kept = {checks.LIGHT_ALONE: {"red": red, "checks": state}}
+    found = facts.assessment_of(draft, NOW, kept)
+    assert (found.light, found.heavy_rows_open) == (light, True)
+    assert (found.ready_allowed, found.merge_allowed) == (False, False)
+    assert not facts.assessment_of(replace(draft, draft=False), NOW, kept).merge_allowed
+    assert facts.assessment_of(replace(draft, light_missing=True), NOW, kept).light == ("failed" if red else "missing")
+    assert facts.assessment_of(draft, NOW).heavy_rows_open is False
 
 
 def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None:
@@ -573,13 +589,14 @@ def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner
     assert planned(comment_only, 0, records=True) == []
 
 
-def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_window(
+def test_a_start_the_hub_never_ran_is_planned_again_after_the_live_window(
     owner: psycopg.Connection[Any],
 ) -> None:
     """Limit 3 of the order of #2441: a marked start `prflow.dispatch` holds (no provider, another organization, the
     scope unknown) is never claimed; two minutes after it was planned the missing start is an error (`ask`,
-    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
-    planner recovers it once and then asks a person (`ask`, `ci_lost`): held within bounds, never silent."""
+    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it never left the hub, so the planner records
+    the start again, each window once, as long as the head still wants it; red before 2026-12-27, when it counted as
+    carried out (`ci_recover`, then `ci_lost`) and a repository without a recovery got no start at all."""
     _comment_only, record_only = _record_only(owner)
     _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
     planned, _start = _planner(owner, (record_only,))
@@ -588,8 +605,10 @@ def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_w
     assert planned(record_only, start.START_SECONDS - 1, records=True) == []
     assert planned(record_only, start.START_SECONDS, records=True) == [("ask", start.NOT_STARTED, "shadow", None)]
     assert planned(record_only, window - 1, records=True) == []  # held: the job may still run it
-    assert planned(record_only, window + 1, records=True) == [("ci_recover", None, "live", "true")]
-    assert planned(record_only, 2 * window + 2, records=True) == [("ask", "ci_lost", "shadow", None)]
+    again = [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, window + 1, records=True) == again
+    assert planned(record_only, 2 * window, records=True) == []  # the second one is held as well
+    assert planned(record_only, 2 * window + 2, records=True) == again
 
 
 def test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it(
@@ -937,6 +956,7 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     _red_check(owner, pull, "cancel older runs", 43)
     _red_check(owner, pull, "agent/hub", 44, kind="status")
     _red_check(owner, pull, "agent/light-checks", 46, kind="status")
+    _red_check(owner, pull, checks.HEAVY_ROWS, 47, kind="status")
     assert limited() == (41, 42)
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it

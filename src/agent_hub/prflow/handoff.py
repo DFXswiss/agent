@@ -9,8 +9,8 @@ An outcome per intent:
 
 - `needs_person`: a release step (`needs_person` true). The queue refuses a release base for the hub's own paths, and a
   release stays a person's request through the Agent; nothing is called.
-- `unlinked`: no open task links the pull request (`hub.core_pull_task`), so it has no workgroup; it stays a person's
-  request.
+- `unlinked`: the pull request has no link auto-merge would still take (`agent_hub.merging.requests.OPEN_LINK`: owned by
+  an open task, without an outcome and not ended), so no workgroup orders its merge; it stays a person's request.
 - `enqueued`: the queue took the request, or answered the first request of the same key (a repeated pass).
 - `refused:<reason>`: the queue refused it - `not_open`, `base_mismatch`, `stale_head` (the reader's row moved since the
   plan), `duplicate` (a live request of the pull request exists, a person's for example), `frozen`, `request_invalid`
@@ -36,11 +36,10 @@ from .store import Pull
 
 ORIGIN = requests.COORDINATOR
 _WORKGROUP = (
-    "SELECT t.wg_id FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
-    " WHERE ct.repo_id = %s AND ct.number = %s AND t.state <> 'closed' ORDER BY ct.at DESC, ct.id DESC LIMIT 1"
+    f"SELECT l.wg_id FROM {requests.OPEN_LINK.format(repo='%s', number='%s')} ORDER BY ct.at DESC, ct.id DESC LIMIT 1"
 )
-"""The workgroup of the newest open task linked to the pull request: a closed task orders no merge, as auto-merge takes
-no link of one (`agent_hub.automerge.store.Link.candidate`)."""
+"""The workgroup of the newest involvement of a link auto-merge would still take: a closed task orders no merge, and
+neither does a task that only read the pull request, which holds no link of it."""
 
 
 def workgroup(connection: Any, pull: Pull) -> UUID | None:

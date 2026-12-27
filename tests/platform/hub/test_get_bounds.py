@@ -432,6 +432,9 @@ BOUNDS: dict[str, str] = {
     "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
+    # ADR-3035: one point per step of the range, at most 360 (the contracts' maxItems)
+    "/v1/platform/fleet/series": "capped:360",
+    "/v1/platform/fleet/{device}/series": "capped:360",
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
     # ADR-2032 S1: at most 50 hooks and the newest 50 open gaps; S3a: the mirror's outcomes by name at most 100
     # (`ghmirror.figures.MAX_DELIVERIES`), its other lists closed by the contract's enums
@@ -441,6 +444,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/github-capacity": "structural: at most 168 hours per GitHub identity and resource",
     # ADR-1914 addendum: one identity, at most 24 hours with at most 25 endpoints, callers and tasks each
     "/v1/platform/github-capacity/breakdown": "capped:1800",
+    # ADR-1914: at most 50 identities (quota.MAX_IDENTITIES) with one value in each of at most 360 steps
+    "/v1/platform/github-quota": "structural: at most 50 GitHub identities with 360 steps each",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
@@ -473,15 +478,16 @@ BOUNDS: dict[str, str] = {
     # ended ones, `cut` when older ended orders exist
     "/v1/workgroups/{wg}/merge-orders": "capped:150",
     # ADR-1660: every open merge grant (at most `merging.grants.MAX_OPEN`, 200) and the newest `ENDED_SHOWN` (100)
-    # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either
-    "/v1/workgroups/{wg}/merge-grants": "capped:300",
-    "/v1/workgroups/{wg}/merge-requests": "capped:600",
+    # revoked ones; the newest `LIVE_SHOWN` (500) live merge requests and the newest 100 ended ones; `cut` for either;
+    # pages with a parameter (`merging.pages`)
+    "/v1/workgroups/{wg}/merge-grants": "paged",
+    "/v1/workgroups/{wg}/merge-requests": "paged",
     # ADR-1821: the newest `release.approvals.SHOWN` (20) release requests of one pull request, each with at most two
     # approvals (`key_used` beyond one per key) and its one merge request
     "/v1/workgroups/{wg}/release-approvals": "capped:20",
     # ADR-1821 section 12: the kept facts of one pull request, at most `release.overview.SHOWN_PULLS` (200) of its pull
-    # requests and `SHOWN_CHECKS` (300) of its checks
-    "/v1/workgroups/{wg}/release-overview": "capped:300",
+    # requests and `SHOWN_CHECKS` (300) of its checks; with `part` pages of one of its lists (`release.parts`)
+    "/v1/workgroups/{wg}/release-overview": "paged",
     "/v1/orgs/{org}/merge-freeze": ONE,
     # ADR-1892: an organization holds at most `records.MAX_SUBSCRIPTIONS` (200) further records of each agent program,
     # its own and its pending items (`orgowned.start_transfer`), and one primary record of the second one: 401
@@ -498,8 +504,8 @@ BOUNDS: dict[str, str] = {
     # HUB-MERGE-REQUESTS.md: one pull request's tree, at most three levels of `mergepolicy.tree.WIDTH` (10) entries
     "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions": ONE,
     # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and
-    # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist
-    "/v1/orgs/{org}/merge-managers": "capped:200",
+    # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist; pages with a parameter
+    "/v1/orgs/{org}/merge-managers": "paged",
     "/v1/orgs/{org}/pr-intents": "capped:200",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
