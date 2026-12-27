@@ -5,6 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): the hub switch `AGENT_HUB_CAPACITY_MOVE` named below is removed; a new subagent of a closed or strained parent device always goes to a device with room (ADR-631 §7).
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the size of a session VM the slots are counted from (`VM_CPUS`, `VM_MEMORY_MIB`) is the hub's `vm_size`, sent in the device state's `decisions`.
 Amended by [ADR-2431](2431-multi-session-routes-place-after-the-answer.md) (2026-12-24, ADR-1191): §6: a change of a task's placement (`PUT /v1/tasks/{task}/placement`) stores the choice and answers; the scheduler's worker re-places the waiting sessions of the workgroup right after the answer, by the same rule, and the job `scheduler.reschedule` within 15 s when the worker did not.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): `vm_slots_total`, `vm_slots_free`, `sessions_per_vm` and `vms_max` left the heartbeat; the hub drops those of an older runner and bounds no VM's room by them.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no

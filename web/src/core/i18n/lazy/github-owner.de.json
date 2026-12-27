@@ -172,5 +172,21 @@
   "entry.at": "Gelaufen",
   "entry.measured": "Gemessen",
   "entry.ignored-until": "Ignoriert bis",
-  "entry.due-at": "Fällig"
+  "entry.due-at": "Fällig",
+  "by-repo.title": "Ignoriert je Repository",
+  "by-repo.table.info": "Ignorierte Messungen sind Antwortzeiten. Ignorierte Tests sind Testläufe der Liste und Tests, die der Code selbst überspringt; eine übersprungene Gruppe zählt einmal, ein nur unter einer Bedingung übersprungener Test zählt nicht. Die Listen sind die von develop. Die übersprungenen Tests zählt der Hub im Hintergrund auf develop, ohne develop auf dem Standard-Branch.",
+  "by-repo.measurements": "Ignorierte Messungen",
+  "by-repo.tests": "Ignorierte Tests",
+  "by-repo.measurements.link": "{count} ignorierte Messungen von {repo}",
+  "by-repo.tests.link": "{count} ignorierte Tests von {repo}",
+  "by-repo.none": "hier nicht geführt",
+  "by-repo.unread": "noch nicht gelesen",
+  "by-repo.running": "wird gelesen",
+  "by-repo.waiting": "neuerer Stand folgt",
+  "by-repo.failed": "letztes Lesen schlug fehl",
+  "marker.skip": "im Code übersprungen",
+  "marker.todo": "im Code erst geplant",
+  "marker.fixme": "im Code als defekt übersprungen",
+  "marker.failing": "Fehlschlag im Code erwartet",
+  "entry.skipped": "ignoriert, auch im Code"
 }

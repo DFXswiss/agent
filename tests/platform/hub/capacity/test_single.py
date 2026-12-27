@@ -1,12 +1,11 @@
 """U-HUB-capacity (single): one more VM of a size on a device by its own CPU, RAM and disk (ADR-2928), never by a number
-of VMs: full by one of the three it takes none, with room for the size it takes it whatever the old count says, and a
-VM placed since the measurement holds its three resources beside the new one."""
+of VMs: full by one of the three it takes none, with room for the size it takes it, and a VM
+placed since the measurement holds its three resources beside the new one."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
 import pytest
 
@@ -22,23 +21,21 @@ FITTING = {"cpus": 8, "memory_free_mib": 4096, "disk_container_free_mib": RESERV
 """The figures of a device that holds two VMs of one core by its RAM and by its disk."""
 
 
-def device(
-    figures: dict[str, int] | None = None, *, used: int | None = 0, slots: int = 0, **capacity: Any
-) -> Candidate:
-    """A device with the reported `figures`, `used` percent of its CPU in use and the old count `slots`."""
+def device(figures: dict[str, int] | None = None, *, used: int | None = 0) -> Candidate:
+    """A device with the reported `figures` and `used` percent of its CPU in use."""
     reported = FITTING if figures is None else figures
     return Candidate(
         device_id="01900000-0000-7000-8000-00000000000a",
         online=True,
-        capacity=Capacity.of({"vm_slots_total": slots, "vm_slots_free": slots, **reported, **capacity}),
+        capacity=Capacity.of(reported),
         cores=reported.get("cpus", 0),
         load=None if used is None else Load(score=used, measured_at=NOW, cpu_use_pct=used),
     )
 
 
-def test_a_device_with_room_for_the_size_takes_it_although_the_count_says_zero() -> None:
-    assert short(device(slots=0), "M6", 1) == ""
-    assert short(device(slots=0), "M6", 1, held=[1]) == ""
+def test_a_device_with_room_for_the_size_takes_it() -> None:
+    assert short(device(), "M6", 1) == ""
+    assert short(device(), "M6", 1, held=[1]) == ""
 
 
 @pytest.mark.parametrize(
@@ -52,10 +49,8 @@ def test_a_device_with_room_for_the_size_takes_it_although_the_count_says_zero()
     ],
     ids=["cpu", "memory", "memory-queued", "disk-container", "disk-work-volume"],
 )
-def test_a_device_full_by_one_resource_takes_nothing_whatever_the_count_says(
-    figures: dict[str, int], used: int, expected: str
-) -> None:
-    assert short(device(figures, used=used, slots=59), "M6", 1) == expected
+def test_a_device_full_by_one_resource_takes_nothing(figures: dict[str, int], used: int, expected: str) -> None:
+    assert short(device(figures, used=used), "M6", 1) == expected
 
 
 @pytest.mark.parametrize(
