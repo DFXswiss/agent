@@ -7,7 +7,7 @@ The request service (RUN-09) verifies, decrypts and routes the requests, keeps a
 the responses. The handlers here never log or answer a secret: no token, code, URL, password or credential body.
 
 `claude.login` (root body `{mode: "manual"|"automatic"}`, follow-up `{code}`; KOR-69, ADR-090 section 2: the root body
-may add `subscription_id` - the further subscription the login fills, a new ID creates it -, `name` and `note` (taken
+may add `subscription_id` - the subscription the login fills, a new ID creates it -, `name` and `note` (taken
 for the record; an existing one keeps its own unless given) and, for `automatic`, `email` - the address to sign in with
 instead of the mailbox's own; a malformed one of them is `upstream_error`):
 
@@ -21,9 +21,10 @@ and stores nothing.
 - `manual` (setup-token relay, section 11.2): start the login command (`relay.LoginSession`), response 1
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
   read the token, store the `claude_subscription` credential `{token, email, kind:"setup_token"}` under the owner's
-  `CK` (`credentials.cache.put`, the primary record; with `subscription_id` `credentials.subscriptions.store_login`,
-  which keeps the record's name, note and use; a read or write lost in transport is sent again after `RESPOND_DELAYS`,
-  KOR-18, so a completed login is not discarded for one lost request), final `{step:"done"}` to the follow-up.
+  `CK` (`credentials.cache.put`, the record the form without an ID means; with `subscription_id`
+  `credentials.subscriptions.store_login`, which keeps the record's name, note and use; a read or write lost in
+  transport is sent again after `RESPOND_DELAYS`, KOR-18, so a completed login is not discarded for one lost request),
+  final `{step:"done"}` to the follow-up.
 - `automatic` (section 11.3): needs `LOGIN_AUTOMATION=on` (config default per device kind) and the owner's `mailbox`
   credential (`credential_missing` without one). Progress responses, then the code is typed without a follow-up and
   the final `{step:"done", email}` names the mailbox address the subscription signed in with. When the automation is
@@ -143,7 +144,7 @@ async def _fail(flow: Flow, code: str, to: FollowUp | None = None, *, shape: str
 
 @dataclass(frozen=True)
 class Stored:
-    """What a further subscription's record already holds: its address and its own mailbox (ADR-100 section 1)."""
+    """What a subscription's record already holds: its address and its own mailbox (ADR-100 section 1)."""
 
     email: str | None
     mailbox: tuple[Mailbox, str] | None
@@ -208,12 +209,12 @@ def _target(body: Mapping[str, object]) -> dict[str, object]:
 
 
 async def _stored(flow: Flow, record_id: object) -> Stored | None:
-    """The address and own mailbox of the further subscription (None when there is none or it cannot be read)."""
+    """The address and own mailbox of the subscription (None when there is none or it cannot be read)."""
     if not isinstance(record_id, str):
         return None
     try:
         found = await subscriptions.fetch(flow.context, record_id)
-        if found is None or found.primary or found.owner != flow.user:
+        if found is None or found.owner != flow.user:
             return None
         async with subscriptions.opened(flow.context, found) as body:
             email, box = body.get("email"), body.get("mailbox")
@@ -660,7 +661,7 @@ async def mailbox_check(flow: Flow) -> None:
             if given is None:
                 raise Failed("upstream_error")
             mailbox, _email = given
-        elif record_id is not None:  # the own mailbox of a further subscription (KOR-73, ADR-100 section 1)
+        elif record_id is not None:  # the own mailbox of the subscription (KOR-73, ADR-100 section 1)
             stored = await _stored(flow, record_id)
             if stored is None or stored.mailbox is None:
                 raise Failed("credential_missing")

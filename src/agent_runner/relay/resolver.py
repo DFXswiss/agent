@@ -10,17 +10,16 @@
   (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
   its organization's subscription comes as `shared` (below).
 - `shared` (`subscription`) of the second program's family (ADR-1882 as amended on 2026-12-21, like the organization's
-  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, its primary or a
-  further one, opened by that ID through the executor's credential cache with the organization's credential key
-  (`credentials.program_records`) - only while this executor holds that key -, else
-  `unreadable`; never another record and never the
+  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened by that ID
+  through the executor's credential cache with the organization's credential key (`credentials.program_records`) - only
+  while this executor holds that key -, else `unreadable`; never another record and never the
   owner's own. For a session of an admin's private organization while the hub's switch `admin_private_accesses` is on,
   the record of an organization its owner is an active admin of by this executor's verified logs (`served`,
   `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
   and only when its cached record is the ordered one. The executor's cache of the records follows the organization's
   change notice and list like that of every device that holds the organization's key
   (`credentials.program_records.reread`, `reread_regularly`; ADR-1882 as amended on 2026-12-23 and 2026-12-24).
-- `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
+- `shared` (`subscription`) of the first program: the subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
   the record's owner holds the role `operator` and the platform log grants the organization the operator's
@@ -29,7 +28,7 @@
   active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
   the sealed use must still allow it.
 - `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
-  replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
+  replaced by subscriptions with `use: pool`, which the central executor writes from the operator's central
   secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 - ADR-1027 (`program_families.KINDS`): `own` `api_key` of the family `google` - the owner's record sealed only to the
@@ -160,7 +159,7 @@ class ExecutorResolver:
 
     async def _ordered_shared(self, listed: books.Listed, kind: str) -> families.Secret | str:
         """An order `shared` (module docstring): the organization's subscription of the second program for its kind,
-        else a further subscription of the first program; without the record's ID `order_invalid`."""
+        else a subscription of the first program; without the record's ID `order_invalid`."""
         record = (listed.access or {}).get("subscription_id")
         if not isinstance(record, str):
             return orders.ORDER_INVALID

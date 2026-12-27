@@ -2,15 +2,15 @@
 `/v1/device/subscriptions`; 04-crypto.md section 4.4; 02-data-model.md section 4 `subscription_cache`).
 
 A subscription is one `claude_subscription` record of a user, named by its record ID, sealed in the user's `cred`
-scope like every record of the user. The primary record is the one of the legacy cache (`cache.py`); the further ones
-are created by this device's logins (`store_login`) and by the owner's clients.
+scope like every record of the user. Every record is an equal one: read, written, sealed again, measured and renewed by
+its ID. The hub names one of them for the forms that name no ID (`own_order`, field `unnamed`).
 
-- `fetch(context, id)`: `GET /v1/device/subscriptions/{id}` -> `{owner_id, primary, record}`, verified before it is
-  cached: the header names the asked ID, the answer's owner and the kind, the author is the owner, the owner's agent
-  or an eligible device (`cache.verify_record`), and no rollback (a version older than the cached one is
-  `version_conflict`). `404` purges the cached row; a refused record is not cached, logged and audited
-  (`runner.inbound_rejected`, source `credential`, target the record ID); other refusals and transport errors
-  propagate.
+- `fetch(context, id)`: `GET /v1/device/subscriptions/{id}` -> `{owner_id, primary, record}` (`primary`: the forms
+  without an ID mean it, `own_order`), verified before it is cached: the header names the asked ID, the answer's owner
+  and the kind, the author is the owner, the owner's agent or an eligible device (`cache.verify_record`), and no
+  rollback (a version older than the cached one is `version_conflict`). `404` purges the cached row; a refused record is
+  not cached, logged and audited (`runner.inbound_rejected`, source `credential`, target the record ID); other refusals
+  and transport errors propagate.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
   names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
@@ -23,25 +23,25 @@ are created by this device's logins (`store_login`) and by the owner's clients.
 - The `credentials` hint and the reconcile step `credentials` call `sync_owner` for every changed owner, so a changed
   use or a new login of a shared subscription reaches the pool (`model.operator`).
 - `opened(context, found)`: the decrypted body for one use (verified again); never written or logged.
-- `store_login(context, owner, id, fields, request_id)`: the login of a further subscription (ADR-090 section 2): the
+- `store_login(context, owner, id, fields, request_id)`: the login of one subscription (ADR-090 section 2): the
   current record is read (`fetch`; none: version 0), its `name`, `note` and `use` are kept unless `fields` names them,
   the new body is sealed under the newest `CK` epoch this device holds (author this device) and stored with `PUT
   /v1/device/subscriptions/{id}` while answering `request_id` (none: the platform's own login on the device that
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
-  `cache.PUT_ATTEMPTS` times. The primary record is never written here (`refused primary`): it keeps the form of the
-  endpoints from before.
-- `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is
+  `cache.PUT_ATTEMPTS` times. A record of the second program the forms without an ID mean is written through that form,
+  which hubs of every level take (`UNNAMED`, `program_records.store_login`).
+- `reseal(context, found)`: a subscription under an older epoch than the newest one this device holds is
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
 
-**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24).** An organization's further
+**The second agent program (`PROGRAM_KIND`, ADR-1882 as amended on 2026-12-24).** The
 `openai_subscription` records are kept here by record ID as well, by the same steps: every function takes the record
 `kind` (the first program's by default) and sees only rows of that kind, so no reader of one program ever meets a
 record of the other. What differs:
 
-- The record the hub gives for the form without an ID (`own_order`) is cached by that form's read (`cache.py`), which
-  hubs of every level answer: `fetch` answers it without storing a version, `sync_owner` leaves it to that read. A
-  cached record that became the one it means, or no longer is, stays cached (`own_order.point`, `release`).
+- The form without an ID (`own_order`) reads and writes the record it means as well (`cache.py`), which hubs of every
+  level answer. A cached record that became the one it means, or no longer is, stays cached (`own_order.point`,
+  `release`).
 - A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
   from the sessions that hold exactly it (a shared record of the first program is released by the pool as well,
   `model.operator`).
@@ -83,10 +83,23 @@ LIST_TARGET = "/v1/device/subscriptions"
 STATE_TARGET = "/v1/device/state"
 NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
+EVERY_API = 11
+"""`subscriptions.api` from which the hub takes the readings, the renewals and the new seals of every record by its ID,
+also of the one the forms without an ID mean (`every`)."""
+UNNAMED = "unnamed"
+"""`CredentialUnavailable("refused", UNNAMED)`: the record is written through the form without an ID (module
+docstring)."""
 STORED = "stored"
 UNPROVEN = "unproven"
 KEPT = {KIND: ("name", "note", "use", "own_sessions", "mailbox"), PROGRAM_KIND: ("name", "note")}
 """Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
+
+
+def every(desired: Mapping[str, Any] | None) -> bool:
+    """The hub measures and renews every record by its ID (`subscriptions.api >= EVERY_API` in its device state)."""
+    found = None if desired is None else desired.get("subscriptions")
+    version = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(version, int) and not isinstance(version, bool) and version >= EVERY_API
 
 
 def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, object]) -> dict[str, object]:
@@ -105,7 +118,7 @@ class Subscription:
 
     id: str
     owner: str
-    primary: bool
+    unnamed: bool
     """The hub names it for the form without an ID (`own_order`); no rank among the owner's records."""
     version: int
     record: Mapping[str, Any]
@@ -200,19 +213,18 @@ async def verify(
 
 
 def _answer(answer: Mapping[str, object]) -> tuple[str, bool, object]:
-    primary = answer.get("primary")
+    unnamed = answer.get("primary")
     try:
         owner = wire.uuid_text(answer.get("owner_id"), "subscription")
     except wire.ResponseInvalid:
         raise RecordRefused("header_invalid") from None
-    if not isinstance(primary, bool):
+    if not isinstance(unnamed, bool):
         raise RecordRefused("header_invalid")
-    return owner, primary, answer.get("record")
+    return owner, unnamed, answer.get("record")
 
 
 async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription | None:
-    """Fetch, verify and cache one record; None after a `404` (purged). The second program's record of the form without
-    an ID is answered without storing its version (module docstring)."""
+    """Fetch, verify and cache one record; None after a `404` (purged)."""
     gone: Subscription | None = None
     found: Subscription | None = None
     async with cache._fetch_lock(context, record_id, kind):
@@ -235,18 +247,15 @@ async def _fetched(
     """Verify and cache a fetched record (`fetch`); `RecordRefused` (logged and audited) when it is refused. Also the
     copy it replaced when the record moved here from another owner: it is gone for that one."""
     try:
-        owner, primary, record = _answer(answer)
+        owner, unnamed, record = _answer(answer)
         header, _key = await verify(context, record_id, owner, record, kind)
-        found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
+        found = Subscription(record_id, owner, unnamed, cast(int, header["version"]), cast(dict[str, Any], record))
         async with session(context.pool) as conn, conn.transaction():
             current = await cached(conn, record_id, kind)
-            if primary and kind != KIND:
-                await _follow(conn, found, own=True)
-                return found, None
             if current is not None and current.version > found.version:
                 raise RecordRefused("version_conflict")
             await own_order.keep(conn, owner, record_id, found.version, found.record)
-            await _follow(conn, found, own=primary)
+            await _follow(conn, found, own=unnamed)
     except RecordRefused as refused:
         _line(context, f"record_refused id={record_id} code={refused.code}")
         async with session(context.pool) as conn, conn.transaction():
@@ -264,9 +273,9 @@ async def _fetched(
 
 
 def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], frozenset[str]]:
-    """The versions of the listed records by ID, and the IDs of those the list marks as primary."""
+    """The versions of the listed records by ID, and the IDs of those the forms without an ID mean."""
     found: dict[str, int] = {}
-    primary: set[str] = set()
+    unnamed: set[str] = set()
     for item in wire.array(answer.get("subscriptions"), "subscriptions"):
         data = wire.obj(item, "subscriptions")
         if wire.uuid_text(data.get("owner_id"), "subscriptions") != owner:
@@ -274,8 +283,8 @@ def _listed(owner: str, answer: Mapping[str, object]) -> tuple[dict[str, int], f
         record_id = wire.uuid_text(data.get("id"), "subscriptions")
         found[record_id] = wire.seq(data.get("version"), "subscriptions", 1)
         if data.get("primary") is True:
-            primary.add(record_id)
-    return found, frozenset(primary)
+            unnamed.add(record_id)
+    return found, frozenset(unnamed)
 
 
 async def sync_owner(context: Any, owner: str, kind: str = KIND) -> bool:
@@ -316,25 +325,22 @@ async def sync_listed(
     query = f"{LIST_TARGET}?owner_id={owner}" + ("" if kind == KIND else f"&kind={kind}")
     try:
         answer = await cache._sync(context).client.request("GET", query)
-        listed, primary = _listed(owner, answer)
+        listed, unnamed = _listed(owner, answer)
     except (HubRefusal, HubTransportError, wire.ResponseInvalid) as exc:
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
         return None
     async with session(context.pool) as conn:
-        # the second program's record of the form without an ID is left to that form's read (module docstring)
         items = await cached_of(conn, owner, kind)
         for item in items:
-            if item.id in listed and item.primary != (item.id in primary):
-                await _follow(conn, item, own=item.id in primary)
-        held = {item.id: item.version for item in items if kind == KIND or not item.primary}
+            if item.id in listed and item.unnamed != (item.id in unnamed):
+                await _follow(conn, item, own=item.id in unnamed)
+        held = {item.id: item.version for item in items}
     if kind != KIND and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
-        if kind != KIND and record_id in primary:
-            continue  # the form without an ID reads it (module docstring)
         if held.get(record_id, 0) >= version:
             continue
         try:
@@ -343,7 +349,7 @@ async def sync_listed(
             detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
             _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
             cache.read_failed(context, owner, exc)
-    return listed, primary
+    return listed, unnamed
 
 
 async def _open(context: Any, found: Subscription) -> dict[str, Any]:
@@ -443,15 +449,17 @@ async def store_login(
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
-    """Write the login of a further subscription (module docstring); the stored version. Without `request_id` the
+    """Write the login of one subscription (module docstring); the stored version. Without `request_id` the
     platform's own login of the measuring device (`login.unattended`)."""
     for _attempt in range(cache.PUT_ATTEMPTS):
         current = await cache._transient(context, lambda: fetch(context, record_id, kind), delays, sleep, "read")
         kept: dict[str, object] = {}
         version = 0
         if current is not None:
-            if current.primary or current.owner != owner:
-                raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
+            if current.owner != owner:
+                raise CredentialUnavailable("refused", "owner")
+            if current.unnamed and kind != KIND:
+                raise CredentialUnavailable("refused", UNNAMED)
             async with opened(context, current) as previous:
                 kept = kept_fields(kind, previous, fields)
             version = current.version
@@ -468,9 +476,9 @@ async def store_login(
 
 
 async def reseal(context: Any, found: Subscription) -> bool:
-    """Seal a further subscription under the newest epoch this device holds (module docstring); True when written."""
+    """Seal a subscription under the newest epoch this device holds (module docstring); True when written."""
     newest = await cache.newest_epoch(context, found.owner)
-    if found.primary or newest is None or found.epoch >= newest:
+    if newest is None or found.epoch >= newest:
         return False
     try:
         async with opened(context, found) as body:

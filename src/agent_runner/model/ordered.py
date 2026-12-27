@@ -182,11 +182,10 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
 async def _program_org(env: Any, desired: Desired, order: Order, choice: selection.Choice, family: str) -> Resolved:
     """The organization's subscription of a further program's family on the direct path (ADR-1882 amendment of
     2026-12-23: held, released and opened like the organization's first-program subscriptions): the session's
-    organization's record of the family's subscription kind the order names (`subscription_id`), its primary or a
-    further one, opened by that ID with the organization's credential key this device holds
-    (`program_records.opened`); else `unreadable` - never another record and never the owner's own. Without an
-    organization or a record ID the order is `order_invalid`. For a session of an admin's private organization
-    while the hub's switch `admin_private_accesses`
+    organization's record of the family's subscription kind the order names (`subscription_id`), opened by that ID with
+    the organization's credential key this device holds (`program_records.opened`); else `unreadable` - never another
+    record and never the owner's own. Without an organization or a record ID the order is `order_invalid`. For a session
+    of an admin's private organization while the hub's switch `admin_private_accesses`
     is on, the record of an organization its owner is an active admin of by this device's verified logs serves as well
     (`hosted.private_served`, ADR-1907; inventory AP-01), opened the same way with that organization's credential key
     and only when it is exactly the ordered record - asked only after the session's own organization, as before."""

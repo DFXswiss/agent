@@ -44,14 +44,13 @@ an older version of the same one.
 
 Purges call the listeners registered with `subscribe(context, listener)` (`listener(owner, kind, record_id)`, the ID of
 the purged record, None when its header names none), so the model gateways (RUN-12) can withdraw a deleted credential
-from the sessions that hold exactly it (05 section 2.6); a purged further record of the second program calls them too
-(`subscriptions.purge`). Before the cached record
-is deleted, the listeners of `subscribe_before_purge(context, listener)` get its decrypted body for one use
-(`listener(owner, kind, body)`), so the GitHub area can revoke a token the platform minted (`github.revoke`, KOR-40);
-a record that does not open is skipped with a fact line, and a failing listener changes nothing. Every record cached
-by `fetch` or `put` calls the listeners of `subscribe_stored(context, listener)`, so operations held for the owner's
-GitHub connection are checked again at once (KOR-25, 05-runner.md section 12 step 3).
-"""
+from the sessions that hold exactly it (05 section 2.6); a purged record by its ID calls them too
+(`subscriptions.purge`). Before the cached record is deleted, the listeners of `subscribe_before_purge(context,
+listener)` get its decrypted body for one use (`listener(owner, kind, body)`), so the GitHub area can revoke a token the
+platform minted (`github.revoke`, KOR-40); a record that does not open is skipped with a fact line, and a failing
+listener changes nothing. Every record cached by `fetch` or `put` calls the listeners of `subscribe_stored(context,
+listener)`, so operations held for the owner's GitHub connection are checked again at once (KOR-25, 05-runner.md section
+12 step 3). """
 
 from __future__ import annotations
 
@@ -477,7 +476,7 @@ async def _fetched(context: Any, sync: SyncRuntime, owner: str, kind: str, recor
 
 ORG_KINDS = ("openai_subscription",)
 """The kinds a form without an ID reads for an organization too (ADR-1882 as amended on 2026-12-21, the hub's
-`records.ORG_PRIMARY_KINDS`): the organization's subscription of the second agent program, read like an owner's record
+`records.ORG_PROGRAM_KINDS`): the organization's subscription of the second agent program, read like an owner's record
 under the organization's credential key. Its other records of the kind are read by record ID
 (`subscriptions.PROGRAM_KIND`, `program_records`)."""
 

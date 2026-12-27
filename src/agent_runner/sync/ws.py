@@ -209,7 +209,7 @@ FEATURES = (
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
 ways of "Connect GitHub" it can run (`features`, KOR-65), so a device without them offers only an existing token;
 `prompt.withdraw` - the withdrawal of waiting prompts through `prompt_queue.withdrawn` of the device state (ADR-083
-section 3); `subscriptions` - `claude.login` for further subscriptions (`subscription_id`, `name`, `note`, `email`;
+section 3); `subscriptions` - `claude.login` for subscriptions (`subscription_id`, `name`, `note`, `email`;
 ADR-094 section 2), so clients send those fields only to such a device;
 `agent.profiles` - the rights profiles of the section `agent_profiles` (ADR-094 section 3); `platform.analysis` - the
 session read tools `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics` (ADR-097 section 3), so the

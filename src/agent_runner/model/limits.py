@@ -11,7 +11,7 @@ the runner are stripped (ADR-538 section 6).
 What is left here is naming and measurement:
 
 - an **access key** names one access of this device: `own:<owner_id>` (the owner's own Claude subscription),
-  `operator:<entry>` (a token file of the operator's subscriptions or a further subscription `sub-<record ID>`) and
+  `operator:<entry>` (a token file of the operator's subscriptions or a subscription `sub-<record ID>`) and
   `dfxkey:<device_id>` (the limited DFX key of an org device, ADR-081 section 7); `access_key(env, session, bound)` is
   the key of a session's current access, None for one that has none (an API key, the platform key of a platform
   device);

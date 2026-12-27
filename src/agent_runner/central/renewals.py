@@ -1,7 +1,7 @@
 """Pending renewals between a runner device and the central executor (rule E-62, ADR-538 section 6, step P2;
 05-runner.md section 10.6b; hub side `agent_hub.central.renewals`, 04-crypto.md section 4.15c).
 
-A renewal of a further subscription holds the provider's new refresh token in `runner.subscription_renewal` until the
+A renewal of a subscription holds the provider's new refresh token in `runner.subscription_renewal` until the
 hub confirmed the record's next version (`quota.renewal`, ADR-092 section 2). Once the hub says the measurement runs
 centrally (`central.functions` names `measurement`), it accepts that write only from the measuring central executor.
 

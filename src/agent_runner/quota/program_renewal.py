@@ -8,7 +8,7 @@ amendment of 2026-12-23, `agent_hub.credentials.routes`) -, and `cache` keys the
 owner's ID, so the record is opened and sealed under the organization's key.
 
 **One renewing party.** The provider rotates the refresh token with every renewal, so two devices that renew the same
-login would revoke each other's tokens. As for the first program's further subscriptions, only the device the hub
+login would revoke each other's tokens. As for the first program's subscriptions, only the device the hub
 names for the owner in `quota_poll_owners` renews (`further.owners`; task `quota`, `ProgramRenewer.tick`), and only
 towards a hub that accepts the renewal write (`subscriptions.api >= RENEWAL_API`): **the provider is never asked to
 rotate a token while the write path does not exist.**
@@ -39,9 +39,9 @@ openai_subscription`:
    current record decides, as in `quota.renewal`: does it still hold the refresh token the renewal replaced (the
    owner or a renewal changed another field), or was it refused meanwhile (`relogin: "renewal_refused"`, a renewal of
    another device that lost the race), the new tokens are merged into it (its other fields win), sealed for its version
-   and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row, a primary one
-   as a further one only on proof, as in `quota.renewal`: after `forbidden` or `not_found` (for a primary
-   one also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a
+   and kept for the next try; otherwise a newer login won and the row goes. A gone record drops the row, but
+   only on proof, as in `quota.renewal`: after `forbidden` or `not_found` (for a write without an ID
+   also `REPLACED`) the owner's list decides (`_kept`, `subscriptions.held_at_hub`), and an empty list only from a
    hub that serves the kind. A record the list names, a list that was not read, a hub below `program_records.API` (it
    lists no records of this kind), a transport error, any other refusal or a missing key keep the row for the next
    tick, logged with the reason.
@@ -49,29 +49,32 @@ openai_subscription`:
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"`, but only while
    the current record still holds the refused refresh token. Any other answer is tried again after `renewal.RETRY_S`.
 
-**An organization's records by ID** (ADR-1882 as amended on 2026-12-24). An organization holds a primary record and
-further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the place of another
-record's. For the further ones (`Slot.record`), only towards a hub of `program_records.API`:
+**Every record by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). Every record is renewed on its own by the
+same steps, and no pending renewal ever takes the place of another record's. By its ID (`Slot.record`) is renewed:
+towards a hub of `subscriptions.EVERY_API` every record of a person and of an organization; towards one of
+`program_records.API` every record of an organization but the one the form without an ID means, which that hub takes
+only through that form (`Slot.record` None), as it takes a person's one record; towards an older one none. For those by
+ID:
 
 - pending renewals are written on every tick, also for an organization this device no longer renews for, as the first
   program's (`quota.further`); the record is read and written by its ID (`subscriptions.fetch`, `put_sealed` without a
   request, `PUT /v1/device/subscriptions/{id}`);
-- the organization's list is read every `POLL_S` (and on its change notice, `credentials.reconcile`); between two lists
+- the owner's list is read every `POLL_S` (and on its change notice, `credentials.reconcile`); between two lists
   the cached version decides whether a renewal is due, so a record costs no call of the hub until then; a record under
   an older key epoch is sealed again (`subscriptions.reseal`, one try per `POLL_S`);
 - a device that holds the organization's key but does not renew its records reads the list every `POLL_S` as well, and
-  at once after a start of the daemon, and the primary record when the list shows a change of it (`_follow`,
+  at once after a start of the daemon (`_follow`,
   `program_records.reread_regularly`): its sessions open the cached records, and a change whose notice it missed
   reaches it no other way. It only reads.
 
 **What a record needs** (`quota.need`, design point 4 of the amendment): this device reads no quota of these records,
-but it opens them, so it reports for each record of an organization by its ID when it needs a login - the renewal was
-refused (`renewal_failed`), or a login without a refresh token ends or has ended -, with the blocker `manual`: an admin
-logs it in. The item is `quota {owner_id, subscription_id, unavailable: true, fetched_at, need}`; it is sent when the
-need changes and for each new version while there is one, and once without `need` when the record needs nothing (also
-at first sight after a start of the daemon), which clears it at the hub.
+but it opens them, so it reports for each record of `Slot.record`'s owners by its ID when it needs a login - the renewal
+was refused (`renewal_failed`), or a login without a refresh token ends or has ended -, with the blocker `manual`: its
+owner, of an organization an admin, logs it in. The item is `quota {owner_id, subscription_id, unavailable: true,
+fetched_at, need}`; it is sent when the need changes and for each new version while there is one, and once without
+`need` when the record needs nothing (also at first sight after a start of the daemon), which clears it at the hub.
 
-Unlike the first program's further subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
+Unlike the first program's subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
 the central executor yet: this login's record is an owner record of the device's cache, whose central measurement the
 hub has not announced (an open point of PR-A/B).
 """
@@ -103,13 +106,13 @@ RENEWAL_API = 7
 (`contracts/api/device-state.response.json`, `contracts/changes/second-program-direct-access.md`)."""
 TOKEN_FIELDS = ("token", "refresh_token", "expires_at")
 REPLACED = "request_invalid"
-"""The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
+"""The hub's refusal of a write without an ID whose record is not the stored one (`agent_hub.credentials.records`)."""
 
 
 @dataclass(frozen=True)
 class Slot:
     """One record this device renews, by the endpoint that reads and writes it: the one without an ID (`record` None),
-    or, of an organization, the one by record ID."""
+    or the one by record ID."""
 
     owner: str
     record: str | None = None
@@ -124,7 +127,7 @@ class Slot:
 
 @dataclass(frozen=True)
 class Step:
-    """A step over all records of an organization: the walk of the further ones (`further`) or the report of the needs
+    """A step over all records of an owner: the walk of those by ID (`records`) or the report of the needs
     (`need`). Its failure has a retry time of its own, so it never pauses the renewal of a record."""
 
     owner: str
@@ -193,9 +196,10 @@ async def pending(context: Any, owner: str) -> Pending | None:
     return None
 
 
-async def pending_further(context: Any) -> list[Pending]:
-    """The pending renewals of the other records of every organization, the oldest first."""
-    return [item for item, own in await _rows(context) if not await _unnamed(context, item, own)]
+async def pending_by_id(context: Any, *, every: bool) -> list[Pending]:
+    """The pending renewals written by record ID, the oldest first: all of them towards a hub that takes `every` record
+    by its ID, else those of the records of organizations the form without an ID does not mean."""
+    return [item for item, own in await _rows(context) if every or not await _unnamed(context, item, own)]
 
 
 async def _keep(context: Any, item: Pending) -> None:
@@ -261,48 +265,56 @@ class ProgramRenewer:
     context: Any
     client: ClientFactory = default_client
     retry_at: dict[str, float] = field(default_factory=dict)
-    """`Slot.key` (the owner of a primary record, the ID of a further one) or `Step.key` -> when what failed may be
+    """`Slot.key` (the record ID, for the form without one the owner) or `Step.key` -> when what failed may be
     tried again."""
     listed: dict[str, float] = field(default_factory=dict)
-    """Organization -> the time of its last list."""
+    """Owner -> the time of the last list of its records."""
     reseal_after: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a re-seal may be tried again."""
     facts: dict[str, tuple[int, need.Facts]] = field(default_factory=dict)
-    """Record ID of an organization -> (version, what its renewal and the judgement of its need read)."""
-    primary: dict[str, str] = field(default_factory=dict)
-    """Owner -> the ID of its primary record as last read."""
-    further: dict[str, list[str]] = field(default_factory=dict)
-    """Organization -> the IDs of its further records as last read."""
+    """Record ID -> (version, what its renewal and the judgement of its need read)."""
+    unnamed: dict[str, str] = field(default_factory=dict)
+    """Owner -> the ID of the record renewed through the form without an ID, as last read."""
+    named: dict[str, list[str]] = field(default_factory=dict)
+    """Owner -> the IDs of its records renewed by ID, as last read."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it)."""
     by_id: bool = False
     """The hub of the last tick lists the records of this kind (`program_records.API`), so its list can prove one gone
     (`_kept`)."""
+    every: bool = False
+    """The hub of the last tick takes the renewal of every record by its ID (`subscriptions.every`)."""
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         if not accepted(desired):
             return  # no write path: never rotate at the provider (module docstring)
         by_id = self.by_id = program_records.api(desired)
+        self.every = subscriptions.every(desired)
         if by_id:
-            for waiting in await pending_further(self.context):
+            for waiting in await pending_by_id(self.context, every=self.every):
                 await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
         named = owners(desired)
         seen: set[str] = set()
         for owner in named:
-            await self._guarded(Slot(owner), now, self.renew(owner, now))
-            if by_id and await program_records.is_org(self.context, owner):
-                walk, report = Step(owner, "further"), Step(owner, "need")
-                if not self._waits(walk, now):
-                    await self._guarded(walk, now, self._further(owner, now))
-                primary, further = self.primary.get(owner), self.further.get(owner, [])
-                records = further if primary is None else [primary, *further]
-                if not self._waits(report, now):
-                    await self._guarded(report, now, self._report(owner, records, now))
-                seen.update(records)
+            if not self.every:
+                await self._guarded(Slot(owner), now, self.renew(owner, now))
+            if self.every or (by_id and await program_records.is_org(self.context, owner)):
+                seen.update(await self._records(owner, now))
         others = [org for org in await program_records.holding(self.context) if org not in named] if by_id else []
         for org in others:
-            await self._guarded(Step(org, "records"), now, self._follow(org, now))
+            await self._guarded(Step(org, "list"), now, self._follow(org, now))
         self._forget(set(named), seen, set(others))
+
+    async def _records(self, owner: str, now: float) -> list[str]:
+        """Renew the owner's records by ID and report what each record of the owner needs; their IDs."""
+        walk, report = Step(owner, "records"), Step(owner, "need")
+        if not self._waits(walk, now):
+            await self._guarded(walk, now, self._walk(owner, now))
+        unnamed, named = None if self.every else self.unnamed.get(owner), self.named.get(owner, [])
+        records = named if unnamed is None else [unnamed, *named]
+        if not self._waits(report, now):
+            await self._guarded(report, now, self._report(owner, records, now))
+        return records
 
     async def _follow(self, org: str, now: float) -> None:
         """The records of an organization this device does not renew, read again every `POLL_S` (module docstring)."""
@@ -323,7 +335,7 @@ class ProgramRenewer:
         last list stays for the organizations it only follows (`others`)."""
         for org in [name for name in self.listed if name not in named | others]:
             del self.listed[org]
-        per_owners: tuple[dict[str, Any], ...] = (self.primary, self.further)
+        per_owners: tuple[dict[str, Any], ...] = (self.unnamed, self.named)
         for per_owner in per_owners:
             for owner in [name for name in per_owner if name not in named]:
                 del per_owner[owner]
@@ -333,7 +345,8 @@ class ProgramRenewer:
                 del per_record[record_id]
 
     async def renew(self, owner: str, now: float, *, force: bool = False) -> bool:
-        """Renew the owner's primary login when it is due (module docstring); True when a new version was written."""
+        """Renew the login of the form without an ID when it is due (module docstring); True when a new version was
+        written."""
         slot = Slot(owner)
         if self._waits(slot, now):
             return False
@@ -349,15 +362,16 @@ class ProgramRenewer:
         if not self._waits(item.slot, now):
             await self._flush(item, now)
 
-    async def _further(self, owner: str, now: float) -> None:
-        """The further records of an organization (module docstring): list, seal again, renew when due."""
+    async def _walk(self, owner: str, now: float) -> None:
+        """The owner's records renewed by ID (module docstring): list, seal again, renew when due."""
         if now - self.listed.get(owner, float("-inf")) >= POLL_S:
             self.listed[owner] = now
             await subscriptions.sync_owner(self.context, owner, KIND)
         async with store_session(self.context.pool) as conn:
-            items = [item for item in await subscriptions.cached_of(conn, owner, KIND) if not item.primary]
-        self.further[owner] = [item.id for item in items]
-        waiting = {item.id for item in await pending_further(self.context)}
+            held = await subscriptions.cached_of(conn, owner, KIND)
+        items = [item for item in held if self.every or not item.unnamed]
+        self.named[owner] = [item.id for item in items]
+        waiting = {item.id for item in await pending_by_id(self.context, every=self.every)}
         for item in items:
             slot = Slot(owner, item.id)
             if item.id not in waiting and not self._waits(slot, now):
@@ -381,12 +395,12 @@ class ProgramRenewer:
             await self._renew(slot, now)
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
-        """Report what each record of an organization needs (module docstring)."""
+        """Report what each record of an owner needs (module docstring)."""
         for record_id in records:
             known = self.facts.get(record_id)
             if known is None:
                 continue
-            version, wanted = known[0], need.judge_primary(known[1], now, refused=False)
+            version, wanted = known[0], need.judge_manual(known[1], now, refused=False)
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue
@@ -413,8 +427,9 @@ class ProgramRenewer:
         found = await subscriptions.fetch(self.context, slot.record, KIND)
         if found is None or found.owner != slot.owner:
             return None
-        if found.primary:
-            raise cache.CredentialUnavailable("refused", "primary")  # never written by its ID: the row is kept
+        if found.unnamed and not self.every:
+            # this hub takes it through the form without an ID only: the row is kept
+            raise cache.CredentialUnavailable("refused", subscriptions.UNNAMED)
         return found.record
 
     async def _write(self, slot: Slot, sealed: Mapping[str, Any], version: int) -> int | None:
@@ -428,7 +443,7 @@ class ProgramRenewer:
             record = await self._fetch(slot)
             if record is None:
                 if slot.record is None:
-                    self.primary.pop(slot.owner, None)
+                    self.unnamed.pop(slot.owner, None)
                 return False
             for waiting, _own in await _rows(self.context):
                 if waiting.id == _record_id(record):  # stored under another slot: its token is used up at the provider
@@ -441,7 +456,7 @@ class ProgramRenewer:
         try:
             version = int(record["header"]["version"])
             if slot.record is None:
-                self.primary[slot.owner] = _record_id(record)
+                self.unnamed[slot.owner] = _record_id(record)
             self.facts[_record_id(record)] = (version, need.facts(body))
             expiry = renewal.expires(body)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
@@ -540,7 +555,7 @@ class ProgramRenewer:
     async def _kept(self, item: Pending, exc: Exception) -> str | None:
         """None when the record a write failed for is provably gone (module docstring, step 4), else what the log line
         of the kept row says about it. A hub below `program_records.API` lists no records of this kind, so its list is
-        not asked: it would prove nothing. The write of a primary record names no ID: when another record took its
+        not asked: it would prove nothing. The write of the form without an ID names no ID: when another record took its
         place, the hub refuses it as `REPLACED`."""
         asked = subscriptions.NOT_HELD if item.slot.record is not None else (*subscriptions.NOT_HELD, REPLACED)
         if getattr(exc, "code", None) not in asked:

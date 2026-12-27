@@ -38,7 +38,7 @@ The hub decides which model access a session runs on; this device carries the or
 - `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
   session; marked as reported only once the item is stored, `unreported` for a transaction that did not commit) and
   `access_observation`, only towards a hub that decides.
-- `provisioned` / `version_at`: the version of the further subscription record each session's gateway holds, since
+- `provisioned` / `version_at`: the version of the subscription record each session's gateway holds, since
   when, and the one of the same record before it (`Memory.versions`), so that a `401`, `403` or `402` names the
   version the gateway held when the guest journaled the answer (`record_version`, ADR-818 section 6, amendment
   2026-12-14). The device measures and reports it; the hub judges the refusal by it.
@@ -286,7 +286,7 @@ class Refusal:
 
 @dataclass(frozen=True)
 class Version:
-    """The version of the further subscription record (`entry`, `sub-<record ID>`) a session's gateway holds, since
+    """The version of the subscription record (`entry`, `sub-<record ID>`) a session's gateway holds, since
     when (`since`, the wall time of the provisioning that put it there) and the version of the same record it held
     before and since when (`former`, `former_since`; None: none of that record)."""
 
@@ -302,7 +302,7 @@ class Memory:
     """Per daemon: the orders of child sessions from their registration answers and the models those orders were
     decided for (`models`, kept and dropped with them), the refusals already reported (session ID -> `seq`), the
     `seq` of the order each session's gateway was last provisioned under, the record version it holds (`Version`, a
-    further subscription only) and the refused orders of the starts and resumes that take the hub's next one
+    subscription only) and the refused orders of the starts and resumes that take the hub's next one
     (`Refusal`)."""
 
     children: dict[str, Order | None] = field(default_factory=dict)
@@ -500,7 +500,7 @@ MAX_VERSION = 2**31 - 1
 
 def provisioned(context: Any, session_id: str, operator: tuple[str, tuple[int, ...]] | None, at: float) -> None:
     """The gateway of a session was provisioned at `at` (wall time) from the pool entry `operator` (name and identity
-    of `model.access.Stamp.operator`, None: no entry of the pool): for a further subscription (`sub-<record ID>`,
+    of `model.access.Stamp.operator`, None: no entry of the pool): for a subscription (`sub-<record ID>`,
     whose identity carries the record version, `model.operator`) the version it holds now is kept with the version of
     the same record it held before (`Version`); for any other access nothing is kept. A provisioning of the version
     it holds already changes nothing: the gateway held that version all along."""
@@ -520,7 +520,7 @@ def provisioned(context: Any, session_id: str, operator: tuple[str, tuple[int, .
 def version_at(context: Any, session_id: str, at: float) -> int | None:
     """The record version the session's gateway held at `at` (wall time): the one it holds now when it got that at
     `at` or before, else the one of the same record it held before when it got that one at `at` or before
-    (`Version.former`); None for a gateway that holds no further subscription, or none known at that time. A
+    (`Version.former`); None for a gateway that holds no subscription, or none known at that time. A
     measurement of what the gateway held, nothing judged."""
     held = memory(context).versions.get(session_id)
     if held is None:

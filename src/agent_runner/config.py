@@ -34,7 +34,7 @@ DEFAULT_HOME = "~/" + DEFAULT_HOME_RELATIVE
 DEFAULT_LOGIN_ARGV = ("claude", "setup-token")
 DEFAULT_SUBSCRIPTION_LOGIN_ARGV = ("claude", "auth", "login", "--claudeai")
 LOGIN_SANDBOXES = ("vm", "process", "container")
-"""The full login of a further subscription (ADR-092 section 1); `--email <address>` is appended when known."""
+"""The full login of a subscription (ADR-092 section 1); `--email <address>` is appended when known."""
 CONTAINER_SANDBOX = "container"
 """`LOGIN_SANDBOX=container`: one container per login on the central executor's Linux host (`login.container`; ADR-538
 section 2). It is the only setting that admits a Linux host, and only on aarch64 (`check_platform`); on macOS it is
@@ -408,9 +408,9 @@ class Config:
     workvm_template: Path | None = None
 
     subscription_login_argv: tuple[str, ...] = DEFAULT_SUBSCRIPTION_LOGIN_ARGV
-    """The full login of a further subscription (ADR-092 section 1)."""
+    """The full login of a subscription (ADR-092 section 1)."""
     claude_token_url: str = DEFAULT_CLAUDE_TOKEN_URL
-    """The token endpoint the measuring device renews further subscriptions at (ADR-092 section 2)."""
+    """The token endpoint the measuring device renews subscriptions at (ADR-092 section 2)."""
     claude_oauth_client_id: str = DEFAULT_CLAUDE_OAUTH_CLIENT_ID
     """The client ID of that renewal (the pinned Claude Code's)."""
     mac_mdm_command: Path | None = None

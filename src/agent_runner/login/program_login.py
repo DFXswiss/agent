@@ -36,8 +36,8 @@ starts. `program_login`:
    the login (`PROGRAM_REFRESH_AGE`, `codex-rs/login/src/auth/manager.rs` lines 221 and 3349).
 3. **Store.** The body is written as the owner's `openai_subscription` record under the owner's key - the user's
    `CK`, or the organization's credential key for a request naming the organization (`flow.user`) -
-   (`credentials.program_records.store_login` with the request: as the record `subscription_id`, a further one or the
-   primary one, without it as the primary one; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
+   (`credentials.program_records.store_login` with the request: as the record `subscription_id`, without it as
+   the one the form without an ID means; lost transports sent again after `RESPOND_DELAYS` like `claude.login`),
    then `{step: "done"}`.
 
 Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no end of the program before the request

@@ -74,8 +74,8 @@ A session's gateway holds the credential it was provisioned with at the start (`
   this is `ordered_target`; `bound_target` is what is left for a bound session **without an order** - a hub that
   sends none (`subscriptions.api` below 6, ADR-818 section 7: sessions that already run keep what they hold) or a
   session the device state does not list: the same entry again when this device still reads a token from it, else
-  the gateway keeps what it holds - also a further subscription whose record this device cannot open right now,
-  while the hub's list still names it for the session. The record of a further subscription a live session is bound
+  the gateway keeps what it holds - also a subscription whose record this device cannot open right now,
+  while the hub's list still names it for the session. The record of a subscription a live session is bound
   to is opened and verified whether an order names it or not (`operator.refresh_shared`): the session runs on its
   token, and only the opened record says whether its sealed use still allows the session's organization. The
   owner's record does not matter for a bound session (a purge of it does not withdraw it).
@@ -96,7 +96,7 @@ A session's gateway holds the credential it was provisioned with at the start (`
   `model.revocation`, so a session whose access the provider refused (`401`) is continued once it holds a valid one.
 - **Hand-over of a renewal** (`hand_over`, HOT-26, ADR-092 section 5): a renewal on this device puts the new token of
   a shared subscription into the pool and provisions the sessions bound to it at once, before the hub has the new
-  record version.
+  record version; the sessions on their owner's own order of the record follow once it has it (`renewed_own`).
 - **Budget refusal of new work** (`platform_budget_spent`): the organization's daily platform budget is spent; used by
   the pre-check of `subagent.request` (operation code `budget_exceeded`); new platform sessions are refused by
   `model.ordered` (session reason `budget_exceeded`).
@@ -829,7 +829,7 @@ def _not_served(
     env: SessionEnv, session: LocalSession, pool: operator.Pool, name: str, orgs: frozenset[str]
 ) -> str | None:
     """`target` of a bound session none of whose organizations the pool serves any more: `ENDED` for an ended release,
-    `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a further subscription
+    `KEEP` while a list with an unreadable row leaves it unknown (ADR-788 section 4) and for a subscription
     the list still names for the session whose record could not be opened now - a failed fetch, an expired token, a
     record that does not verify right now (ADR-818 section 7: a session that already runs keeps what it holds) -,
     else None (no longer approved)."""
@@ -845,7 +845,7 @@ def _not_served(
         pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={name}")
         return KEEP
     if name not in pool.shared and (name in pool.unknown or any(pool.lists(name, org) for org in orgs)):
-        # the hub's list still names the further subscription for the session, and this device could not open its
+        # the hub's list still names the subscription for the session, and this device could not open its
         # record now (`operator.refresh_shared` opens the record a live session is bound to or holds, with or without
         # an order). Nothing is known against it: the session keeps what it holds (ADR-818 section 7)
         pool.note(f"kept:{session.id}", name, f"operator_entry_kept session_id={session.id} file={name}")
@@ -1500,6 +1500,20 @@ async def hand_over(context: Any, record_id: str, version: int, token: str, expi
     for session in await live_sessions(env, set(service.tasks), RENEWED):
         if pool.bindings.get(session.id) == name:
             await refresh(env, session)
+
+
+async def renewed_own(context: Any, record_id: str) -> None:
+    """A renewal of this device was written (`quota.renewal`): the provider revoked the former token, so the sessions
+    provisioned from the record by its owner's own order (`Stamp.record`) are provisioned from its new version now, not
+    at the next renewal."""
+    service = running_service(context)
+    if service is None:
+        return
+    stamps = provisions(context).stamps
+    for session in await live_sessions(service.env, set(service.tasks), RENEWED):
+        stamp = stamps.get(session.id)
+        if stamp is not None and stamp.record == record_id:
+            await refresh(service.env, session)
 
 
 def platform_budget_spent(context: Any, org_id: str) -> bool:

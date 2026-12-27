@@ -16,14 +16,15 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `renewal_failed`: the renewal with the refresh token failed - the provider refused it (`relogin:
     "renewal_refused"`, the record holds no token any more) or the endpoint still refuses the renewed login.
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
-  - `mailbox_missing`: the record holds no mailbox (and the owner has no single one), so the platform cannot sign in
-    by itself;
+  - `mailbox_missing`: the record holds no mailbox (and the owner has no single one, or neither its record nor its use
+    says that the single one is of this account, `login.unattended.mailbox_of`), so the platform cannot sign in by
+    itself;
   - `human_check`: the platform's own login stopped at a check for humans; only the owner can pass it (ADR-100
     section 4) - the owner's next login starts a fresh check;
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off);
-  - `manual`: the subscription's way of logging in needs its owner (the primary record, logged in through the
-    endpoints from before or the agent tool).
+  - `manual`: the subscription's way of logging in needs its owner (a record of the second program, and
+    a record measured without its ID towards an older hub).
 
 A record without token and without `relogin` was logged out by its owner (or never logged in): it needs nothing, the
 owner decides. A full login with a refresh token is renewed before its end (`renewal`), so only its failure is a cause.
@@ -115,16 +116,17 @@ def cause(found: Facts, now: float, *, refused: bool) -> str | None:
 
 
 def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None) -> Need | None:
-    """The need of a further subscription (module docstring): `mailbox` - the record or its owner holds a mailbox
-    the platform signs in with; `failed` - the blocker of the platform's last own login of this record version."""
+    """The need of a subscription the platform can sign in to (module docstring): `mailbox` - the record or its owner
+    holds a mailbox the platform signs in with; `failed` - the blocker of the platform's last own login of this record
+    version."""
     reason = cause(found, now, refused=refused)
     if reason is None:
         return None
     return Need(reason, "mailbox_missing" if not mailbox else failed)
 
 
-def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:
-    """The need of a primary record: its owner logs it in (`manual`)."""
+def judge_manual(found: Facts, now: float, *, refused: bool) -> Need | None:
+    """The need of a record only its owner logs in (`manual`)."""
     reason = cause(found, now, refused=refused)
     return None if reason is None else Need(reason, "manual")
 
@@ -154,8 +156,8 @@ WATCH = "subscription_watch"
 
 
 def watch_for(context: Any, name: str) -> Watch:
-    """The `Watch` of one poller of the daemon (`further`: the further subscriptions by record ID, `primary`: the
-    primary records by their record ID)."""
+    """The `Watch` of one poller of the daemon (`further`: `further.FurtherPoller`, `unnamed`:
+    `subscription.SubscriptionPoller`), each by record ID."""
     found = getattr(context, WATCH, None)
     if not isinstance(found, dict):
         found = {}

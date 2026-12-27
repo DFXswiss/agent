@@ -7,7 +7,7 @@ log; there is no setting of the role, ADR-820 section 3). Then it provides no VM
 capacity, keeps the login VMs of its own logins (`LOGIN_SANDBOX=vm`), and takes the credential work the hub gives
 it: the device requests
 (`claude.login`, `credential.check`, `mailbox.check`), the measurement of every subscription's quota and the renewal
-of further subscriptions. `renewals` is the hand-over of pending renewals from the runner devices to it.
+of subscriptions. `renewals` is the hand-over of pending renewals from the runner devices to it.
 
 The code of this package is the central executor's, also where it reuses handlers of other areas of
 `src/agent_runner`; on a runner device it only hands over what the hub says runs centrally.

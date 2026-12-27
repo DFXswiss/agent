@@ -1,12 +1,14 @@
-"""The platform's own login of a further subscription with a mailbox (05-runner.md section 11.7; 2026-12-01:
+"""The platform's own login of a subscription with a mailbox (05-runner.md section 11.7; 2026-12-01:
 "Abos mit hinterlegtem Postfach erneuert sie automatisch").
 
-The device that measures the owner (`quota.further.FurtherPoller`) logs a further subscription in again by itself,
+The device that measures the owner (`quota.further.FurtherPoller`) logs a subscription in again by itself,
 without a request and without a person, when it is not measurable or will not be soon (`quota.need`) and the platform
 can sign in: the record holds its own mailbox (KOR-73, ADR-100 section 1), else the owner holds the single mailbox of
-section 11.3. `login(context, item)` runs the full login of section 11.6 (`SUBSCRIPTION_LOGIN_ARGV`, `--email` with
-the address the record or the mailbox names) and drives the provider's pages with the mailbox automation
-(`login.automation`) in the login's own sandbox, as an `automatic` `claude.login` would:
+section 11.3. That one signs in to a subscription that serves the owner's own sessions only when the record names its
+address: such a login often names none, and the single mailbox may be of another account. `login(context, item)` runs
+the full login of section 11.6 (`SUBSCRIPTION_LOGIN_ARGV`, `--email` with the address the record or the mailbox names)
+and drives the provider's pages with the mailbox automation (`login.automation`) in the login's own sandbox, as an
+`automatic` `claude.login` would:
 
 - the code goes to the program at once; the login it stored is written as the record's next version
   (`credentials.subscriptions.store_login` without a request: the measuring device may write the record, ADR-092
@@ -36,6 +38,7 @@ from agent_runner.login.pages import Page
 from agent_runner.login.relay import LoginFailed, LoginSession, options
 from agent_runner.login.requests import _sandbox
 from agent_runner.login.sandbox import Sandbox, SandboxError
+from agent_runner.model import provision
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 RENEWED, HUMAN_CHECK, LOGIN_FAILED, MAILBOX_MISSING = "renewed", "human_check", "login_failed", "mailbox_missing"
@@ -62,7 +65,10 @@ async def mailbox_of(context: Any, item: Subscription) -> Plan | None:
         box = body.get("mailbox")
         own = mailbox_fields(box) if isinstance(box, dict) else None
         email = body.get("email")
+        serves_own = not provision.further(subscriptions.KIND, body)
     hint = email if isinstance(email, str) and automation.EMAIL_RE.fullmatch(email) else None
+    if own is None and hint is None and serves_own:
+        return None  # nothing says that the owner's mailbox is of this account (module docstring)
     if own is None:
         try:
             async with cache.opened(context, item.owner, "mailbox") as single:

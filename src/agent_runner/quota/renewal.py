@@ -1,7 +1,7 @@
-"""Renewal of further Claude subscriptions by the device that measures their owner (KOR-71, ADR-092 section 2;
+"""Renewal of Claude subscriptions by the device that measures their owner (KOR-71, ADR-092 section 2;
 05-runner.md section 10.6).
 
-A further subscription logged in with the full login (`kind: "oauth_login"`, `login/full_login.py`) holds a
+A subscription logged in with the full login (`kind: "oauth_login"`, `login/full_login.py`) holds a
 short-lived access token (`token`, `expires_at`) and a refresh token. The `quota` task of the device that measures
 the owner (`further.FurtherPoller`, owners of `quota_poll_owners` - never two devices at once) calls `Renewer.renew`
 for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401`:
@@ -18,7 +18,8 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    then is it written (`flush`).
 3a. **Hand-over** (HOT-26, ADR-092 section 5): the provider revoked the former access token with this answer. Before
    the write the new token goes to the sessions of this device on the record (`model.gateways.hand_over`: the pool's
-   entry `sub-<id>` and the gateways of the sessions bound to it), so they lose as little as possible; sessions on
+   entry `sub-<id>` and the gateways of the sessions bound to it), so they lose as little as possible; the sessions on
+   the owner's own order of the record take it right after the write (`model.gateways.renewed_own`); sessions on
    other devices get it with the record (hint, next refresh of the pool) and a request refused meanwhile is carried
    on by `model.revocation`. A failure of the hand-over is logged and changes nothing else.
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
@@ -232,7 +233,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
     current = await subscriptions.fetch(context, item.id)
     if current is None:
         raise CredentialUnavailable("refused", "not_found")  # no proof yet: `_failed` decides
-    if current.primary or current.owner != item.owner:
+    if current.owner != item.owner:
         await _drop(context, item.id, "gone")
         return None
     base, now = await _body(context, _record(item, base=True)), await _body(context, current)
@@ -260,6 +261,9 @@ class Renewer:
     client: ClientFactory = default_client
     retry_at: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a failed renewal may be tried again."""
+    every: bool = True
+    """The hub takes the renewal of every record by its ID (`subscriptions.every`). An older one refuses it for the
+    record the forms without an ID mean, so the provider is not asked to rotate a token nobody could store."""
 
     async def renew(self, item: Subscription, now: float, *, force: bool = False) -> bool:
         """Renew the record when its fresh version is still due (`force`: after a `401`) (module docstring); True when
@@ -271,7 +275,7 @@ class Renewer:
             return await self._flush(waiting[0], now)
         try:
             current = await subscriptions.fetch(self.context, item.id)
-            if current is None or current.primary:
+            if current is None or (current.unnamed and not self.every):
                 return False
             body = await _body(self.context, current)
         except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError) as exc:
@@ -337,9 +341,20 @@ class Renewer:
             await _keep(self.context, item)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
             await self._hand_over(current, token, expires_at)
-            return await self._flush(item, now)
+            written = await self._flush(item, now)
+            if written:
+                await self._own_sessions(current.id)
+            return written
         finally:
             answer.clear()
+
+    async def _own_sessions(self, record_id: str) -> None:
+        """The new token to this device's sessions on the owner's own order of the record (module docstring, step
+        3a)."""
+        try:
+            await gateways.renewed_own(self.context, record_id)
+        except Exception as exc:
+            _line(self.context, f"hand_over_failed id={record_id} error={type(exc).__name__}")
 
     async def _hand_over(self, current: Subscription, token: str, expires_at: str | None = None) -> None:
         """The new token to this device's sessions on the record first (module docstring, step 3a), with its end

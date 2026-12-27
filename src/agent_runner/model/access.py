@@ -15,9 +15,9 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   it opens on this device (`credentials.cache.opened_header`: cached record, else fetched on demand; verified,
   decrypted for this call only) - `MISSING` without such a record, `UNUSABLE` for a record this device cannot open (no
   `CK`), a malformed body or a hub/transport failure while fetching. An own `claude_subscription` record with the body
-  of a further subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
+  of a subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
 - `on_entry(env, desired, base, name, held)`: the provisioning of a subscription of the organization - a token file
-  of the operator or a further subscription (`model.operator`, KOR-23, ADR-052). It is reported as `subscription`
+  of the operator or a subscription (`model.operator`, KOR-23, ADR-052). It is reported as `subscription`
   like the owner's own; the session is bound to the entry (`operator.bind`) and the stamp carries the entry's name
   and identity, so the renewal follows the file;
 - `platform_body(env, org_id, key)`: the provisioning of DFX access with the organization's daily platform budget
