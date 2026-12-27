@@ -811,6 +811,8 @@ describe('the second agent program’s login on a device', () => {
     const features = ['subscriptions', 'login.program', 'login.program_options'];
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, features)] }));
     credentialsPage(t);
+    // the list of the first visit is shown until the new one, which names the mailbox, is read
+    await screen.findByTestId('credentials.item.mailbox');
     fireEvent.click(await screen.findByTestId('openai-login.connect'));
     fireEvent.click(await screen.findByTestId('openai-login.start'));
     await screen.findByTestId('openai-login.waiting');
