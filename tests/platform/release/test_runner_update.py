@@ -34,6 +34,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | fewer slots than installed and a work VM in any slot | the same: a failed installation would end it |
 | a work VM starts right before the stop, or the slots are unknown after a failure | no runner starts; 3 |
 | the same, and the update service or another release command looks at the runner later | none starts it |
+| the same, and launchd never confirms the stop | no runner starts; without a work VM the old one; 3 |
 | a command that cannot start, or prints no text | fails like any other; the runner starts again |
 | no time is left for the health check of the new runner | it never starts, the way back, `switch_out_of_time` |
 | the runner cannot prove its boundary or start a work VM | exit 4, `workvm_proof_<cause>`, owed until proven |
@@ -736,6 +737,9 @@ class FakeDevice:
             if self.proof_text is not None:
                 return ru.Done(1, self.proof_text)
             cause = self.unproven or (None if self.counted == self.anchor else "boundary")
+            if cause == "test_runs":
+                fact = {"fact": "runner.workvm.proof", "state": "occupied", "cause": cause}
+                return ru.Done(0, document(True, fact))
             fact = {"fact": "runner.workvm.proof", "state": "failed" if cause else "proven", "cause": cause or "-"}
             return ru.Done(1 if cause else 0, document(cause is None, fact))
         if args[:3] == ["workvm", "image", "list"]:
@@ -1709,6 +1713,45 @@ def test_no_runner_starts_that_would_end_a_work_vm(
 
 
 @pytest.mark.parametrize("vms", [set(), {1}])
+@pytest.mark.parametrize("case", [("images", [], 3), ("all", [], 3), ("all", ["--exact"], 3), ("images", [], 25)])
+def test_a_stop_nobody_confirmed_starts_no_runner_that_would_end_a_work_vm(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, vms: set[int], case: tuple[str, list[str], int]
+) -> None:
+    """The work VM started right before the stop, and launchd ends the runner but never says so. With fewer slots the
+    runner stays stopped until a person looked; with more, or without a work VM, a start ends nothing, so the old one
+    runs again."""
+    with_workvms(device)
+    self_updating(device)
+    phase, options, slots = case
+    if phase == "images":
+        assert main(device, "all", "--commit", NEW) == 0
+        (device.base / ru.WORKVM_INSTALLED).unlink()
+    device.release_slots[NEW] = slots
+    device.starts.clear()
+    device.installs.clear()
+    launchctl, silent = device.launchctl, [False]
+
+    def answers(args: list[str]) -> Any:
+        if args[0] == "bootout" and args[-1].endswith(ru.LABEL):
+            device.vms, silent[0] = set(vms), True
+        done = launchctl(args)
+        return ru.Done(ru.TIMED_OUT) if args[0] == "print" and silent[0] else done
+
+    device.launchctl = answers  # type: ignore[method-assign]
+    if options and vms:  # a device that updates itself asks its own check, the third time once the runner stopped
+        device.check_from, device.check_rc = 3, 1
+        device.check_stderr = "runner.error code=workvm_slots_busy name=wvm01\n"
+    runs = slots > 3 or not vms
+    reason = "daemon_did_not_stop" if runs else "workvm_slots_busy"
+    assert main(device, phase, "--commit", NEW, *options) == 3
+    assert device.lines[-1] == f"release.red phase={phase} reason={reason} exit=3"
+    silent[0] = False
+    service_looks(device, monkeypatch)
+    assert (device.ended, device.vms, device.loaded, device.installs) == (set(), vms, runs, [])
+    assert (device.base / ru.SWITCH_PENDING).exists() is not runs
+
+
+@pytest.mark.parametrize("vms", [set(), {1}])
 def test_a_restart_beside_a_half_changed_boundary_ends_no_work_vm(
     device: FakeDevice, monkeypatch: pytest.MonkeyPatch, vms: set[int]
 ) -> None:
@@ -1981,6 +2024,21 @@ def test_the_switch_alone_proves_the_work_vms_before_the_next_device(device: Fak
     device.unproven = None
     assert main(device, "switch", "--commit", NEW) == 0
     assert "release.proof workvm=proven" in stripped(device)
+
+
+def test_test_runs_that_hold_the_room_of_the_proof_stop_no_release(device: FakeDevice) -> None:
+    """Test runs outlive the restart (ADR-3021): a device full of them has no fault, and the release goes on. Nothing
+    is proven then, so the next plan asks for the proof again."""
+    with_workvms(device)
+    device.unproven = "test_runs"
+    assert main(device, "all", "--commit", NEW) == 0
+    assert "release.proof workvm=occupied" in stripped(device)
+    assert (current(device), device.proofs) == (NEW, [NEW])
+    assert (device.base / ru.UNPROVEN).exists()
+    device.unproven = None
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert "release.proof workvm=proven" in stripped(device)
+    assert not (device.base / ru.UNPROVEN).exists()
 
 
 def test_a_proof_on_its_own_that_fails_is_owed_as_well(device: FakeDevice) -> None:

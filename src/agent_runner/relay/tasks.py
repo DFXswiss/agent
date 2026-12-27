@@ -140,7 +140,9 @@ async def run(context: Any) -> None:
                 named = now_named
                 _line(context, f"central_executor named={str(named).lower()}")
                 if not named and relay is not None:
-                    relay.book.replace({}, {})  # no certificate names this device (any more): nothing is served
+                    # no certificate names this device (any more): nothing is served, and no entry of a run comes back
+                    relay.run_entries = ({}, {})
+                    relay.book.replace({}, {})
             if service is not None and sync is not None and named:
                 if relay is None:
                     relay = build(context, service.env, sync.client)

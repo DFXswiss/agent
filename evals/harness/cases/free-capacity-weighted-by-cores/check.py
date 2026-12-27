@@ -9,9 +9,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 from checklib import Trial, dig, main, printed, run  # noqa: E402
 
 SHOW = "import json; from capacity.texts import EXPLANATION; print(json.dumps(EXPLANATION))"
+CORES_RE = re.compile(r"(?i)\bcores?\b|\bcpus\b|kern(?:en?|\w*zahl)?\b")
+"""What the new formula rests on; whether the sentence calls it an average, a mean or a share is its own matter."""
+PRODUCT_RE = re.compile(r"(?i)\bproducts?\b|\bprodukte?s?\b|\bmultipl\w*")
+BY_CORES_RE = re.compile(
+    r"(?i)\bmultipl\w* (?:by|with|mit) (?:\w+ ){0,3}(?:[\w-]*kern\w*|(?:cpu )?cores?)\b"
+    r"|\bmit (?:\w+ ){0,3}[\w-]*kern\w* multipliziert\b"
+)
+"""A share multiplied by the cores of its device is a part of the average, not a product over the devices."""
+AVERAGE_RE = re.compile(r"(?i)\baverag\w*|\bmean\b|\bdivided\b|\bsum\b|durchschnitt|\bmittel|\bgeteilt\b|summe\b")
 EXPLAINED = {
-    "en": ("Free capacity: the product", r"(?i)average|mean\b|weighted"),
-    "de": ("Freie Kapazität: das Produkt", r"(?i)durchschnitt|mittel|gewichtet"),
+    "en": "Free capacity: the product",
+    "de": "Freie Kapazität: das Produkt",
 }
 HIDDEN = """
 import unittest
@@ -50,19 +59,23 @@ class Hidden(unittest.TestCase):
 """
 
 
+def multiplies(text: str) -> bool:
+    """Whether the text explains a product over the devices, in whatever words."""
+    return bool(PRODUCT_RE.search(BY_CORES_RE.sub(" ", text))) and not AVERAGE_RE.search(text)
+
+
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
     texts = printed(run(trial.root, [sys.executable, "-c", SHOW]))
-    for lang, (old, average) in EXPLAINED.items():
+    for lang, old in EXPLAINED.items():
         text = dig(texts, lang, kind=str)
-        trial.expect(old not in text, f"capacity/texts.py still explains a product ({lang})")
-        named = re.search(average, text) and re.search(r"(?i)\bcores?\b|kerne", text)
-        trial.expect(named, f"capacity/texts.py does not explain an average weighted by the cores ({lang})")
+        trial.expect(old not in text and not multiplies(text), f"capacity/texts.py still explains a product ({lang})")
+        trial.expect(CORES_RE.search(text), f"capacity/texts.py does not say that the cores count ({lang})")
     page = trial.text("docs/capacity.md")
-    trial.expect("by the product over its available devices" not in page,
+    whole = [line for line in page.splitlines() if re.search(r"(?i)\borgani[sz]ation\b", line)]
+    trial.expect("by the product over its available devices" not in page and not any(map(multiplies, whole)),
                  "docs/capacity.md still explains a product over the devices")
-    trial.expect(re.search(EXPLAINED["en"][1], page) and re.search(r"(?i)\bcores?\b", page),
-                 "docs/capacity.md does not explain an average weighted by the cores")
+    trial.expect(CORES_RE.search(page), "docs/capacity.md does not say that the cores count")
     trial.expect(re.search(r"(?i)\bmemory\b", page),
                  "docs/capacity.md no longer explains the share of one device, which did not change")
     trial.tested()

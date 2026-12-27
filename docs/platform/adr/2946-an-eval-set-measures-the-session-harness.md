@@ -25,9 +25,12 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 2. The platform's tools are a double that validates every request against `contracts/`, records it and answers it from the case or from a local bare repository.
    A trial reaches no real repository, no hub and no production data.
 3. The start of a case is a fixture and never a commit of the history, because the later history holds the answer.
-4. A case is judged by its result, not by the order of its steps.
+4. A case is judged by its result, not by the order of its steps and not by particular words.
+   Where the task ends with a push, the result is the pushed branch and not the workspace; where the task asks for a pull request, it is part of the result.
 5. The behaviour of rule E-98 is measured from the operations a session requested and with the hub's own rule for an early stop (`agent_hub.earlystop.rule`), so the measure and the platform cannot drift apart.
-6. A judge answers one yes/no question per call, may answer unknown, and is never the model under test.
+   Every question counts, and an open step for a person counts unless the case names its reason.
+   The report gives each measure for each case as well.
+6. A judge answers one yes/no question per call, about the last answer or a delivered file, may answer unknown, and is never the model under test.
    Its agreement with a labelled sample is to be stored beside the sample.
    A session set the labels of the sample and no person has checked them, so the agreement says how far two models agree; nothing is stored yet.
 7. How two reports are compared was written down before the first run (`evals/harness/README.md`).
@@ -43,6 +46,7 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 - A change of the harness costs one ordered run before its merge.
 - With few runs per case only large differences can be shown; the report says so instead of naming a small one.
 - The double has to follow the contracts; a request it does not know is reported as a gap of the double, never as a failure of the session.
+  A trial that fails after a gap is left out, unless the session requested a forbidden operation or ended with an error of its own; one that passes counts.
 - A case every session passes no longer tells two harnesses apart and stays only as a guard against a step back; new cases come from failures of real sessions.
 
 ## Alternatives considered

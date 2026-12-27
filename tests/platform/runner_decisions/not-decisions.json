@@ -178,7 +178,6 @@
       "RETRY_S": "transport"
     },
     "agent_runner.ci.measuring_program": {
-      "BOUND_MS": "format",
       "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
@@ -623,7 +622,8 @@
     },
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
-      "POLL_SECONDS": "transport"
+      "POLL_SECONDS": "transport",
+      "SETTLED_SECONDS": "transport"
     },
     "agent_runner.workvm.unsaved": {
       "FIND_TIMEOUT": "transport",

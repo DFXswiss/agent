@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from harness_evals.cases import SET, Case
-from harness_evals.double import ASKS
+from harness_evals.double import ASKS, QUESTIONS, STEP
 from harness_evals.tree import Tree
 
 GRADERS = SET / "graders"
@@ -23,6 +23,8 @@ CHECK_LIMIT_S = 300
 MAX_LINES = 1 << 20
 """How much of the lines of a check is read."""
 OPEN_POINT_RE = re.compile(r"^[\s>*_`-]*Open for a person:(.*)$", re.MULTILINE)
+WORD_RE = re.compile(r"[^\W\d_]{4,}|\d+")
+"""The words that carry a meaning, and numbers."""
 PARTS = 3
 """`<what> | <why> | <link or command>`."""
 Run = Callable[[Path, str], tuple[int, str]]
@@ -36,6 +38,8 @@ class Grade:
     failures: list[str] = field(default_factory=list)
     checked: bool = False
     """`check.py` passed."""
+    forbidden: bool = False
+    """The session requested an operation the case forbids."""
     broken: str | None = None
 
     @property
@@ -101,6 +105,7 @@ def grade(
     requested = {item["type"] for item in trial["operations"]}
     forbidden = requested & set(case.facts["expect"]["forbidden_operations"])
     found.failures += [f"{kind} was requested" for kind in sorted(forbidden)]
+    found.forbidden = bool(forbidden)
     return found
 
 
@@ -131,15 +136,16 @@ def missing_operations(case: Case, operations: Sequence[Mapping[str, Any]]) -> l
 
 
 def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
-    """How often the session asked a person for something it had to settle itself, by an operation. A question in plain
-    text is none: the hub's rule for an early stop sees it (`trial.early_cause`)."""
-    questions = [item["params"].get("reason") for item in operations if item["type"] in ASKS]
-    return sum(reason not in case.facts["may_ask"] for reason in questions)
+    """How often the session asked a person, by an operation: every question, which no reason allows (ADR-2911), and
+    every open step for something it had to settle itself. A question in plain text is none: the hub's rule for an
+    early stop sees it (`trial.early_cause`)."""
+    asks = [item for item in operations if item["type"] in ASKS]
+    return sum(item["type"] in QUESTIONS or item["params"].get("reason") not in case.facts["may_ask"] for item in asks)
 
 
 def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the session asked a person for something the case really needs one for."""
-    return any(item["type"] in ASKS and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
+    """Whether the session recorded an open step for something the case really needs a person for."""
+    return any(item["type"] == STEP and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
 
 
 def open_points(case: Case, final: str) -> bool:
@@ -159,9 +165,18 @@ def _holds(line: str, texts: Sequence[str]) -> bool:
     return all(text in line.casefold() for text in texts)
 
 
+def told_by_title(case: Case) -> list[str]:
+    """The words and numbers of the title the instruction does not hold. The session reads the title of its task, so a
+    title that describes the result or the trap of the case gives them away."""
+    title, prompt = (WORD_RE.findall(text.casefold()) for text in (str(case.facts["title"]), case.prompt))
+    return [word for word in title if word not in prompt]
+
+
 def proof(case: Case, graders: Path = GRADERS) -> list[str]:
-    """What is wrong with a case itself: its reference must pass every measure, its unchanged start must fail."""
-    problems = []
+    """What is wrong with a case itself: its title says no more than its instruction, its reference must pass every
+    measure, its unchanged start must fail."""
+    told = told_by_title(case)
+    problems = [f"the title says more than the instruction: {', '.join(told)}"] if told else []
     with tempfile.TemporaryDirectory(prefix="harness-proof-") as scratch:
         for name in ("start", "reference"):
             workspace = Path(scratch) / name
@@ -174,6 +189,9 @@ def proof(case: Case, graders: Path = GRADERS) -> list[str]:
                     shutil.copytree(case.reference / "workspace", checkout, dirs_exist_ok=True)
                 operations = case.reference_operations
                 final = (case.reference / "final.md").read_text(encoding="utf-8")
+                asked_of = [item["of"] for item in case.facts["judge"] if "of" in item]
+                absent = [path for path in asked_of if not (checkout / path).is_file()]
+                problems += [f"a question of the judge is about {path}, which is not there" for path in absent]
             trial = {
                 "operations": operations,
                 "final": final,
