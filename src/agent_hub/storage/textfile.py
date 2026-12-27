@@ -22,7 +22,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_github_handoff_skipped_total` | counter | `reason` (`app_hook`: left out on purpose, ADR-2032 S2) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
-| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts waiting over 10 s, worst of 4 min) |
+| `agent_hub_device_prompts_waiting` | gauge | `device` (prompts over 10 s late, waiting or delivered, worst of 4 min) |
 | `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waited) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
@@ -53,6 +53,9 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 | `agent_hub_github_requests_total` | counter | exit, identity, caller, resource, endpoint, outcome, status |
 | `agent_hub_github_request_count_failures_total` | counter | - (requests the counter above could not count) |
+| `agent_hub_github_etag_answers`, `agent_hub_github_etag_bytes` | gauge | `client` (kept by its ETag cache now) |
+| `agent_hub_github_etag_dropped_total` | counter | `client`, `reason` (`agent_hub.pulls.etag_figures`) |
+| `agent_hub_github_etag_misses_total` | counter | `client`, `reason` (requests without an ETag after a drop) |
 | `agent_hub_github_delivery_bytes_total` | counter | `event` (bytes of the stored deliveries' bodies) |
 | `agent_hub_github_hook_unhealthy` | gauge | `hook`, `reason` (1 while a compared webhook is not healthy for it) |
 | `agent_hub_github_hook_compared_age_seconds` | gauge | `hook` (since its list of deliveries was compared) |
@@ -491,6 +494,7 @@ def write(
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -521,6 +525,7 @@ def write(
             holds=urgency_holds(connection),
             github_counts=[
                 *github_calls.CALLS.lines(),
+                *etag_figures.lines(github_app.kept_by_client()),
                 *sizes.SIZES.lines(),
                 *github_echo.ECHO.lines(),
                 *ledger.lines(connection, now, hooks, expected),

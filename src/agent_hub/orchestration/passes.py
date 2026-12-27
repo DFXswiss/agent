@@ -302,9 +302,9 @@ def _order(connection: Connection, user: UUID, facts: Facts, now: datetime) -> b
     last = facts.row.last_at
     if not own and last is not None and now < last + interval(facts):
         # what woke the sweep is gone: events of tasks the user reads no more go too, and those led by another wait
-        events.take(connection, user, [event.task for event in found if event not in named])
+        events.take(connection, user, [event for event in found if event not in named])
         return False
-    events.take(connection, user, [event.task for event in found])
+    events.take(connection, user, found)
     key, cause, until = UUID(uuid7()), EVENT if own else SCHEDULE, now + CLAIM
     store.take_claim(connection, user, HOSTED, until, now)
     if facts.claim is None:

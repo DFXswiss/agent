@@ -3,10 +3,11 @@ hat viel zu lange gedauert, das darf nicht mehr als 100 ms benötigen."): `GET /
 with the volume of the largest organization - thousands of links, most of them ended, a few hundred open across many
 tasks - read page by page as `agent-platform pr list` and the web's "Pull requests" view read it.
 
-The budget is the 95th percentile of `RUNS` reads after `WARMUP` reads, each read the whole open list (every page of
-`LIMIT`): one slow read of a shared CI machine does not fail the test, a slow route does; a round slowed by the other
-workers of the parallel CI run is measured again, at most three rounds (`rounds_within`). Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+The bound holds for every single request of `WARMUP` and `RUNS` reads, each read the whole open list (every page of
+`LIMIT`), in one round without a repetition, by the hub's own clock and not rounded (ADR-1191 section 2: the time in the
+hub counts, the client's does not; `agent_hub.http.timing`). The seed is the test's own bulk SQL, written by the
+fixture `opened` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`). Marked
+`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -18,8 +19,10 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.http import timing
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, rounds_within
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.quiet import quiet
 
 LINKS = 6000
@@ -30,16 +33,28 @@ TASKS = 40
 LIMIT = 200
 WARMUP, RUNS = 5, 40
 BUDGET_MS = 100.0
+ROUTE = "GET /v1/workgroups/{wg}/pr-links"
 SEEDED = ("hub.pr_link", "hub.pr_link_watch", "hub.task_mode", "hub.pr_link_auto_merge", "hub.auto_merge_state")
 """The tables `seed` fills, quieted before the first timed read (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 
 
-def seed(checkpoints: Checkpoints) -> int:
-    """The links of the workgroup with their kept states; the number of open ones. Of every `OPEN_EVERY` links one is
-    open (watched `clean`, every fourth of those `conflict`), one is a person's link whose pull request the watch read
-    `closed` (no outcome), the others ended with an outcome (`merged` or `closed`, watched alike)."""
+@pytest.fixture
+def opened(checkpoints: Checkpoints, migrated_db: HubDatabase) -> int:
+    """`seed` before the test's call as marked fixture setup; the number of open links."""
+    tasks = [checkpoints.outbox.session()[0] for _ in range(TASKS)]  # requests: never inside the marker
+    with statement_budget.fixture_setup("opened"):
+        found = seed(checkpoints, tasks)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return found
+
+
+def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
+    """The links of the workgroup over `TASKS` tasks (`tasks`, else those of new sessions) with their kept states; the
+    number of open ones. Of every `OPEN_EVERY` links one is open (watched `clean`, every fourth of those `conflict`),
+    one is a person's link whose pull request the watch read `closed` (no outcome), the others ended with an outcome
+    (`merged` or `closed`, watched alike)."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
-    tasks = [checkpoints.outbox.session()[0] for _ in range(TASKS)]
+    tasks = tasks or [checkpoints.outbox.session()[0] for _ in range(TASKS)]
     desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome, outcome_at,"
         " outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 43),"
@@ -130,11 +145,9 @@ def job_summary(line: str) -> None:
 
 @pytest.mark.timing
 def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
+    checkpoints: Checkpoints, opened: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     scene = checkpoints.scene
-    opened = seed(checkpoints)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     path = f"/v1/workgroups/{scene.wg}/pr-links"
     rows = read_all(scene.reader.browser, path, {"state": "open"})
     assert len(rows) == opened
@@ -146,22 +159,21 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(
     assert counts["open"] == opened
     assert 0 < counts["waiting"] < opened
     assert counts["waiting"] == sum(1 for row in rows if row["auto_merge"]["state"] == "waiting")
-    # the measure of ADR-1191 section 2 is each request: the time of every request is kept per round, by the first page
-    # (with `counts`) and the later pages, and its maximum printed and written to the job summary of the run
-    rounds: list[dict[str, list[float]]] = []
-    calls = iter(range(10**6))
-
-    def measured() -> None:
-        index = next(calls) % (WARMUP + RUNS)  # `rounds_within`: `WARMUP` reads, then `RUNS` measured, per round
-        if index == 0:
-            rounds.append({"first": [], "later": []})
-        read_all(scene.reader.browser, path, {"state": "open"}, None if index < WARMUP else rounds[-1])
-
-    took = rounds_within(measured, BUDGET_MS, warmup=WARMUP, runs=RUNS)
-    maxima = [{kind: round(max(times), 1) for kind, times in each.items()} for each in rounds]
-    print("per request, the maximum in ms per round (first page with counts, later pages):", maxima)
+    # the measure of ADR-1191 section 2 is each request at the hub; the client's maxima, by the first page (with
+    # `counts`) and the later pages, are printed beside it and written to the job summary of the run
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    times: dict[str, list[float]] = {"first": [], "later": []}
+    for _ in range(WARMUP + RUNS):
+        read_all(scene.reader.browser, path, {"state": "open"}, times)
+    [route] = [kept for kept in figures.snapshot().routes if f"{kept.method} {kept.route}" == ROUTE]
+    slowest = route.largest * 1000
+    maxima = {kind: round(max(each), 1) for kind, each in times.items()}
+    line = f"at the hub {slowest:.1f}; at the client (first page with counts, later pages) {maxima}"
+    print("per request, the maximum in ms:", line)
     job_summary(
         "`test_pr_links_timing.py` (the open pull requests of a workgroup, `pr-links?state=open`), per request the"
-        f" maximum in ms per round (first page with counts, later pages): {maxima}"
+        f" maximum in ms: {line}"
     )
-    assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round (maxima {maxima})"
+    assert route.count == sum(len(each) for each in times.values())  # the hub measured every request
+    assert slowest <= BUDGET_MS, line

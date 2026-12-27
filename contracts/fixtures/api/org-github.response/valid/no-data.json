@@ -61,5 +61,22 @@
         }
       }
     }
+  ],
+  "ignored_by_repo": [
+    {
+      "repo": "example-org/example-repo",
+      "measurements": {
+        "state": "unread",
+        "count": null,
+        "read_at": null
+      },
+      "tests": {
+        "state": "unread",
+        "count": null,
+        "read_at": null,
+        "runs": null,
+        "markers": null
+      }
+    }
   ]
 }

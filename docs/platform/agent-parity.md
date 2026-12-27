@@ -1502,7 +1502,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
 - Action: github-owner
-  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, and the test runs and endpoints that are red, due, ignored or over 100 ms; live; ADR-2895)
+  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over 100 ms, and what each repository ignores; live; ADR-2895, ADR-3234)
   - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
   - State: done
 - Action: pull-overview-setting

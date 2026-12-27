@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner tells the hub only once that it gave a placed work VM up and never lists those it holds, so a placement it lost keeps its VM until the session ends"}

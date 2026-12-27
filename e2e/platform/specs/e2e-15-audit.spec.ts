@@ -12,6 +12,7 @@ import { openEvent } from '../../../web/src/core/crypto/event';
 import { epochKey, ORG, WG } from '../../../web/src/core/log/state';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { expect, test } from '../fixtures/test.ts';
+import { filterAudit } from '../fixtures/audit.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
@@ -125,31 +126,38 @@ function hex(text: string): Uint8Array {
   return Uint8Array.from(text.match(/../g)!.map((pair) => parseInt(pair, 16)));
 }
 
-/** The audit screen with the given filters applied through the filter form. */
-async function filterAudit(page: Page, filters: Record<string, string>): Promise<void> {
-  await page.getByTestId('audit.filter.reset').click();
-  for (const [name, value] of Object.entries(filters)) await page.getByTestId(`audit.filter.${name}`).fill(value);
-  await page.getByTestId('audit.filter.apply').click();
-  await expect(page.getByTestId('audit.loading')).toHaveCount(0, { timeout: 30_000 });
-}
-
-/** The row `seq` of the audit screen, loading further pages ("Load more", 100 rows each) until it is shown. */
+/**
+ * The row `seq` of the audit screen. The document holds a bounded number of rows (`MAX_ROWS` of AuditView), so the
+ * search goes back to the newest row, then through the loaded rows, and loads the next page only at their end.
+ */
 async function showRow(page: Page, seq: number) {
   const item = page.locator(`[data-testid="audit.row"][data-seq="${seq}"]`);
+  const above = page.getByTestId('audit.rows.above');
+  const below = page.getByTestId('audit.rows.below');
   const more = page.getByTestId('audit.more');
-  for (let pages = 0; pages < 20; pages += 1) {
-    // the row on the loaded pages, else the next page (a complete list without the row fails at the click)
-    const shown = await expect(item)
-      .toBeVisible({ timeout: 10_000 })
-      .then(
-        () => true,
-        () => false,
-      );
-    if (shown) break;
+  await expect(page.getByTestId('audit.row').first()).toBeVisible({ timeout: 30_000 });
+  while (await above.isVisible()) await above.click();
+  for (let moves = 0; moves < 60; moves += 1) {
+    if (await item.isVisible()) break;
+    if (await below.isVisible()) {
+      await below.click();
+      continue;
+    }
+    // a complete list without the row fails at the click
     await more.click({ timeout: 10_000 });
+    await expect(item.or(below).first()).toBeVisible({ timeout: 10_000 });
   }
   await expect(item).toBeVisible();
   return item;
+}
+
+/** The link to the referenced event of the row `seq`: it stands in the dialog behind the row's "Details". */
+async function expectEventLink(page: Page, seq: number, href: string) {
+  const item = await showRow(page, seq);
+  await item.getByTestId('audit.row.detail.open').click();
+  await expect(page.getByTestId('audit.row.event')).toHaveAttribute('href', href);
+  await page.getByTestId('audit.row.dialog.dismiss').click();
+  await expect(page.getByTestId('audit.row.dialog')).toHaveCount(0);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -275,7 +283,7 @@ test('@E2E-15 @R-6.7 @R-8.9 @R-9.5 @R-10.12 @R-11.7 @R-P.5 @needs-vm audit rows 
   for (const row of [succeeded!, rejected!, denied!, sessionRead!]) {
     const item = await showRow(page, row.seq);
     await expect(item).toHaveAttribute('data-action', row.action);
-    await expect(item.getByTestId('audit.row.time')).toHaveText(/\d{2}:\d{2}:\d{2}\.\d{3}/);
+    await expect(item.getByTestId('audit.row.time')).toHaveText(/\d{2}:\d{2}:\d{2}$/);
     await expect(item.getByTestId('audit.row.actor')).not.toBeEmpty();
     await expect(item.getByTestId('audit.row.result')).toHaveAttribute('data-result', row.result);
     await expect(item.getByTestId('audit.row.wg')).toBeVisible();
@@ -284,15 +292,11 @@ test('@E2E-15 @R-6.7 @R-8.9 @R-9.5 @R-10.12 @R-11.7 @R-P.5 @needs-vm audit rows 
     if (row.target_kind !== null) await expect(item.getByTestId('audit.row.target')).toBeVisible();
   }
   // The referenced event: the task page for the renamed title, the session page for the session's answer.
-  const eventLink = (seq: number) =>
-    page.locator(`[data-testid="audit.row"][data-seq="${seq}"]`).getByTestId('audit.row.event');
-  await showRow(page, titleRow!.seq);
-  await expect(eventLink(titleRow!.seq)).toHaveAttribute('href', `/o/${org}/t/${task}`);
+  await expectEventLink(page, titleRow!.seq, `/o/${org}/t/${task}`);
   const outputRow = changes.find((row) => row.session_id === sessionId && row.action === 'event.append_batch');
   expect(outputRow, 'the summary row of the session output').toBeDefined();
   expect(Number(outputRow!.detail.count)).toBeGreaterThan(0);
-  await showRow(page, outputRow!.seq);
-  await expect(eventLink(outputRow!.seq)).toHaveAttribute('href', `/o/${org}/s/${sessionId}`);
+  await expectEventLink(page, outputRow!.seq, `/o/${org}/s/${sessionId}`);
   // The session filter shows exactly the session's rows: the same rows as the API's answer for that filter (the
   // screen's own `read.org.audit` rows, written while it loads, aside).
   await filterAudit(page, { session: sessionId });

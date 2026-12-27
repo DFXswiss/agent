@@ -2975,6 +2975,24 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     await opened();
   });
 
+  it('reads nothing again when the page is left before the hub refuses the write', async () => {
+    const t = await addressWorld();
+    memberKey(t.store, t.org);
+    let refuse: () => void = () => undefined;
+    const write = `PUT /v1/subscriptions/${id(1)}/addresses`;
+    t.client.on(
+      write,
+      () => new Promise((_, reject) => (refuse = () => reject(new HubError('version_conflict', 409)))),
+    );
+    mount(t, ALL, '/subscriptions/all');
+    await waitFor(() => expect(t.client.of(write)).toHaveLength(1));
+    cleanup();
+    const reads = t.client.of(LIST).length;
+    refuse();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(t.client.of(LIST)).toHaveLength(reads);
+  });
+
   it('counts a refused write in one line with its step, and the record says why on its own row', async () => {
     // Review 2 of #2372 at 4ca9ea6, finding 1: no list of records above the subscriptions (calm pages C3) - one line
     // per kind with the count and the step, and the record's own row names why its address was not stored

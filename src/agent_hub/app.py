@@ -15,7 +15,7 @@ The lifespan opens the writer pool (unless one is given), verifies the stored pl
 requests of a process would do (`_first_requests_prepared`), starts the read-log writer, the live service of the process
 (`agent_hub.stream.service`, `app.state.stream`: browser streams, device sockets, the LISTEN/NOTIFY bus) and the job
 runner - with the jobs one build of the platform overview's stored answer (`agent_hub.platform.fleet_store`) - and on
-shutdown closes the live channels, stops the jobs, writes the remaining read-log rows and closes the
+shutdown closes the live channels, stops the jobs, writes the remaining read-log rows, stops the bus and closes the
 pool it opened. A hub that runs its jobs with the switch `merge_executor` on puts the merge assessment in place as the
 merge executor's assessor (`agent_hub.mergepolicy.engine.install`, ADR-1688) and restores the fail-closed one at stop.
 """
@@ -224,9 +224,9 @@ async def _shutdown_begun(context: HubContext, stream: StreamService) -> None:
     """The first steps of the orderly shutdown: the row `stop` of `agent_hub.health.restarts` (before the jobs are
     stopped, which may take up to 10 s, so Docker's stop timeout does not turn an orderly deploy into an unclean
     start; only in a process that recorded its start, and a failure never holds the shutdown up), then the live
-    streams."""
+    streams; the bus stops after everything that stores events (`create_app`)."""
     await asyncio.to_thread(hub_restarts.stop, context)
-    await stream.stop()
+    await stream.end_channels()
 
 
 def _merging_stopped(*, installed: bool) -> None:
@@ -364,6 +364,7 @@ def create_app(
             _merging_stopped(installed=installed)
             await read_log.stop()
             await _answers_stopped(app, context)
+            await stream.end_bus()  # after the jobs: it sends the notifications of the events they stored last
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 

@@ -596,12 +596,15 @@ When Review 2 names a merge blocker after the merge, the step waits for the rele
 An earlier version of the service can start an update whose approval ran out while it waited, can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, can end running work VMs when a lookup of their accounts fails, and can end green on a Mac that starts no work VM.
 The release command before #3120 can start a new runner after its drain ran out and can end running work VMs on its way back.
 Before #3177 the service can start a runner that a release left stopped because a work VM still ran, and before #3186 the release command itself can do so when launchd never confirmed the stop; that runner would end the VM.
-Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
+The release must also hold #3362: before it the service took the runner's Python, and on a Mac whose runner uses a Python of the runner account (every production Mac on 2026-12-27) the command ends red with `update_python`.
+Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here.
+The third line stands for #3177 and #3186, the fourth for #3362:
 
 ```bash
 git show <sha>:scripts/release/self_update.py | grep -q '^def again' &&
   git show <sha>:scripts/release/runner_update.py | grep -q '^def noted_installation' &&
-  git show <sha>:scripts/release/runner_update.py | grep -q '^def start_ends' && echo ok   # #3177 and #3186
+  git show <sha>:scripts/release/runner_update.py | grep -q '^def start_ends' &&
+  git show <sha>:scripts/release/runner_update.py | grep -q '^def install_python' && echo ok
 ```
 
 One ordinary run of the release command of §1 sets up both on every Mac:
@@ -620,6 +623,21 @@ sudo launchctl print system/swiss.dfx.agent-runner.update | grep -E 'state|last 
 cat "/Library/Application Support/DFXAgentRunner/update/config.json"                      # the keys and this device's ID
 ls -l "/Library/Application Support/DFXAgentRunner/update"                                # all owned by root
 ```
+
+**The service's own Python.**
+Root never starts a program, and never looks one up in a directory, that the runner account or anyone but root and the signed-in administrator can write.
+So the service never uses the Python of the release's virtual environments, which may lie in the runner account's home (uv) or belong to an administrator (Homebrew).
+
+- The release command installs one for it, the same on every Mac: the pinned CPython 3.12 build the runner's package ships, 25 MB to download and 69 MB on the disk, at `/Library/Application Support/DFXAgentRunner/update/python-<sha12>`, owned by root and writable by root alone.
+  Its address and its SHA-256 stand in `runner_update.py` of the release (`UPDATE_PYTHON`), never in a file of the device.
+- No step by hand is needed on a Mac, no package is installed first, and no setting names this Python: `PYTHON` (§2) is for the virtual environments of new releases alone.
+  The Mac must reach `releases.astral.sh`, the server of the build's publisher; the build never comes from GitHub, where a device gets nothing but its own release ([E-93](../KONZEPT.md#e-93) point 11).
+- The service needs Python 3.11 or later and the standard library, no other package; the release command proves that with the installed one before it loads the service (`UPDATE_PYTHON_CHECK`).
+- A release that pins another build brings it with the next run of the release command, which loads the service again and removes the older one.
+  It proves the new one, then stops the service, and changes nothing of it before launchd says it is gone.
+  A damaged one of the same build is replaced in the same way, and stays when the new one cannot take its place.
+  An update the Mac installs by itself keeps the Python it runs with, because it gets nothing but its own release.
+  So a release that needs a newer Python than the Macs have goes through the release command first.
 
 From then on every rollout updates the Macs without a command on them, and a release brings a new version of the service along.
 An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the service there keeps the list it has.
@@ -828,8 +846,24 @@ The daily backup and the organization exports
   - Meaning: the native package `images/versions.json` pins could not be downloaded, is not the pinned one, or holds no program; the program that was there stays
   - Action: the new runner runs; check the host's way to the package's address, or the pin of the release, then release again
 - Line: `reason=update_python` (phase `images`, exit 4)
-  - Meaning: root does not start the Python of the release command for the update service (§2.4): it, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there
-  - Action: the new runner runs, the update service stays as it was; sign in as the administrator who owns the Python (Homebrew's owner), or correct owner and mode of the path, then release again
+  - Meaning: root does not start the update service's own Python (§2.4): the directory `/Library/Application Support/DFXAgentRunner/update`, one above it or the Python in it belongs to someone else than root or the signed-in administrator, or others can write there; or the Python does not start or lacks what the service needs.
+    The line before it says which: `release.host update_python_output not_trusted` for owner and mode, else the last line the Python wrote, `exit=<code>` when it wrote none, or `not_started errno=<n>` when it could not be started at all.
+    The release command checks a new Python twice: before it replaces the old one, where a failure removes the new one and leaves the service as it was, and once more in its place, where a failure leaves the new one there and a service that ran stopped.
+    The runner's own Python is never the reason; a release from before #3362 ends so when that one belongs to the runner account
+  - Action: the new runner runs; for `not_trusted`, `ls -lde` of that directory and each one above it shows whose it is.
+    Find out who changed it, give it back to root with mode 0755, then release again, which installs the Python anew.
+    For any other line release again once: that repairs a fault that passed and starts a stopped service.
+    When the same line comes again, the pinned build does not fit this Mac: report the line and what `sudo launchctl print system/swiss.dfx.agent-runner.update` says, and leave the Mac as it is until a release repairs it; a stopped service only means that the Mac does not update itself
+- Line: `reason=update_python_download` / `update_python_digest` (phase `images`, exit 4)
+  - Meaning: the pinned build of the service's Python did not come from its publisher's server, or what came is not that build; nothing of it was unpacked
+  - Action: the new runner runs, the update service stays as it was; check the device's way to `releases.astral.sh`, then release again.
+    For `update_python_digest` find out what changed the download, and never put a Python there by hand
+- Line: `reason=update_bootout` (phase `images`, exit 4)
+  - Meaning: launchd did not say within 30 s that the update service the release command stopped is gone: it is still loaded, or `launchctl` gave no clear answer; its files and its Python were not changed
+  - Action: the new runner runs; `sudo launchctl print system/swiss.dfx.agent-runner.update` shows what holds it, then release again
+- Line: `reason=update_install` (phase `images`, exit 4)
+  - Meaning: the files of the update service or its Python could not be written or unpacked (§2.4); a service that was loaded may be stopped until the next release command
+  - Action: the new runner runs; check the free disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
 - Line: `reason=update_path` (phase `images`, exit 4)
   - Meaning: root does not look programs up in the daemon's `PATH` for the update service (§2.4): one of its directories, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there; a directory that does not exist is fine
   - Action: the new runner runs, the update service stays as it was; correct owner and mode of the directory, or take it out of the daemon's `PATH` (runner-installation.md §1), then release again

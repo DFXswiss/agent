@@ -115,9 +115,9 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
 - Part: "In other organizations"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
-- Part: the split line below the heading of the shown list (`attention.overview.list.scope`: "{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
+- Part: the split line below the heading of the shown list ("{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
   - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
-  - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); the start page keeps "…, as in the tile" (`attention.overview.list.scope`); one code path (`tileScope`)
+  - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); one code path (`tileScope`)
 - Part: the subscriptions that need their owner, counted in the number of "Needs a decision" and listed at the head of its list ("Show all {n} subscriptions that need you", `attention.subscriptions.all`, to `/subscriptions/all?waiting=1`)
   - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `count` of `owner_requests` of `GET /v1/me/subscriptions/summary`, the user's own ones, while there is one
   - While that number is not known and the tile counts a subscription: "Go to the list of subscriptions" to `/subscriptions/all`, without a number

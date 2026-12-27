@@ -126,6 +126,9 @@ def mirrored(stage: Stage) -> None:
         connection.autocommit = True
         found = mirror_list.Listing(stage.ops, connection, connection)
         found.deliver(found.comment(901), pull_review(found.double, "submitted", found.second))
+        for asking in (found.reads, found.lists):
+            found.bind(asking, "number", mirror_read.NUMBER)
+        found.bind(found.asks, "repository", "")
         connection.autocommit = False
     found.reader(comments=1)
     owner, name = mirror_read.NAME.split("/")
@@ -151,6 +154,8 @@ def mirrored_checks(stage: Stage) -> None:
             ("status", check_status(21, "success", 1)),
         )
         found.agree()
+        for asking in found.asking.values():
+            found.bind(asking, "number", mirror_read.NUMBER)
         connection.autocommit = False
     owner, name = mirror_read.NAME.split("/")
     values = {

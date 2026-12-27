@@ -560,10 +560,11 @@ CORE_RECORDS = {
 """The `hub.core_*` tables that are no pull request table either: an organization's records of counts and runs, each
 with exactly these columns and a foreign key only to another table of `CORE_RECORDS`, so no number, title, head, state
 or check of a pull request and no row of `hub.core_repo` or `hub.core_pull`."""
-CORE_LISTS = ("core_list", "core_list_row")
+CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
-`20261226090000_core_lists`): no pull request table. A list names its listed core repository (`repo_id` references
-`hub.core_repo`), a row its list."""
+`20261226090000_core_lists`) and of the tests the code skips (ADR-3234, `20261227094500_core_skips`): no pull request
+table. A list and a read name their listed core repository (`repo_id` references `hub.core_repo`), a row its list, a
+marker its read."""
 HUB_RELATIONS = (
     "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
     " WHERE n.nspname = 'hub' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')"
@@ -676,6 +677,11 @@ def test_no_pull_request_table(ops: Ops) -> None:
         " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_list_row'::regclass"
     )
     assert listed == [("core_list",)]
+    marked = ops.desk.rows(
+        "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
+        " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_skip'::regclass"
+    )
+    assert marked == [("core_skip_read",)]
     # a record holds exactly its columns and references only another record
     for table, expected in CORE_RECORDS.items():
         columns = ops.desk.rows(
@@ -714,7 +720,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         (set(CORE_PULL_TABLES) - {"core_repo"} - BOUND_BY_PULL)
         | set(CORE_REPO_REFERRERS)
         | set(LINK_PULLS)
-        | {"core_list"}
+        | {"core_list", "core_skip_read"}
     )
     by_pull = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"

@@ -29,7 +29,6 @@ BASE: dict[str, Any] = {
     "uptime_seconds": None,
     "reachable": True,
     "state": "running",
-    "free_vm_slots": None,
     "free_mem_bytes": None,
 }
 WORKVM = {

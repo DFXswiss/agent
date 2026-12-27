@@ -12,7 +12,8 @@ Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 the runs it reads, one canceller run per push).
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
-By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant, and no ruleset of `develop` requires a status check.
+By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant.
+By the [ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) the ruleset of `develop` requires the commit statuses of the dispatched light runs once an administrator applied it.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and the merge of the release pull request `staging` -> `main` has
 conditions of its own.
@@ -35,6 +36,7 @@ Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   On feature branches `ci-cancel.yml` cancels older checks immediately, while a push to `develop` replaces only the pending light run in each group.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).
+  A pull request no task leads gets them from the hub without a review as well ([ADR-1921, amendment](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 7).
   A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches only the missing light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
@@ -62,8 +64,10 @@ review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v
 pull request through the API, check out no code of it and build or test nothing.
 The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
-Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the head a measuring run wrote is a second exception, on the owner's order of 2026-12-26: it changes values of the two lists alone, no model may take part in it, and the hub dispatches its light checks itself.
-A task in the working mode `coordinator` is no second exception (ADR-1478, amendment "the light checks start only after Review 1").
+The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) points 16 and 17).
+That head changes values of the two lists alone, and no model may take part in it.
+A pull request no task leads is the third exception: nobody orders its review, so the hub dispatches the light checks of its head without one ([ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 7).
+A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
@@ -436,7 +440,8 @@ open pull request by head repository, branch and SHA) and change only their two 
 - Settings outside this repository (a person): branch protection or rulesets of `develop` that require `check` or
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
-  Since the owner's correction of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check, and none is applied.
+  Corrected later: GitHub does not count the check runs of a dispatched run for a required check ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a rule that names `check` or `static` blocks every pull request.
+  The rule of `develop` requires the commit statuses of the dispatched runs instead ([ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
 

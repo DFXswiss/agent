@@ -49,6 +49,9 @@ SPEC_ERRORS: dict[int, str] = {
     " identity_forbidden"
     # ADR-098 (contracts/changes/KOR-75.md): a session's agent cannot switch a mode on without an instruction
     " mode_needs_instruction"
+    # ADR-1417 (contracts/changes/COORDINATOR-STAYS-ON.md): a session never switches the coordinator off while its task
+    # has an open pull request
+    " mode_stays_on"
     # ADR-1750 section 5 (contracts/changes/STEP-CONFIRMATION.md): a step of the person without its confirmation
     " confirmation_required",
     404: "not_found invite_unknown pairing_unknown identity_unproven",

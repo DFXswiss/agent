@@ -8,7 +8,7 @@
 That it enters the right openers, passes over a task another transaction holds and changes no answer is
 `test_costs_read.test_the_openers_entered_later_change_no_answer`; that its write comes after the audit lock in the
 source is `contexts/test_row_locks.py`; how long it holds the lock is
-`test_lists.test_the_job_of_the_openers_holds_the_audit_lock_briefly`.
+`test_openers_timing.test_the_job_of_the_openers_holds_the_audit_lock_briefly`.
 """
 
 from __future__ import annotations

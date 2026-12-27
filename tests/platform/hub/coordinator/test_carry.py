@@ -660,6 +660,8 @@ RECORDS_ON = Switches("local", frozenset({RECORDS_DECIDE}))
 
 GITHUB_REPO, GITHUB_PULL = 71, 7100
 """GitHub's IDs of the repository and the pull request in the mirror (`_delivered`)."""
+SEEN = "6" * 40
+"""The tip of the base the comparison kept (`_compared`); the deliveries name another commit (`MB`)."""
 TIP = "7" * 40
 """The proved tip of the base: the newest delivered push left it, and the reader keeps it (`_delivered`)."""
 
@@ -714,8 +716,46 @@ def model_a(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: None)
 
 
-def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON) -> Any:
-    """What the facts name, once the hub built the head's facts again after the newest change of the pull request."""
+def _compared(ops: Ops, *reasons: str, kept: bool = True) -> None:
+    """The reader's comparisons of the present head with the newest clean record of each run on another head, as
+    `agent_hub.pulls.review_carry.keep` stores them: one per run and head, never changed, and none while either run's
+    newest record names a merge blocker. `reasons` are the answers by run (`own_change` without one); without `kept` the
+    rows of the hub before it kept what the history of the base says."""
+    rows = ops.desk.rows(
+        "SELECT DISTINCT ON (run) run, id, org_id, repo_id, head_sha, blockers FROM hub.pull_record WHERE number = %s"
+        " AND kind = 'review' AND head_sha <> %s ORDER BY run, at DESC, id DESC",
+        NUMBER,
+        HEAD,
+    )
+    if any(row[5] for row in rows):
+        return
+    for run, record, org, repo, head, _blockers in rows:
+        reason = reasons[int(run) - 1] if reasons else "own_change"
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head, record_id,"
+            " reason, old_base, new_base, kept_base, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())"
+            " ON CONFLICT DO NOTHING",
+            *(
+                org,
+                repo,
+                NUMBER,
+                HEAD,
+                run,
+                head,
+                record,
+                reason,
+                MB,
+                MB,
+                SEEN if kept and reason == "own_change" else None,
+            ),
+        )
+
+
+def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON, *, compared: bool = True) -> Any:
+    """What the facts name, once the reader compared the head (`_compared`) and the hub built the head's facts again
+    after the newest change of the pull request."""
+    if compared:
+        _compared(ops)
     ops.desk.execute(
         "UPDATE hub.core_pull_facts f SET source_read_at = GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
         " WHERE p.repo_id = f.repo_id AND p.number = f.number"
@@ -742,14 +782,14 @@ def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     ids = (task, session, repo)
     _proved(ops, repo, now, OLD, "e" * 40)
     assert _named(ops, task, now) == (None, None)  # the review comments of `OLD` are no records
-    first = _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
-    assert _named(ops, task, now) == ((OLD, first, MB, TIP), None)
-    second = _record(ops, ids, 2, OLD, blockers=0, at=now - timedelta(minutes=8))
+    _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
     newer = _record(ops, ids, 1, "e" * 40, blockers=0, at=now - timedelta(minutes=7))
-    assert _named(ops, task, now) == (("e" * 40, newer, MB, TIP), (OLD, second, MB, TIP))
+    assert _named(ops, task, now) == (("e" * 40, newer, SEEN, TIP), None)
+    second = _record(ops, ids, 2, OLD, blockers=0, at=now - timedelta(minutes=8))
+    assert _named(ops, task, now) == (("e" * 40, newer, SEEN, TIP), (OLD, second, SEEN, TIP))
     _record(ops, ids, 1, HEAD, blockers=0, at=now)
     # Review 2 of the head still lacks
-    assert _named(ops, task, now) == (("e" * 40, newer, MB, TIP), (OLD, second, MB, TIP))
+    assert _named(ops, task, now) == (("e" * 40, newer, SEEN, TIP), (OLD, second, SEEN, TIP))
     _record(ops, ids, 2, HEAD, blockers=0, at=now)
     assert _named(ops, task, now) == (None, None)  # both runs of the head are there: no job is left to name it
     assert _named(ops, task, now, Switches("local")) == (None, None)
@@ -785,7 +825,7 @@ def test_an_earlier_review_2_of_a_model_that_does_not_count_is_none(
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: policy_model)
     monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: fallback)
     monkeypatch.setattr(review2_fallback, "for_pull", for_pull)
-    assert _named(ops, task, now) == ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP) if counts else None)
+    assert _named(ops, task, now) == ((OLD, record[1], SEEN, TIP), (OLD, record[2], SEEN, TIP) if counts else None)
     assert asked == ([(repo, NUMBER)] if fallback == "model-a" else [])
 
 
@@ -803,7 +843,7 @@ def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, ru
     _record(ops, ids, run, "e" * 40, blockers=1, at=now - timedelta(minutes=8), row=row)
     assert _named(ops, task, now) == (None, None)
     fixed = _record(ops, ids, run, "f" * 40, blockers=0, at=now - timedelta(minutes=7))
-    assert _named(ops, task, now)[run - 1] == ("f" * 40, fixed, MB, TIP)
+    assert _named(ops, task, now)[run - 1] == ("f" * 40, fixed, SEEN, TIP)
 
 
 @pytest.mark.usefixtures("model_a")
@@ -826,15 +866,17 @@ def test_a_change_request_or_a_release_base_names_no_reviewed_head(
     ops.desk.execute(f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s", value, repo)
     if value in {"staging", "main"}:  # the mirror agrees with the reader: the release base alone holds it
         ops.desk.execute("UPDATE hub.gh_pull SET base_ref = %s", value)
-        monkeypatch.setattr(basehold, "held", lambda *_args, **_named: {OLD: (MB, TIP)})
-    assert _named(ops, task, now) == ((None, None) if held else ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP)))
+        monkeypatch.setattr(basehold, "held", lambda *_args, **_named: dict.fromkeys(record.values(), (SEEN, TIP)))
+    assert _named(ops, task, now) == (
+        (None, None) if held else ((OLD, record[1], SEEN, TIP), (OLD, record[2], SEEN, TIP))
+    )
 
 
 def _clean(ops: Ops) -> tuple[str, str, datetime, tuple[Any, Any]]:
     """The task, the repository, the time and what the facts name for clean records of both runs on `OLD`."""
     task, session, repo, now = _observed(ops)
     record = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
-    return task, repo, now, ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP))
+    return task, repo, now, ((OLD, record[1], SEEN, TIP), (OLD, record[2], SEEN, TIP))
 
 
 @pytest.mark.usefixtures("model_a")
@@ -946,6 +988,34 @@ def test_a_base_whose_tip_is_not_proved_names_no_reviewed_head(
 
 
 @pytest.mark.usefixtures("model_a")
+@pytest.mark.parametrize("case", ["none", "retargeted", "own_commit", "unreadable", "before kept_base"])
+def test_a_head_without_github_s_own_history_of_the_base_names_no_reviewed_head(ops: Ops, case: str) -> None:
+    """ADR-3099 point 3: two missing deliveries that undo each other show in nothing the hub was sent, so only a
+    comparison that ended with `own_change`, after GitHub named no change of the base, offers the reduced review. An
+    `own_change` stored before the hub kept `kept_base` was stored without that read."""
+    task, repo, now, named = _clean(ops)
+    _proved(ops, repo, now)
+    if case == "before kept_base":
+        _compared(ops, kept=False)
+    elif case != "none":
+        _compared(ops, case, case)
+    assert _named(ops, task, now, compared=False) == (None, None)
+    if case == "none":  # everything else is proved
+        assert _named(ops, task, now) == named
+
+
+@pytest.mark.usefixtures("model_a")
+@pytest.mark.parametrize("lapsed", [1, 2])
+def test_the_comparison_of_one_run_names_no_reviewed_head_of_the_other(ops: Ops, lapsed: int) -> None:
+    """The records of both runs name the same head, and their comparisons, made one after the other, disagree: the base
+    was changed in between. Each run counts by the comparison of its own record alone."""
+    task, repo, now, named = _clean(ops)
+    _proved(ops, repo, now)
+    _compared(ops, *("retargeted" if run == lapsed else "own_change" for run in (1, 2)))
+    assert _named(ops, task, now) == tuple(None if run == lapsed else named[run - 1] for run in (1, 2))
+
+
+@pytest.mark.usefixtures("model_a")
 def test_a_mirror_with_an_open_reason_or_a_body_out_of_form_proves_no_base(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -954,9 +1024,6 @@ def test_a_mirror_with_an_open_reason_or_a_body_out_of_form_proves_no_base(
     assert _named(ops, task, now) == named
     for body in (b"no json", b"[]", b"{}", b'{"pull_request": null}', b'{"pull_request": {"head": {}}}'):
         assert basehold._named(body) is None
-    for started in ({}, {"sha": None}, {"sha": "develop"}):
-        pull = {"head": {"sha": OLD}, "base": {"ref": "develop", **started}}
-        assert basehold._named(json.dumps({"pull_request": pull}).encode()) is None
     with monkeypatch.context() as patched:
         patched.setattr(basehold, "_named", lambda _body: None)
         assert _named(ops, task, now) == (None, None)

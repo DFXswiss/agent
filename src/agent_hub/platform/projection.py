@@ -7,8 +7,9 @@ rebuilt state agree:
 - `device_invite`, `user_invite`: an `invite` row (scope `platform`, kind `device`/`user`, `created_by` NULL for the
   operator) with the entry's `pk_inv` (ADR-043: `register/finish` checks `inv_sig` under it);
 - `device_certify`: `principal` and `device` row of kind `platform` in state `active` with `certified_seq` and the
-  certified keys (a new row also takes version, OS, architecture and capacity of the entry; an existing row keeps the
-  values its heartbeats report), the enrollment's `certified_at`, the device invitation's `used_at`/`used_by`;
+  certified keys (a new row also takes version, OS, architecture and capacity of the entry, the capacity without the
+  two former counters of its signed form, contracts/changes/VM-SLOTS.md; an existing row keeps the values its
+  heartbeats report), the enrollment's `certified_at`, the device invitation's `used_at`/`used_by`;
 - `device_decertify`: device state `decertified` (the gate refuses the device with `key_revoked`, HUB-08);
 - a retired device (`retired_at`, ADR-1006, `agent_hub.platform.retire`) is left as it is by both: a later
   `device_certify` or `device_decertify` of it, appended or replayed, never changes its row (it stays `removed`);
@@ -37,6 +38,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.device.enroll import FORMER_COUNTERS
 from agent_hub.log.rotation import as_json
 from agent_hub.log.state import ORG, WG, Scope
 from agent_hub.platformjoin.sql import self_joined
@@ -56,6 +58,8 @@ def _invite(connection: psycopg.Connection[Any], body: dict[str, object], seq: i
 def _certify(connection: psycopg.Connection[Any], body: dict[str, object], seq: int, at: datetime) -> None:
     device = body["device"]
     pub = cast(dict[str, str], body["pub"])
+    signed = cast(dict[str, int], body["capacity"])
+    capacity = {name: value for name, value in signed.items() if name not in FORMER_COUNTERS}
     connection.execute(
         "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s) ON CONFLICT (id) DO NOTHING",
         (device, at),
@@ -76,7 +80,7 @@ def _certify(connection: psycopg.Connection[Any], body: dict[str, object], seq: 
             body["agent_version"],
             body["os"],
             body["arch"],
-            Jsonb(body["capacity"]),
+            Jsonb(capacity),
             at,
         ),
     )

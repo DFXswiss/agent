@@ -1198,9 +1198,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
      subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
      the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
-     into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+     into one stacked part per line of the course (category and provider): "DFX Workspace · Claude", "DFX Workspace · ChatGPT", "View only · Claude", in the course's
      colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-     of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)".
+     of subscriptions the page does not list follows as the last parts, one per provider: "Other subscriptions (your use) · Claude".
+     Each part is named after the provider the hub sends with it, one the page has no name for by its ID, so a further provider needs no change of the chart (SUB-HOURS-PROVIDER).
+     The chart names six series colours, whose first four are those of the course, so with up to six parts no two share one.
      The note behind
      the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool).
      The
@@ -1218,8 +1220,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      keyboard).
      Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
      shows them.
-     Every read asks with `partial=true` and so gets an answer in time, also while the hub still sums hours of the range; a hub that refuses the parameter is asked once more without it.
-     While the hub still sums them (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
+     Every read asks with `partial=true`: the hub then reads a bounded number of rows, however many hours of the range it has still to sum ([ADR-2880](../adr/2880-the-token-use-per-hour-is-read-from-day-rows.md)); a hub that refuses the parameter is asked once more without it.
+     The bounded read does not yet hold every request within 100 ms.
+     On a machine with one core for the hub, the database and the client, single requests over 90 days took up to 200.6 ms with six readers at once and up to 199.4 ms with one reader.
+     Both calls are open violations of that limit ([V-PR2880-b](../hub-call-inventory/V-PR2880-b.md)), and so is the read without the parameter, which has no bound while hours are not summed.
+     While the hub has still to sum hours that hold use of the chart (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may
@@ -1404,8 +1409,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
   split (`tileSplit`, the shown organization's count and the hub's `total` of `GET /v1/me/attention/summary`: "55
-  here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
-  Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
+  here, 2 in other organizations – 57 together" / "55 hier, 2 in anderen
+  Organizations – zusammen 57"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
   title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
@@ -1891,7 +1896,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - the full list `/o/:org/tasks/all` shows the same empty state, through the same component (`FirstTask`);
 - the link names the workgroup as the composer of the situation view did (`workgroupLabel`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other;
 - the sub-page `/o/:org/situation?show=<tile>` names below the name of the situation the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
-- that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
+- that split line names no tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`);
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
 - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
   while that number is not known (its newest read failed, or the read of the list it waits for; an older hub) and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
@@ -2174,7 +2179,7 @@ table (`TableView`) or the board as further modes of the same view:
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
   the dashboard's GitHub filters; the title column the dashboard's search (a view's `search`; the search field above is
   hidden while the column is shown, one control per job); text fields a text, labels, choice fields and the
-  workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
+  workgroup one or more options (the shared searchable picker: at most ten at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search.
   While the hub has work management on (WM-25a), the ranges of the number, the creation and the last activity are
@@ -2302,7 +2307,7 @@ someone else).
 A view of another member is never changed: an event of another author on its `ref` is ignored (an
 agent of the owner writes for the owner).
 The views are the shared searchable picker (`views.option`, "No saved view" first; at
-most 20 at a time, a search narrows them, ADR-086).
+most ten at a time, a search narrows them, ADR-086).
 Whenever a view is applied, one line above the picker names it
 ("Applied view:" and its name with its shared mark, `views.applied`, `aria-current`) and the picker leaves it out, so
 its name is shown once and it is always clear which view "Save view", "Rename", "Share" and "Delete" act on; a form
@@ -2863,7 +2868,7 @@ The task list links here
   a change takes only the name, color or archive mark the user changed over the label's newest version; a name another
   label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
   when the read of every label of the organization stopped before the start: `names_unchecked`);
-  the labels of both are a searchable list of at most 20 at a time.
+  the labels of both are a searchable list of at most ten at a time.
   "Fields of this topic" and "Manage labels" are the
   modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
   being saved).
@@ -3568,8 +3573,9 @@ A reason without a sentence of its own says so and shows its code on demand.
 The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/runs/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
 It has no opening summary (§12.3c C14): the newest runs with their counts are the summary, and the hub sends no figures over all runs.
 On the desktop the repositories stand in two columns, so that the page keeps the height of C2 with seven of them.
-The list page has the search and the filters repository and state, both over the runs read so far; the next ten come while scrolling.
+The list page has the search, the filters repository and state and the orders newest first and repository, all over the runs read so far; the next ten come while scrolling.
 An administrator of the organization starts a run of one repository or of all, stops one that is under way and does not publish yet, and changes the setting, each in a dialog; a start says for each repository whether a run began, one was under way already, or why none began.
+The dialog of a start says that its VMs are billed to the task of the setting, and what a start gave is said until the newest runs show the end of that run.
 Until the setting names a task no run can start, and the page says so.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
@@ -3598,7 +3604,6 @@ Until the setting names a task no run can start, and the page says so.
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task.
-  On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
   A failed read says "State not readable" in the row and its reason in the row's "Details" (ADR-796 C6), so ten rows of the landing page stay within three phone screens (C2).
@@ -3785,7 +3790,7 @@ Until the setting names a task no run can start, and the page says so.
   `pulls.list`, `task.pulls`, `attention.pull`, `attention.pulls.more`, `attention.fix-conflicts`; calm pages WP-6:
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
-  `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
+  `pulls.link.close`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
   `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
   (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
   `pulls.person.saved`, `pulls.person.error`; PR-STALE-BY-PERSON: `pulls.stale.people`
@@ -3947,7 +3952,10 @@ Until the setting names a task no run can start, and the page says so.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
-- Ignored test runs and endpoints: at most eight of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
+- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row for every maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
+  Each number is the link to its entries (`/github/:owner/endpoints?state=ignored&repo=<name>`, `/github/:owner/tests?state=skipped&repo=<name>`), with the time it was read beside it.
+  A number that is not the newest says why in a word (being read, newer state to follow, last read failed); "none kept here" stands where the repository has no such list and, for the tests, no marker, and "not read yet" where the hub knows nothing, never a 0.
+- Ignored test runs and endpoints: at most five of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
   The expiry is the local date itself (`10.1.2027`, in English `1/10/2027`; `shortDate`) and beside it the time left ("in 2 Wochen", "in 2 wk."), here and in the lists.
   The time of an ignored endpoint has a neutral mark, because the hub does not judge it.
 - One card per repository: its open pull requests, each counted in one state (conflict, red, ready, in review, in progress), the CI of its branches (`develop`, `staging`, `main`, then the others by name), its open release pull requests, and the test runs and endpoints of `develop` by state with those that expire within 12 hours.
@@ -3966,14 +3974,16 @@ Until the setting names a task no run can start, and the page says so.
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories that keep no list, those the hub holds no row of in any list asked for, and those with a list that is not up to date.
   A row shows its result or time beside the reason it does not pass; the rows of another filter never stand under a new one while that is read.
+  With the state "ignored, also in the code" (`?state=skipped`, test runs only) the list also has the tests skipped in the code, each with its file, line and kind and without a date; the filter by branch is left out, as the hub answers these of `develop` alone (ADR-3234).
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`),
+  `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
   `github-owner.failed` (`data-org`), `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`).
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`, `.marker`).
 
 ## 6. Whiteboards and notifications
 
@@ -4253,14 +4263,14 @@ The measured values open by themselves only for the warnings of the host beside 
   age) is greyed with "no current measurement", a device that never reported one shows a dash ("Load –"); no second
   card, list or page shows the score.
   Then the memory bar of the VM budget ("229 of 488 GiB memory in use"), red
-  while the hub names the really free memory (or an older runner's VM slots) short
+  while the hub names the really free memory short
   (`capacity_reasons`, CAPACITY-STATE; the figure and its verdict are the hub's `memory_use`: room, not load) – and
   under the memory bar the memory promised to the VMs and the VMs waiting in the device's queue
   ("16.4 of at most 56 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB"; the queue only while VMs wait), so measured use
   and promise stand apart, the **capacity-low badge** when `capacity_low` (`03-api.md` §4.6.2) with what the hub found
-  short (one "Capacity low: …" for the host - "memory", "VM places" -, then "All VM places
-  promised" and "VMs waiting for memory", joined by " · "; red while the host itself is short, amber for the promise
-  and the queue alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
+  short ("Capacity low: memory", "All memory for VMs promised" and "VMs waiting for memory", joined by " · ", and "Free
+  memory not reported" for a runner that reports none; red while the host itself is short, amber for the promise, the
+  queue and the missing report alone; the plain "Capacity low" from a hub that names no reasons; the client decides no reason itself,
   and the memory bar takes its red from the same reasons; the CPU is no reason of the warning any more - the reason
   `cpu` ended with E-71, and a hub that still names it is read without it) and its (i): the rule with the device's
   really free memory, promise, queue and threshold, each with the hub's verdict (a hub that names no reasons is said
@@ -4270,8 +4280,8 @@ The measured values open by themselves only for the warnings of the host beside 
   one device (`/platform/fleet/:device`) beside the badge
   the device's load score through the card's own component (`LoadFigure`, `web/tests/ui/one-place.test.tsx`), and the
   details CPUs (always: the CPU bar shows percent and names no cores), free disk (only while there is no disk bar), running
-  VMs, active sessions and the limits "sessions per VM" and "VMs" (ADR-075; the VMs themselves with their workgroup and
-  "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
+  VMs and active sessions - never a number of VMs or sessions the device could hold (`contracts/changes/VM-SLOTS.md`;
+  the VMs themselves with their workgroup and "Sessions (3)" are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them).
   The rows come from the verified log, the presence from the hub's list (pages of
@@ -4359,8 +4369,8 @@ list open/used/revoked/expired (windowed, newest first, further pages while scro
 
 ### 7.5 Org switcher
 
-Header control listing all orgs from `GET /v1/me` with decrypted names; switching changes the SSE `org` parameter and
-reconnects the stream.
+Header control listing the orgs from `GET /v1/me` with decrypted names (more than ten are searched, §12.4); switching
+changes the SSE `org` parameter and reconnects the stream.
 "Create organization" (non-private genesis with a new default workgroup) is available to
 every user; such an org cannot use platform devices until DFX grants platform access (ADR-026); the device
 screen says so.
@@ -7208,6 +7218,21 @@ A large single text shows 20 000 characters at
 a time ("Show more"); "Download the full text" saves it as a file made in the browser (`blob:` URL of a download
 link; the CSP of §10.2 restricts fetches and embedded content, not downloads); JSON is pretty-printed before it is
 clipped.
+
+A choice that can grow with the organization is no list but a searched field, one building block in three forms (`ui/lists`):
+
+- `Picker`: rows of its caller's own (radios, links, an access per workgroup); at most `PICKER_LIMIT` (ten) of them, a search field beyond that.
+- `CheckPicker`: several names to tick, on the `Picker`.
+- `PickerSelect`: the one choice of a form field; the native select up to ten options, beyond that a combobox whose choices open below it.
+  Opened, it marks the chosen option where that is among the ten shown and none otherwise, so Enter alone never changes a choice; a search marks its first match, and the marked option is kept in the window while the arrow keys move it.
+  A live update never moves the mark to another option: when the marked one is gone, none is marked.
+  A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
+  The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
+  Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
+
+Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
+The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, keeps its own "Load more" below the `Picker`, and the search matches the loaded ones.
+Enter in the search never sends the form around it, and Escape closes the choices of a `PickerSelect` before the dialog it stands in.
 
 Time is shown for people, never with milliseconds (rule [E-70](../KONZEPT.md#e-70), §12.3c C7,
 [ADR-796](../adr/796-calm-pages.md); until 2026-12-08 event times were `HH:MM:SS.mmm` and a relative label was only

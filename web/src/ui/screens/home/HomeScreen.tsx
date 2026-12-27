@@ -40,6 +40,7 @@ import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { Composer } from '../../composer/Composer';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { useAppEnv } from '../../shell/context';
@@ -156,12 +157,20 @@ export function HomeScreen() {
   const writable = writableWorkgroups(state, userId);
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
   const wgName = (id: string) => workgroupLabel(t, directory, state, id);
+  const use = () => {
+    if (empty) setUsed(true);
+  };
   const compose = (
     <section
       className="flex flex-col gap-2"
       // a change of any control of the composer while it stands open by itself: the person uses it (`used`)
-      onChange={() => {
-        if (empty) setUsed(true);
+      onChange={use}
+      // a searched choice (`PickerSelect`) is made by a click or a key, without a change event
+      onClick={(event) => {
+        if ((event.target as Element).closest('[role="option"]') !== null) use();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && (event.target as Element).getAttribute('role') === 'combobox') use();
       }}
       data-testid="attention.compose"
     >
@@ -173,19 +182,15 @@ export function HomeScreen() {
             <label htmlFor={selectId} className="sr-only">
               {t('home.wg.label')}
             </label>
-            <select
+            <PickerSelect
               id={selectId}
               className="min-h-11 rounded border border-gray-300 px-2"
+              options={writable.map((id) => ({ value: id, label: wgName(id) }))}
               value={wg}
-              onChange={(event) => setChosen(event.target.value)}
-              data-testid="home.wg"
-            >
-              {writable.map((id) => (
-                <option key={id} value={id}>
-                  {wgName(id)}
-                </option>
-              ))}
-            </select>
+              onChange={setChosen}
+              testId="home.wg"
+              overlay
+            />
             {!empty && (
               <button
                 type="button"
@@ -307,7 +312,7 @@ function SituationScope({
 }) {
   const { t, locale } = useI18n();
   const across = useAcross();
-  const { line, here } = tileScope(t, locale, show, org, across, true);
+  const { line, here } = tileScope(t, locale, show, org, across);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
   const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: 0 };
   const some = requests > 0;
@@ -432,7 +437,6 @@ function SituationPage({ org }: { readonly org: string }) {
             org={org}
             show={show}
             onShow={choose}
-            by="situation"
             onBy={(by) => {
               if (by === 'person') navigate(`/o/${encodeURIComponent(org)}/people`);
             }}

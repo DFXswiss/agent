@@ -12,7 +12,7 @@ import {
 } from '../../../core/tasks/labels';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useI18n } from '../../i18n';
-import { Picker } from '../../lists/Picker';
+import { noneChosen, Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { Dialog } from '../members/Dialog';
@@ -198,6 +198,7 @@ export function LabelsDialog({ org, onClose }: { readonly org: string; readonly 
             Row={LabelItem}
             testId="labels.picker"
             label={t('ticketing.labels.search')}
+            chosen={noneChosen}
           />
         )}
       </div>
@@ -264,6 +265,7 @@ export function LabelPicker({
         Row={PickRow}
         testId={`${testId}.picker`}
         label={t('ticketing.labels.search')}
+        chosen={pickChosen}
       />
     </div>
   );
@@ -277,6 +279,8 @@ interface PickItem {
   readonly testId: string;
   readonly onToggle: (checked: boolean) => void;
 }
+
+const pickChosen = (item: PickItem): string | null => (item.checked ? item.label.name : null);
 
 function PickRow({ item }: RowProps<PickItem>) {
   const { t } = useI18n();

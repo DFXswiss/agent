@@ -42,6 +42,7 @@ from tests.platform.hub.credentials.test_device import (
     program_device,
 )
 from tests.platform.hub.github.support import Studio
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
     _key_epoch,
@@ -484,7 +485,7 @@ def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions
     _first_key(studio)
     _job(studio, admin, "to_org", _own(studio, admin))
     now = studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for _ in range(records.MAX_SUBSCRIPTIONS - 1):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -594,14 +595,14 @@ def _concurrent(
     pool, found, backend = studio.hub.pool, [], []
 
     def other() -> None:
-        with pool.connection() as connection, connection.transaction():
+        with storing(pool) as connection:
             backend.append(connection.info.backend_pid)
             try:
                 found.append(second(connection))
             except HubError as error:
                 found.append(error)
 
-    with pool.connection() as connection, connection.transaction():
+    with storing(pool) as connection:
         first(connection)
         waiting = threading.Thread(target=other)
         waiting.start()
@@ -862,7 +863,7 @@ def test_a_reservation_towards_another_organization_is_released_by_a_start_in_th
         admin.id,
     )
     elsewhere = UUID(uuid7())
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         orgowned.start_transfer(
             connection,
             org=UUID(other),
@@ -972,7 +973,7 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
     _first_key(studio)
     record_id = _own(studio, admin)
     job = _job(studio, admin, "to_org", record_id)
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         now = studio.hub.clock()
         assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), orgowned.RELEASED, now) is True
         assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), "again", now) is False
@@ -1154,7 +1155,7 @@ def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(de
         body = {"record": record, "expected_version": 0, "request_id": str(uuid7())}
         answers.append(desk.client(stranger).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body))
 
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
         mine = connection.info.backend_pid
         writer = threading.Thread(target=write)
@@ -1189,7 +1190,7 @@ def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_re
     record = _record(studio, scene.device)
     answers: list[Any] = []
     writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         _demotion(studio, second)(connection)
         mine = connection.info.backend_pid
         writer.start()
@@ -1365,7 +1366,7 @@ def _previous_hub_item(studio: Studio, job: str, record_id: str) -> str | None:
     """The previous hub code's update of the item to done in its own transaction: the constraint name of the trigger's
     refusal, None when it was written."""
     try:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             connection.execute(ITEM_DONE, (UUID(job), UUID(record_id)))
     except psycopg.errors.CheckViolation as error:
         return error.diag.constraint_name
@@ -1374,7 +1375,7 @@ def _previous_hub_item(studio: Studio, job: str, record_id: str) -> str | None:
 
 def _expire(studio: Studio, person: Any) -> int:
     """The expiry job's pass for `person`'s requests, an hour after their expiry (`requests.store.expire_due`)."""
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         return expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(person.id))
 
 
@@ -1524,7 +1525,7 @@ def test_two_writes_of_one_login_request_are_serialized_by_the_owners_lock(desk:
     writer = threading.Thread(
         target=lambda: answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
     )
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (UUID(studio.org),))
         assert request_store.bind_record(connection, UUID(request_id), first)
         writer.start()
@@ -1613,7 +1614,7 @@ def test_a_login_write_never_waits_for_a_transition_of_its_request(desk: Any) ->
     record = _record(studio, scene.device)
     answers: list[Any] = []
     writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         assert request_store.load(connection, UUID(request_id), lock=True) is not None  # as a transition holds it
         writer.start()
         writer.join(10)
@@ -1678,7 +1679,7 @@ def test_a_login_written_through_the_previous_hub_code_never_moves_while_its_req
     ):
         connection.execute(done, (UUID(job), UUID(record_id)))
     assert previous.value.diag.constraint_name == "subscription_transfer_item_login_open"
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         assert expire_due(connection, studio.hub.clock() + timedelta(hours=1), user_id=UUID(second.id)) == 1
     assert _item(studio, second, job, moved, 2).json() == {"state": "done", "version": 3}
     fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
@@ -1886,7 +1887,7 @@ def test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_th
     assert _item(studio, admin, first, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
     [(other,)] = studio.rows("SELECT id::text FROM hub.org WHERE id <> %s LIMIT 1", studio.org)
     later, now = uuid7(), studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
             " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 1, 1, 0, %s, %s)",
@@ -1980,7 +1981,7 @@ def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstan
     assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
     # a long history of pending items that count nothing: items of records that are no further subscriptions
     now = studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
             " updated_at) SELECT %s, gen_random_uuid(), %s, %s, 'pending', %s FROM generate_series(1, 2000)",
@@ -2018,7 +2019,7 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     other, now = UUID(uuid7()), studio.hub.clock()
 
     def reserve_past_the_hub() -> None:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             connection.execute(
                 "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
                 " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'other', 1, 0, 0, %s, %s)",
@@ -2048,7 +2049,7 @@ def _further_program(studio: Studio) -> str:
     `test_org_program_manage.py`)."""
     record = _record(studio, studio.scene.device)
     header = record["header"]
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
             " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
@@ -2075,7 +2076,7 @@ def test_an_item_of_a_further_record_of_either_program_is_marked(desk: Any) -> N
         "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
         " updated_at, further) VALUES (%s, %s, %s, %s, 'pending', %s, %s)"
     )
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         rows = ((second, None), (primary, None), (unknown, None), (restored, True), (old, True))
         for record_id, further in rows:
             connection.execute(insert, (job, UUID(record_id), UUID(admin.id), UUID(studio.org), now, further))
@@ -2258,7 +2259,7 @@ def test_the_replay_order_migration_numbers_the_done_moves_of_each_record_by_tim
     index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
     assert studio.rows(index, "subscription_transfer_item_credential_last") == [(1,)]
     later, restored = UUID(uuid7()), UUID(uuid7())
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         _done_move(connection, studio, admin, later, first, at=now)
         _done_move(connection, studio, admin, restored, second, at=now, seq=9)
     assert studio.rows(numbers, str(first))[-1] == (str(later), 4)

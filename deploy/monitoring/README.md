@@ -8,7 +8,7 @@ files) and are delivered to the infrastructure repository as a **prepared patch*
 This repository is public: no machine is named, the runner device is the placeholder `<runner-device>`.
 
 - Path: `dashboards/agent-platform-{devices,vms,sessions}.json`
-  - Content: uids `agent-platform-*`, variables from `label_values(…)`; device (slots, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection, sync state, capacity low), VM (CPU, memory and disk against the limit, network, uptime, sessions, probe), session (CPU, memory against the limit, workspace, IO, OOM kills, hook and egress denies, model tokens)
+  - Content: uids `agent-platform-*`, variables from `label_values(…)`; device (free RAM, CPU and disk, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection, sync state, capacity low), VM (CPU, memory and disk against the limit, network, uptime, sessions, probe), session (CPU, memory against the limit, workspace, IO, OOM kills, hook and egress denies, model tokens)
   - Target in the infrastructure repository: `…/monitoring-stack/grafana/provisioning/dashboards/json/Agent platform/`
 - Path: `dashboards/agent-platform-hub.json`
   - Content: the hub's requests and statements over 100 ms (ADR-1191 section 7, 08 §3.1), from the hub's textfile `agent_hub.prom`; variable `server` of the hub host; not checked for data by the test stack, which reads the runner's textfile only
@@ -45,7 +45,8 @@ The absence of a device's samples is watched twice, both with a zero fallback pe
 would fire forever): the device's host series in the fleet rule `fleet-host-memory-absent` (added by the patch when
 missing) and the runner textfile in `agent-runner-textfile-absent`.
 
-The total of the VM slots is `agent_runner_device_vm_slots` (ADR-042), not `…_vm_slots_total`.
+A device's room is its RAM, CPU and disk, never a number of VMs: the RAM comes from the runner's textfile, the host's CPU
+and disk from node_exporter, whose values the textfile does not repeat (08 §3).
 The metric names and
 labels used here are checked against the table of 08 §3 and against the runner's renderer
 (`tests/platform/monitoring/test_assets.py`).

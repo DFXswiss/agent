@@ -36,6 +36,7 @@ from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 
 KIND = "claude_subscription"
 MAILBOX = {
@@ -1130,7 +1131,7 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
     start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [record_id]}
     assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
     now = studio.hub.clock()
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for _ in range(records.MAX_SUBSCRIPTIONS):  # the organization is full meanwhile (placeholder rows)
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

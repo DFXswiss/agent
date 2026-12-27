@@ -431,17 +431,27 @@ class Asked:
 
         return task_query.condition(self.query, task_query.Reader(user, now, self.zone, once))
 
-    def joined(self, user: UUID, now: datetime, readable: list[UUID]) -> read.JoinedCondition:
+    def joined(
+        self, user: UUID, now: datetime, readable: list[UUID], lists: task_query.Lists | None = None
+    ) -> read.JoinedCondition:
         """The same condition for a statement that joins the derived sources itself
         (`agent_hub.tasks.query.joined_condition`) - the counters', which holds the attention record of each task
-        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already."""
-        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already, and `lists` its
+        lists of tasks where they are read already (`lists`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
         return task_query.joined_condition(self.query, reader, read.COUNTED_SOURCES)
 
-    def required(self, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Required | None:
+    def required(
+        self, user: UUID, now: datetime, readable: list[UUID], lists: task_query.Lists | None = None
+    ) -> task_query.Required | None:
         """What the query requires of the attention record and of the task (`agent_hub.tasks.query.required_of`)."""
-        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
         return task_query.required_of(self.query, reader, read.COUNTED_SOURCES)
+
+    def lists(self, connection: Any, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Lists:
+        """The query's lists of tasks, read once for `joined` and `required` (`agent_hub.tasks.query.lists_of`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        return task_query.lists_of(connection, self.query, reader)
 
     @property
     def sort(self) -> tuple[tuple[str, bool], ...]:
@@ -799,7 +809,9 @@ def _org_list(
     **options: Any,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        if asked is not None:  # a query may read the records before the list (`read.list_org_tasks`): one snapshot
+        # a query may read the records before the list, and a later page may be a statement of its own beside the total
+        # (`read.list_org_tasks`): one snapshot
+        if asked is not None or options["before"] is not None:
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         readable = readable_workgroups(connection, org, user)
@@ -808,9 +820,12 @@ def _org_list(
             raise HubError("not_found")
         listed = readable if chosen is None else [wg for wg in readable if wg in chosen]
         ticket = _own(connection, user, ticket, mine)
-        joined = read.NO_JOINED_CONDITION if asked is None else asked.joined(user, now, readable)
-        required = None if asked is None else asked.required(user, now, readable)
         with task_query.bounded(connection, asked is not None):
+            joined, required = read.NO_JOINED_CONDITION, None
+            if asked is not None:
+                lists = asked.lists(connection, user, now, readable)
+                joined = asked.joined(user, now, readable, lists)
+                required = asked.required(user, now, readable, lists)
             body = read.list_org_tasks(
                 connection, org, listed, ticket=ticket, joined=joined, required=required, **options
             )

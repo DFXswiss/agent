@@ -9,8 +9,8 @@ of a pull request that cannot be merged as it is takes them from there.
 **Only for a draft** (`head_of`, `Head.answer`, `hubfacts.AppRead`): the stored row and GitHub's own answer of the pull
 request, read by the same build, both say draft and name the same head. A merge never follows from such facts: the fact
 `draft` refuses it, and the end of the draft changes the row, so the facts are built again from GitHub's lists. A draft
-whose two reviews are clean, which the hub may take out of draft, and one a live merge request names are read from
-GitHub as before.
+whose Review 1 is clean, also by the visual carry of `review_columns`, which the hub may take out of draft next, and
+one a live merge request names are read from GitHub as before.
 
 **Only while current** (`head_of`): all of these hold, else every list is read from GitHub as before:
 
@@ -19,7 +19,10 @@ GitHub as before.
 - the pull reader reads the repository without an error, and its last completed reconciliation began at most
   `RECONCILED_S` ago: there GitHub's own rolled-up state of the head was compared with the stored one;
 - the state and the counts per result of the mirror are those the reader stored for the same head (`hub.core_pull.ci`,
-  `ci_counts`), so a delivery one of the two missed shows as a difference.
+  `ci_counts`), so a delivery one of the two missed shows as a difference;
+- no workflow run of the head is under way whose check runs the mirror may not hold yet (`ci.rerunning`), and GitHub
+  lists no delivery of checks since the head's first one that the hub never stored (`agent_hub.ghmirror.losses`): an old
+  green result never stands for a check that runs again.
 
 **Only what the rows answer exactly** (`Head.answer`): GitHub's list of the latest runs is not answered while two runs
 of one App share a name (`filter=latest` drops some of them), a combined status not beyond its first page, a status
@@ -45,7 +48,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.ghmirror import ci
+from agent_hub.automerge.review_columns import CARRIED
+from agent_hub.ghmirror import ci, losses
 
 RECONCILED_S = 120
 """The most seconds since the start of the reader's last completed reconciliation of the repository."""
@@ -57,8 +61,7 @@ ROW = (
     " JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
     " AND p.state = 'open' AND p.draft AND r.github_id IS NOT NULL AND r.full_name IS NOT NULL"
     " AND r.reader = 'ok' AND r.read_error IS NULL AND r.reconciled_at >= %(since)s"
-    " AND NOT coalesce(p.review1_on_head AND p.review1_result = 'no_defect'"
-    " AND p.review2_on_head AND p.review2_result = 'no_defect', false)"
+    " AND NOT coalesce(p.review1_on_head AND p.review1_result = 'no_defect' OR " + CARRIED + ", false)"
     " AND NOT EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = r.org_id AND m.repo = r.full_name"
     " AND m.number = p.number AND m.state IN ('queued', 'running'))"
 )
@@ -183,5 +186,8 @@ def head_of(connection: Any, repo_id: UUID, number: int, now: datetime, *, enabl
     github_id, repo, sha, state, counts = row
     found = ci.head_checks(connection, github_id, repo.partition("/")[0], sha, now, enabled=True)
     if found.state == ci.UNKNOWN or (found.state, found.counts) != (state, counts):
+        return None
+    assert found.since is not None  # a state other than `unknown` has a run or a status
+    if ci.rerunning(found) or losses.lost(connection, github_id, losses.CHECK_EVENTS, found.since):
         return None
     return Head(repo, number, sha, found)

@@ -15,10 +15,7 @@ import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { repoPath } from './parts';
 import { type Runs, useRuns } from './useRuns';
-
-export const measuringPath = (org: string): string => `${repoPath(org)}/measuring`;
 
 const TONE: Readonly<Record<RunState, Tone>> = {
   listing: 'busy',

@@ -44,6 +44,8 @@ elsewhere it checks the clone as it is and fetches nothing. Its findings fail th
 After that guard `platform` runs `scripts/response_times_touched.py` and `scripts/due_tests.py check` (`touched_guard`)
 against the same history: an endpoint the change touches and did not measure again fails the run, and so does a heavy
 test run it touches that is not renewed or did not pass. Neither starts a test or a hub.
+`scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
+fails the run (ADR-3427).
 """
 
 from __future__ import annotations
@@ -74,6 +76,7 @@ RAISE_GUARD = ("scripts/runner_raises.py",)
 TOUCHED_GUARDS = {
     "endpoints": ("scripts/response_times_touched.py",),
     "heavy test runs": ("scripts/due_tests.py", "check"),
+    "inventory entries": ("scripts/inventory_additions.py",),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
 LAUNCHER_GUARD = (
@@ -311,9 +314,9 @@ def raise_guard() -> int:
 def touched_guard(what: str) -> int:
     """What this change touches, each measured or run again (`TOUCHED_GUARDS`). It reads the history `raise_guard`
     fetched. Without that history (exit 2) a run outside GitHub Actions goes on, as there. A merge queue tests one
-    squashed commit, which no longer shows the rows the branch entered, so the heavy test runs are judged on the head of
-    the pull request only."""
-    if what == "heavy test runs" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
+    squashed commit, which no longer shows the rows the branch entered nor where the branch began, so the heavy test
+    runs and the inventory entries are judged on the head of the pull request only."""
+    if what != "endpoints" and os.environ.get("GITHUB_EVENT_NAME") == "merge_group":
         print(f"touched {what}: judged on the head of the pull request")
         return 0
     done = subprocess.run([sys.executable, *TOUCHED_GUARDS[what]], cwd=ROOT, check=False)

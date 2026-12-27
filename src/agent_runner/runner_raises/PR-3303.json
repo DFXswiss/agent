@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not know the hub's refusal mode_stays_on, so it repeats the switch-off of the coordinator and tells the session that the hub cannot be reached instead of to work on"}

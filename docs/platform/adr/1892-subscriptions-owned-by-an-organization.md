@@ -93,7 +93,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 - **Admin removed or demoted, member left**: the organization's `cred` scope is never in R of the membership batch (like a user's `CK`, KM-20).
   The hub marks it due: `GET /v1/orgs/{org}/subscriptions` answers `rotation_due` while a holder of the current epoch is no reader any more.
   An admin then runs `agent-platform subscriptions org-rotate --org <org>`: the tool draws `OCK_{e+1}`, wraps it for every remaining reader and seals every record of the organization again under it in one request (`POST /v1/orgs/{org}/credentials/rotate`, all or nothing).
-  *Amended 2026-12-27:* with more than 222 records or 900 KiB of ciphertext the tool uploads them in parts first and the last request switches the key and every record at once, still all or nothing ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: a limit per program" point 5).
+  *Amended 2026-12-27:* with more than 100 records or 900 KiB of ciphertext the tool uploads them in parts first and the last request switches the key and every record at once, still all or nothing ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "Built: a limit per program" point 5).
   The rotation is a step of an admin, not automatic: no client runs it by itself yet, which is the gap this decision leaves; until then the hub refuses every route of a removed admin at once (section 3), and what the former admin read before stays with it, as for every rotation.
 
 ### 3. Rights

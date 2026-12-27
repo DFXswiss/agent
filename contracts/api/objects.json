@@ -3617,16 +3617,6 @@
           "type": "string",
           "pattern": "^[a-z_]{1,32}$"
         },
-        "free_vm_slots": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/count"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "free_mem_bytes": {
           "anyOf": [
             {
@@ -3992,7 +3982,6 @@
         "uptime_seconds",
         "reachable",
         "state",
-        "free_vm_slots",
         "free_mem_bytes",
         "net_rx_rate",
         "net_tx_rate",
@@ -4060,18 +4049,6 @@
       ],
       "additionalProperties": false
     },
-    "session_limit": {
-      "anyOf": [
-        {
-          "type": "integer",
-          "minimum": 1
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "the occupying sessions per VM an older runner reports (capacity.sessions_per_vm); null without a limit"
-    },
     "device_ref": {
       "type": "object",
       "description": "device of a workgroup with presence (03-api.md section 4.5)",
@@ -4086,7 +4063,7 @@
           "type": "boolean"
         },
         "capacity": {
-          "$ref": "../common.json#/$defs/capacity"
+          "$ref": "../common.json#/$defs/capacity_served"
         },
         "capacity_low": {
           "type": "boolean"
@@ -4099,9 +4076,6 @@
         },
         "load": {
           "$ref": "../common.json#/$defs/device_load"
-        },
-        "session_limit": {
-          "$ref": "#/$defs/session_limit"
         },
         "assigned_via": {
           "type": "string",
@@ -4130,8 +4104,7 @@
         "capacity_low",
         "capacity_reasons",
         "memory_use",
-        "load",
-        "session_limit"
+        "load"
       ],
       "additionalProperties": false
     },

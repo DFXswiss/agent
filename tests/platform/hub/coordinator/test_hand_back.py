@@ -205,6 +205,7 @@ NEVER: dict[str, str] = {
     "checks_pending": "a wait of a pull request the machine drives",
     "checks_held": "a wait of a pull request the machine drives",
     "light_missing": "a wait of a pull request the machine drives",
+    "fork_head": "a wait of a pull request the machine drives, whose branch is in a fork (addendum of 2026-12-27)",
     "auto_fix": "a wait of a pull request the machine drives",
     "conflict_list": "a wait of a pull request the machine drives",
     "rerun_pending": "a wait of a pull request the machine drives",

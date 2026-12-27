@@ -118,9 +118,7 @@ def test_device_socket_queue() -> None:
 def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
     frame = {
         "type": "heartbeat",
-        "capacity": dict.fromkeys(
-            ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready"), 0
-        ),
+        "capacity": dict.fromkeys(("vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"), 0),
         "sessions": [],
         "vms": [],
     }
@@ -189,6 +187,50 @@ def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:
         (events, "the next one"),
         (stream, "another frame"),
     ]
+
+
+def test_the_events_of_a_failed_batch_are_sent_again_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A batch that fails keeps its event notifications, in their order and before what follows, until one gets
+    through; its frames are dropped. The waits double, up to their bound, and start anew after a success; a failed
+    batch of frames alone waits for nothing and lengthens no wait."""
+    sent: list[list[str]] = []
+    waits: list[float] = []
+    failures = [True, True, True, False, True, False]
+
+    class Pool:
+        @contextmanager
+        def connection(self) -> Iterator[Any]:
+            if failures.pop(0):
+                raise RuntimeError("no connection")
+            yield self
+
+        def execute(self, _query: str, params: tuple[list[str], list[str]]) -> None:
+            sent.append(params[1])
+            bus._queue.put(None)
+
+    monkeypatch.setattr(bus_module, "RECONNECT_MAX_SECONDS", 0.3)
+    bus = Bus({}, cast(Any, Pool()), "me", on_event=print, on_message=print, on_gap=print)
+
+    def wait(delay: float) -> bool:
+        waits.append(delay)
+        if len(waits) == 2:
+            bus.send("the next frame")
+            bus.send_events(["the third"])
+        return False
+
+    monkeypatch.setattr(bus._stop, "wait", wait)
+    bus.send("a frame alone")
+    bus._queue.put(None)
+    bus._send_loop()
+    assert (failures, waits) == ([True, True, False, True, False], [])
+    bus.send("a frame")
+    bus.send_events(["the first", "the second"])
+    bus._send_loop()
+    assert sent == [["the first", "the second", "the next frame", "the third"]]
+    bus.send_events(["the fourth"])
+    bus._send_loop()
+    assert sent[1:] == [["the fourth"]]
+    assert waits == [0.2, 0.3, 0.2]
 
 
 def test_a_message_of_this_process_is_skipped_before_it_is_parsed() -> None:
