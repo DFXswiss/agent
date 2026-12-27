@@ -25,9 +25,9 @@ OF_TASK = 50
 """Every `OF_TASK`th row is of the one task and session: 10,000 rows."""
 CALLS = 20
 BOUND_MS = 100.0
-PAGES = 200
-"""At most this many pages of the counts' index for 92 days: with empty caches each is a read of the disk (ADR-1191).
-The counts of each day alone were 500."""
+PAGES = 1_000
+"""At most this many pages the counts of 92 days visit: with empty caches each is a read of the disk (ADR-1191).
+With the counts of each day alone they were about 1,400."""
 _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
 SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',

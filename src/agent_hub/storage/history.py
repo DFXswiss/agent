@@ -1163,8 +1163,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_count": (
             "3c",
-            "the number of audit rows per workgroup, organization, action and result in ten minutes, an hour, a UTC"
-            " day and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
+            "the number of audit rows per workgroup, organization, action and result in ten minutes, a UTC day"
+            " and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
             " (20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (

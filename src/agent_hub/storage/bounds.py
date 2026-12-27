@@ -333,7 +333,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
         "audit_count": (
             "latest",
-            "one row per workgroup, organization, action and result in ten minutes, an hour, a UTC day and seven days"
+            "one row per workgroup, organization, action and result in ten minutes, a UTC day and seven days"
             " with audit rows: their number and seq range, written by the job audit.counts and the restore, and lowered"
             " by hub.prune_audit_reads (V54, 20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),

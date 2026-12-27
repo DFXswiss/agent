@@ -23,9 +23,9 @@ OPERATIONS = 400_000
 DAYS = 91
 CALLS = 20
 BOUND_MS = 100.0
-PAGES = 300
-"""At most this many pages of tables and indexes per request: with empty caches each is a read of the disk
-(ADR-1191)."""
+PAGES = 1_000
+"""At most this many visits of a page of a table or an index per request (ADR-1191). A page of 200 operations looks each
+one up by its ID, three or four visits each, most of them of the same few pages."""
 _SEED = """
 INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code,
   created_at, finished_at)
@@ -66,7 +66,7 @@ def test_every_operations_request_stays_within_100_ms_at_volume(
             "page of a type": pages_read(connection, lambda at: at.execute(statement, page)),
         }
     print(f"\npages: {touched}")
-    assert max(touched.values()) <= PAGES * 4
+    assert max(touched.values()) <= PAGES
     since = format_time(first)
     calls = {
         "page": {},

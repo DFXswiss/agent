@@ -16,8 +16,8 @@
   "owner_written": true,
   "notes": {
     "columns": [
-      "the number of audit rows per workgroup, organization, action and result in ten minutes, an hour, a UTC",
-      "day and seven days with the range of their seq (V54, migrations 20261226113000_audit_counts and",
+      "the number of audit rows per workgroup, organization, action and result in ten minutes, a UTC day",
+      "and seven days with the range of their seq (V54, migrations 20261226113000_audit_counts and",
       "20261227042009_count_weeks)"
     ],
     "owner_written": [

@@ -31,7 +31,7 @@ _CURSOR = "SELECT seq FROM hub.audit_count_cursor"
 _DERIVED = (
     "SELECT a.wg_id, a.org_id, w.minutes,"
     " date_bin(make_interval(mins => w.minutes), a.at, timestamptz '1970-01-01 00:00:00+00'),"
-    " a.action, a.result, count(*) FROM hub.audit a CROSS JOIN (VALUES (10), (60), (1440), (10080)) w (minutes)"
+    " a.action, a.result, count(*) FROM hub.audit a CROSS JOIN (VALUES (10), (1440), (10080)) w (minutes)"
     f" WHERE a.wg_id IS NOT NULL AND a.org_id IS NOT NULL AND {HIDDEN}"
     " GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"
 )

@@ -2,7 +2,7 @@
 `20261227042009_count_weeks`).
 
 `hub.audit_count` holds, per workgroup, organization, action and result, the number of audit rows of each ten minutes
-(`minutes` 10), hour (60), UTC day (1440) and seven days (10080) with the smallest and largest `seq` among them. An
+(`minutes` 10), UTC day (1440) and seven days (10080) with the smallest and largest `seq` among them. An
 audit row may name a workgroup of another organization or none (`agent_hub.audit.placement`), so every read names both,
 as the lists do.
 
@@ -13,8 +13,8 @@ A step commits without waiting for the disk (`synchronous_commit` off for its tr
 `agent_hub.reports.projection`): the counts and the cursor change in that one transaction, so a crash of the database
 before the next flush of the write-ahead log forgets the step as a whole, and the job counts the same rows again.
 
-- `grouped` counts a period from the largest parts it holds, so 92 days are at most 13 times seven days, 12 days, 46
-  hours and 10 times ten minutes; the rows behind the cursor and the rest at both ends come from the audit itself. It
+- `grouped` counts a period from the largest parts it holds, so 92 days are at most 13 times seven days, 12 days and
+  286 times ten minutes; the rows behind the cursor and the rest at both ends come from the audit itself. It
   reads the cursor first and gives it to the counting statement as a bound of its own: the cursor only moves forward,
   so the bound leaves no row out, and with it the plan reads only the rows behind it. For the same reason the
   statement is never prepared (`prepare=False`, as `agent_hub.prflow.view.read`): a plan kept for all values knows
@@ -43,16 +43,17 @@ from agent_hub.audit.query import COLUMNS, HIDDEN, SEQ_MAX
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
 """The interval of the job `audit.counts` (`run_fold`)."""
-FOLD_ROWS = 250
-"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): with over 400 actions a
-step of 1,000 took up to 183 ms on a busy disk (ADR-1191), and each row counts in four parts."""
-FOLD_STEPS = 4_000
+FOLD_ROWS = 100
+"""At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): each row counts in three
+parts and in those of its prefixes, and a step that has to write changed pages to the disk itself took up to 158 ms at
+250 rows (ADR-1191)."""
+FOLD_STEPS = 10_000
 """At most this many statements per pass of the job, each its own transaction: a million rows, so the counts catch
 up within a few passes after a standstill of the job. A restore fills them itself (`agent_hub.backup.restore`)."""
 _SMALL = timedelta(minutes=10)
 _DAY = timedelta(days=1)
-WIDTHS = (10, 60, 1440, 10080)
-"""The minutes of the parts `hub.audit_count` holds; `hub.audit_prefix_count` holds the first and the third."""
+WIDTHS = (10, 1440, 10080)
+"""The minutes of the parts `hub.audit_count` holds; `hub.audit_prefix_count` holds the first two."""
 _LARGER = tuple(timedelta(minutes=minutes) for minutes in WIDTHS[1:])
 _ACTION = "(action = %(action)s OR left(action, length(%(action)s) + 1) = %(action)s || '.')"
 """The action or its dotted group, as every audit list filters it (`agent_hub.audit.query.list_audit`)."""
