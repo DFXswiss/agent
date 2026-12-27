@@ -16,7 +16,8 @@
   `requests.PULL_OFF`), `task_closed`, `no_merge_account` or `link_conditions` (only a request the orchestration handed
   over, `requests.coordinator_hold`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`,
   `assessment_unavailable`, `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly
-  this head with the pinned policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
+  this head with the pinned policy version - with the reason of the workgroup's own criteria instead when they refuse
+  exactly the head
   (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
   once before the assessment and once after it; the second time also renews the lease, which must still hold, so the
   write starts with a full lease (the writer answers within `policy.ANSWER_SECONDS`). A request into `main` of
