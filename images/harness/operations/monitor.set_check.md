@@ -1,5 +1,3 @@
 <!-- when: to publish the check of the task's monitor -->
-- `monitor.set_check` – publish the check of this task's monitor: a file of your
-  workspace of at most 256 KiB, run with `interpreter` `python3` (default), `node` or `bash`; the result names its
-  version:
+- `monitor.set_check` – publish a file of your workspace (at most 256 KiB) as the check of this task's monitor:
   `{"type": "monitor.set_check", "params": {"path": "monitor/check.py"}}`

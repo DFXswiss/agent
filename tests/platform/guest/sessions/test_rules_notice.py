@@ -135,7 +135,8 @@ def test_the_operation_types_and_the_index_of_the_topics_are_part_of_the_rules(
     assert told(manager) == []
     entry.write_text("<!-- when: to run tests -->\nRun them.\n", encoding="utf-8")
     resume(manager)
-    types = "\n".join([harness.OPERATIONS_HEADING, "", *harness.OPERATIONS_LINES, "", "`test`: run"])
+    explained = harness.OPERATIONS_LINE.format(area="test", name="run")
+    types = "\n".join([harness.OPERATIONS_HEADING, "", explained, *harness.OPERATIONS_LINES, "", "`test`: run"])
     assert told(manager) == [f"{WHOLE}{RULES}\n{types}\n\n{index}"]
 
 
