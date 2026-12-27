@@ -23,7 +23,7 @@ const body = (overrides: Record<string, unknown> = {}) => ({
   head_sha: HEAD,
   base_ref: 'develop',
   base_sha: TIP,
-  instruction_version: 2,
+  instruction_version: 3,
   priority: 1,
   session_id: MAIN,
   ...overrides,
@@ -67,11 +67,16 @@ describe('the pr.fix_instruction body', () => {
       body({ base_ref: 'a b' }),
       body({ base_ref: 'x'.repeat(256) }),
       body({ instruction_version: 1 }),
+      body({ instruction_version: 4 }),
       body({ priority: 2 }),
       body({ session_id: null }),
     ]) {
       expect(parseFixInstruction(wrong), JSON.stringify(wrong)).toBeNull();
     }
+  });
+
+  it('reads a line sent before version 3 as well', () => {
+    expect(parseFixInstruction(body({ instruction_version: 2 }))).not.toBeNull();
   });
 
   it('names the pull request, the head, the base branch and its tip by their first 12 characters', () => {

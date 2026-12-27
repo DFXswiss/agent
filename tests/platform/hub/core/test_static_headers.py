@@ -317,8 +317,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # too; and the list of the organizations' subscriptions that wait for an admin (ADR-796 section 13, ADR-1892);
     # and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
     # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below
-    # a workgroup's pull requests page (ADR-1821)
-    assert len(SPA_ROUTES) == 143
+    # a workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its
+    # full list (ADR-1153, amendment of 2026-12-26)
+    assert len(SPA_ROUTES) == 145
     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
@@ -357,7 +358,13 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
     owner = "/github/{owner}"
     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
-    assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/open-pulls",
+        "/o/{org}/open-pulls/all",
+        "/o/{org}/settings/pull-overview",
+        "/o/{org}/settings/merge-rules",
+        "/o/{org}/settings/merge-rules/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert {"/subscriptions/limits/{subscription}", "/offers"} <= set(SPA_ROUTES)

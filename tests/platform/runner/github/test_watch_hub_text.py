@@ -24,7 +24,7 @@ from agent_runner.contexts import obligations, outcomes
 from agent_runner.github import absent, watch
 
 from .conftest import REPO
-from .run10_kit import R10, run10
+from .run10_kit import R10, no_git, run10
 from .test_merge_base import advance, world
 from .test_pull_obligations import ObligedHub, policy
 from .test_pull_outcomes import contexts, merge, opened, session_state
@@ -149,6 +149,7 @@ def test_the_review_facts_of_a_round_read_the_repositorys_rule_once(
 ) -> None:
     """Three merged pull requests whose facts the hub asks for: the repository's override is read once in the round
     (3 times before), and not again in the next round that needs the rule, while its directory stays the same."""
+    no_git(monkeypatch)  # the way over REST: over the Git protocol the override costs no counted request
     policy(tmp_path, monkeypatch)
     github = start_github(world=world())
     merge(github)

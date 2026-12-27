@@ -12,6 +12,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { emptyBrowser, mount } from './chat-world';
+import { readOn } from './reach';
 
 const QUERY = {
   operation_id: '0193002d-0000-7000-8000-0000000000b7',
@@ -62,9 +63,9 @@ describe('production logs of a workgroup', () => {
     expect(await screen.findByTestId('wg-settings.logs.state')).toHaveTextContent('Not released');
     expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(1);
     expect(screen.getByTestId('wg-settings.logs.query')).toHaveTextContent('{app="api"} |= "error"');
-    fireEvent.click(screen.getByTestId('wg-settings.logs.queries.load-more'));
+    readOn('wg-settings.logs.queries');
     await waitFor(() => expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(2));
-    expect(screen.queryByTestId('wg-settings.logs.queries.load-more')).toBeNull();
+    expect(screen.queryByTestId('wg-settings.logs.queries.older')).toBeNull();
     fireEvent.click(screen.getByTestId('wg-settings.logs.toggle'));
     await waitFor(() => expect(screen.getByTestId('wg-settings.logs.state')).toHaveTextContent('Released since'));
     expect(screen.getByTestId('wg-settings.logs.state')).not.toHaveTextContent('2026-12-07T12:00:00.000Z');
@@ -120,7 +121,8 @@ describe('production logs of a workgroup', () => {
     });
     open(t);
     expect(await screen.findByTestId('wg-settings.logs.state')).toHaveTextContent('Released since');
-    fireEvent.click(await screen.findByTestId('wg-settings.logs.queries.load-more'));
+    await screen.findByTestId('wg-settings.logs.queries.older');
+    readOn('wg-settings.logs.queries');
     expect(await screen.findByTestId('wg-settings.logs.failed')).toBeVisible();
     expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(1);
   });

@@ -56,6 +56,7 @@ import { infoTexts } from './explained';
 import { names } from './org-world';
 import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
 import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
+import { readOn } from './reach';
 
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
@@ -1725,6 +1726,11 @@ describe('the page', () => {
     expect(list.closest('[data-list]')).toHaveAttribute('data-list', 'subscriptions.all');
     expect(shownKeys().length).toBeLessThan(150);
     expect(shownKeys()).toEqual(keys.slice(0, shownKeys().length));
+    // further rows come by themselves near the end of the list, without a control (06-web.md §12.4)
+    const before = shownKeys().length;
+    expect(screen.getByTestId('subscriptions.all.rows.older')).not.toBeInstanceOf(HTMLButtonElement);
+    readOn('subscriptions.all.rows');
+    expect(shownKeys().length).toBeGreaterThan(before);
     // the name stands there once the browser opened the row's sealed address
     await waitFor(() => expect(account(keys[0]!)).toHaveTextContent('shared-0@example.com'));
     // no ID on the page, "Copy ID" in the menu of the row

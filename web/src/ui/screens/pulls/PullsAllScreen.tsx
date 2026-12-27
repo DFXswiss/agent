@@ -8,7 +8,7 @@
 // merge state the platform keeps, past the bound of ADR-608, or none kept yet) and "Auto-merge" (the hub's states of
 // ADR-695), the order ("Needs action first", the default and the order of the landing page, "Newest first", the hub's
 // order, or "Oldest first"), and every loaded row (`PullRow`) in the shared windowed list – only the rendered rows read
-// their state through a device –, with "Load more" while the hub has further pages. Search, filters and order stand in
+// their state through a device –, read on while the hub has further pages. Search, filters and order stand in
 // the address, the search text in the fragment (D-796-4), so a filtered list is a link that can be kept and sent.
 //
 // While a filter or "Oldest first" is set, the page reads every page of the open list (only the open pull requests of
@@ -87,7 +87,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
   useEffect(() => {
     if (whole && list.status === 'ready' && list.nextCursor !== null) more();
   }, [whole, list.status, list.nextCursor, more]);
-  // a failure after rows were loaded (a failed "Load more" or new read) stands above them (Review 2, defect 2)
+  // a failure after rows were loaded (a failed further page or new read) stands above them (Review 2, defect 2)
   const failedAbove = !locked && list.status === 'error' && items.length > 0;
   const intro =
     scope.workgroups.length > 1 || failedAbove ? (
@@ -175,6 +175,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
       maxRows={PULLS_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
+      failed={list.status === 'error'}
       onLoadMore={links.more}
       testId="pulls.all"
     />
