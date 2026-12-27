@@ -194,7 +194,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "9281e6acb5b22d60b9e7a85c931f6d548d23194604a8d176ed02bf33079bfd23",
+    f"{WF}ci-after-review-1.yml": "e559235a915e25bcc0d643907bd47f3f52e2aa2d6ad0cc5bd93b3b93f581c0bb",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -216,7 +216,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "cd8ca46eb2045df4831baffbfd93a2c0b3856521e1468f22e2fbd0bf0ad23a10"
+GATE_SCRIPT_SHA256 = "503e05ede04b553551ebb9390019e33cafff3e27b84c4437654f159a0d4d3170"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -2590,7 +2590,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "G2-remedy-dropped",
         GATE_FILE,
-        lambda d: _gate_script(d, 'REMEDY = "take develop once, then Review 1 for the new head"', 'REMEDY = ""'),
+        lambda d: _gate_script(d, 'REMEDY = "take develop once; the new head needs its own dispatch"', 'REMEDY = ""'),
         GATE_SCRIPT_CHANGED,
     ),
     (
@@ -4400,7 +4400,7 @@ def test_the_committed_light_workflows_declare_pr_and_head(name: str) -> None:
 
 SKIPPED = (
     "declares no input head (a branch from before ADR-902, no workflow_dispatch or no file); skipped: "
-    "take develop once, then Review 1 for the new head"
+    "take develop once; the new head needs its own dispatch"
 )
 """The notice of a light workflow file the gate does not dispatch (ADR-902), with its remedy."""
 PR_ONLY = "on:\n  workflow_dispatch:\n    inputs:\n      pr:\n        required: true\n"
@@ -4608,7 +4608,7 @@ RACE_RUN = "\n".join(
         "  workflow_dispatch)",
         '    if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then',
         "      echo \"::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> "
-        '${BRANCH_TIP}); post Review 1 for the new head"',
+        '${BRANCH_TIP}); the new head needs its own dispatch"',
         "      exit 1",
         "    fi",
         "    ;;",
@@ -5481,8 +5481,8 @@ FALLBACK_RULE = (
     "run is in the group a newer commit's canceller joins. Any other file - one without inputs (a branch created "
     "before this rule carries the old light workflows, which would run without head check, and no newer commit of "
     "that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "
-    '"take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any '
-    "dispatch or "
+    '"take develop once; the new head needs its own dispatch". There is no dispatch without inputs and no second try: '
+    "any dispatch or "
     "read error fails the gate."
 )
 """ADR-902: the gate dispatches only light workflow files that declare `head`; a branch whose light workflows predate
@@ -5647,10 +5647,10 @@ OLD_BRANCH_RULE = (
     "person for that head counts. The cancellers of its close run as well, from the merge commit, once it carries the "
     "new files. Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed "
     "commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with "
-    'the notice "take develop once, then Review 1 for the new head". Remedy: take `develop` in once - merge it into '
-    "the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a Review 1 "
-    "comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the head "
-    "check."
+    'the notice "take develop once; the new head needs its own dispatch". Remedy: take `develop` in once - merge it '
+    "into the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a "
+    "Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the "
+    "head check."
 )
 """Review 1 of #902: a pull request's runs use its merge commit's workflow files, so an old branch's pull request into
 develop starts nothing once that merge commit carries the new files and its required check is missing, not skipped;
@@ -6102,8 +6102,8 @@ ASSOC_RULE = (
 )
 RACE_RULE = (
     "A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and "
-    "fails in its first step, without checkout (\"the branch moved after the gate's check; post Review 1 for the new "
-    'head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that '
+    "fails in its first step, without checkout (\"the branch moved after the gate's check; the new head needs its own "
+    'dispatch"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that '
     "race."
 )
 
