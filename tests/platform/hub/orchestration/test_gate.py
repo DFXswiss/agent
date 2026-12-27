@@ -305,7 +305,7 @@ def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
         request.cancel()
         await asyncio.wait({request})
         assert request.cancelled()
-        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.start", "status": 503, "headers": []})  # what a proxy answers then
         await send({"type": "http.response.body", "body": b""})
 
     with monkeypatch.context() as patched:
@@ -313,7 +313,7 @@ def test_a_write_whose_request_was_cancelled_still_judges_the_lead_again(
         patched.setattr(crew.hub.app, "middleware_stack", leaving)
         name = {"Agent-Lead": str(crew.main.name)}
         gone = crew.main.client.post(f"/v1/tasks/{task}/close", headers=name, json={}, extensions={"contract": False})
-        assert gone.status_code == 204
+        assert gone.status_code == 503
     with transaction(crew.hub.pool) as connection:
         now = crew.hub.clock()
         hand_lead(connection, UUID(crew.user), Target(task=UUID(task)), None, HOSTED, None, now, force=True)
