@@ -19,10 +19,11 @@ import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
-import { issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
+import { AddressOutcomes, issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
 import { D, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
 import { type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { putVerified } from '../core/records/fixtures';
 import { sealed } from '../core/github/identity-hub';
 import { T0, TS } from '../core/log/world';
 import { account as sub, asked, SUMMARY, variant } from '../core/subscriptions/answer';
@@ -248,6 +249,25 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     }
   });
 
+  it('reads nothing again when the page is closed before the hub refuses an address write', async () => {
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const entry = { id: B, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] };
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
+    let refuse: () => void = () => undefined;
+    const write = `PUT /v1/subscriptions/${B}/addresses`;
+    t.client.on(
+      write,
+      () => new Promise((_, reject) => (refuse = () => reject(new HubError('version_conflict', 409)))),
+    );
+    open(t);
+    await waitFor(() => expect(t.client.of(write)).toHaveLength(1));
+    cleanup();
+    refuse();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(t.client.of(list(t))).toHaveLength(1);
+  });
+
   it('reads the list again when the hub refuses an address write of an opened version a login replaced', async () => {
     // Review 1 of #2355: the answer names version 2 of B while its record in the same answer is version 1 (a login
     // stored the new one between the hub's statements); the write names 1, the hub refuses it, and the page reads the
@@ -382,6 +402,21 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(issueLines(outcomes.slice(12, 15))).toEqual([{ kind: 'unreadable', code: null, count: 1 }]);
   });
 
+  it('says that the hub refused further ones for other reasons on the last line', async () => {
+    const { t } = await orgWorld();
+    const outcomes = Array.from({ length: 11 }, (_, index) => ({
+      id: `r${index}`,
+      status: 'failed' as const,
+      code: `code_${index}`,
+    }));
+    mount(t, [{ path: '/', element: <AddressOutcomes outcomes={outcomes} testId="written" /> }], '/');
+    const lines = await screen.findAllByTestId('written.line');
+    expect(lines).toHaveLength(10);
+    expect(lines[9]).toHaveAttribute('data-count', '2');
+    expect(lines[9]).not.toHaveAttribute('data-code');
+    expect(lines[9]).toHaveTextContent('other reasons');
+  });
+
   it('names a record unwritable in one organization and refused in another once on its row', async () => {
     // Review 1 of #2372 at d9b0e76: one record with two outcomes is counted on both lines and named once on its row,
     // never with a duplicate key
@@ -472,6 +507,12 @@ describe('the page as a full list (ADR-796 section 13)', () => {
     }));
     const { router } = open(t);
     await waitFor(() => expect([...keys()].sort()).toEqual([A, B, C, D]));
+    // each by its name once its profile is read
+    act(() => {
+      putVerified(t, 'org.profile', {}, { name: 'Acme' }, SECOND_ORG);
+    });
+    const options = within(screen.getByTestId('calm.filter.select')).getAllByRole('option');
+    expect(options.find((option) => (option as HTMLOptionElement).value === SECOND_ORG)).toHaveTextContent('Acme');
     fireEvent.change(screen.getByTestId('calm.filter.select'), { target: { value: SECOND_ORG } });
     await waitFor(() => expect(keys()).toEqual([D]));
     expect(count()).toHaveTextContent(/^1 of 4 entries$/);

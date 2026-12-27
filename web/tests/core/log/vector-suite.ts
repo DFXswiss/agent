@@ -357,6 +357,18 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
       data.valid.projections,
       'platform projections',
     );
+    // a device certified with three counters; the log above holds the former form (VM-SLOTS)
+    const three = await platform.verifyPlatformLog(data.three_counters.entries, data.root);
+    same(
+      three.states.map((s) => ({ seq: s.seq, hash: s.head })),
+      data.three_counters.heads,
+      'platform heads with three counters',
+    );
+    same(
+      three.states.map((s) => s.projection()),
+      data.three_counters.projections,
+      'platform projections with three counters',
+    );
     same([...new Set(log.entries.map((e) => e.body.type))].sort(), [...PLATFORM_TYPES].sort(), 'platform types');
     for (const item of data.valid.platform_access) {
       same(log.states[item.count - 1]!.platformAccess(item.org, item.private), item.access, 'platform access');

@@ -124,6 +124,10 @@ class Served:
     secret: families.Secret | None = None
     upstream: str | None = None
     refusal: str | None = None
+    record_id: str | None = None
+    """What the relay's answers name for the gateway (`server`): the subscription record `secret` was opened from, the
+    owner's own included (`subscription_id` names only the one an order names), or `NO_SUBSCRIPTION` for an access
+    without one. None: not known, or a run, whose program calls the relay itself and is told nothing (`runs`)."""
     run: Meter | None = None
     """The limits of a placed test run (`runs`, ADR-2970); None for a session."""
     run_access: Access | None = None

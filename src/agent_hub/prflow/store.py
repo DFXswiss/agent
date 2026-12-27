@@ -72,7 +72,7 @@ from psycopg import Connection
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
-from . import measured
+from . import measured, unled
 from .events import LEFT_LIMIT, View
 from .plan import (
     AGAIN_TRIES,
@@ -150,7 +150,7 @@ _PULL = (
     "   AND i.head_sha = h.from_value) FROM (SELECT c.from_value FROM hub.core_pull_change c"
     "   WHERE c.repo_id = p.repo_id AND c.number = p.number AND c.kind = 'head' AND c.from_value IS NOT NULL"
     "   ORDER BY c.at DESC, c.id DESC LIMIT 1) h),"
-    f" {measured.IS_ONE}"
+    f" {measured.IS_ONE}, {unled.IS_ONE}"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
@@ -198,6 +198,8 @@ class Pull:
     light_seen: bool
     measured: bool = False
     """The pull request with the results of a measuring run, at the head the hub wrote (`measured`)."""
+    unled: bool = False
+    """No open task leads the pull request (`unled`)."""
 
 
 def candidates(
@@ -260,7 +262,7 @@ def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull |
     )
     # the workflows of the head's check runs that were not skipped; only a light workflow's is a run of the light checks
     light_seen = not frozenset(light.runs_of(view.repo)).isdisjoint(row[11])
-    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, light_seen, bool(row[19]))
+    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, light_seen, bool(row[19]), bool(row[20]))
 
 
 def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:

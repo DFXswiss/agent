@@ -4,7 +4,7 @@
 // CPU use and the RAM use of the whole device as two bars of one style, one under the other, then the memory bar of
 // its VM budget with the memory promised to its VMs; a busy CPU is no capacity warning. The page keeps the layout,
 // touch-target and accessibility checks of every signed-in route. A device with VMs waiting in its queue, and one
-// whose every VM place is promised while its RAM is free, get the amber badge that says so - never "Capacity low:
+// whose memory for VMs is all promised while its RAM is free, get the amber badge that says so - never "Capacity low:
 // memory" - and its (i) opens the sheet with the rule and the device's numbers, checked with the sheet open as well.
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
@@ -107,17 +107,17 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
   await page.keyboard.press('Escape');
 });
 
-test('every VM place promised while the RAM is free: an amber badge that says so', async ({ page, baseURL }) => {
+test('all memory for VMs promised while the RAM is free: an amber badge that says so', async ({ page, baseURL }) => {
   const item = await assigned(page, baseURL!, { free: 6, poolReady: 0, cpuUsePct: 10, promisedFull: true });
   await expect(item.getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
   await expect(item.getByTestId('devices.item.memory.promise')).toHaveText('128 of at most 128 GiB promised to VMs');
   const badge = item.getByTestId('devices.item.capacity-low');
-  await expect(badge).toHaveText('All VM places promised');
+  await expect(badge).toHaveText('All memory for VMs promised');
   // amber is the design's tone `warn` of the ring and word (#1608; `Capacity.tsx`)
   await expect(badge).toHaveAttribute('data-tone', 'warn');
   await item.getByTestId('devices.item.capacity-low.why').click();
   await expect(page.getByTestId('devices.capacity-low.why.promised')).toHaveText(
-    'Promises: 128 of at most 128 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (6.4 GiB) – all VM places promised.',
+    'Promises: 128 of at most 128 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (6.4 GiB) – all memory for VMs promised.',
   );
   await page.keyboard.press('Escape');
 });

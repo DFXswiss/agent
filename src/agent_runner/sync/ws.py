@@ -13,10 +13,10 @@ while it is open (attached for the session, detached at its end).
   for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
   was replaced by one `reconcile`). A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`:
   `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`,
-  `notice_now`, `fix_order_now`, `request`) never waits in that line: the reader runs its handler as it arrives, also
-  while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and controls whose
-  handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At most
-  `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
+  `notice_now`, `fix_order_now`, `request`, `work.call`) never waits in that line: the reader runs its handler as it
+  arrives, also while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and
+  controls whose handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At
+  most `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
   `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are dropped: the
   reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered
@@ -202,6 +202,7 @@ FEATURES = (
     "loki.pending",
     "start.confirmed",
     "subagent.beside",
+    "log.capacity",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -289,7 +290,9 @@ contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a dev
 (`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
 first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
 its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
-back to its parent's device only when it announced it."""
+back to its parent's device only when it announced it;
+`log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -529,8 +532,6 @@ MAX_FRAME_BYTES = 64 * 1024
 EMPTY_CAPACITY = {
     "vm_memory_budget_mib": 0,
     "vm_memory_used_mib": 0,
-    "vm_slots_total": 0,
-    "vm_slots_free": 0,
     "pool_ready": 0,
 }
 

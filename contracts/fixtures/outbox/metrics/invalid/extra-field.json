@@ -14,7 +14,6 @@
       "uptime_seconds": 120,
       "reachable": true,
       "state": "running",
-      "free_vm_slots": null,
       "free_mem_bytes": null
     },
     {
@@ -29,7 +28,6 @@
       "uptime_seconds": 120,
       "reachable": true,
       "state": "running",
-      "free_vm_slots": null,
       "free_mem_bytes": null,
       "entity_kind": "device",
       "entity_id": "01930014-0000-7000-8000-000000000014"

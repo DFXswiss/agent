@@ -26,7 +26,7 @@ Beyond that each fact has its own condition:
   - *from its opening* (`_broken`): the mirror holds the delivery that opened it, every webhook's list was compared
     from before that time on without a pause longer than GitHub keeps its list, and no gap of `EVENTS` of the
     repository since then was closed without its delivery (refused, expired, or replaced by an import, which brings
-    none of the three). Two refusals of the webhook route are no such loss ("What the route refused" below);
+    none of the three). A push refused for its size is made good by the reader ("What the route refused" below);
   - *up to its newest change* (`_reached`): the ledger compared every webhook beyond the newest delivery of the pull
     request and the reader's newest time of it, by `PROVEN_S`. A build right after a change therefore asks GitHub for
     the three lists. A later change that is lost moves the reader's time of the pull request, so its facts are due and
@@ -52,22 +52,19 @@ Beyond that each fact has its own condition:
   not, or knows with another result, is GitHub's to tell, so a check that runs again never reads as its old green one.
 - **A head that moved during the build** (`still`): both witnesses still name the same head at the end.
 
-**What the route refused** (`agent_hub.webhooks.routes`; a gap closed `settled`) is lost like any other delivery, but
-for two kinds (`LOST`):
+**What the route refused** (`agent_hub.webhooks.routes`; a gap closed `settled`) is lost like any other delivery:
 
-- *For its owner* (`403`, reason `owner`): the route checks, after the signature, that the hook whose secret verified
-  the delivery speaks for it - an `owner` hook for the owner of the repository the payload names, an `app` hook for the
-  installation. A gap that names a repository counts for that repository alone, also here: a listed repository of a
-  further installation (ADR-2842) or one that was transferred is refused as well. A gap that names none is of another
-  owner's repository, and so no loss, when every hook that could verify a delivery at its time was an `owner` hook of
-  this repository's owner. While the hub held no such hook, or also one of another owner or of an App, it may be this
-  repository's and counts (`_doubtful`). GitHub's list names the repository of each of `EVENTS`, so only gaps from
-  before the ledger kept it have none.
+- *For its owner* (`403`, reason `owner`): the answer alone never shows whose delivery it was. Until 2026-12-27 the
+  route gave it also to a delivery whose owner it could not read, the repository's own among them; one without a bound
+  installation still gets it, and so does a listed repository of a further installation (ADR-2842) or one that was
+  transferred. So no gap is left out for its reason. The one evidence that a gap is another repository's is the
+  repository GitHub's own list names (`gh_delivery_gap.repository_id`): a gap that names one counts for that one alone,
+  and a gap that names none counts for every repository, whatever hooks the hub held at its time.
 - *A push for its size* (`413`): no answer of this module comes from a push. A new head of the pull request has a
   delivery of its own, and what a push says of a branch the reader's reconciliation reads at GitHub: afterwards the
   branch's row names GitHub's tip, and `standing.tips` proves none that the newest delivered push does not name. So it
-  counts until a reconciliation that began `PROVEN_S` after it is complete. Any other event too large to store counts
-  for good.
+  counts until a reconciliation that began `PROVEN_S` after it is complete (`LOST`). Any other event too large to store
+  counts for good.
 
 What no delivery carries stays a request: whether GitHub can merge the pull request with its merge commit, and an
 approver's permission.
@@ -174,46 +171,27 @@ GAPS = (
 )
 """Whether an open gap is of one of `EVENTS` or of no named event, by the partial index of each reason: the order and
 the limit keep each read on it, whatever share of the never deleted table the statistics expect to match."""
-HOOKS = (
-    "SELECT owner, kind, created_at, retired_at FROM hub.github_hook"
-    " WHERE retired_at IS NULL OR retired_at >= %(since)s ORDER BY created_at, id"
-)
-"""Every hook of the webhook route whose secret verified a delivery at some time since `since`: the few rows an operator
-made (`agent_hub.webhooks.store.MAX_ACTIVE` at once)."""
 _GIVEN_UP = (
     " SELECT 1 FROM hub.gh_delivery_gap g WHERE g.hook = h.hook AND g.closed_by IN ('settled', 'expired', 'import')"
-    " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s{more}"
+    " AND g.repository_id {repository} AND g.event {event} AND g.delivered_at >= %(since)s"
+    " AND (g.event = 'push' AND g.reason = 'size' AND g.delivered_at < %(made_good)s) IS NOT TRUE"
     " ORDER BY g.delivered_at LIMIT 1"
 )
-_NOT_MADE_GOOD = " AND (g.event = 'push' AND g.reason = 'size' AND g.delivered_at < %(made_good)s) IS NOT TRUE"
-_OF_EVENT = ("= v.event", "IS NULL")
 LOST = (
     "SELECT EXISTS (SELECT 1 FROM unnest(%(hooks)s::text[]) h(hook) CROSS JOIN unnest(%(events)s::text[]) v(event)"
     " CROSS JOIN LATERAL ("
     # NULL: GitHub's list named no repository or no event, or the gap is older than the column of the repository
     + " UNION ALL ".join(
-        f"({_GIVEN_UP.format(repository=repository, event=event, more=_NOT_MADE_GOOD + more)})"
-        for repository, more in (("= %(repository)s", ""), ("IS NULL", " AND g.reason <> 'owner'"))
-        for event in _OF_EVENT
-    )
-    + "".join(
-        " UNION ALL (SELECT 1 FROM unnest(%(doubt_from)s::timestamptz[], %(doubt_to)s::timestamptz[]) d(since, until)"
-        " CROSS JOIN LATERAL ("
-        + _GIVEN_UP.format(
-            repository="IS NULL",
-            event=event,
-            more=" AND g.reason = 'owner' AND g.delivered_at >= d.since AND g.delivered_at < d.until",
-        )
-        + ") o LIMIT 1)"
-        for event in _OF_EVENT
+        f"({_GIVEN_UP.format(repository=repository, event=event)})"
+        for repository in ("= %(repository)s", "IS NULL")
+        for event in ("= v.event", "IS NULL")
     )
     + ") l)"
 )
 """Whether a delivery of `EVENTS`, or of an event GitHub's list did not name, sent since the opening for the repository
-was given up: its gap is closed and the delivery never stored. Without a repository a refusal for the owner counts only
-in the times of `_doubtful`, and a push refused for its size only since `made_good` (module docstring). One entry of the
-index `gh_delivery_gap_given_up` per hook and event, by its order and limit as in `GAPS`; the refusals for the owner
-without a repository are passed over, a closed number of rows from before the column."""
+was given up: its gap is closed and the delivery never stored; a push refused for its size only since `made_good`
+(module docstring). One entry of the index `gh_delivery_gap_given_up` per hook and event, by its order and limit as in
+`GAPS`; the pushes made good are passed over."""
 KNOWN = (
     "SELECT c.kind, c.name, c.status = 'completed', c.conclusion, c.github_id FROM hub.core_check c"
     " WHERE c.repo_id = %(repo)s AND c.head_sha = %(sha)s AND c.kind IN ('check_run', 'status')"
@@ -234,7 +212,7 @@ HEAD_NOW = (
     " AND g.number = c.number AND g.owner = %(owner)s WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
     " AND c.head_sha = %(sha)s AND g.head_sha = %(sha)s AND c.state = 'open' AND g.state = 'open')"
 )
-STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, HOOKS, LOST, KNOWN, COMMIT, HEAD_NOW)
+STATEMENTS = (SCENE, UNSEEN, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW)
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
 _LAST = 2**62
@@ -243,7 +221,6 @@ _COMMIT_RE = re.compile(r"/commits/([0-9a-f]{40})/")
 
 
 NEVER = datetime.min.replace(tzinfo=UTC)
-FOREVER = datetime.max.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -258,7 +235,6 @@ class Repository:
     """The repository of the pull request as `_broken` needs it."""
 
     ident: int
-    owner: str
     reconciled_at: datetime
     """When the reader's last completed reconciliation of it began."""
 
@@ -480,23 +456,6 @@ def _reached(rows: Sequence[ledger_store.Health]) -> datetime:
     return NEVER if through == NEVER else through - timedelta(seconds=PROVEN_S)
 
 
-def _doubtful(hooks: Sequence[Sequence[Any]], owner: str) -> list[tuple[datetime, datetime]]:
-    """The times at which the route may have refused a delivery of a repository of `owner` for its owner (module
-    docstring), of the rows of `HOOKS`: while the hub held no `owner` hook of `owner`, and while it held any other hook.
-    `PROVEN_S` around each change belong to the doubt, since GitHub's time of a delivery is not the hub's."""
-    margin = timedelta(seconds=PROVEN_S)
-    doubt, spoken = [], NEVER
-    for name, kind, created, retired in hooks:  # by `created`
-        if (name, kind) != (owner, "owner"):
-            doubt.append((created - margin, FOREVER if retired is None else retired + margin))
-            continue
-        since, until = created + margin, FOREVER if retired is None else retired - margin
-        if since > spoken:
-            doubt.append((spoken, since))
-        spoken = max(spoken, until)
-    return [*doubt, (spoken, FOREVER)]
-
-
 def _broken(
     connection: Any, rows: Sequence[ledger_store.Health], repository: Repository, since: datetime, events: Sequence[str]
 ) -> str | None:
@@ -508,16 +467,12 @@ def _broken(
             return buildhours.FLOOR
         if item.unlisted_until is not None and item.unlisted_until >= since:
             return buildhours.UNLISTED
-    early = since - timedelta(seconds=PROVEN_S)
-    doubt = _doubtful(connection.execute(HOOKS, {"since": early}).fetchall(), repository.owner)
     values = {
         "hooks": sorted(item.hook for item in rows),
         "events": list(events),
         "since": since,
         "repository": repository.ident,
         "made_good": repository.reconciled_at - timedelta(seconds=PROVEN_S),
-        "doubt_from": [start for start, _ in doubt],
-        "doubt_to": [end for _, end in doubt],
     }
     return buildhours.LOST if connection.execute(LOST, values).fetchone()[0] else None
 
@@ -608,7 +563,7 @@ def load(
         return Projecting(int(row[13]))
     github_id, repo, state, draft, sha, base, count, updated_at, checks_state, counts = row[:10]
     key = (github_id, number, repo.partition("/")[0])
-    repository = Repository(github_id, key[2], row[14])
+    repository = Repository(github_id, row[14])
     names = {"repository": key[0], "number": number, "owner": key[2]}
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
     listed = None if held is None else gapless(connection, hooks, now)

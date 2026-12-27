@@ -311,11 +311,12 @@ def gap(
     """A delivery of the pull request's life that never arrived: its gap is open, or closed without it; `reason`: why
     the route refused a `settled` one."""
     settled = closed_by == "settled"
+    status = {"size": 413, "owner": 403, "request": 400}[reason] if settled else 500
     scene.execute(
         "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
         " repository_id, closed_at, closed_by) VALUES (%s, gen_random_uuid()::text, %s, %s, %s, %s, now(), %s,"
         " CASE WHEN %s::text IS NOT NULL THEN now() END, %s)",
-        HOOK, event, {"size": 413, "owner": 403}[reason] if settled else 500, reason if settled else "failed",
+        HOOK, event, status, reason if settled else "failed",
         checks.when(0) + timedelta(minutes=minute), repository, closed_by, closed_by,
     )  # fmt: skip
     if closed_by is None:
@@ -456,90 +457,45 @@ def test_what_was_lost_before_the_opening_or_is_of_no_fact_changes_nothing(
     assert not unproven(scene)
 
 
-OURS = STORED.partition("/")[0]
-DAY = 24 * 60
-
-
-def spoken(
-    scene: Scene, owner: str, *, since: int = -30 * DAY, until: int | None = None, app: int | None = None
-) -> None:
-    """A hook of the webhook route from the minute `since` to the minute `until`: of `owner`, or of the App `app`."""
+def own_hook_only(scene: Scene) -> None:
+    """The route holds one hook since long before the pull request: an `owner` hook of the repository's owner."""
     scene.execute(
-        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at, kind, app_id)"
-        " VALUES (gen_random_uuid(), %s, decode(repeat('ab', 32), 'hex'), %s, gen_random_uuid(), %s, %s, %s)",
-        owner, checks.when(0) + timedelta(minutes=since),
-        None if until is None else checks.when(0) + timedelta(minutes=until),
-        "owner" if app is None else "app", app,
+        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by)"
+        " VALUES (gen_random_uuid(), %s, decode(repeat('ab', 32), 'hex'), %s, gen_random_uuid())",
+        STORED.partition("/")[0], checks.when(0) - timedelta(days=30),
     )  # fmt: skip
 
 
 @pytest.mark.parametrize("event", mirrored.EVENTS)
-def test_a_delivery_refused_for_another_owner_is_no_loss(
+def test_a_refusal_of_a_repository_github_names_as_another_one_is_no_loss(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
 ) -> None:
-    """The App's webhook also brings the deliveries of its other installations, which the route refuses; the ledger kept
-    no repository with a gap before 2026-12-27."""
+    """The App's webhook also brings the deliveries of its other installations, which the route refuses; the only
+    evidence that one is another repository's is the repository GitHub's list names."""
     scene = Scene(stored, monkeypatch, STATES["reviewed"])
-    spoken(scene, OURS)
-    gap(scene, event, closed_by="settled", reason="owner", repository=None)
-    gap(scene, event, closed_by="settled", reason="owner", repository=None, minute=-60)
-    gap(scene, event, closed_by="settled", reason="owner", repository=checks.REPO_ID + 1)
+    own_hook_only(scene)
+    for reason in ("owner", "request"):
+        gap(scene, event, closed_by="settled", reason=reason, repository=checks.REPO_ID + 1)
+    assert not unproven(scene)
     assert scene.held().whole
     assert scene.held().merge_of(MERGE) is not None
-    # a delivery of the repository itself that was really lost, behind the refused ones
-    gap(scene, event, closed_by="expired", minute=4)
+
+
+@pytest.mark.parametrize("event", [*mirrored.EVENTS, None])
+@pytest.mark.parametrize("repository", [checks.REPO_ID, None])
+@pytest.mark.parametrize("reason", ["owner", "request"])
+def test_a_refusal_that_may_be_of_the_repository_counts_whatever_hook_the_route_held(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str | None, repository: int | None, reason: str
+) -> None:
+    """Review 2 of #3406: the one hook, of the repository's own owner, shows who signed and not whose repository the
+    delivery names - the route also refused an own review whose owner it could not read, `403` until 2026-12-27 and
+    `400` since. So a refusal that names this repository or none leaves the lists to GitHub."""
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    own_hook_only(scene)
+    assert not unproven(scene)
+    gap(scene, event, closed_by="settled", reason=reason, repository=repository)
     assert unproven(scene)
     assert not scene.held().whole
-
-
-REFUSED: dict[str, Callable[[Scene], object]] = {
-    "it names this repository": lambda scene: gap(
-        scene, "issue_comment", closed_by="settled", reason="owner"
-    ),  # of a further installation, or transferred
-    "lost, not refused": lambda scene: gap(scene, "issue_comment", closed_by="expired", repository=None),
-    "too large": lambda scene: gap(scene, "issue_comment", closed_by="settled", repository=None),
-}
-
-
-@pytest.mark.parametrize("name", REFUSED)
-def test_every_other_loss_still_counts_beside_the_refused_ones(
-    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    scene = Scene(stored, monkeypatch, STATES["reviewed"])
-    spoken(scene, OURS)
-    gap(scene, "issue_comment", closed_by="settled", reason="owner", repository=None, minute=2)
-    assert not unproven(scene)
-    REFUSED[name](scene)
-    assert unproven(scene)
-
-
-# (the route's hooks as (owner, App, from, until) in minutes, whether a refusal at minute 3 may be the repository's)
-SPEAKERS: dict[str, tuple[list[tuple[str, int | None, int, int | None]], bool]] = {
-    "no hook": ([], True),
-    "a hook of its owner": ([(OURS, None, -DAY, None)], False),
-    "one made only after it": ([(OURS, None, 5, None)], True),
-    "one ended before it": ([(OURS, None, -DAY, 1)], True),
-    "a rotated one": ([(OURS, None, -DAY, 2), (OURS, None, -DAY // 2, None)], False),
-    "a pause between two": ([(OURS, None, -DAY, 1), (OURS, None, 5, None)], True),
-    "also one of another owner": ([(OURS, None, -DAY, None), ("other-org", None, -DAY, None)], True),
-    "also one of the App": ([(OURS, None, -DAY, None), (OURS, 1, -DAY, None)], True),
-    "another owner's ended before it": ([(OURS, None, -DAY, None), ("other-org", None, -DAY, 1)], False),
-    "another owner's made after it": ([(OURS, None, -DAY, None), ("other-org", None, 5, None)], False),
-    "another owner's ended just before it": ([(OURS, None, -DAY, None), ("other-org", None, -DAY, 2)], True),
-}
-
-
-@pytest.mark.parametrize("name", SPEAKERS)
-def test_a_refusal_that_may_be_of_the_repository_counts(
-    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    hooks, counts = SPEAKERS[name]
-    scene = Scene(stored, monkeypatch, STATES["reviewed"])
-    for owner, app, since, until in hooks:
-        spoken(scene, owner, since=since, until=until, app=app)
-    assert not unproven(scene)
-    gap(scene, "pull_request_review", closed_by="settled", reason="owner", repository=None)
-    assert unproven(scene) is counts
 
 
 @pytest.mark.parametrize("repository", [checks.REPO_ID, None])

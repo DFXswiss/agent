@@ -58,7 +58,7 @@
           "$ref": "#/$defs/review"
         },
         "review2_follows": {
-          "description": "ADR-1153, amendment of 2026-12-26: whether Review 2 of this pull request follows the hub's merge by the organization's setting, so that a missing one does not hold it (one with a merge blocker does, amendment of 2026-12-27), as the setting is now and only while hub_self_merge is on; false without a pull request, at an older head and outside the core list. Only in the answer to follows=1",
+          "description": "ADR-1153, amendment of 2026-12-26: whether Review 2 of this pull request follows the hub's merge by the organization's setting, so that a missing one does not hold it (one with a merge blocker does, amendment of 2026-12-27), as the setting is now and only while hub_self_merge is on; false without a pull request, at an older head, outside the core list and when the hub keeps another base than the one asked with base. Only in the answer to follows=1",
           "type": "boolean"
         }
       },

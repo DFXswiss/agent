@@ -8,10 +8,11 @@ it, both numbered below the `OPEN` open ones, and `PER_PULL` recorded intents of
 request. The plans of the two candidate reads must use the partial indexes `core_pull_open_number` and
 `core_pull_ended`, and `CHANGES` changes of each open pull request in the reader's feed, whose reopened and draft rows
 the view's open cycle and the shown transition read through `core_pull_change_cycle`, and `HEAD_CHANGES` head changes,
-the heads the view left, read through `core_pull_change_head`. Measured: both candidate
-statements, the view, what was recorded, the shown transition, the insert of a pass's intents and the reads of the start
-of the light checks (`prflow.start`), with a clean Review 1 on every open pull request, its records and its starts
-(`_records`) - every call, never an average.
+the heads the view left, read through `core_pull_change_head`. Every open one has `LINKS` links to closed tasks,
+so the read whether a task leads it (`prflow.unled`) walks them all through `core_pull_task_pull`. Measured: both
+candidate statements, the view, what was recorded, the shown transition, the insert of a pass's intents and the reads
+of the start of the light checks (`prflow.start`), with a clean Review 1 on every open pull request, its records and its
+starts (`_records`) - every call, never an average.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ SEEDED = (
     "hub.core_pull_intent",
     "hub.core_pull_change",
     "hub.core_check",
+    "hub.task",
+    "hub.core_pull_task",
 )
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 RECORDED = ("hub.pull_record", "hub.core_review", "hub.core_pull_intent_run")
@@ -61,6 +64,12 @@ HEAD_CHANGES = 300
 CHECKS = 30
 """The check runs of each open head (`hub.core_check`): six skipped of the canceller, two of a light workflow and the
 rest of a heavy suite, read through the table's unique key of the repository and head."""
+
+LINKS = 5
+"""The links of each open pull request, each to another closed task that created it: none leads it, and the read has
+to look at every one."""
+TASKS = 1_000
+"""The closed tasks these links share: the trigger of a link takes a lock per task, and one statement links them all."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -137,8 +146,21 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, CHECKS),
     )
     owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, status, closed_at, created_at, state_at,"
+        " last_activity_at) SELECT md5('task:' || n)::uuid, %s, %s, %s, 'closed', 'completed', %s, %s, %s, %s"
+        " FROM generate_series(0, %s::integer) AS n",
+        (ORG, ORG, ORG, now, now, now, now, TASKS - 1),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " SELECT gen_random_uuid(), %s, %s, n, md5('task:' || (n * %s::integer + k) %% %s::integer)::uuid,"
+        " gen_random_uuid(), 'created', 'operation', %s"
+        " FROM generate_series(%s::integer, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (ORG, repo, LINKS, TASKS, now, CLOSED + 1, CLOSED + OPEN, LINKS),
+    )
+    owner.execute(
         "ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_pull_intent, hub.core_repo, hub.core_pull_change,"
-        " hub.core_check"
+        " hub.core_check, hub.task, hub.core_pull_task"
     )
     return repo
 
@@ -209,6 +231,7 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     middle = CLOSED + OPEN // 2
     pull = store.read_pull(writer, repo, middle)
     assert pull is not None
+    assert pull.unled
     assert pull.view.previous_head is not None
     assert pull.view.cycle == CHANGES // 20
     assert len(pull.view.left) == events.LEFT_LIMIT
@@ -218,6 +241,7 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     assert "core_pull_change_cycle" in pull_plan
     assert "core_pull_change_head" in pull_plan
     assert "core_check_repo_id_head_sha_kind_workflow_name_key" in pull_plan  # the head's runs, never a scan
+    assert "core_pull_task_pull" in pull_plan  # the links of the one pull request
     _each_call("read_pull", lambda: store.read_pull(writer, repo, middle))
     _each_call("read_done", lambda: store.read_done(writer, pull))
     # the shown transition: no draft change after the instant, so the read walks every draft change of the pull request

@@ -5,19 +5,17 @@ Facts (codes, counts and names of the runner itself; never a token or hash):
     runner.pool.vm vm_id=... lima_name=... golden_version=... created_at=... instance=Running|Stopped|missing
     runner.pool.decisions missing=<field>      (only before the hub's first decisions)
     runner.pool size=<n> ready=<n> golden=<version|none> refill=<state> warm=on|off|unknown|unreadable
-    runner.capacity budget_mib=... used_mib=... slots_total=... slots_free=... pool_ready=... capacity_low=yes|no
+    runner.capacity budget_mib=... used_mib=... pool_ready=... capacity_low=yes|no
 
 `size` is the warm VMs the device keeps now: the hub's `decisions.pool.session` (ADR-820) while the hub's switch
 `warm_vm_pool` is on, else 0 (ADR-1824); 0 as well while the hub names `pool.session` 0 (an E2E test holds the
 pool empty so) or no pool or VM size at all. Before the daemon kept the hub's first decisions the command still answers,
-as `doctor status` does: the fact `runner.pool.decisions missing=<field>`, `size=0`, `refill=disabled` and the slots
-`unknown`. `warm` is the switch's state the daemon applied last
-(`vm.pool.WARM_POOL_KEY` in `runner.sync_state`;
-`unknown` before the daemon saw a device state; `unreadable` for a value that is no boolean, kept off). `refill` is
-`disabled` (held empty), `off` (the hub's switch is off or unreadable: VMs only on demand), `held` (the switch is
-not known yet), `no_golden` (no ready golden), `full` (pool complete), `no_capacity` (no free RAM for one more)
-or `pending` (the daemon will add VMs). The command reads the store like `image list` (a stopped cluster is started
-for the command) and needs no hub configuration.
+as `doctor status` does: the fact `runner.pool.decisions missing=<field>`, `size=0` and `refill=disabled`. `warm` is the
+switch's state the daemon applied last (`vm.pool.WARM_POOL_KEY` in `runner.sync_state`; `unknown` before the daemon saw
+a device state; `unreadable` for a value that is no boolean, kept off). `refill` is `disabled` (held empty), `off` (the
+hub's switch is off or unreadable: VMs only on demand), `held` (the switch is not known yet), `no_golden` (no ready
+golden), `full` (pool complete), `no_capacity` (no free RAM for one more) or `pending` (the daemon will add VMs). The
+command reads the store like `image list` (a stopped cluster is started for the command) and needs no hub configuration.
 """
 
 from __future__ import annotations
@@ -94,20 +92,20 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
             },
         )
     try:
-        vm_memory_mib: int | None = config.vm_pool_memory_mib
+        vm_memory_mib = config.vm_pool_memory_mib
         pool_size = config.pool_size
     except decisions.DecisionMissing as missing:
-        # no decision of the hub yet (ADR-820), as `doctor status`: no pool and no slots in a size of the device's own
+        # no decision of the hub yet (ADR-820), as `doctor status`: no pool
         ctx.out.fact("pool.decisions", {"missing": missing.field})
-        vm_memory_mib, pool_size = None, 0
+        vm_memory_mib, pool_size = 0, 0
     capacity = capacity_module.compute(
         physical_mib=capacity_module.physical_memory_mib(),
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=0 if vm_memory_mib is None else vm_memory_mib,
+        vm_memory_mib=vm_memory_mib,
         vms=slots,
     )
     version = None if ready is None else ready.version
-    fits = capacity.fits(capacity_module.vm_footprint_mib(vm_memory_mib or 0), now=True)
+    fits = capacity.fits(capacity_module.vm_footprint_mib(vm_memory_mib), now=True)
     ctx.out.fact(
         "pool",
         {
@@ -123,8 +121,6 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         {
             "budget_mib": capacity.budget_mib,
             "used_mib": capacity.used_mib,
-            "slots_total": "unknown" if vm_memory_mib is None else capacity.slots_total,
-            "slots_free": "unknown" if vm_memory_mib is None else capacity.slots_free,
             "pool_ready": capacity.pool_ready,
             "capacity_low": capacity.capacity_low,
         },

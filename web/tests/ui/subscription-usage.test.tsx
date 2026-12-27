@@ -631,6 +631,27 @@ describe('who used how much: the full list', () => {
   ];
   const allKeys = () => keys('subusage.all.rows');
 
+  it('orders subscriptions with one address by the fuller one', async () => {
+    const t = await world();
+    const before = t.client.routes.get('GET /v1/me/subscriptions')!;
+    // both shared subscriptions carry the same address
+    const same = await addresses(t.store, t.org, { [POOL]: 'pool-team@example.com', [OTHER]: 'pool-team@example.com' });
+    t.client.on('GET /v1/me/subscriptions', async (...sent) => {
+      const list = (await before(...sent)) as { shared: { id: string }[] };
+      return { ...list, shared: list.shared.map((row) => ({ ...row, address: same[row.id] })) };
+    });
+    const other = (id: string, used: number) => ({
+      ...foreign(t),
+      subscription_id: id,
+      primary: false,
+      measured: measured(used),
+    });
+    onUsage(t, () => ({ period: 'five_hour', subscriptions: [other(POOL, 20), other(OTHER, 80)] }));
+    open(t, '/subscriptions/usage/all?sort=name');
+    await waitFor(() => expect(screen.getAllByText('pool-team@example.com').length).toBeGreaterThan(1));
+    expect(allKeys()).toEqual([OTHER, POOL]);
+  });
+
   it('lists every subscription, the fullest first, with search, order and filters in its address', async () => {
     const t = await world();
     onUsage(t, () => ({ period: 'five_hour', subscriptions: list(t) }));
@@ -767,13 +788,22 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     const crowded = entry(t, {
       people: [person(t.me.id, 4, 0.4, 1), person(ADA, 3, 0.3, 1), person(OWNER, 2, 0.2, 1), person(OTHER, 1, 0.1, 1)],
     });
-    const pool = entry(t, { subscription_id: POOL, owner_id: OWNER, own: false, workspace: true });
+    const pool = entry(t, {
+      subscription_id: POOL,
+      owner_id: OWNER,
+      own: false,
+      workspace: true,
+      provider: 'openai',
+    });
     onUsage(t, () => answer('five_hour', [crowded, pool]));
     open(t, '/subscriptions/usage/all');
     await waitFor(() => expect(rows()).toHaveLength(2));
     const own = rows().find((row) => row.closest('li')!.dataset.key === SUB)!;
+    // every row names its provider (SUB-PROVIDER); an older hub names none, and the page guesses none
+    expect(within(own).getByTestId('subusage.row.provider')).toHaveTextContent(/^Provider not reported$/);
     expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
     const shared = rows().find((row) => row.closest('li')!.dataset.key === POOL)!;
+    expect(within(shared).getByTestId('subusage.row.provider')).toHaveTextContent(/^ChatGPT$/);
     await waitFor(() =>
       expect(within(shared).getByTestId('subusage.row.link')).toHaveTextContent(/^pool-team@example\.com$/),
     );

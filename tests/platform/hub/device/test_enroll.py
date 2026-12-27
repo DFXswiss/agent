@@ -15,7 +15,7 @@ from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.keys import Identity
 from agent_hub.device import enroll
 from agent_hub.stream.publish import Audience, MemoryPublisher
-from tests.platform.hub.device.support import Fleet, new_device
+from tests.platform.hub.device.support import CAPACITY, FORMER_CAPACITY, Fleet, new_device
 from tests.platform.hub.orgs.support import Actor, World, new_id
 
 NOT_CONTRACT = {"contract": False}
@@ -45,8 +45,8 @@ def test_platform_enrollment_waits_for_certification(fleet: Fleet) -> None:
     assert response.extensions["hub_signature"] is True
     rows = fleet.rows("SELECT kind, state, owner_org, os, arch, capacity FROM hub.device WHERE id = %s", device.id)
     assert rows == [("platform", "pending_certification", None, "linux", "arm64", rows[0][5])]
-    # ADR-820 (WP-00): the hub counts the slots from the reported memory in its size of a session VM (8 GiB)
-    assert (rows[0][5]["vm_slots_total"], rows[0][5]["vm_slots_free"]) == (8, 8)
+    # the reported memory and pool, without the two counters of the signed form (contracts/changes/VM-SLOTS.md)
+    assert rows[0][5] == CAPACITY
     stored = fleet.rows(
         "SELECT invite_id, request, certified_at FROM hub.device_enrollment WHERE device_id = %s", device.id
     )
@@ -79,6 +79,36 @@ def test_platform_enrollment_replay_returns_the_original_answer(fleet: Fleet) ->
     assert again.json() == {"state": "pending_certification"}
     assert fleet.rows("SELECT count(*) FROM hub.device_enrollment") == [(1,)]
     assert len(audit(fleet, "device.enroll")) == 1
+
+
+@pytest.mark.parametrize("capacity", [CAPACITY, FORMER_CAPACITY, FORMER_CAPACITY | {"vm_slots_total": 8}])
+def test_both_signed_forms_of_the_capacity_enroll_and_certify(fleet: Fleet, capacity: dict[str, int]) -> None:
+    """contracts/changes/VM-SLOTS.md: the enrollment is stored as sent, replayed as sent and certified over the same
+    text, and the device keeps the same capacity from either form."""
+    device = new_device()
+    found = fleet.platform_invite()
+    body = fleet.platform_enroll_body(device, found, capacity=capacity)
+    for _ in range(2):  # the second one is the replay
+        response = fleet.client(device).post("/v1/device/enroll", json=body)
+        assert (response.status_code, response.json()) == (200, {"state": "pending_certification"}), response.text
+    assert fleet.rows("SELECT request FROM hub.device_enrollment") == [(body,)]
+    assert fleet.rows("SELECT capacity FROM hub.device WHERE id = %s", device.id) == [(CAPACITY,)]
+    # the other form is another request: the replay compares what was sent
+    other = FORMER_CAPACITY if capacity == CAPACITY else CAPACITY
+    changed = fleet.platform_enroll_body(device, found, capacity=other)
+    assert error(fleet.client(device).post("/v1/device/enroll", json=changed)) == "id_conflict"
+    fleet.certify(device, found, capacity=capacity)
+    assert fleet.client(device).get("/v1/device/state").json()["state"] == "active"
+
+
+@pytest.mark.parametrize("counter", ["vm_slots_total", "vm_slots_free"])
+def test_a_capacity_with_one_of_the_two_former_counters_is_refused(fleet: Fleet, counter: str) -> None:
+    found = fleet.platform_invite()
+    device = new_device()
+    body = fleet.platform_enroll_body(device, found) | {"capacity": CAPACITY | {counter: 0}}
+    response = fleet.client(device).post("/v1/device/enroll", json=body, extensions=NOT_CONTRACT)
+    assert error(response) == "request_invalid"
+    assert fleet.rows("SELECT count(*) FROM hub.device") == [(0,)]
 
 
 def test_platform_code_is_used_once(fleet: Fleet) -> None:

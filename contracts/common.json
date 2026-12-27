@@ -831,7 +831,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 60
+          "maxItems": 64
         },
         "missing": {
           "type": "array",
@@ -840,7 +840,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 120
+          "maxItems": 128
         }
       },
       "required": [
@@ -1327,10 +1327,12 @@
           "$ref": "#/$defs/count"
         },
         "vm_slots_total": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (contracts/changes/VM-SLOTS.md, the old form of roll-out step 1): the number of VMs an older runner still computes. The hub accepts and drops it; a device's room is its RAM, CPU and disk. A signed capacity is capacity_signed, a served one capacity_served"
         },
         "vm_slots_free": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "as vm_slots_total (VM-SLOTS.md)"
         },
         "pool_ready": {
           "$ref": "#/$defs/count"
@@ -1354,10 +1356,12 @@
           "$ref": "#/$defs/count"
         },
         "sessions_per_vm": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (VM-SLOTS.md): a limit an older runner still reports; accepted and dropped by the hub"
         },
         "vms_max": {
-          "$ref": "#/$defs/count"
+          "$ref": "#/$defs/count",
+          "description": "tolerated in a heartbeat only, as sessions_per_vm (VM-SLOTS.md)"
         },
         "macs_total": {
           "$ref": "#/$defs/count",
@@ -1464,8 +1468,6 @@
       "required": [
         "vm_memory_budget_mib",
         "vm_memory_used_mib",
-        "vm_slots_total",
-        "vm_slots_free",
         "pool_ready"
       ],
       "additionalProperties": false,
@@ -1565,6 +1567,80 @@
           }
         }
       ]
+    },
+    "capacity_signed": {
+      "description": "the capacity inside a signed enrolment and its device_certify (contracts/changes/VM-SLOTS.md): exactly one of two forms, so that every stored entry verifies for ever; one of the two former counters without the other is no form",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "the form of three counters; the hub appends a new certification with it only once every active device announced log.capacity",
+          "properties": {
+            "vm_memory_budget_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_memory_used_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "pool_ready": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "vm_memory_budget_mib",
+            "vm_memory_used_mib",
+            "pool_ready"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the former form with both slot counters, which a runner still signs (each 0) and nobody reads",
+          "properties": {
+            "vm_memory_budget_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_memory_used_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_slots_total": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_slots_free": {
+              "$ref": "#/$defs/count"
+            },
+            "pool_ready": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "vm_memory_budget_mib",
+            "vm_memory_used_mib",
+            "vm_slots_total",
+            "vm_slots_free",
+            "pool_ready"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "capacity_served": {
+      "$ref": "#/$defs/capacity",
+      "description": "the capacity of a device in an API answer: capacity without the counters of VM slots and the two limits an older runner still sends in its heartbeat (contracts/changes/VM-SLOTS.md); the hub drops them",
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "not": {
+          "enum": [
+            "vm_slots_total",
+            "vm_slots_free",
+            "sessions_per_vm",
+            "vms_max"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/count"
+      }
     },
     "load_pct": {
       "type": "integer",
@@ -1702,14 +1778,14 @@
     },
     "capacity_reasons": {
       "type": "array",
-      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-71.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); slots - a runner that reports no free memory has less than 10 % of its VM slots free. Empty while nothing is short. The warning shows room, not load, and orders nothing.",
+      "description": "what makes a device's capacity low, in this order (contracts/changes/CAPACITY-STATE.md; the reason cpu ended with E-71.md): memory - less than 10 % of the RAM above the reserve is really free; promised - the RAM is free, but the promise to the VMs leaves less than 10 %; queued - the VMs waiting in the device's queue leave less than 10 % once they have their RAM (alone when the RAM itself is free and promisable); unreported - the runner reports no free memory (memory_free_mib), so nobody can say how much room the device has, and memory_use.short is false (VM-SLOTS.md). Empty while nothing is short. The warning shows room, not load, and orders nothing.",
       "items": {
         "type": "string",
         "enum": [
           "memory",
           "promised",
           "queued",
-          "slots"
+          "unreported"
         ]
       },
       "maxItems": 4
@@ -3734,7 +3810,7 @@
           "pattern": "^[a-z0-9_]{1,32}$"
         },
         "capacity": {
-          "$ref": "#/$defs/capacity"
+          "$ref": "#/$defs/capacity_signed"
         }
       },
       "required": [
@@ -5645,7 +5721,7 @@
     },
     "vm_upgrade_hold": {
       "type": "object",
-      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing (a paused session's newest checkpoint is due or missing), workspace_incomplete (a paused session's newest checkpoint is git_unsaved, since the ADR-072 addendum of 2026-12-12 - before, it left part of the workspace out: work git does not hold - edits not committed and pushed, files outside a repository - ends when a later checkpoint is complete (the session commits and pushes) or the session ends; a workspace that could not be counted - too many entries, a walk the kernel broke off, no trees sent to the guest, or an older guest's export that left its workspace out above CONTEXT_WORKSPACE_MIB (omitted_too_large) - every cause in 05-runner.md section 3.6 - ends only when the session ends: a person ends the session in its task to release the VM (except a commit's tree the runner could not learn: the next github.commit on that commit (the branch head after its push) records a whole tree and, after that commit's push, a complete checkpoint ends it; a github.checkout of the directory records a pushed whole tree, so the next checkpoint is counted and a complete one ends it); a switch by hand does not override this hold, ADR-093 section 5), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
+      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing (a paused session's newest checkpoint is due or missing), workspace_incomplete (a paused session's newest checkpoint is git_unsaved, since the ADR-072 addendum of 2026-12-12 - before, it left part of the workspace out: work git does not hold - edits not committed and pushed, files outside a repository - ends when a later checkpoint is complete (the session commits and pushes) or the session ends; a workspace that could not be counted - too many entries, a walk the kernel broke off, no trees sent to the guest, or an older guest's export that left its workspace out above CONTEXT_WORKSPACE_MIB (omitted_too_large) - every cause in 05-runner.md section 3.6 - ends only when the session ends: a person ends the session in its task to release the VM (except a commit's tree the runner could not learn: the next github.commit on that commit (the branch head after its push) records a whole tree and, after that commit's push, a complete checkpoint ends it; a github.checkout of the directory records a pushed whole tree, so the next checkpoint is counted and a complete one ends it); a switch by hand does not override this hold, ADR-093 section 5), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no room for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
       "properties": {
         "reason": {
           "type": "string",

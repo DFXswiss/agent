@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["computed_through", "timestamp with time zone"],
+    ["backfill_before", "timestamp with time zone"],
+    ["backfill_done", "boolean"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the cursor of the pass of the fleet's steps and of its back-fill (20261226213000_fleet_steps)"
+    ],
+    "writer": [
+      "one row the migration seeds; the pass moves it and never inserts or deletes one (20261226213000_fleet_steps)"
+    ]
+  }
+}

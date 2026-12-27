@@ -431,9 +431,13 @@ The clean Review 1 record of DFXswiss/agent#3218 came at 09:57:34Z while the hub
 The start of the light checks was refused before any request, counted as carried out and had one key for good; that repository gets no recovery (`light.manual_retry`), so the head stood until a person started the checks at 12:43Z.
 
 - `prflow.dispatch` holds a start as `held:throttled` while the provider waits out a rate limit, without a record, and tries it again every pass.
-- A start refused before its first request is recorded as `refused:unsent_<code>`.
-  It, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
+- A start refused before its first request for a reason that passes by itself (`ready_writer.TRANSIENT`: a rate limit, no token, no connection) is recorded as `refused:unsent_<code>`.
+  A lasting refusal, such as `not_found` or `cross_tenant`, is recorded as `refused:<code>` and uses the start up although nothing was sent: another attempt would be refused as well.
+  An unsent start, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
 - The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
+- `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
+  Both jobs read the time once more right before the claim is written, since the checks before it can take long.
+  The claim is recorded at that time, so the planner's wait for a run begins with it.
 - This is no retry of CI: no run of the head was ever asked for.
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.

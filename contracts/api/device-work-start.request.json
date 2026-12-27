@@ -18,11 +18,7 @@
           "$ref": "../common.json#/$defs/vm_cpus"
         },
         "kind": {
-          "type": "string",
-          "enum": [
-            "work",
-            "ci"
-          ]
+          "const": "ci"
         },
         "action": {
           "type": "string",
@@ -128,6 +124,79 @@
         "action",
         "operation_id",
         "declared"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "the poll of a work VM's start",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "kind": {
+          "const": "work"
+        },
+        "action": {
+          "const": "poll"
+        },
+        "unready": {
+          "description": "ML-18: the session's device can start no new work VM now, and why: its work image is missing, the volume of its slot homes is away, or its network boundary does not hold; the hub leaves that device out of the judgement and places the start on another one, or answers `closed` where none may take it (contracts/changes/ML-18-UNREADY-DEVICE.md). Absent: the device can",
+          "type": "string",
+          "enum": [
+            "image",
+            "volume",
+            "boundary"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "ticket",
+        "cpus",
+        "kind",
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "the end of a work VM's start",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus"
+        },
+        "kind": {
+          "const": "work"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "refuse",
+            "close"
+          ]
+        }
+      },
+      "required": [
+        "session_id",
+        "ticket",
+        "cpus",
+        "kind",
+        "action"
       ],
       "additionalProperties": false
     }

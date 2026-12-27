@@ -19,7 +19,6 @@
   "host.source": "Measured on the physical device by its runner. The VMs below have their own values.",
   "host.pressure": "macOS memory pressure: not measured",
   "host.swap": "Swap of the host: not measured",
-  "sessions-of": "Sessions ({count} of {limit})",
   "monitoring-link": "The devices with their measured values, VMs, sessions and charts: Devices",
   "calm": "No warnings: no device is short of capacity and no VM has a memory alarm."
 }
