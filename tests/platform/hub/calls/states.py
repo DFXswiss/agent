@@ -101,6 +101,23 @@ def pull(stage: Stage) -> None:
     stage.values.update(owner=owner, name=name, number="7", head=SHA, repo=repo_id)
 
 
+def noted(stage: Stage) -> None:
+    """The pull request of `pull` with one note of a task about it (ADR-2925)."""
+    pull(stage)
+    stage.outbox.desk.execute(
+        "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id, at)"
+        " VALUES (%s, %s, %s, %s, 7, 'hint', %s, %s, %s, %s)",
+        new_id(),
+        stage.scene.org,
+        stage.scene.wg,
+        stage.values["repo"],
+        SHA,
+        stage.values["session"],
+        stage.values["task"],
+        stage.hub.clock(),
+    )
+
+
 def mirrored(stage: Stage) -> None:
     """A pull request of a core repository both the reader and the mirror hold, with a comment and a review, and an
     operation of the session that reads it."""
@@ -577,6 +594,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         minted,
         mirrored,
         mirrored_checks,
+        noted,
         piece,
         piece_stored,
         pinned,

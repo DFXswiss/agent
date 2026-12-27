@@ -554,6 +554,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "work_cap_scopes": work_cap.work_cap_scopes(request.config.features),
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         "report_vm_assignment": work_cap.REPORT_VM_ASSIGNMENT,
+        "report_job_disk": work_cap.REPORT_JOB_DISK,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
         # ADR-2488: the result files of a test run (null while `test_run_files` is off)
@@ -585,6 +586,7 @@ SECTION = Section(
         "work_cap_scopes",
         "report_vm_purpose",
         "report_vm_assignment",
+        "report_job_disk",
         "run_vm_lifetime",
         "test_run_files",
         review2.FIELD,
