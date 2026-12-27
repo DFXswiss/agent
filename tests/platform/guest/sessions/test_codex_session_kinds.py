@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import contexts, harness, orchestrator, relay, sessions
+from agent_guest import contexts, files, harness, orchestrator, relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
 from agent_guest.prompts import PromptRegistry
@@ -59,7 +59,9 @@ def rollouts_of_this_user(monkeypatch: pytest.MonkeyPatch) -> None:
     """The fake system gives the session a UID of its own but changes no owner: the fake program's files are this
     user's."""
     real = contexts.rollout
-    monkeypatch.setattr(contexts, "rollout", lambda base, thread, _uid: real(base, thread, os.getuid()))
+    monkeypatch.setattr(
+        contexts, "rollout", lambda base, thread, _uid, *, strict=False: real(base, thread, os.getuid(), strict=strict)
+    )
 
 
 def rollout_file(home: Path, thread: str) -> Path:
@@ -543,6 +545,93 @@ def test_a_prompt_the_stopped_worker_had_taken_runs_before_the_drained_ones(
     manager.stop(SESSION)
 
 
+def register(context: ControlContext, *prompts: tuple[str, str]) -> None:
+    registry = PromptRegistry(context.journal, context.state)
+    for prompt_id, text in prompts:
+        registry.register(SESSION, prompt_id, text, None)
+
+
+def test_a_prompt_that_comes_during_a_reload_runs_on_the_next_worker(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2811: between the old worker's end and the new one's start the session has no worker; a prompt of
+    that moment waits behind the ones the old worker left, and one that is submitted again runs once."""
+    launcher = started(manager, context)
+    old = manager._codex[SESSION]
+    taken, drained, during = (HANDED, "Taken."), (QUEUED, "Drained."), (FOLLOW_UP, "During.")
+    register(context, taken, drained, during)
+    real_stop_unit = manager.system.stop_unit
+    spy = NoTurn()
+
+    def submit_then_stop(name: str) -> None:
+        assert SESSION not in manager._codex
+        old.handed.append(drained)  # as the drain leaves it
+        assert manager.submit_codex(SESSION, *during) is True
+        manager._codex_turn(SESSION, spy, taken, old)  # type: ignore[arg-type]
+        for again in (during, taken, drained):
+            assert manager.submit_codex(SESSION, *again) is True
+        real_stop_unit(name)
+
+    monkeypatch.setattr(manager.system, "stop_unit", submit_then_stop)
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    monkeypatch.setattr(manager.system, "stop_unit", real_stop_unit)
+    assert manager._reloading == {}
+    wait_for(lambda: len(launcher.processes) == 2 and len(turns(launcher)) == 3)
+    first, *rest = turns(launcher)
+    assert SENTENCE in first
+    assert first.endswith("Taken.")
+    assert rest == ["Drained.", "During."]
+    wait_for(lambda: len(records(context, "session.output")) == 4 and state_of(context) == "idle")
+    assert len(turns(launcher)) == 3
+    assert spy.turns == []
+    manager.stop(SESSION)
+
+
+@pytest.mark.parametrize("end", ["stopped", "failed", "raised"])
+def test_a_reload_without_a_next_worker_takes_no_more_prompts(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """A stop during the reload, a launch that fails and a unit that cannot be stopped: a prompt that came before ends
+    with the session, a later one is refused, and neither runs."""
+    launcher = started(manager, context)
+    before = len(turns(launcher))
+    register(context, (HANDED, "Early."), (FOLLOW_UP, "Late."))
+    real_stop_unit = manager.system.stop_unit
+
+    def refused() -> None:
+        with pytest.raises(sessions.SessionError) as raised:
+            manager.submit_codex(SESSION, FOLLOW_UP, "Late.")
+        assert raised.value.code == "state_conflict"
+
+    def end_meanwhile(name: str) -> None:
+        monkeypatch.setattr(manager.system, "stop_unit", real_stop_unit)
+        assert manager.submit_codex(SESSION, HANDED, "Early.") is True
+        if end == "raised":
+            raise OSError("no process")
+        if end == "stopped":
+            manager._stopping.add(SESSION)
+            refused()  # the stop has begun, the session's state still says `idle` (a suspend)
+            manager._stopping.discard(SESSION)
+            manager.stop(SESSION)
+        real_stop_unit(name)
+
+    def broken(_session_id: str, _start: Any) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(manager.system, "stop_unit", end_meanwhile)
+    monkeypatch.setattr(manager, "_write_codex_config", broken)
+    if end == "raised":
+        with pytest.raises(OSError, match="no process"):
+            manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+    else:
+        assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
+        assert state_of(context) == end
+    assert manager._reloading == {}
+    refused()
+    assert len(launcher.processes) == 1
+    assert len(turns(launcher)) == before
+
+
 class SteppedLock:
     """The mutex of a ``SteppedQueue``: after each release it runs the queue's ``step``."""
 
@@ -867,8 +956,21 @@ def test_a_program_that_ends_while_a_prompt_is_held_fails_the_session(moved: Mov
     assert turns(moved.launcher) == []
 
 
-def test_whether_a_thread_can_be_resumed_is_read_from_the_disk(moved: Moved) -> None:
+def test_whether_a_thread_can_be_resumed_is_read_from_the_disk(moved: Moved, monkeypatch: pytest.MonkeyPatch) -> None:
     """The fact outlives the control process; a directory that cannot be read never drops a conversation."""
+    assert not moved.manager._codex_has_rollout(moved.session())
+    top = moved.launcher.home / contexts.CODEX_TOP
+    top.parent.mkdir(parents=True, exist_ok=True)
+    top.write_text("")
+    assert moved.manager._codex_has_rollout(moved.session())  # there, but no directory
+    top.unlink()
+
+    def unreadable(_parent: int, _name: str) -> int:
+        raise OSError("input/output error")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(files, "open_dir", unreadable)
+        assert moved.manager._codex_has_rollout(moved.session())
     assert not moved.manager._codex_has_rollout(moved.session())
     had_a_turn(moved.launcher.home, THREAD)
     assert moved.manager._codex_has_rollout(moved.session())

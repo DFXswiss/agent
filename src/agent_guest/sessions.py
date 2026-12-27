@@ -663,6 +663,8 @@ class SessionManager:
     _starts: dict[str, _Start] = field(default_factory=dict, init=False)
     _running: dict[str, _Running] = field(default_factory=dict, init=False)
     _codex: dict[str, _CodexRunning] = field(default_factory=dict, init=False)
+    _reloading: dict[str, _CodexRunning] = field(default_factory=dict, init=False)
+    """The worker a reload is replacing, until the next one is there: it keeps the prompts of that time (``handed``)."""
     _stopping: set[str] = field(default_factory=set, init=False)
     _deferred: dict[str, tuple[str, str]] = field(default_factory=dict, init=False)
 
@@ -1529,18 +1531,26 @@ class SessionManager:
             self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
-        """Queue one already-registered prompt for the selected Codex session."""
+        """Queue one already-registered prompt for the selected Codex session. While a reload replaces the worker, the
+        prompt waits with the old one behind those it left (``handed``) and goes to the next one with them; a session
+        that is being stopped meanwhile gets no next worker and refuses it."""
         with self._lock:
             if self.agent_kind(session_id) == "claude":
                 return False
             running = self._codex.get(session_id)
+            replaced = running is None and session_id not in self._stopping
+            if replaced:
+                running = self._reloading.get(session_id)
             session = self.context.state.session(session_id)
             if running is None or session is None or session.state in ENDED_STATES:
                 raise SessionError("state_conflict")
-            if prompt_id in running.queued:
+            if prompt_id in running.queued or any(prompt_id == waiting for waiting, _text in running.handed):
                 return True
             running.queued.add(prompt_id)
-            running.prompts.put((prompt_id, text))
+            if replaced:
+                running.handed.append((prompt_id, text))
+            else:
+                running.prompts.put((prompt_id, text))
             return True
 
     def interrupt_codex(self, session_id: str) -> None:
@@ -1661,6 +1671,7 @@ class SessionManager:
                 return False
             # its worker's end is no exit of the agent and emits nothing: it is no longer the session's worker
             del self._codex[session_id]
+            self._reloading[session_id] = running
             running.stop.set()
             running.begin.set()
             # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
@@ -1673,14 +1684,20 @@ class SessionManager:
                 mcp_configs=mcp_configs,
                 prompt=None,
             )
-        if protocol is not None:
-            protocol.teardown()
-        self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-        if running.thread is not None:
-            # a prompt it held (`_orchestrator_listed`) is handed back before the next worker takes a later one
-            running.thread.join(5)
-        self._emit("agent_ended", session_id)
+        try:
+            if protocol is not None:
+                protocol.teardown()
+            self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+            if running.thread is not None:
+                # a prompt it held (`_orchestrator_listed`) is handed back before the next worker takes a later one
+                running.thread.join(5)
+            self._emit("agent_ended", session_id)
+        except BaseException:
+            with self._lock:
+                del self._reloading[session_id]  # no next worker comes: no prompt is taken for one
+            raise
         with self._lock:
+            del self._reloading[session_id]
             session = self.context.state.session(session_id)
             if session is None or session.state != "idle" or session_id in self._stopping:
                 return False
@@ -1690,9 +1707,10 @@ class SessionManager:
                 self.context.state.save_session(renewed, db)
             if not self._launch_codex(renewed, start, first=False):
                 return False
-            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue. No ID can
-            # be there already or twice: the new worker was made under this lock without a prompt (`prompt=None`), and
-            # `submit_codex` queued each ID once while the old worker kept it in `queued` until its turn ended
+            # in their order: a prompt the old worker had taken first (`_hand_over`), then the drained queue, then what
+            # came during the reload (`submit_codex`). No ID can be there already or twice: the new worker was made
+            # under this lock without a prompt (`prompt=None`), and `submit_codex` took each ID once while the old
+            # worker kept it in `queued` or `handed`
             handed, running.handed = list(running.handed), []
             current = self._codex[session_id]
             for waiting in handed:
@@ -1706,15 +1724,16 @@ class SessionManager:
         return True
 
     def _codex_has_rollout(self, session: Session) -> bool:
-        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``). A session
-        directory that cannot be read counts as one with it, so a conversation is never dropped for a read error."""
+        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``). A session or
+        state directory that cannot be opened counts as one with it, so a conversation is never dropped for a read
+        error."""
         try:
             base = os.open(self.paths.session_dir(session.id), files.DIR_FLAGS)
             try:
-                return contexts.rollout(base, str(session.claude_session_id), session.uid) is not None
+                return contexts.rollout(base, str(session.claude_session_id), session.uid, strict=True) is not None
             finally:
                 os.close(base)
-        except OSError:
+        except (files.FilesError, OSError):
             return True
 
     def _rerun(

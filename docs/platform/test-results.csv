@@ -9,7 +9,7 @@ guest/gateway and capture,2026-12-26T17:07:38Z,59.591,4,pass,
 
 guest/hooks and tools,2026-12-27T02:30:22Z,141.190,4,pass,
 
-guest/sessions,2026-12-27T02:32:29Z,35.583,4,pass,
+guest/sessions,2026-12-27T03:53:28Z,34.550,4,pass,
 
 hostchrome/actions,2026-12-24T20:48:23Z,204.291,1,pass,
 
@@ -337,13 +337,13 @@ runner/mac,2026-12-26T20:59:14Z,49.957,4,pass,
 
 runner/model,2026-12-26T19:57:55Z,366.158,4,pass,
 
-runner/modes and profiles,2026-12-26T22:14:12Z,42.805,2,pass,
+runner/modes and profiles,2026-12-27T03:53:56Z,48.770,4,pass,
 
 runner/operations,2026-12-27T00:22:50Z,90.395,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-27T00:25:40Z,305.609,4,pass,
+runner/prompts,2026-12-27T03:54:26Z,93.319,4,pass,
 
 runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
 

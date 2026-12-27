@@ -636,13 +636,16 @@ def _rollouts(directory: int, thread_id: str, uid: int, parts: list[str]) -> lis
     return found
 
 
-def rollout(base: int, thread_id: str, uid: int) -> str | None:
+def rollout(base: int, thread_id: str, uid: int, *, strict: bool = False) -> str | None:
     """The rollout of the second program's thread ``thread_id`` in the session directory ``base`` relative to its
     state directory (``sessions/YYYY/MM/DD/rollout-...-<thread_id>.jsonl``), the newest when there are several; None
-    when there is none."""
+    when there is none. A directory of rollouts that is there but cannot be opened is none as well, unless ``strict``:
+    then its error is raised."""
     try:
         top = files.walk(base, [CODEX_STATE_DIR, CODEX_TOP])
-    except (FilesError, OSError):
+    except (FilesError, OSError) as error:
+        if strict and not (isinstance(error, FilesError) and error.code == "not_found"):
+            raise
         return None
     try:
         found = _rollouts(top, thread_id, uid, [])
