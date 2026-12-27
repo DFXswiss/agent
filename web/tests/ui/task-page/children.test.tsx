@@ -116,7 +116,9 @@ describe('the children on the task page', () => {
   it('says what to do where there are none, and shows nothing for a sub-task', async () => {
     const { t, row } = await world(0);
     const view = mountWork(t, <TaskChildren row={row} writer directory={EMPTY_DIRECTORY} />);
-    expect(await screen.findByTestId('task.children.empty')).toHaveTextContent('No children yet.');
+    expect(await screen.findByTestId('task.children.empty')).toHaveTextContent(
+      'No children yet: open a task one level below',
+    );
     expect(screen.queryByTestId('task.children.progress-all')).toBeNull();
     view.unmount();
     const before = t.client.calls.length;

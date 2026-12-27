@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-setting-put.response.json",
+  "title": "PUT /v1/orgs/{org}/measuring-setting response",
+  "description": "body of PUT /v1/orgs/{org}/measuring-setting (03-api.md section 4.22, ADR-2852): the setting as it is kept now",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "free_percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90
+    }
+  },
+  "required": [
+    "task_id",
+    "free_percent"
+  ],
+  "additionalProperties": false
+}

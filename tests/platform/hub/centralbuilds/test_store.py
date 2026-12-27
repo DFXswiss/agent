@@ -72,12 +72,18 @@ def executor(desk: Desk) -> Actor:
     return found
 
 
-@pytest.fixture
-def runner(desk: Desk) -> Actor:
+def _builder(desk: Desk) -> Actor:
+    """An online platform device that builds, of the class M6 (a device without a class gets no VM, ADR-1085 D16)."""
     found: Actor = desk.fleet.platform_device()[0]
     features(desk, found, store.DEVICE_FEATURE)
+    desk.fleet.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", found.id)
     online(desk, found)
     return found
+
+
+@pytest.fixture
+def runner(desk: Desk) -> Actor:
+    return _builder(desk)
 
 
 @pytest.fixture
@@ -337,7 +343,7 @@ def _listing(monkeypatch: pytest.MonkeyPatch, found: list[Candidate]) -> list[tu
 
 
 def _room(monkeypatch: pytest.MonkeyPatch, runner: Actor) -> None:
-    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0)
     _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=room)])
 
 
@@ -454,7 +460,7 @@ def test_the_steps_the_placement_and_the_reports(
     records: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0)
     found = [
         Candidate(device_id=runner.id, online=True, capacity=room),
         Candidate(device_id=executor.id, online=True, capacity=room),  # no ci.central_build: never placed on
@@ -580,9 +586,8 @@ def test_no_device_with_room_keeps_the_build_placing(
 def test_the_device_with_the_lowest_load_is_chosen(
     desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    second: Actor = desk.fleet.platform_device()[0]
-    features(desk, second, store.DEVICE_FEATURE)
-    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    second = _builder(desk)
+    room = Capacity(vm_memory_budget_mib=16384)
     busy = Load(score=80, measured_at=desk.hub.clock())
     idle = Load(score=10, measured_at=desk.hub.clock())
     found = [
@@ -592,7 +597,7 @@ def test_the_device_with_the_lowest_load_is_chosen(
         Candidate(device_id=second.id, online=True, capacity=room, below_minimum=True),
         Candidate(device_id=second.id, online=True, capacity=room, unpaid=True),
         Candidate(device_id=second.id, online=True, capacity=room, refused=True),
-        Candidate(device_id=second.id, online=True, capacity=replace(room, vm_slots_free=0)),
+        Candidate(device_id=second.id, online=True, capacity=replace(room, vm_memory_budget_mib=4096)),
     ]
     asked = _listing(monkeypatch, found)
     with desk.hub.pool.connection() as connection:
@@ -611,9 +616,8 @@ def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_th
     only with the switch `placement_free_figure` on - the higher figure orders the builds' devices of equal occupancy
     instead of the lower score (`core.free_key`); one device without a figure keeps the score for the whole
     decision."""
-    second: Actor = desk.fleet.platform_device()[0]
-    features(desk, second, store.DEVICE_FEATURE)
-    room = Capacity(vm_memory_budget_mib=16384, vm_slots_free=1)
+    second = _builder(desk)
+    room = Capacity(vm_memory_budget_mib=16384)
     busy = Load(score=80, measured_at=desk.hub.clock())
     idle = Load(score=10, measured_at=desk.hub.clock())
     freer = Candidate(device_id=runner.id, online=True, capacity=room, load=busy, free_milli=900)
@@ -627,6 +631,68 @@ def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_th
         assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) == runner.id
         found[:] = [bound, replace(freer, free_milli=None)]  # the switch off, or a device without a figure
         assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) == second.id
+        connection.rollback()
+
+
+FITTING = {
+    "vm_memory_budget_mib": 65536,
+    "vm_slots_total": 8,
+    "vm_slots_free": 7,
+    "memory_free_mib": 12000,
+    "disk_container_free_mib": 200_000,
+    "disk_container_growth_mib": 0,
+}
+"""A device with RAM and disk for one build of four cores (8192 MiB), each figure measured."""
+
+
+@pytest.mark.parametrize(
+    ("change", "cpu", "fits"),
+    [
+        ({"vm_slots_free": 0}, 10, True),  # the former count said full, the resources hold the build
+        ({}, 60, False),  # 3.2 of 8 cores free
+        ({"memory_free_mib": 8000}, 10, False),
+        ({"disk_container_free_mib": 21_000}, 10, False),  # above the reserve by less than a start takes
+    ],
+    ids=["room and a count of zero", "full by CPU", "full by RAM", "full by disk"],
+)
+def test_a_build_is_placed_by_cpu_ram_and_disk_and_never_by_a_number_of_vms(  # noqa: PLR0917 - fixtures and the case
+    desk: Desk,
+    executor: Actor,
+    runner: Actor,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, int],
+    cpu: int,
+    fits: bool,
+) -> None:
+    """ADR-2928: a device takes a build of four cores exactly when its own CPU, RAM and disk hold it, whatever the
+    count of VMs in its report says."""
+    load_now = Load(score=cpu, measured_at=desk.hub.clock(), cpu_use_pct=cpu, memory_use_pct=10)
+    capacity = Capacity.of({**FITTING, **change})
+    _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=capacity, load=load_now, cores=8)])
+    with desk.hub.pool.connection() as connection:
+        _fixed_task(connection)
+        found = store.device_for(connection, store.RuleView(item()), desk.hub.clock(), ONLINE_SECONDS)
+        assert found == (runner.id if fits else None)
+        connection.rollback()
+
+
+def test_a_placed_build_is_counted_until_the_device_s_measurement_holds_it(
+    desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The RAM of a build placed after the device measured is taken beside the measured figures; one placed well before
+    is in them already and counts once."""
+    now = desk.hub.clock()
+    capacity = Capacity.of({**FITTING, "disk_measured_s": int(now.timestamp())})
+    _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=capacity)])
+    with desk.hub.pool.connection() as connection:
+        _fixed_task(connection)
+
+        def chosen(at: datetime) -> str | None:
+            placed = {runner.id: [(4, at)]}
+            return store.device_for(connection, store.RuleView(item()), now, ONLINE_SECONDS, placed)
+
+        assert chosen(now) is None
+        assert chosen(now - timedelta(minutes=10)) == runner.id
         connection.rollback()
 
 
@@ -675,18 +741,11 @@ def test_losses_and_the_removal_of_a_rule(
 def _targets(monkeypatch: pytest.MonkeyPatch, *devices: Actor, unpaid: frozenset[str] = frozenset()) -> None:
     """The candidates of the build's workgroup: each device with room for the rule's four cores; `unpaid` the devices
     of an organization whose credit is used up (the global denial: no device of it takes the build)."""
-    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=2)
+    room = Capacity(vm_memory_budget_mib=16384, vm_memory_used_mib=0)
     found = [
         Candidate(device_id=device.id, online=True, capacity=room, unpaid=device.id in unpaid) for device in devices
     ]
     _listing(monkeypatch, found)
-
-
-def _second(desk: Desk) -> Actor:
-    found: Actor = desk.fleet.platform_device()[0]
-    features(desk, found, store.DEVICE_FEATURE)
-    online(desk, found)
-    return found
 
 
 def _refused(build: str, placement: int) -> dict[str, Any]:
@@ -723,7 +782,7 @@ def test_a_refused_vm_goes_to_another_device_and_waits_visibly_on_one(  # noqa: 
     the reason `refused` (visible in its row, its audit row and the executor's order) through every pass of the hold
     and starts on A in the first pass after it. Both end in the same state, `building` on an eligible device at
     placement 2, with the same rows; no command ran on A, so nothing ran twice."""
-    devices = [runner] if targets == 1 else [runner, _second(desk)]
+    devices = [runner] if targets == 1 else [runner, _builder(desk)]
     _targets(monkeypatch, *devices)
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
@@ -781,7 +840,7 @@ def test_a_stale_or_repeated_refusal_never_moves_a_later_placement(
 ) -> None:
     """Duplicate and lost messages: the refusing device sends its kept outcome again until it reads its new state, and
     a late copy of placement 1 may arrive after placement 2 began - on the same device or on another one."""
-    second = _second(desk)
+    second = _builder(desk)
     _targets(monkeypatch, runner, second)
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
@@ -816,7 +875,7 @@ def test_a_refused_vm_is_not_placed_on_a_denied_device_and_other_failures_stay_f
     """Fail closed: a device of an organization without credit takes no build (it waits `refused`), and a device's
     `error` - a VM refused for credit, rights or size, a lost VM, an ambiguous end - or a real command failure ends the
     build as before, without another placement."""
-    second = _second(desk)
+    second = _builder(desk)
     _targets(monkeypatch, runner, second, unpaid=frozenset({runner.id, second.id}))
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
@@ -850,7 +909,7 @@ def test_a_refused_build_of_a_removed_rule_ends_and_no_device_is_ordered_it(
 ) -> None:
     """Cancellation while the VM waits for another device: the build ends `superseded` like every placing build of a
     removed rule, and neither the refusing device nor another one gets an order."""
-    second = _second(desk)
+    second = _builder(desk)
     _targets(monkeypatch, runner)  # only the first device for now
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)
@@ -952,7 +1011,7 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
     """A device with room for one build of four cores gets one of two builds placed in the same pass."""
     other = "01a27e33-0000-7000-8000-0000000000e9"
     wired.append({**item(rule_id=other, label="api-stg"), "rule": {**RULE, "image": "example-org/web"}})
-    room = Capacity(vm_memory_budget_mib=10240, vm_memory_used_mib=0, vm_slots_total=4, vm_slots_free=4)
+    room = Capacity(vm_memory_budget_mib=10240, vm_memory_used_mib=0)
     _listing(monkeypatch, [Candidate(device_id=runner.id, online=True, capacity=room)])
     with records(executor, *BOTH) as connection:
         _fixed_task(connection)

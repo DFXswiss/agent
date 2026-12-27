@@ -32,7 +32,8 @@ While the switch `task_todos` is on, `POST /v1/tasks` also takes `todos`, the se
 of origin `order` (`CreateTaskWithTodos`, `agent_hub.tasks.service.create_task`); while it is off the body is the form
 without it, so the field is refused as every unknown field.
 It takes `release_request`: the task is the canary of that release request (ADR-1821 section 13,
-`agent_hub.release.canary`).
+`agent_hub.release.canary`). It takes `release_review`: the task is this review of a release pull request, started by a
+person's click and never by an agent (`agent_hub.release.review_page`).
 """
 
 from __future__ import annotations
@@ -71,6 +72,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.placement.service import AUTOMATIC, Requested
 from agent_hub.records import lists
+from agent_hub.release import review_page
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
@@ -93,6 +95,33 @@ class Placement(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device_id: str
     vm_id: str | None = None
+
+
+Sha = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
+
+
+class ReleaseReview(BaseModel):
+    """The review a person starts, exactly as `GET /v1/orgs/{org}/release-reviews` answered it."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
+    number: int = Field(ge=1, le=2**31 - 1)
+    type: Literal["release_review", "security_review"]
+    head_sha: Sha
+    base_sha: Sha
+    from_sha: Sha
+    builds_on: str | None
+
+    def asked(self) -> review_page.Asked:
+        return review_page.Asked(
+            repo=self.repo.lower(),
+            number=self.number,
+            type=self.type,
+            head_sha=self.head_sha,
+            base_sha=self.base_sha,
+            from_sha=self.from_sha,
+            builds_on=None if self.builds_on is None else body_id(self.builds_on, "/release_review/builds_on"),
+        )
 
 
 class CreateTaskRequest(BaseModel):
@@ -130,6 +159,8 @@ class CreateTaskRequest(BaseModel):
     `multi_agent` is on; checked by the service against the one table (`agent_hub.agents.combinations`)."""
     release_request: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
     """The release request whose canary the task is (ADR-1821 section 13). Null is no release request."""
+    release_review: ReleaseReview | None = None
+    """The review of a release pull request the task is (`agent_hub.release.review_page`). Null is no review."""
 
     def combination(self) -> pinning.Requested:
         """The combination fields the request named."""
@@ -272,7 +303,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
             raise HubError("request_invalid", detail={"pointers": ["/placement/vm_id"]})
         requested = (body_id(body.placement.device_id, "/placement/device_id"), vm)
     identity = None if body.github_identity is None else body_id(body.github_identity, "/github_identity")
-    for name in ("model_id", "handling", "release_request"):
+    for name in ("model_id", "handling", "release_request", "release_review"):
         if name in body.model_fields_set and getattr(body, name) is None:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
     combination = body.combination()
@@ -301,6 +332,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
         combination=combination,
         todos=body.order_todos(),
         release_request=body.release_request,
+        release_review=None if body.release_review is None else body.release_review.asked(),
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 
