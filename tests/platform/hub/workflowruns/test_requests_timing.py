@@ -27,7 +27,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import limits
-from agent_hub.workflowruns import jobs, slots, store
+from agent_hub.workflowruns import jobs, slots, store, target
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -164,6 +164,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
         ),
         "RUNS": (slots.RUNS, {**of, "since": now - slots.ENDED_AFTER, "files": files}),
         "KEPT": (store.KEPT, (run["run"], "dfxswiss", GITHUB[AGENT])),
+        "RUN_BRANCH": (target.RUN_BRANCH, (run["run"], "dfxswiss", GITHUB[AGENT], GITHUB[AGENT])),
         "NEWEST": (store.NEWEST, {**of, "limit": store.SHOWN + 1}),
         "NEWEST_OF_BRANCH": (store.NEWEST_OF_BRANCH, {**of, "limit": store.SHOWN + 1}),
         "REPEATED": (store.REPEATED, (estate.org, estate.scene.admin.id, "volume-77")),

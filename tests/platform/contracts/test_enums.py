@@ -193,7 +193,8 @@ SPEC_OUTBOX_AUDIT = (
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
     " read.session.read_skill"  # ADR-433 section 4 (contracts/changes/ADR-433-on-demand.md)
 )
-# 03-api.md section 8.1: the session platform tools that read (request_operation writes).
+# 03-api.md section 8.1: the session platform tools that read (request_operation writes); get_reference returns text
+# of the image only, so it has no audit row (ADR-2944).
 SPEC_MCP_TOOLS = (
     "get_context list_workgroups list_members list_tasks get_task get_task_messages get_whiteboard get_notifications"
     " request_operation get_operation list_operations"
@@ -702,6 +703,9 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+"""An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
+(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""

@@ -20,6 +20,7 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
 
 - The target's right: org:admin for develop, staging and main; for the branch of an open pull request org:admin, or wg:write in a workgroup of a task the pull request is linked to.
 - On the branch of a pull request every start and re-run also needs the clean Review 1 of its current head (`review1_missing`), at the request and again right before the hub sends it: GitHub runs the workflow file of the branch, which the branch may have changed.
+- An orchestrator's start or re-run on the branch of a pull request that another orchestrator of the user leads is `409 conflict` `led_by_other` ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)); develop, staging and main have no lead.
 - `api/org-workflow-run-requests-post.request.json` / `.response.json`: `{action: "start", repo, workflow, branch, idempotency_key}` or `{action: "rerun", repo, run_id, all?, idempotency_key}` → the request.
 - `api/org-workflow-run-request.request.json` / `.response.json`: → the request with its state, reason and the run it made.
 - `api/org-workflow-runs.request.json` / `.response.json`: query `repo`, `branch` → `{repo, workflows, runs, current, cut}`, the permitted workflows and at most 30 kept runs, newest first.

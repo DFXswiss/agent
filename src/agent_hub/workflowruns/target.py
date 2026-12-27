@@ -13,7 +13,8 @@ that judges a target, for the request (`store.create`) and again right before th
   switch `records_decide` names, as `agent_hub.cistart` judges it: GitHub runs the workflow file of the branch, which
   the branch may have changed, so none runs with the repository's secrets before a review of that head read it.
 
-A condition on who leads a pull request belongs into `_pull`, beside its rights: every way to a pull request passes it.
+Whether another orchestrator of the user leads the pull request is judged before the request, for every guarded write
+alike (`agent_hub.orchestration.gate`); `pulls_of` names it the pull request a request acts on.
 Everything is read from the hub's own tables; a fact it does not hold refuses.
 """
 
@@ -51,6 +52,11 @@ PULLS = {
 }
 """The open pull requests of a head branch, with the repository their head lies in as the mirror holds it (NULL: not
 held) and whether the head has a clean Review 1 of the source `records_decide` names (`review_source.held`)."""
+RUN_BRANCH = (
+    "SELECT head_branch FROM hub.gh_workflow_run WHERE id = %s AND owner = %s AND repository_id = %s"
+    " AND head_repository_id = %s ORDER BY attempt DESC LIMIT 1"
+)
+"""The branch of the repository itself a kept run tested."""
 WORKGROUPS = (
     "SELECT t.wg_id FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = %s"
     " AND ct.number = %s GROUP BY t.wg_id ORDER BY max(ct.at) DESC, t.wg_id LIMIT %s"
@@ -122,7 +128,8 @@ def _writes(connection: Connection, user: UUID, org: UUID, found: Repository, nu
     return any(rights.can(connection, user, rights.WG_WRITE, wg_id=row[0]) for row in rows)
 
 
-def _pull(connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, records: bool) -> Target:
+def _open(connection: Connection, found: Repository, branch: str, *, records: bool) -> tuple[list[Any], bool]:
+    """The open pull requests of `branch` not known to lie in a fork, and whether one of a fork was left out."""
     values = {
         "repo": found.id,
         "github": found.github_id,
@@ -132,8 +139,27 @@ def _pull(connection: Connection, user: UUID, org: UUID, found: Repository, bran
     }
     rows = connection.execute(PULLS[records], values).fetchall()
     own = [row for row in rows if row[3] is None or row[3] == found.github_id]
+    return own, len(own) < len(rows)
+
+
+def pulls_of(connection: Connection, org: UUID, repo: str, *, branch: str | None, run_id: int | None) -> list[int]:
+    """The open pull requests a start on `branch` or a re-run of `run_id` acts on: none for develop, staging and main,
+    and none for what `check` or the re-run refuses anyway (an unkept repository or run, a fork)."""
+    found = kept(connection, org, repo)
+    if found is None:
+        return []
+    if run_id is not None:
+        row = connection.execute(RUN_BRANCH, (run_id, found.owner, found.github_id, found.github_id)).fetchone()
+        branch = None if row is None else row[0]
+    if branch is None or catalog.place_of(branch) != catalog.PULL:
+        return []
+    return [int(row[0]) for row in _open(connection, found, branch, records=False)[0]]
+
+
+def _pull(connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, records: bool) -> Target:
+    own, fork = _open(connection, found, branch, records=records)
     if not own:
-        raise Refused("fork_head" if rows else "no_open_pull")
+        raise Refused("fork_head" if fork else "no_open_pull")
     if len(own) > 1:
         raise Refused("several_pulls")
     number, head, base, head_repository, reviewed = own[0]

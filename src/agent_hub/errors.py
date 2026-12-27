@@ -143,6 +143,8 @@ DETAIL_KEYS = frozenset(
         "expires_at",
         "run_id",
         "request",
+        "holder",
+        "until",
     }
 )
 INTERNAL_ERROR = "unavailable"
