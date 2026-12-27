@@ -104,7 +104,6 @@ import psycopg
 from agent_hub.audit.chain import (
     AUDIT_LOCK,
     BRIEF_WAIT,
-    BRIEF_WAIT_MS,
     AuditHeld,
     is_without_audit_lock,
 )
@@ -235,8 +234,10 @@ def tried(connection: Connection) -> None:
 
 
 TRY_WAIT_MS = 50
-"""The longest wait for any other lock in the transaction of `try_alone`: the hub's usual bound of a lock wait
-(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own bound of 100 ms (ADR-1191)."""
+"""The longest wait for a lock in a transaction that places without the audit lock - the placement lock itself in
+`lock_alone`, any other lock after `try_alone`: the hub's usual bound of a lock wait
+(`agent_hub.autofix.store.LOCK_WAIT_MS`), so a request keeps its own bound of 100 ms (ADR-1191). A wait ends later than
+its bound when the server wakes up late: with 80 ms (`audit.chain.BRIEF_WAIT_MS`) `lock_alone` took up to 91.4 ms."""
 _TRY_ALONE = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s), pg_catalog.set_config('lock_timeout', %s, true)"
 
 
@@ -249,9 +250,9 @@ def try_alone(connection: Connection) -> bool:
 
 def lock_alone(connection: Connection) -> None:
     """The first statements of a transaction that places without the audit lock (module docstring, "Lock order", point
-    2): bound every lock wait of the transaction to `BRIEF_WAIT_MS`, then take the placement lock, waiting in its queue;
+    2): bound every lock wait of the transaction to `TRY_WAIT_MS`, then take the placement lock, waiting in its queue;
     `PlacementHeld` when another transaction holds it for that long."""
-    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+    connection.execute(BRIEF_WAIT, (f"{TRY_WAIT_MS}ms",))
     try:
         connection.execute(_LOCK, (LOCK,))
     except psycopg.errors.LockNotAvailable as held:
