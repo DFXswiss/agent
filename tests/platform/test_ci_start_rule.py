@@ -6226,7 +6226,7 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the four cases of the cancellers' limits, and the release pull requests and the pull request of a
+one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
 measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
