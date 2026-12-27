@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from uuid import UUID
 
 import pytest
@@ -12,6 +14,7 @@ from agent_hub.monitorops import messages
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.orchestration import delivery, passes
 from agent_hub.stream.publish import MemoryPublisher
+from agent_platform import cli
 from agent_runner.telegram import mirror
 from tests.platform.hub.orchestration.hosted_support import Hosted
 from tests.platform.hub.orchestration.support import Crew
@@ -32,7 +35,22 @@ def test_the_prompt_names_ids_and_kinds_only() -> None:
         f"Watched tasks with an event since the last pass:\n- task {OWN}: idle\n"
         f"Led by another orchestrator, only to be reported:\n- task {LED}: failed\n{fixed}"
     )
-    assert '["mission", "show"]' in delivery.DUTIES  # it points to the record, which the hub cannot read
+
+
+def test_the_prompt_and_the_rules_name_only_commands_of_the_agent_tool() -> None:
+    parser = cli.build_parser()
+    named = [json.loads(found) for found in re.findall(r"`(\[[^`]*\])`", delivery.DUTIES)]
+    assert named == [["mission", "lead", "list"], ["mission", "watch", "list"]]
+    for command in named:
+        parser.parse_args(command)
+
+
+def test_a_pass_handed_over_late_starts_with_the_whole_claim(hosted: Hosted) -> None:
+    """Handed over 40 minutes after its order: the claim taken with the order would end 5 minutes into the pass."""
+    hosted.sweep()
+    hosted.hub.clock.advance(40 * 60)
+    hosted.passed()
+    assert hosted.crew.main.read()["claim"]["expires_at"] == hosted.crew.later(minutes=45)
 
 
 def test_a_pass_without_news_has_the_words_the_runner_sends_to_no_chat() -> None:

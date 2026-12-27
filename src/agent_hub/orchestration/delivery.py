@@ -4,10 +4,11 @@ A pass is a notice of the kind `monitor` (`agent_hub.notices`): every runner han
 platform prompt, while an unknown kind is dropped by a runner from before it. It is listed only to the device of the
 newest main session of the user's hosted orchestrator, only while that session rests and serves its agent tools, and
 only while the hosted orchestrator holds the claim and the user watches a task. The report `delivered` makes it the last
-pass; `held` and `refused` leave it open.
+pass and renews the claim, so a pass handed over late still starts with the whole of it; `held` and `refused` leave it
+open.
 
-The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title, no text of a
-task, of GitHub or of a log, and it points to the mission record, which the hub cannot read.
+The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text of
+a task, of GitHub or of a log.
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.monitorops import messages, notices
-from agent_hub.orchestration import events, passes
+from agent_hub.orchestration import events, passes, store
+from agent_hub.orchestration.holder import HOSTED
 
 Connection = psycopg.Connection[Any]
 KIND = "monitor"
@@ -43,8 +45,8 @@ DUTIES = "\n".join(
     (
         'Do one pass as the section "Hosted orchestrator" of the rules says, with the tool `run` of the server'
         " `orchestrator`:",
-        '1. Read the mission record (`["mission", "show"]`), who leads what (`["mission", "lead", "list"]`) and the'
-        ' watched tasks (`["mission", "watch", "list"]`).',
+        '1. Read who leads what (`["mission", "lead", "list"]`) and the watched tasks'
+        ' (`["mission", "watch", "list"]`).',
         "2. Look after the work of the mission in this order: red checks on `develop` or `staging`, missing heavy"
         " suites where the user's standing instructions allow them, questions of tasks, pull requests with red checks,"
         " a conflict or open findings, merge blockers, stuck tasks, finished tasks to close, finished pull requests to"
@@ -146,6 +148,9 @@ def outcome(  # noqa: PLR0917 - one report of a device
         " WHERE user_id = %s",
         (now, session, user),
     )
+    claim = store.claim(connection, user, now)
+    if claim is not None and claim.holder == HOSTED:
+        store.renew_claim(connection, user, HOSTED, now + passes.CLAIM, now)
     detail: dict[str, Any] = {"pass_id": str(key), "cause": row.cause, "session_id": str(session)}
     passes.audit(connection, user, now, "delivered", ("device", device), **detail)
     return {"state": "delivered"}

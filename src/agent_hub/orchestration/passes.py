@@ -281,7 +281,7 @@ def audit(  # noqa: PLR0917 - the parts of one audit row
 
 
 def cancel(connection: Connection, user: UUID, row: Row, reason: str, now: datetime) -> None:
-    """End the open pass that was never handed over: its events are open again, in their old place."""
+    """End the open pass that was never handed over: its events are open again, with the time it was ordered."""
     events.restore(connection, user, row.event_tasks, row.event_kinds, cast(datetime, row.ordered_at))
     connection.execute(
         "UPDATE hub.orchestrator_passes SET pass_id = NULL, cause = NULL, ordered_at = NULL, event_tasks = NULL,"

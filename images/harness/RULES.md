@@ -1444,8 +1444,8 @@ The tools of the MCP server
     It starts none while your user watches no task: `mission passes show` then names the reason `no_watched_task`, and
     the first `mission watch add` starts them.
     Such a prompt comes from the platform, not from a person, and names task IDs and event kinds only.
-    Read the mission record (`mission show`), who leads what (`mission lead list`) and the watched tasks
-    (`mission watch list`) first, then work in the order of point 14.
+    Read who leads what (`mission lead list`) and the watched tasks (`mission watch list`) first, then work in the order
+    of point 14.
     What another orchestrator leads you leave alone as point 14 says, until it is handed over or its lead expires.
     Watch every task you create or instruct for the mission (`mission watch add`), and end the watch of a finished one.
     When nothing is new, answer with exactly the one sentence the prompt names, so your user gets no message for it.
