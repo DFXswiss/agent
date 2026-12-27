@@ -559,12 +559,12 @@ def test_the_row_of_a_refusal_is_appended_without_the_check(writer: psycopg.Conn
     def held() -> None:
         with writer.transaction(), chain.held(writer):
             chain.hold(writer, denied)
-            chain.hold(writer, ROW_2)
+            chain.hold(writer, ROW_1)
 
     with chain.rechecked(refuse):
         assert chain.append_audit(writer, denied).seq == 1
         with pytest.raises(RuntimeError, match="the state changed"):
-            chain.append_audits(writer, [denied, ROW_2])
+            chain.append_audits(writer, [denied, ROW_1])
         with pytest.raises(RuntimeError, match="the state changed"):
             held()
     assert [stored.row.result for stored in read_audit(writer)] == ["denied"]

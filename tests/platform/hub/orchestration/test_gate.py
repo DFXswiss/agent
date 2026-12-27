@@ -284,6 +284,7 @@ def test_a_refusal_for_another_reason_keeps_it_when_the_lead_is_handed_over_befo
     """Both routes record a refusal in a transaction of its own, after the one of the write was rolled back: its row is
     no write on the target, so the new lead neither replaces the reason nor loses the row."""
     desk = crew.checkpoints.outbox.desk
+    body: dict[str, Any]
     if write == "workflow":
         estate = Estate(crew.checkpoints)
         estate.pull(NUMBER, name=AGENT)
