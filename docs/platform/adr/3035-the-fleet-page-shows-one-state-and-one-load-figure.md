@@ -60,6 +60,7 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 
    Since Review 1 of `6daf47da` the volume data hold a day of fleet steps of 300 seconds for every device and the platform (`scripts/hub_test_volume.py`), and `web/e2e/volume/platform-fleet.spec.ts` measures only once both charts are drawn and asserts that none reads "No data".
    The page of one device measures 1 348 px on the desktop and 1 934 px on the phone with its charts closed as at load (C6); the test then opens them and asserts that its chart is drawn from the device steps (`tr-8fd0cb603556`).
+   With the values of point 5 it measured 1 448 px on the desktop, above the 1 385 px of C2 (`tr-60469bf068e4`); its values now stand in five columns on a wide screen and the CPU of the load measurement in one line, and it measures 1 372 px on the desktop and 2 034 px on the phone (`tr-d0530a2c4cd3`).
    With the seven devices of the pictures of `design-acceptance/FLEET-PAGE` and drawn charts the page is 1 199 px high on the desktop without the app shell.
 5. **Charts of a device.**
    `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
