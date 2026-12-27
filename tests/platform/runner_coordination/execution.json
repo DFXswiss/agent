@@ -33,6 +33,7 @@
     "vm-pool": "execution:VM",
     "workvm": "execution:VM",
     "workvm_disk": "execution:VM",
+    "workvm_guard": "execution:VM",
     "workvm_health": "execution:VM",
     "workvm_placed": "execution:VM",
     "workvm_proof": "execution:VM",
@@ -59,6 +60,7 @@
     "central_builds": "credential",
     "central_channel": "credential",
     "central_device_builds": "execution:CI",
+    "central_images": "credential",
     "central_minted": "credential",
     "central_operations": "credential",
     "ci_measuring": "execution:CI",
@@ -120,6 +122,9 @@
     },
     "agent_runner.central.buildrun": {
       "/v1/device/central-builds/steps": "credential"
+    },
+    "agent_runner.central.imagerun": {
+      "/v1/device/image-builds/{build}/report": "credential"
     },
     "agent_runner.central.minted": {
       "/v1/device/minted-handovers": "credential"

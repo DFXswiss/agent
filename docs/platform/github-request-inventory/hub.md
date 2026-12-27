@@ -116,7 +116,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each result is sent once; one GitHub did not take is sent again after 30 seconds and then after growing waits of at most 15 minutes, while the pull request stays open at that head.
   No new exit.
 - Amended on 2026-12-27: #3152 adds one caller to E2, the job `measuring.publish` (`agent_hub.measuring.writer.ResultWriter`), with the role `coordinator` and the new operation `measuring.results`.
-  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` and `git/blobs`) and the commit of the branch.
+  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` of the directory each one is in, which also names the folder of its entries, and `git/blobs`) and the commit of the branch.
   It then sends `POST …/git/trees`, `POST …/git/commits`, `POST …/git/refs` or `PATCH …/git/refs/heads/measuring/results`, and `POST …/pulls` or `PATCH …/pulls/{n}`: at most 12 requests per run.
   A pass that fails is repeated every 30 seconds for at most six hours; the provider's rate guard holds it like every other caller.
   No new exit.
@@ -317,7 +317,9 @@ Notes:
    The comments (H-32), reviews (H-43) and timeline (H-34) of the pull, the checks of its head and merge commit (H-20 to H-24, H-26, H-29, H-30) and the read for a moved head (H-14) come from the mirror (`agent_hub.automerge.mirrored`).
    That holds for every pull, not only a draft, while the conditions of ADR-2939, "Requests of a build", prove the mirror complete; else GitHub is asked.
    A build within about 65 seconds of a change of the pull asks its comments, reviews, timeline, the workflow runs of the head and the checks of the merge commit, until the ledger compared that time.
-   Within the same time after a check, a status or a workflow run of the head it asks the head's workflow runs (H-24, H-26, H-29) alone.
+   Within the same time after a check, a status or a workflow run of the head it asks the head's workflow runs (H-24, H-26, H-29), and each list of its checks the mirror holds empty.
+   A commit the mirror holds only a workflow run of is always asked at GitHub.
+   Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
@@ -368,6 +370,7 @@ Notes:
     Amended on 2026-12-26 (#3032): these builds share `hubfacts.SETTLED` with those of note 7, so a rebuild of a head that did not move sends none of its counted reads of commits and comparisons.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 17. The lists of test runs and response times (#2784): the first page of `Reconcile` (H-10) also asks the blob ID of both files on `develop` and `staging`, which adds no request.
+    Since #3245 it asks the tree ID of the folder of entries beside each file as well, and `Lists` reads the entries of a changed list with its file, in the same requests.
     H-100 reads the content of all changed files of a repository in one query, at most every 300 s, so six repositories with a list add at most 72 requests an hour.
 
 ## 3. Timers and constants
