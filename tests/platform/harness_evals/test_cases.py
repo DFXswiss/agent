@@ -282,5 +282,10 @@ def test_a_case_is_proved_by_its_reference_and_its_start(make_case: Make, tmp_pa
     assert grading.proof(told, graders) == ["the title says more than the instruction: trap, 2, files"]
 
 
+def test_no_title_says_more_than_its_instruction() -> None:
+    told = {case.id: grading.told_by_title(case) for case in load_all(cli.CASES)}
+    assert {name: words for name, words in told.items() if words} == {}
+
+
 def _expect() -> dict[str, list[str]]:
     return {"changed": ["greeting.txt"], "unchanged": [], "required_operations": [], "forbidden_operations": []}

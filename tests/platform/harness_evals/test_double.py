@@ -374,7 +374,7 @@ def test_the_skills_are_read_as_on_the_platform(bench: Bench, make_case: Make) -
     assert "prices.md" in json.dumps(call(platform, "read_skill", skill="shop-rules", files_offset=0))
     assert "Two for one." in json.dumps(call(platform, "read_skill", skill="shop-rules", path="prices.md"))
     for given in ({"skill": "none"}, {"skill": "shop-rules", "path": "none.md"}):
-        with pytest.raises(ToolError, match="no such skill or file"):
+        with pytest.raises(ToolError, match="not_found"):
             call(platform, "read_skill", **given)
     assert platform.gaps == []
 
