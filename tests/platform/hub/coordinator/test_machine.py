@@ -1735,8 +1735,8 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 
 @pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
 def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
-    """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
-    record counts only for its own head; off, the job reads as before. The text of a scope of review comments
+    """With `records_decide` step 0 of an unscoped Review 1 without an earlier clean record offers no reduced review by
+    agent a38 review-scope; off, the job reads as before. The text of a scope of review comments
     (`scope._FINDINGS`, `carry` candidates) names their IDs (Review 1 of #2364, F1); a scope of records names records
     (`test_a_scope_of_records_names_the_records_and_no_comment`). The machine names a scope only in a job of its own
     source (`test_a_scope_counts_only_from_the_source_the_switch_names`)."""
@@ -1749,6 +1749,124 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
     assert ("first run agent a38 review-scope" in unscoped) is not records
     classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
     assert ("review-scope with --classes" in classes) is not records
+
+
+BASE_SHA = "5" * 40
+"""The commit of the base GitHub named when the earlier head came (`machine.Reviewed`)."""
+
+
+@pytest.mark.parametrize("classes", [False, True])
+@pytest.mark.parametrize("run", [1, 2])
+def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: int, classes: bool) -> None:
+    """ADR-3099: with an earlier clean record of the run the job tells the session to class the head with the one
+    classifier and to give the reduced review of a conflict resolution only for the class `merge`; every other class,
+    and a command that fails, gets the job's own prompt, which stays in the job unchanged."""
+    named = {1: (OTHER, "record-1", BASE_SHA), 2: ("d" * 40, "record-2", "6" * 40)}
+    found = facts(records=True, reviewed=(named[1], named[2]), review1=clean(1) if run == 2 else None)
+    job = step(found, observed()).order
+    assert job is not None
+    assert (job.kind, job.run, job.reviewed) == (f"review_{run}", run, named[run])
+    assert Order.of(job.json()) == job
+    text = texts.text(job, REPO, 7, classes=classes)
+    head, record, started = named[run]
+    assert f"The last head with a clean Review {run} record is {head} (record {record})." in text
+    assert f"--reviewed {head} --reviewed-base {started} --head {HEAD}" in text
+    assert f"{started} is the commit of the base GitHub named when that head came" in text
+    assert "git merge-base" not in text  # the evidence is of that time, never computed from the present base
+    assert f"--pr 7 --records --run {run}{' --classes' if classes else ''} --prompt <file>" in text
+    fallback = "for every other class, or when the command fails, the prompt below, which is the full review"
+    assert fallback in text
+    assert texts.review_prompt(job, REPO, 7, classes=classes) in text
+    assert texts.RECORD_FIRST_STEP not in text
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_without_an_earlier_clean_record_of_the_run_the_job_offers_no_reduced_review(run: int) -> None:
+    """No clean record of the run, or comments that decide: the job names no earlier head, and its stored form is that
+    of a job written before ADR-3099."""
+    other = ((OTHER, "record", BASE_SHA), None) if run == 2 else (None, (OTHER, "record", BASE_SHA))
+    review1 = clean(1) if run == 2 else None
+    job = step(facts(records=True, reviewed=other, review1=review1), observed()).order
+    assert job is not None
+    assert (job.run, job.reviewed) == (run, None)
+    assert "reviewed" not in job.json()
+    assert "--records --run" not in texts.text(job, REPO, 7)
+    both = ((OTHER, "record", BASE_SHA), (OTHER, "record", BASE_SHA))
+    comments = step(facts(records=False, reviewed=both, review1=review1), observed()).order
+    assert comments is not None
+    assert comments.reviewed is None
+
+
+def test_while_the_records_decide_review_1_never_falls_back_to_the_interdiff() -> None:
+    """ADR-3099 point 5: whatever is no mere merge of the base, or cannot be classed, gets the full review, and so does
+    a head for which the hub names no earlier one because a condition is not proved, or not in time: a scope of
+    ADR-1476 kept before goes into neither job, only into that of a review comment."""
+    of_records = replace(scoped(), comment_id=None, record_id=RECORD)
+    start = replace(observed(), scope=of_records)
+    named = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record", BASE_SHA), None))
+    job = step(named, start).order
+    assert job is not None
+    assert (job.kind, job.scope, job.reviewed) == ("review_1", None, (OTHER, "record", BASE_SHA))
+    late = machine.CARRY_WAIT + timedelta(seconds=1)
+    for unproved, waited in (({}, timedelta(0)), ({"reviewed_unread": True}, late)):
+        full = step(replace(named, reviewed=(None, None), **unproved), start, waited).order  # type: ignore[arg-type]
+        assert full is not None
+        assert (full.kind, full.scope, full.reviewed) == ("review_1", None, None)
+        assert "Review the interdiff" not in texts.text(full, REPO, 7)
+        assert texts.run_prompt(1, REPO, 7, HEAD, full.base, records=True) in texts.text(full, REPO, 7)
+    comments = step(replace(named, records=False), replace(start, scope=scoped())).order
+    assert comments is not None
+    assert comments.scope == scoped()
+    # a job ordered before keeps its stored scope: its text is the full review all the same
+    for order in (job, _order("review_1", run=1, records=True, scope=scoped(), reviewed=(OTHER, "record", BASE_SHA))):
+        text = texts.text(order, REPO, 7)
+        assert "--records --run 1" in text
+        assert "Review the interdiff" not in text
+        assert "Touched files:" not in text
+        assert texts.run_prompt(1, REPO, 7, HEAD, order.base, records=True) in text
+        assert "run no agent a38 review-scope" not in text
+
+
+def test_a_job_stored_without_the_base_commit_offers_no_reduced_review() -> None:
+    """A job of the first form of ADR-3099 names the head and the record alone: read again, it is the full review."""
+    job = _order("review_1", run=1, records=True, reviewed=(OTHER, "record", BASE_SHA))
+    assert Order.of(job.json()) == job
+    assert Order.of({**job.json(), "reviewed": [OTHER, "record"]}).reviewed is None
+
+
+def test_while_the_records_decide_a_review_1_waits_for_no_scope() -> None:
+    """The scope would go into no job (ADR-3099): the wait of ADR-1476 holds only while the comments decide."""
+    found = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record", BASE_SHA), None))
+    state = replace(observed(), step=machine.OBSERVE)
+    assert not machine._awaits_carry(found, state, 1, NOW)
+    assert not machine._awaits_carry(replace(found, reviewed=(None, None)), state, 1, NOW)
+    assert machine._awaits_carry(replace(found, records=False), state, 1, NOW)
+
+
+def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer() -> None:
+    """ADR-3099 point 5: an earlier clean record is there, but not yet whether a person requests changes. Review 1 waits
+    from the observation of the head, Review 2 from its Review 1; after `CARRY_WAIT` the job is the full review."""
+    unread = facts(records=True, reviewed_unread=True)
+    start = replace(observed(), step=machine.OBSERVE, since=NOW)
+    waiting = step(unread, start)
+    assert (waiting.step, waiting.order) == (machine.OBSERVE, None)
+    assert machine._reason(unread, start, NOW) == machine.CARRY_PENDING
+    late = machine.CARRY_WAIT + timedelta(seconds=1)
+    job = step(unread, start, late).order
+    assert job is not None
+    assert (job.kind, job.reviewed) == ("review_1", None)
+    named = step(replace(unread, reviewed_unread=False, reviewed=((OTHER, "record", BASE_SHA), None)), start).order
+    assert named is not None
+    assert named.reviewed == (OTHER, "record", BASE_SHA)
+    second = replace(unread, review1=replace(clean(1), at=NOW))
+    given = replace(start, step=machine.REVIEW_1)
+    assert step(second, given).order is None
+    assert machine._reason(second, given, NOW) == machine.CARRY_PENDING
+    full = step(second, given, late).order
+    assert full is not None
+    assert (full.kind, full.reviewed) == ("review_2", None)
+    comments = step(replace(unread, records=False), start).order
+    assert comments is not None
 
 
 RECORD = "0193002d-0000-7000-8000-0000000000a1"
@@ -1921,7 +2039,7 @@ def test_a_judgement_counts_only_from_the_source_the_switch_names(records: bool)
 def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> None:
     """ADR-1476 with the records: a scope kept in the driver state from the other source - of comments from before the
     activation while `records_decide` is on, of records after the way back - goes into no job, which reviews the whole
-    diff; a scope of the switch's source goes into the job as before."""
+    diff. A scope of comments goes into the job as before; while the records decide none does (ADR-3099)."""
     of_comments = machine.Scope(machine.SCOPED, OTHER, 401, NOW, files=("src/a.py",))
     of_records = machine.Scope(machine.SCOPED, OTHER, None, NOW, files=("src/a.py",), record_id=RECORD)
     own, other = (of_records, of_comments) if records else (of_comments, of_records)
@@ -1930,7 +2048,7 @@ def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> 
     whole = cast(Order, step(found, replace(observed(), scope=other)).order)
     assert (whole.kind, whole.scope) == ("review_1", None)  # the kept scope of the other source: the whole diff
     named = cast(Order, step(found, replace(observed(), scope=own)).order)
-    assert (named.kind, named.scope) == ("review_1", own)
+    assert (named.kind, named.scope) == ("review_1", None if records else own)
 
 
 def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
