@@ -4,6 +4,7 @@ sealed grant - and the sentence each missing piece ends the run with (`agent_run
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Mapping
 from typing import Any
 
@@ -66,6 +67,60 @@ def test_the_grant_comes_with_the_answer_to_the_vms_key() -> None:
 def test_a_grant_that_does_not_come_ends_the_wait_with_its_reason(answer: Mapping[str, Any], sentence: str) -> None:
     found, _keys, waited = obtain([answer])
     assert (found, waited) == (sentence, modelaccess.WAIT_SECONDS)
+
+
+def waiting(report: Any, monkeypatch: pytest.MonkeyPatch, seconds: float) -> modelaccess.Access | str:
+    """`obtain` on the real clock with a wait of `seconds`."""
+    monkeypatch.setattr(modelaccess, "WAIT_SECONDS", seconds)
+
+    async def shell(argv: Any, **_more: Any) -> jobs.ShellResult:
+        return jobs.ShellResult(0, VERSION if argv[-1] == "version" else PRINTED, False)
+
+    return asyncio.run(modelaccess.obtain(PLACEMENT, shell, report, clock=time.monotonic, sleep=asyncio.sleep))
+
+
+def test_a_report_that_is_still_retried_at_the_end_of_the_wait_is_cut_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    cut: list[bool] = []
+
+    async def report(_key: str) -> Mapping[str, Any]:
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cut.append(True)
+            raise
+        return GRANTED
+
+    begun = time.monotonic()
+    assert waiting(report, monkeypatch, 0.1) == modelaccess.WAITING
+    assert (cut, time.monotonic() - begun < 10) == ([True], True)
+
+
+def test_a_grant_that_comes_after_the_wait_is_not_used() -> None:
+    now = [0.0]
+
+    async def shell(argv: Any, **_more: Any) -> jobs.ShellResult:
+        return jobs.ShellResult(0, VERSION if argv[-1] == "version" else PRINTED, False)
+
+    async def report(_key: str) -> Mapping[str, Any]:
+        now[0] += modelaccess.WAIT_SECONDS
+        return GRANTED
+
+    async def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    found = asyncio.run(modelaccess.obtain(PLACEMENT, shell, report, clock=lambda: now[0], sleep=sleep))
+    assert (found, now[0]) == (modelaccess.WAITING, modelaccess.WAIT_SECONDS)
+
+
+def test_the_last_wait_ends_with_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(modelaccess, "WAIT_SECONDS", 2.5 * modelaccess.POLL_SECONDS)
+    found, keys, waited = obtain([WAITING])
+    assert (found, len(keys), waited) == (modelaccess.WAITING, 3, 2.5 * modelaccess.POLL_SECONDS)
+
+
+def test_an_attempt_bound_to_another_key_is_given_back() -> None:
+    with pytest.raises(modelaccess.KeyTaken):
+        obtain([{"state": modelaccess.KEY_TAKEN, "go": False}])
 
 
 def test_an_attempt_that_ended_waits_no_longer() -> None:

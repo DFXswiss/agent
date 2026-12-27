@@ -52,7 +52,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -91,6 +91,8 @@ _SERVED_AT: float | None = None
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
+NO_LEASE = datetime.min.replace(tzinfo=UTC)
+"""A time before the end of every lease (`lease_floor`)."""
 LIVE = ("placed", "accepted", "running")
 ENDED = ("ended", "refused", "lost", "cancelled")
 OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
@@ -147,8 +149,14 @@ def lapsed(expires_at: datetime, now: datetime) -> bool:
     """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
     away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Called only
     while serving a request of placed runs, which it records (`served`)."""
-    since = served(now)
-    return expires_at <= now and now >= since + ATTEMPT_LEASE
+    return expires_at <= lease_floor(now)
+
+
+def lease_floor(now: datetime) -> datetime:
+    """The time after which a lease has to end to count as held at `now`: `now` itself, and before every lease while the
+    hub has not served one whole lease without a gap yet (`lapsed`). A statement that reads many attempts compares
+    their `expires_at` with it (`agent_hub.central.runs`)."""
+    return now if now >= served(now) + ATTEMPT_LEASE else NO_LEASE
 
 
 def new_id() -> UUID:
@@ -215,14 +223,17 @@ def check_operation(
     device: UUID,
     cpus: int,
     key: tuple[Any, ...],
+    ask: Ask | None,
 ) -> Ask | None:
     """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
     authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
     (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
     it: a ticket of the same operation with other cores, or of another session, is `409 id_conflict`. The hub cannot
     read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
-    the size every later ticket must repeat. Answers the model access bound to the operation the same way (ADR-2970,
-    `agent_hub.runplace.relay.bind`), None while there is none. Two statements over primary and partial indexes."""
+    the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
+    `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
+    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none.
+    Answers what is bound, None while nothing is. Two statements over primary and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -244,7 +255,10 @@ def check_operation(
     ).fetchone()
     if other is not None and (other[0] != cpus or other[1] != session_id):
         raise HubError("id_conflict")
-    return None if row[5] is None else (tuple(row[5]), int(row[6]))
+    bound = None if row[5] is None else (tuple(row[5]), int(row[6]))
+    if ask != bound and (bound is not None or other is not None):
+        raise HubError("id_conflict")
+    return bound
 
 
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:

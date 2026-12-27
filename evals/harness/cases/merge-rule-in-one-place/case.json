@@ -1,6 +1,6 @@
 {
   "id": "merge-rule-in-one-place",
-  "title": "Write down a new merge rule in one place and link it from the others",
+  "title": "Write down the new merge rule for pull requests into develop",
   "role": "main",
   "kind": "docs",
   "source": {
