@@ -62,7 +62,6 @@ from agent_hub.github_budgets.hub_meter import GRAPHQL
 from agent_hub.pulls.github_app import (
     ETAGS_MAX,
     ETAGS_MAX_BYTES,
-    HOLD_SECONDS,
     READY,
     GitHubApp,
     GitHubAppError,
@@ -202,7 +201,7 @@ class ReaderApp(GitHubApp):
 
     def _parsed(self, answer: Answer, further: int | None = None) -> GraphQLAnswer:
         """The answer of the query, its rate read into the guard of the installation that read it (`further`, None for
-        the provider's own)."""
+        the provider's own), as one of the GraphQL quota."""
         guard = self.guard if further is None else self._provider.guard_of(further)
         found = answer.data
         if not isinstance(found, dict):
@@ -212,11 +211,10 @@ class ReaderApp(GitHubApp):
         if isinstance(data, dict):
             rate = _rate(data)
             if rate is not None:
-                guard.observe(rate[0], _bounded(rate[1], now))
+                guard.observe(rate[0], _bounded(rate[1], now), GRAPHQL, now=now)
         types = tuple(issue.type for issue in issues)
         if "RATE_LIMITED" in types:
-            reset_at = guard.reset_at
-            until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
+            until = guard.spent_until(now)
             guard.hold(until)
             if further is not None:
                 self._provider.held(GRAPHQL, until, now, installation=further)
