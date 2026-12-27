@@ -63,7 +63,7 @@ CREATE TRIGGER credential_history_updates AFTER UPDATE ON hub.credential
 ALTER TABLE hub.subscription_need DROP CONSTRAINT subscription_need_cause_check;
 ALTER TABLE hub.subscription_need ADD CONSTRAINT subscription_need_cause_check
   CHECK (cause IN ('token_expiring', 'token_expired', 'token_refused', 'renewal_failed', 'address_unknown',
-    'login_incomplete'));
+    'login_incomplete', 'unreadable'));
 ALTER TABLE hub.subscription_need
   ADD COLUMN record_version integer NULL,
   ADD CONSTRAINT subscription_need_record_version CHECK ((cause = 'login_incomplete') = (record_version IS NOT NULL));

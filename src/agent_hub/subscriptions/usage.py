@@ -103,12 +103,20 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state as state_of
-from agent_hub.models.quotas import unopened
+from agent_hub.models.quotas import unopened, unread
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import addresses, outcomes
+from agent_hub.subscriptions import addresses, need, outcomes
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
-from agent_hub.subscriptions.store import family_records, owner_records, provider_of, readings_for, readings_of
+from agent_hub.subscriptions.store import (
+    blocked_since,
+    family_records,
+    need_of,
+    owner_records,
+    provider_of,
+    readings_for,
+    readings_of,
+)
 from agent_hub.subscriptions.usagehours import LISTED_SPANS, SPAN_PARTS, USED_SPANS, hour_of, whole_from
 
 Connection = psycopg.Connection[Any]
@@ -770,6 +778,7 @@ def shared_rows(
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
     failed = outcomes.failures(connection, [shared.id for shared in usable])
+    needs = need.of_records(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row; a login that ended
     # it since `usable_by` read it takes the row out as well (ADR-1892 section 6e)
     sealed = addresses.annotate(connection, [addresses.Wanted(shared.id, shared.workspace()) for shared in usable])
@@ -783,6 +792,7 @@ def shared_rows(
         state, fable_state = (state_of(windows, now, limit, fable=fable) for fable in (False, True))
         if not shared.opened:  # a further login no device of the organization runs sessions on (ADR-1882)
             state, fable_state = unopened(state), unopened(fable_state)
+        blocked = None if limit is None else blocked_since([limit])
         found.append(
             {
                 "id": str(shared.id),
@@ -791,8 +801,9 @@ def shared_rows(
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
                 "failure": outcomes.beside(failed.get(shared.id), reading),
-                "state": state,
-                "fable_state": fable_state,
+                "state": unread(state, reading),
+                "fable_state": unread(fable_state, reading),
+                "need": need_of(needs.get(shared.id), reading, blocked),
                 "address": address,
             }
         )

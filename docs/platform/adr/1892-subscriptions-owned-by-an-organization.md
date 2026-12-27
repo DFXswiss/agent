@@ -4,6 +4,7 @@ Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscriptio
 Amended again 2026-12-23 (section 6c): the address travels sealed in the record's addresses instead of an event, which replaces the event, the writers, the checks and the reads of section 6b.
 Amended 2026-12-27 (section 6d): the measuring device stores the address, and a subscription is listed only with the outcome of its measurement; it ends Limit 1 and Limit 2 of section 6c.
 Amended again 2026-12-27 (section 6e): a subscription cannot be stored without its address; it replaces what sections 6c and 6d say of a missing one.
+Amended a third time 2026-12-27 (section 6f): a refused reading is a need with its time, for every reader, and never usable.
 Amended 2026-12-24 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section 1: the store admits several subscriptions of the second program per organization).
 Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
 The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
@@ -394,6 +395,27 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 - An address the hub can read: it would end KM-36, by which the hub never sees the address.
 - A login that is stored first and gets its address by the measuring device: that is the gap this section removes.
 - Keeping a record whose login never completed as "login needed": it would be a subscription nobody can name.
+
+### 6f. Amended 2026-12-27 (third amendment): a refused reading is a need, not a missing measurement
+
+A record whose usage reading the provider refused was shown as not measured and as usable, named no need to the people it is shared with, and was not read again for 24 hours.
+
+- **The hub keeps a need for every refused reading.**
+  Where the measuring device names none of its own, the hub stores the cause `unreadable` with the blocker `manual` in `hub.subscription_need`.
+  `since` is the first refusal and does not move with later readings; the owner, or every admin of the owning organization, is told once (`subscription.attention`), and the first reading that works ends it.
+  This holds for both agent programs.
+- **It is not usable in any list, state or count.**
+  `state` and `fable_state` say not usable without a release, the summary says `other`, has no figure for it and does not count it as usable.
+- **Everybody who sees the record sees the need.**
+  `shared` of `GET /v1/me/subscriptions` carries `need` as the owner reads it.
+  Only the owner is asked to act: `owner_requests` of another reader does not name it, because only the owner can log it in.
+- **The device keeps reading it.**
+  The pause of 24 hours after a refusal is gone; a refused record is read again in its normal rounds (05-runner.md section 10.6).
+- **The choice of a session's access is unchanged.**
+  A refused usage reading does not prove that sessions fail, so the cause `unreadable` alone does not exclude the record: it has no figure and ranks last ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 4).
+  A need for a login that the device names, or a request the provider refuses, excludes it as before.
+
+Rejected: showing the last figure that was measured beside a refused reading, because sessions on other devices change it and nobody could tell how much is left.
 
 ### 7. Performance
 

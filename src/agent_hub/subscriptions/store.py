@@ -26,7 +26,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
   `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
   refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the primary record's by
-  `limits.own_key`) or for an unreadable reading an older device reported without a need; null when it needs nothing.
+  `limits.own_key`) or for a reading the provider refused (the hub's own cause `unreadable`); null when it
+  needs nothing.
   `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
   one read (the subscriptions of other owners of the list and the summary, ADR-703); `readings_for(...)` those of any
@@ -71,7 +72,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.quotas import further_state, own_usage
+from agent_hub.models.quotas import further_state, own_usage, unread
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
@@ -205,7 +206,7 @@ def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, boo
     return found
 
 
-PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", "unreadable", "manual"
+PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", need.UNREADABLE, need.MANUAL
 """The causes the hub derives itself (`need_of`) and their blocker: a login by the owner."""
 
 
@@ -222,15 +223,18 @@ def need_of(
       an answered request that shows its current version works after the block - unless the block is confirmed
       (`agent_hub.models.limits`, "A record that works again") -, never a reset. It is never stored, so it ends with
       the block;
-    - else, for a reading that could not be read, reported without a need by an older device, a login by its owner
-      since that reading (cause `unreadable`, blocker `manual`). The hub cannot see whether the sealed record still
+    - else, for a reading its provider refused, a login by its owner since the first refusal (cause `unreadable`,
+      blocker `manual`): the hub's own stored need (`need.refused`), or derived from the reading for one from before the
+      hub stored it. The hub cannot see whether the sealed record still
       holds a token, so this need also stands for a record whose token its owner removed after such a reading (the
       browser's former rule asked only when the opened record held one): it asks for a login until a device reads the
       subscription again."""
-    if stored is not None:
+    if stored is not None and stored["cause"] != UNREADABLE:
         return stored
     if blocked is not None:
         return {"cause": PROVIDER_REFUSED, "blocker": MANUAL, "since": format_time(blocked)}
+    if stored is not None:
+        return stored
     if reading is None or not reading["unreadable"]:
         return None
     return {"cause": UNREADABLE, "blocker": MANUAL, "since": reading["fetched_at"]}
@@ -305,6 +309,7 @@ def rows_for(
             windows, limit = None if reading is None else reading["windows"], limits.state(its)
             state = further_state(windows, now, limit)
             fable = further_state(windows, now, limit, fable=True)
+        state, fable = unread(state, reading), unread(fable, reading)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
         row["failure"] = outcomes.beside(failed.get(identity.id), reading)
         wanted = need_of(needs.get(identity.id), reading, blocked)
@@ -447,7 +452,8 @@ FAMILY_RECORDS = (
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     """The listed own subscription logins (`outcomes.LISTED`) of the further programs' families (`FAMILY_KINDS`), by
     kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`,
-    `windows`): the rows of "My subscriptions" of the second agent program (`agent_hub.subscriptions.summary.program_rows`)."""
+    `windows`): the rows of "My subscriptions" of the second agent program
+    (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
     for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():

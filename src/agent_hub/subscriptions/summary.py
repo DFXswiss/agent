@@ -118,7 +118,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, orgowned, outcomes
+from agent_hub.subscriptions import coursepages, history, need, orgowned, outcomes
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -374,6 +374,15 @@ def usage_of(value: dict[str, Any] | None, *, fable: bool = False) -> Usage | No
     """`state` (with `fable` its `fable_state`) of a record, None without one; a binding window the rule cannot name
     is none."""
     return None if value is None else _usage(value, fable=fable)
+
+
+def unread_usage(value: Usage | None, reading: dict[str, Any] | None, *, blocked: bool) -> Usage | None:
+    """The state of a record with its newest `reading`: `other` for one whose reading the provider refused - never
+    usable, in no figure and without a release (`quotas.unread`) -, unless the hub keeps a limit of it: a block
+    (`blocked`) or one with an end stays `exhausted`."""
+    if value is None or reading is None or not reading["unreadable"] or blocked or value.release is not None:
+        return value
+    return Usage("other", None, None)
 
 
 def file_row(entry: dict[str, Any]) -> Row:
@@ -1115,6 +1124,8 @@ def _records(
         verdict = verdicts.get(record, UNVERIFIABLE)
         known = verdict == VERIFIED
         workspace = item["primary"] or record in shared or not known
+        blocked = _blocked(held.get(own if item["primary"] else record))
+        usage, fable = usage_of(item["state"]), usage_of(item["fable_state"], fable=True)
         rows.append(
             Row(
                 key=record,
@@ -1122,13 +1133,13 @@ def _records(
                 category=WORKSPACE if workspace else VIEW,
                 verdict=verdict,
                 reading=reading_of(item["reading"]),
-                usage=usage_of(item["state"]) if known else None,
-                fable_usage=usage_of(item["fable_state"], fable=True) if known else None,
+                usage=unread_usage(usage, item["reading"], blocked=blocked) if known else None,
+                fable_usage=unread_usage(fable, item["reading"], blocked=blocked) if known else None,
                 fable_windows=None,
                 # only an opened record has a name the client could send
                 name=query.names.get(record) if known else None,
                 entry=None,
-                blocked=_blocked(held.get(own if item["primary"] else record)),
+                blocked=blocked,
                 asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
                 failure=item["failure"],
             )
@@ -1173,6 +1184,7 @@ def program_rows(
     verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
     keys = {item.family: limits.own_key(user, item.family) for item in found}
     active = limits.active(connection, list(keys.values()), now) if active is None else active
+    needs = need.of_records(connection, [item.identity.id for item in found])
     rows = []
     for item in found:
         verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
@@ -1180,7 +1192,9 @@ def program_rows(
         held = active.get(keys[item.family], [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
-        wanted = need_of(None, item.reading, blocked_since(held)) if known else None
+        wanted = need_of(needs.get(item.identity.id), item.reading, blocked_since(held)) if known else None
+        state = usage_of(further_state(windows, now, limit))
+        fable_state = usage_of(further_state(windows, now, limit, fable=True), fable=True)
         rows.append(
             Row(
                 key=str(item.identity.id),
@@ -1188,8 +1202,8 @@ def program_rows(
                 category=WORKSPACE,
                 verdict=verdict,
                 reading=reading_of(item.reading),
-                usage=usage_of(further_state(windows, now, limit)) if known else None,
-                fable_usage=usage_of(further_state(windows, now, limit, fable=True), fable=True) if known else None,
+                usage=unread_usage(state, item.reading, blocked=_blocked(limit)) if known else None,
+                fable_usage=unread_usage(fable_state, item.reading, blocked=_blocked(limit)) if known else None,
                 fable_windows=None,
                 name=None,
                 entry=None,
@@ -1266,8 +1280,10 @@ def shared_row(
         category=WORKSPACE,
         verdict=verdict,
         reading=reading_of(reading),
-        usage=usage_of(state) if known else None,
-        fable_usage=usage_of(fable_state, fable=True) if known else None,
+        usage=unread_usage(usage_of(state), reading, blocked=_blocked(limit)) if known else None,
+        fable_usage=unread_usage(usage_of(fable_state, fable=True), reading, blocked=_blocked(limit))
+        if known
+        else None,
         fable_windows=None,
         name=None,
         entry=None,

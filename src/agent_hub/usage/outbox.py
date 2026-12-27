@@ -82,7 +82,8 @@ the next reading, or `unavailable: true`, ends it.
 
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
-(`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit).
+(`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit); a refused reading without one
+gets the hub's own need `unreadable` (`need.refused`).
 
 Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
 the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
@@ -286,6 +287,54 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     return body.failure is not None
 
 
+def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> None:
+    """Keep what the report says the subscription needs; a refused reading without a need gets the hub's own."""
+    owner = UUID(body.owner_id)
+    if body.need is None and body.unavailable:
+        # before the reported need is cleared, so that `since` stays; none for a renewal report of the second program
+        told = need.refused(
+            item.connection,
+            owner=owner,
+            subscription=subscription,
+            fetched_at=fetched,
+            device=item.device,
+            now=item.now,
+        )
+        item.notices.extend(told)
+    wanted = None if body.need is None else (body.need.cause, body.need.blocker, body.need.version)
+    item.notices.extend(
+        need.store(
+            item.connection,
+            owner=owner,
+            subscription=subscription,
+            need=wanted,
+            fetched_at=fetched,
+            device=item.device,
+            now=item.now,
+            readable=not body.unavailable,
+        )
+    )
+
+
+def _program_need(item: ItemContext, body: QuotaBody, record: UUID, fetched: datetime) -> None:
+    """The hub's own need of a second-program record by its reading; its device reports every other one apart."""
+    owner = UUID(body.owner_id)
+    if not body.unavailable:
+        need.read(item.connection, owner=owner, record=record, fetched_at=fetched)
+        return
+    item.notices.extend(
+        need.refused(
+            item.connection,
+            owner=owner,
+            subscription=record,
+            fetched_at=fetched,
+            device=item.device,
+            now=item.now,
+            program=True,
+        )
+    )
+
+
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
@@ -314,6 +363,8 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
             device=item.device,
             record=subscription,
         )
+        if subscription is not None:
+            _program_need(item, body, subscription, fetched)
         # its sample for the course of "My subscriptions", under the record the reading belongs to
         if subscription is None:
             history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
@@ -322,18 +373,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         return
     if body.account_ref is not None:
         accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
-    wanted = None if body.need is None else (body.need.cause, body.need.blocker, body.need.version)
-    item.notices.extend(
-        need.store(
-            item.connection,
-            owner=UUID(body.owner_id),
-            subscription=subscription,
-            need=wanted,
-            fetched_at=fetched,
-            device=item.device,
-            now=item.now,
-        )
-    )
+    _need(item, body, subscription, fetched)
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(
