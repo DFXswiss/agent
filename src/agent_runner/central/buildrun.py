@@ -313,8 +313,10 @@ def images_of(context: Any) -> Path:
 
 
 def image_store(context: Any) -> archive.ImageStore:
-    """The executor's images of the VMs (`images_of`), the store its archive channel takes and serves them in."""
-    return archive.ImageStore(images_of(context))
+    """The store the executor's archive channel takes and serves the images of the VMs in, without a touch of the disk:
+    the pass of the images makes its directory (`images_of`, `agent_runner.central.imagerun`), so a channel started for
+    the image builds alone makes none."""
+    return archive.ImageStore(Path(context.config.home) / IMAGES)
 
 
 def set_up(config: Any) -> bool:

@@ -85,7 +85,11 @@ def due(
         sha256, size = store.get("sha256"), store.get("size_bytes")
         if store.get("state") != "built" or not isinstance(sha256, str) or not isinstance(size, int):
             continue
-        if images.size(sha256) == size:
+        try:
+            kept_size = images.size(sha256)
+        except OSError:
+            continue  # the disk failed: no report this pass, the next one looks again
+        if kept_size == size:
             build, placements = _attempt(store)
             stored.add((build, placements))
             found.append((build, {"event": "stored", "placements": placements, "sha256": sha256, "size_bytes": size}))
@@ -145,18 +149,22 @@ async def images_step(run: Run) -> None:
         if existing is not None and existing.channel is not None:
             await asyncio.to_thread(existing.channel.update_stores, [])  # no field, no executor: it takes no upload
         return
-    if not buildseams.channel_ready(context):
-        return  # the channel is not provisioned (`ARCHIVE_URL`, `ARCHIVE_LISTEN`, `ARCHIVE_TLS`): nothing to take
     stores = [store for store in section.get("stores", []) if isinstance(store, Mapping)]
-    channel, images = await asyncio.to_thread(handed, context, stores)
+    found = await asyncio.to_thread(handed, context, stores)
+    if found is None:
+        return  # the channel is not provisioned (`ARCHIVE_URL`, `ARCHIVE_LISTEN`, `ARCHIVE_TLS`): nothing to take
+    channel, images = found
     await report(context, channel, images, stores)
     await asyncio.to_thread(images.keep, kept_images(section, stores), [_attempt(store)[0] for store in stores])
 
 
-def handed(context: Any, stores: list[Mapping[str, Any]]) -> tuple[archive.Channel, archive.ImageStore]:
+def handed(context: Any, stores: list[Mapping[str, Any]]) -> tuple[archive.Channel, archive.ImageStore] | None:
     """The channel (started on its first use, `buildrun.channel_of`) handed the stores of this pass, and the store of
-    its images (made on first use); in a thread, since both take the disk and the channel's lock, which its upload
-    threads hold while they open, write and rename a part."""
+    its images with its directory (made on first use, `buildrun.images_of`); None while the channel is not provisioned
+    (`buildseams.channel_ready`, which loads the TLS material). In a thread, since all of it takes the disk or the
+    channel's lock, which its upload threads hold while they open, write and rename a part."""
+    if not buildseams.channel_ready(context):
+        return None
     channel = buildrun.channel_of(context, buildrun.state_of(context))
     channel.update_stores(stores)
-    return channel, buildrun.image_store(context)
+    return channel, archive.ImageStore(buildrun.images_of(context))

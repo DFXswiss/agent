@@ -206,12 +206,13 @@ class ImageStore:
         return self.root / sha256
 
     def size(self, sha256: str) -> int | None:
-        """The size of the complete image `sha256`, None while the executor keeps none (a regular file only)."""
+        """The size of the complete image `sha256`, None while the executor keeps none (a regular file only); any
+        other failure of the disk is its `OSError`, never a missing image."""
         if SHA256_HEX.fullmatch(sha256) is None:
             return None
         try:
             found = self.image(sha256).lstat()
-        except OSError:
+        except FileNotFoundError:
             return None
         return found.st_size if stat.S_ISREG(found.st_mode) else None
 
@@ -513,14 +514,13 @@ class Channel:
                 self._note(kind, build_id, placement, refused.code)
             raise
         partial = self._image_store().partial(build_id) if kind == VM_IMAGE else self.spool.partial(build_id)
-        descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        handle = os.fdopen(descriptor, "wb")
-        with self.lock:
+        with self.lock:  # the older upload ends before its file is cut, never while its last part is renamed
             uploads = self._uploads(kind)
             older = uploads.pop((build_id, placement), None)
             if older is not None:
                 older.handle.close()
-            uploads[(build_id, placement)] = _Up(key, header, partial, handle)
+            descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            uploads[(build_id, placement)] = _Up(key, header, partial, os.fdopen(descriptor, "wb"))
         answer = json.dumps({"parts": header["parts"]}, separators=(",", ":")).encode()
         return answer, self._answer_sig(kind="key", build_id=build_id, device=device, body=answer)
 
@@ -553,10 +553,12 @@ class Channel:
                 raise builds.Refused(PART_ORDER)
             try:
                 done = self._take(kind, build_id, up, index, body)
-            except builds.Refused as refused:
+            except (builds.Refused, OSError) as failed:
+                # also a failure of the disk: the upload ends, so no part it did not commit is acknowledged again
                 del uploads[(build_id, placement)]
                 self._drop(up)
-                self._note(kind, build_id, placement, refused.code)
+                if isinstance(failed, builds.Refused):
+                    self._note(kind, build_id, placement, failed.code)
                 raise
             if done:
                 del uploads[(build_id, placement)]

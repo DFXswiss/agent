@@ -4997,6 +4997,8 @@ judges only the newest of each device, the one with the highest `seq`.
       The request is signed with that device's key in the `agent-request-v1` form of device requests, as the launcher's `hub.Client.Fetch` sends it: headers `Agent-Key` `device.<device ID without dashes>`, `Agent-Time` within 120 s, `Agent-Nonce` and `Agent-Signature`.
       The signature covers the host line of `ARCHIVE_URL`, the request target as received and the SHA-256 of the empty body.
       It answers the whole image (`200`) or one range `Range: bytes=<first>-[<last>]` (`206`); the bytes are not signed, and the device checks size and SHA-256.
+      The executor records no nonce of a fetch (`archive.Channel.fetching`), so the same signed fetch can be repeated within the 120 s window.
+      That is accepted: a fetch only reads, over TLS, bytes the device checks against the digest of its order, so a repetition reveals and changes nothing more than the first fetch.
     - It keeps the images `vm_images` names `current` or `previous` and those of its stores, and removes every other file of its directory only while the field is there.
     - Refusals (JSON `{error}`): `403` `signature_invalid`; `404` `image_missing`; `416` `range_invalid`; `400` `request_invalid` (another path, a body, or a failure of the disk other than a missing image).
 

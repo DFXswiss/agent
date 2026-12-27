@@ -11,9 +11,11 @@ import io
 import json
 import os
 import ssl
+import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from email.message import Message
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -25,7 +27,25 @@ import pytest
 from agent_core import signing
 from agent_runner.central import archive, builds, handover
 
-from .test_archive import BUILD, DEV, DEVICE, EXE, EXECUTOR, OTHER, OTHER_DEV, PART, Party, peer, tls_material
+from .test_archive import (
+    BUILD,
+    DEV,
+    DEVICE,
+    EXE,
+    EXECUTOR,
+    IMAGE_DATA,
+    OTHER,
+    OTHER_DEV,
+    PART,
+    Party,
+    order,
+    peer,
+    tls_material,
+)
+from .test_archive import channel as build_channel
+from .test_archive import envelope as build_envelope
+from .test_archive import put as build_put
+from .test_archive import sig as build_sig
 
 DATA = os.urandom(2 * PART + 77)
 SHA = hashlib.sha256(DATA).hexdigest()
@@ -267,6 +287,140 @@ def test_an_attempt_no_longer_named_drops_its_upload_and_its_refusal(tmp_path: P
     assert not (tmp_path / "images" / f"{BUILD}.part").exists()
 
 
+@dataclass
+class Rig:
+    """An upload of either kind with every part but its last taken."""
+
+    served: archive.Channel
+    kind: str
+    last: Callable[[], object]
+    reopen: Callable[[], object]
+    folder: Path
+    final: Path
+    data: bytes
+
+
+def all_but_last(tmp_path: Path, kind: str) -> Rig:
+    if kind == archive.VM_IMAGE:
+        served = channel(tmp_path)
+        body, header, key = envelope()
+        opened(served, body)
+        put(served, header, key, 0, DATA[:PART])
+        put(served, header, key, 1, DATA[PART : 2 * PART])
+        folder = tmp_path / "images"
+        return Rig(
+            served,
+            kind,
+            lambda: put(served, header, key, 2, DATA[2 * PART :]),
+            lambda: opened(served, envelope()[0]),
+            folder,
+            folder / SHA,
+            DATA,
+        )
+    folder = tmp_path / "builds"
+    folder.mkdir()
+    served = build_channel(folder, order("upload"))
+    body, header, key = build_envelope()
+    served.open_image(BUILD, DEVICE, 1, body, build_sig(kind=archive.IMAGE, body=body))
+    build_put(served, header, key, 0, IMAGE_DATA[:PART])
+    again = build_envelope()[0]
+    return Rig(
+        served,
+        kind,
+        lambda: build_put(served, header, key, 1, IMAGE_DATA[PART:]),
+        lambda: served.open_image(BUILD, DEVICE, 1, again, build_sig(kind=archive.IMAGE, body=again)),
+        folder,
+        folder / f"{BUILD}.image",
+        IMAGE_DATA,
+    )
+
+
+class Unclosable:
+    """A partial file whose closing fails, as a full disk fails its last flush."""
+
+    def __init__(self, handle: IO[bytes]) -> None:
+        self.handle = handle
+
+    def write(self, data: bytes) -> int:
+        return self.handle.write(data)
+
+    def close(self) -> None:
+        self.handle.close()
+        raise OSError(28, "no space left on device")
+
+
+def no_space(*args: object) -> None:
+    del args
+    raise OSError(28, "no space left on device")
+
+
+@pytest.mark.parametrize("kind", [archive.IMAGE, archive.VM_IMAGE])
+@pytest.mark.parametrize("how", ["close", "replace"])
+def test_no_kind_acknowledges_a_last_part_it_did_not_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, how: str
+) -> None:
+    """A last part whose closing or renaming fails ends the upload with its error; the same part again is no
+    acknowledgement of an archive or image that does not exist (Review 2 of #3292)."""
+    rig = all_but_last(tmp_path, kind)
+    uploads = rig.served._uploads(kind)
+    with monkeypatch.context() as patched:
+        if how == "replace":
+            patched.setattr(os, "replace", no_space)
+        else:
+            for up in uploads.values():
+                up.handle = cast(IO[bytes], Unclosable(up.handle))
+        with pytest.raises(OSError, match="no space left"):
+            rig.last()
+    assert uploads == {}
+    with pytest.raises(builds.Refused, match=archive.PART_ORDER):
+        rig.last()
+    assert not rig.final.exists()
+    assert list(rig.folder.iterdir()) == []
+    assert rig.served.taken_refusals() == {}  # a failure of the disk is no refusal of the build
+
+
+@pytest.mark.parametrize("kind", [archive.IMAGE, archive.VM_IMAGE])
+def test_a_new_opening_waits_for_a_last_part_being_committed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """An opening that replaces the upload cuts the partial file only after the last part of the older one is renamed,
+    never under it, so no shortened file is published under the reported digest (Review 2 of #3292)."""
+    rig = all_but_last(tmp_path, kind)
+    renaming, replace = threading.Event(), os.replace
+
+    def slow(source: Path, target: Path) -> None:
+        renaming.set()
+        time.sleep(0.3)  # an opening that does not wait for the rename cuts the file now
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", slow)
+    committing = threading.Thread(target=rig.last)
+    committing.start()
+    assert renaming.wait(5)
+    reopening = threading.Thread(target=rig.reopen)
+    reopening.start()
+    committing.join(5)
+    reopening.join(5)
+    assert rig.final.read_bytes() == rig.data
+    assert list(rig.served._uploads(kind)) == [(BUILD, 1)]  # the new opening's upload
+
+
+def test_a_failure_of_the_metadata_is_no_missing_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a missing file is a missing image; another failure of the lookup is its error, and a fetch answers it as
+    `handle` answers one (`request_invalid`)."""
+    served = channel(tmp_path)
+    target = f"{archive.IMAGES_PREFIX}{SHA}"
+    (tmp_path / "images" / SHA).write_bytes(DATA)
+    assert served.images is not None
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "lstat", opening(PermissionError(13, "denied")))
+        with pytest.raises(PermissionError):
+            served.images.size(SHA)
+        request = Request(target, fetch_headers(target))
+        archive.serve_image(served, cast(BaseHTTPRequestHandler, request))
+    assert (request.status, json.loads(request.wfile.getvalue())) == (400, {"error": archive.REQUEST_INVALID})
+
+
 def test_the_image_store(tmp_path: Path) -> None:
     images = archive.ImageStore(tmp_path)
     (tmp_path / SHA).write_bytes(b"abc")
@@ -452,10 +606,10 @@ def test_an_image_gone_or_unreadable_at_its_opening(tmp_path: Path, monkeypatch:
         assert request.close_connection
 
 
-def opening(failure: OSError) -> Callable[..., IO[bytes]]:
-    """`Path.open` that fails with `failure`."""
+def opening(failure: OSError) -> Callable[..., Any]:
+    """A `Path.open` or `Path.lstat` that fails with `failure`."""
 
-    def failing(*args: object, **kwargs: object) -> IO[bytes]:
+    def failing(*args: object, **kwargs: object) -> Any:
         del args, kwargs
         raise failure
 

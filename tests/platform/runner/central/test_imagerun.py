@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
@@ -238,6 +239,41 @@ def test_the_executor_keeps_the_images_the_field_names(tmp_path: Path, monkeypat
         _stop(context)
     assert buildrun.images_of(context) == folder
     assert archive.ImageStore(folder).size(CURRENT) == 1
+
+
+def test_a_dormant_start_of_the_channel_does_no_work_of_the_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The channel started for the image builds alone (`buildrun.serve`, without `vm_images`) makes no directory of the
+    images, and the pass probes the channel's provisioning (which loads the TLS material) off the runner's loop
+    (Review 2 of #3292)."""
+    context = _context(tmp_path, monkeypatch, Hub())
+    kept = buildrun.state_of(context)
+    try:
+        buildrun.serve(context, kept, [])
+        assert kept.channel is not None
+        assert not (tmp_path / buildrun.IMAGES).exists()
+    finally:
+        _stop(context)
+    loop_thread, probed = threading.current_thread(), []
+
+    def probe(found: Any) -> bool:
+        probed.append(threading.current_thread())
+        return False
+
+    monkeypatch.setattr(buildseams, "channel_ready", probe)
+    _step(context, field(store()))
+    assert probed
+    assert loop_thread not in probed
+    assert not (tmp_path / buildrun.IMAGES).exists()
+
+
+def test_a_failure_of_the_disk_reports_nothing_this_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(self: archive.ImageStore, sha256: str) -> int | None:
+        raise PermissionError(13, "denied")
+
+    monkeypatch.setattr(archive.ImageStore, "size", failing)
+    assert imagerun.due(archive.ImageStore(Path("/nonexistent")), [store()], imagerun.Reports()) == []
 
 
 def test_the_due_reports_skip_what_is_not_built() -> None:
