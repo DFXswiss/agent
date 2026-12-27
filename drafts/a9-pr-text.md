@@ -29,11 +29,10 @@ What a person signs or confirms (no exemption in the scan):
 - `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` shows all thirteen lines of the release text with the approval's button above them. Its steps on the same page (`?step=`) show every open check with the one button that releases in spite of them (`checks`), every check GitHub requires (`required`) and every approval of the request (`approvals`).
 - The confirmation of the open checks is no tick in a mixed page any more but the button on their own step. It lives in the memory of the page and ends with a new head, a further open check or one that got worse; the approval sends exactly the confirmed names and states, as before, and the hub judges them as before.
 - With `limit` the hub therefore also cuts `open` and `exception.checks`, and `totals.required` counts the latter. The overview compares the number of open checks with the confirmed ones, so a check it does not name still holds the button.
-- `/settings/approval-keys` lists every approval key of the person; the operator's details show the first ten.
 - `GET /v1/workgroups/{wg}/release-approvals` keeps its answer (at most twenty requests): the page looks up the one request the device proposed and lists none of the others.
-- Five more entries leave `open-a.json`. `deploy.keys.rest` of `DeployApprovalScreen.tsx` stays: it belongs to the approval page of a deployment, which #2749 changes.
+- Four more entries leave `open-a.json`. The approval keys (`ApprovalKeys.tsx` and `deploy.keys.rest`) are the work of A7b, which gives them the page `/settings/approval-keys`; whichever of the two merges second takes the other's count of routes.
 - ADR-1821 section 12 says where the exception is confirmed; what it asks and who may give it do not change.
 
-Not run yet: lint, types, format, tests, and the measurement of the six new addresses and of the two changed calls.
+Not run yet: lint, types, format, tests, and the measurement of the five new addresses and of the two changed calls.
 
 </details>
