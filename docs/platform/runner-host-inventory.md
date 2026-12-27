@@ -496,6 +496,9 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - `agent_runner/workvm/placed_source.py`: the start, the calls, the end and the daemon pass `workvm_placed` of a placed VM
     - `HubLink.start_request` takes `placed`, `_central_start` makes no local `attempt()` for it, `Deps.shell_for` returns its `PlacedShell` over `RemoteShell`
     - the record of the VM names its placement, target and sealed call key (runner migration `20261226224858_workvm_placed`)
+  - Covered by, the source's own conditions: pull request #3328, without effect until a runner announces `work.placed` ([contracts/changes/ML-18-UNREADY-DEVICE.md](../../contracts/changes/ML-18-UNREADY-DEVICE.md))
+    - a session's device without a work image, without the volume of its slot homes or without its boundary asks the hub before it refuses (`WorkVms._elsewhere`), and its polls name the reason as `unready`
+    - the hub leaves that device out while the polls name it (`agent_hub.workplace.store.admit`)
   - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert until a device announces `work.placed`
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - the scratch files of a placement's calls are sealed with its task's key, and none is written without it (#3335, ADR-776 section 2b)
