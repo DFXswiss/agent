@@ -1830,8 +1830,7 @@ One quiet control, "Situation"
 (`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
 With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
 first ten entries and without "Show all".
-Present state: its "Load more" reads the hub's next page.
-Target (§12.3c C4): the next page comes by itself while scrolling.
+Its next page comes by itself while scrolling (§12.4).
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
@@ -1839,7 +1838,7 @@ older links keep working.
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its card "Waiting for you";
-- below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
+- above the list, because it reads on while scrolling and nothing stands below it, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with "Optimize processes" of scope `org` (§4.0b), what it is behind the i symbol beside its label (C15);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
@@ -4037,8 +4036,9 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
 - Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
   candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only with the list's "Load more" (also when a page holds no row the
-  verified log keeps open).
+  devices 200) – the first page, the next one only with the control "Load more" below the list (also when a page holds no
+  row the verified log keeps open).
+  That control is an open place of the rule of §12.3c and no form of its own: each of these lists stands in the lists of open places (`web/tests/scripts/ten-entries/`), and the control goes when its area is brought to the rule.
   Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.

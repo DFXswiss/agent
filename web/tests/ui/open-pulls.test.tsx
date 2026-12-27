@@ -945,6 +945,22 @@ describe('one entry "Pull Requests"', () => {
     expect(loaded()).toBe('210');
   });
 
+  it('reads the next page from the focus on the last row without a synchronous update inside an effect', async () => {
+    const t = await taskWorld();
+    const { gate } = serveFive(t);
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app`);
+    await waitFor(() => expect(loaded()).toBe('50'));
+    const told: boolean[] = [];
+    const stop = router.subscribe((_state, { flushSync }) => told.push(flushSync));
+    const rows = screen.getByTestId('open-pulls.repo.rows').querySelectorAll<HTMLElement>('[data-key]');
+    act(() => rows[rows.length - 1]!.focus());
+    await waitFor(() => expect(loaded()).toBe('100'));
+    stop();
+    expect(router.state.location.search).toBe('?pages=2');
+    expect(gate.reads).toEqual([null, 161]);
+    expect(new Set(told)).toEqual(new Set([false]));
+  });
+
   it('reads on from the newest answer after a read that runs, and everything again when a live frame came too', async () => {
     const t = await taskWorld();
     const { gate, release } = serveFive(t);

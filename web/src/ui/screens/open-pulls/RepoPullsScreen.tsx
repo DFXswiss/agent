@@ -228,7 +228,8 @@ export function RepoPullsScreen() {
       {...(more && {
         onLoadMore: () => {
           if (failed) further();
-          else if (!loading) setPages(String(pages + 1));
+          // the list also asks from an effect (the focus on its last row), where React allows no synchronous update
+          else if (!loading) setPages(String(pages + 1), 'effect');
         },
       })}
       empty={
