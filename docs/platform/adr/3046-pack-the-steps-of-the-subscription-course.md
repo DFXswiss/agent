@@ -38,7 +38,14 @@ The owner's rule (ADR-1191) is priority 1: every request and every statement wit
 4. **The read** (`stepcourse.RECORD_ROWS`, `FILE_ROWS`) takes per subscription the one row of the span's length by the primary key and unpacks its elements in the span; the answer is the same as before.
 5. **The move.**
    The migration `20261226203500_subscription_course` packs the rows of the step tables in one pass of each, a missing step becoming a null element, and empties the step tables.
-   They stay, unread and unwritten, so the previous hub code still starts on the schema; after a rollback to it the course of the steps written meanwhile stays empty until their next sample, and the gap job and the backfill do not fill it back.
+   They stay, unread and unwritten, so the previous hub code still starts on the schema.
+   That code reads the course only from the step tables, and its backfill does not run again, because the cursor `hub.subscription_step_fill` already reads done.
+   So after a rollback to it the whole kept course (90 days) is empty, except the steps that new samples write through its write path and gap job, until an operator resets the cursor the way the migration `20261226121933_subscription_step_repair` does, for the records and the token files:
+   `UPDATE hub.subscription_step_fill SET record_id = NULL, record_bucket = NULL, records_done = false, device_id = NULL, label = NULL, file_bucket = NULL, file_read = NULL, done = false WHERE id = 1;`
+   Its backfill (`subscriptions.fill_steps`) then writes every kept step again from the stored samples; until it is done the course says it is not complete (`history_page.prepared`).
+   The newest samples are not moved, so their part of the cursor stays.
+   After a roll forward to this code the steps the previous code wrote meanwhile are only in the step tables; the same statement makes the backfill of this code write them into the packed rows.
+   No migration does this, because a rollback runs no migration.
    A later change drops them.
 6. **Autovacuum by fixed thresholds** as for the step tables, sized for few rows that each sample rewrites: the heap after 1,000 dead rows and analyzed after 1,000 changes, the TOAST table after 5,000 dead chunks.
 7. **No writer outside a request waits for a request** (Review 2 of #3046 at b1b14b44).

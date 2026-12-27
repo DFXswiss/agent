@@ -23,8 +23,10 @@
 --
 -- The rows of the step tables move here in this transaction (the hub is stopped while a migration runs), grouped per
 -- row in one pass of each table; a step without a row becomes a null element. The step tables are emptied then and
--- stay, unread and unwritten by this code, so the previous hub code still starts on this schema; after a rollback to
--- it the course of the steps written meanwhile stays empty until their next sample. Derived (rule E-66 class 3c): no
+-- stay, unread and unwritten by this code, so the previous hub code still starts on this schema. That code reads only
+-- them and its backfill does not run again (`subscription_step_fill` reads done): after a rollback to it the whole kept
+-- course is empty, except the steps of new samples, until an operator resets the record and file part of that cursor as
+-- 20261226121933_subscription_step_repair does (ADR-3046, decision 5). Derived (rule E-66 class 3c): no
 -- history. One index per table, the primary key; the arrays of a row are stored together (TOAST), so a page of the
 -- course reads a few blocks per subscription. Autovacuum by fixed thresholds as for the step tables, sized for few rows
 -- that each sample updates in place (one row of each length, its arrays rewritten in the TOAST table): the heap after
