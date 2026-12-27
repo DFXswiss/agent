@@ -1,0 +1,29 @@
+<!-- when: how to review a head that only merged its base since the last clean review record -->
+A reduced review reads only what a merge of the base resolved; whatever is not proved to be such a merge gets the full
+review.
+<!-- switch: records_decide -->
+
+- First look whether the head needs a review at all (DFXswiss/agent ADR-2930): the hub carries both records over to a
+  head that only takes the working branch (`develop` or the default branch) in and leaves the pull request's own change
+  as it was reviewed.
+  It compares a new head within seconds, and the page of the pull request names the carried review; such a head needs
+  only its green checks, so order no review of it.
+- The hub carries nothing over after a commit of the branch's own or a conflict resolution, except one that keeps the
+  rows of both sides in a list of test runs or response times.
+  Neither does it for a pull request that ever changed its base branch, nor while the newest record of either run names
+  a merge blocker.
+- A row of the two lists your branch renewed before it took the base in stays renewed, also when the newer row of the
+  base replaced it: a take-in alone needs no new run and no new measurement.
+- When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
+  that run, Review 1 and Review 2 alike, reads the conflict resolution only (section "Where records decide", case (a);
+  `docs/a38.md` of DFXswiss/agent, "Review records").
+- This holds in every repository whose reviews are records, never for a release pull request, while a person requests
+  changes, after a change or a rewrite of the base or while the newest earlier record of either run names a merge
+  blocker.
+- In a clone of the head from `github.bundle` (with the base and that last head), run `agent a38 review-scope --records
+  --run <1 or 2> --repo <clone> --reviewed <that last head> --reviewed-base <the base commit of its review>
+  --head <head> --base-sha <base> --pr <n> --prompt <file>`, with `--classes` where the classes of finding hold.
+- The base commit is the one the platform's job, or else that review, names; never compute it from the present base.
+- When it prints the class `merge`, start the review subagent of that run with the text of that file as its prompt; for
+  every other class, or when the command fails, run the full review.
+<!-- switch end -->

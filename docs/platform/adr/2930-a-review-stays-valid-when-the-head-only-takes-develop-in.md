@@ -94,7 +94,7 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
 - Comparing the trees or the patch of the whole pull request in one piece: every list both sides added to would void the review, which is the case that started this.
 - Accepting a conflict resolution in code when both sides seem to be kept: no comparison of text can tell that the combined code is right.
 - A reduced review of the merge (ADR-1193) for a head the comparison proved unchanged: it is one more review run for a change nobody made.
-  A reduced review of a conflict resolution is no part of this decision; until it exists, such a head gets both reviews again.
+  A head whose conflict resolution voids the reviews gets the reduced review of [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md), or both full reviews where that decision asks for them.
 - Letting the light checks of the reviewed head count as well: the merged code is new, and only a run at the new head tests it.
 - A rule per repository, by a file, a list or a switch: a repository without its entry would keep the old rule, and nobody would notice.
 - Reading the modes and contents from GitHub's tree of a commit: the tree of a large repository is cut, and a cut answer proves nothing.

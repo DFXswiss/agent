@@ -77,6 +77,9 @@ class Subscriptions:
     summary_pages: dict[str, Json] = field(default_factory=dict)
     """`cursor` -> the answer of that page of the course (SUB-COURSE-PAGED), sent as it is; a query without a cursor
     the fake names gets `summary`."""
+    summary_orders: list[Any] = field(default_factory=list)
+    """The `order` of the next answers of that route (SUB-SUMMARY-ORDER), one each and without figures; then the figures
+    come."""
     shared: list[Json] | None = None
     """`shared` of `GET /v1/me/subscriptions` (ADR-703), sent as it is; None leaves it out (an older hub)."""
     hours: Any = None
@@ -259,6 +262,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
     def summary(request: Request, body: Any) -> tuple[int, Any]:
         query = dict(request.query)
         found.summary_queries.append(query)
+        if found.summary_orders:
+            return 200, {"at": now_ms_text(), "general": None, "fable": None, "order": found.summary_orders.pop(0)}
         empty = {"at": now_ms_text(), "general": empty_variant(query), "fable": empty_variant(query)}
         if query.get("cursor") in found.summary_pages:
             return 200, found.summary_pages[query["cursor"]]

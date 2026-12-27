@@ -171,3 +171,8 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
 - **Leaving draft.**
   The pull request stays a draft until the condition above holds.
   Whoever then merges it outside the platform takes it out of draft on GitHub right before the merge, since GitHub merges no draft; every other way out of draft keeps the Ready rule.
+
+## Amendment (2026-12-26): a reduced Review 2 of a conflict resolution counts for the merge
+
+While the review records decide, a head whose line holds nothing but merges of the base since its last clean reviews gets a Review 1 and a Review 2 that read only the conflict resolutions ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+Both are records that name exactly the merged head, so decision 1 holds unchanged and both count for the merge.

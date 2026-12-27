@@ -348,7 +348,9 @@ export const isReviewCarry = (value: unknown): value is ReviewCarry =>
   isUuid(value.record_id) &&
   isTime(value.at) &&
   // exactly one of the two (the CHECK `pull_record_comparison_outcome`)
-  (value.proof === null ? among(CARRY_REASONS, value.reason) : among(CARRY_PROOFS, value.proof) && value.reason === null);
+  (value.proof === null
+    ? among(CARRY_REASONS, value.reason)
+    : among(CARRY_PROOFS, value.proof) && value.reason === null);
 
 function isReview(value: unknown): value is ReviewFacts {
   if (!isRecord(value) || !(value.run === 1 || value.run === 2)) return false;
