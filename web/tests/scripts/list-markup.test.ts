@@ -783,9 +783,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/release/ReleaseReviews.tsx': {
     count: 1,
-    reason:
-      'the section of the release reviews per organization of the person that lists the repository (a handful); the ' +
-      'reviews of each go through the shared OverviewList',
+    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,

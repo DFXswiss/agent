@@ -233,7 +233,7 @@ workgroup → task, [Grundprinzip](KONZEPT.md#k-gp)).
   - Receives: subject: current `WK` (older on request); with the first explicit access in a workgroup with devices, those devices become due for the subject's `CK`
   - Delivered by: granting batch or catch-up
 - Trigger (log entry or action): `role` → admin
-  - Receives: new admin: every epoch of every workgroup it reads by inheritance (never `CK` of others)
+  - Receives: new admin: every epoch of every workgroup it reads by inheritance and every epoch of the organization's credential key (KM-35; never `CK` of others)
   - Delivered by: appointing batch, then catch-up of all epochs
 - Trigger (log entry or action): `wg_create`
   - Receives: creator, every admin, granted members: `WK_1`
