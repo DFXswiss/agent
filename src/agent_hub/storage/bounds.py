@@ -525,6 +525,42 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
             " (org_id, hour) and a span of at most 92 days",
         ),
+        "cost_day_delta": (
+            "retention",
+            "the differences the statements on cost_hour made since the last fold, one row per hour row a statement"
+            " changes; the job costs.days folds and deletes them every 10 s (ADR-1010 section 4a,"
+            " 20261226115850_cost_day)",
+        ),
+        "cost_day": (
+            "latest",
+            "one row per organization, UTC day and type (at most 14 a day): the kept sums of cost_hour (ADR-1010"
+            " section 4a); every read is bounded by (org_id, day) and a span of at most 92 days",
+        ),
+        "cost_day_task": (
+            "latest",
+            "one row per organization, UTC day and task with a computed cost: the kept sums of cost_hour (ADR-1010"
+            " section 4a), read as cost_day",
+        ),
+        "cost_day_task_hours": (
+            "latest",
+            "one row per row of cost_day_task: its running sums per hour (ADR-1010 section 4a), read as cost_day",
+        ),
+        "cost_day_session": (
+            "latest",
+            "one row per organization, UTC day and session with tokens: the kept sums of cost_hour (ADR-1010 section"
+            " 4a), read as cost_day",
+        ),
+        "cost_day_model": (
+            "latest",
+            "one row per organization, UTC day and model with tokens: the kept sums of cost_hour (ADR-1010 section 4a),"
+            " read as cost_day",
+        ),
+        "cost_day_task_model": (
+            "latest",
+            "one row per organization, UTC day, task and model with tokens: the kept sums of cost_hour (ADR-1010"
+            " section 4a), read as cost_day",
+        ),
+        "cost_day_org": ("latest", "one row per organization: the state of its kept sums (ADR-1010 section 4a)"),
         "unheld_cost_hour": (
             "record",
             "the computed consumption per UTC hour, device, bearer, VM, resource and price of the VMs no session held"
@@ -607,6 +643,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "support_person": ("entity", "one per support person"),
         "support_release": ("entity", "one per support release of an org"),
         "support_access": ("entity", "one per support access of a workgroup"),
+        "support_access_due": (
+            "retention",
+            "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
+            " within seconds (ADR-096 section 5, 20261226171500_support_access_due)",
+        ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
@@ -710,8 +751,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "milestone_pr_check": (
             "retention",
-            "one per new link and per row a trigger found held; the job milestones.evaluate removes them after 10"
-            " minutes (20261226105659_milestone_pr_state)",
+            "one per new link, per row a trigger found held and per write of a link in over 100 milestones; the job"
+            " milestones.evaluate removes them after 10 minutes, the last ones once it corrected their rows"
+            " (20261226105659_milestone_pr_state, 20261227075200_milestone_link_bound)",
         ),
         "milestone_task": (
             "entity",

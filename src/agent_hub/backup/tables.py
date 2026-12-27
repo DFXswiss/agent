@@ -252,6 +252,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("support_person", ALL_ROWS),
     TableRule("support_release", ORG_ROWS),
     TableRule("support_access", WG_ROWS),
+    # the first accesses still to be told (migration 20261226171500_support_access_due): the job tells the restored ones
+    TableRule("support_access_due", ORG_ROWS),
     TableRule("scope_epoch", SCOPE_ROWS),
     TableRule("key_wrap", SCOPE_ROWS),
     TableRule("scope_head", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
@@ -1130,6 +1132,24 @@ EXCLUDED: Mapping[str, str] = {
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
         " hub.session: a restore's triggers write them again, and its step counts folds and empties them"
+    ),
+    "cost_day_delta": (
+        "the differences of the computed costs not folded yet (ADR-1010 section 4a, migration"
+        " 20261226115850_cost_day), derived from hub.cost_hour: a restore writes none and marks the organization"
+        " building instead"
+    ),
+    "cost_day": (
+        "the computed costs summed per UTC day and type (ADR-1010 section 4a), derived from hub.cost_hour: the job"
+        " costs.days sums the restored hour rows, and until then a request reads them itself"
+    ),
+    "cost_day_task": "the computed costs summed per UTC day and task, derived as hub.cost_day",
+    "cost_day_task_hours": "the running sums per hour beside hub.cost_day_task, derived as hub.cost_day",
+    "cost_day_session": "the tokens and their value per UTC day and session, derived as hub.cost_day",
+    "cost_day_model": "the tokens and their value per UTC day and model, derived as hub.cost_day",
+    "cost_day_task_model": "the tokens and their value per UTC day, task and model, derived as hub.cost_day",
+    "cost_day_org": (
+        "the state of the kept sums of each organization (ADR-1010 section 4a): a restore of its hour rows enters it as"
+        " building"
     ),
     "operation_count": (
         "the folded number of operations per workgroup, hour and day, type, state and error code (migration"

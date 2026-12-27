@@ -1,9 +1,9 @@
 // Production logs of a workgroup (ADR-775 section 3; `core/wg-settings/productionLogs.ts`): whether its sessions may
 // query the production logs through the hub, a switch for the admins of the organization, and the record of the log
 // queries of its sessions newest first (the LogQL text and metadata, never a log line). The record is a
-// `WindowedList` (ADR-086 section 1) over the hub's list read page by page ("Load more", `usePagedList`); the release
-// comes with its newest page. The one place of this view; the audit view lists the same queries as `loki.read` rows by
-// their metadata.
+// `WindowedList` (ADR-086 section 1) over the hub's list read page by page on request (`usePagedList`); the
+// release comes with its newest page. The one place of this view; the audit view lists the same queries as `loki.read`
+// rows by their metadata.
 import { type ReactNode, useCallback, useId, useState } from 'react';
 import type { ListPage } from '../../../core/org/pages';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -159,6 +159,7 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
           newest="start"
           page={PAGE}
           maxRows={MAX_ROWS}
+          byHand
           testId="wg-settings.logs.queries"
           className="flex flex-col"
           rowClassName="border-b border-gray-200 py-2"
@@ -166,6 +167,7 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
           rowHeight="sm"
           hasMore={list.paging.hasMore}
           loading={list.paging.loading}
+          failed={list.paging.failed}
           onLoadMore={list.paging.loadMore}
           empty={
             <p className="text-sm text-gray-700" data-testid="wg-settings.logs.none">

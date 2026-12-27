@@ -1162,13 +1162,14 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: → `{contexts:[{object_id,session_id,author_id,epoch,chunks,size,digest,created_at,completed_at}]}`: the complete context checkpoints of the task (metadata only, newest first as in §4.6.3, at most 1000); uploads in progress are never listed (ADR-072 §5)
 - Endpoint: `GET /v1/orgs/{org}/attention`
   - Right: org:member (rows of readable workgroups only)
-  - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before}`;
+  - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
     `category` required, or instead `overview=working|waiting|no_agent` (the open tasks of one number of the start page: `working` = category `working`, `waiting` = `needs_decision`, `no_agent` = `blocked` and `done` without `done/closed`;
     contracts/changes/HOME-COUNTS.md), or `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working|closed` (HOT-53, ADR-387 §3: the open tasks of one tile of the start page, `agent_hub.attention.derive.SITUATIONS` – `answer` = `needs_decision/question|approval`, `person` = `needs_decision/assigned`, `merge` = `needs_decision/merge`, `decision` = every other `needs_decision`,
     `stuck` = `blocked` without `quota_wait` and `urgency_hold`, `paused` = these two,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
     `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
-    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it
+    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it.
+    `total` (contracts/changes/list-pages.md), only in the answer without `before`: the records all filters of the request leave together, counted up to 1,001, which means more than 1,000
 - Endpoint: `GET /v1/orgs/{org}/attention/summary`
   - Right: org:member
   - Request → Response: `?since=` → `{needs_decision,needs_decision_mine,blocked,working,done_since,closed_since,open_working,open_waiting,open_no_agent,open_answer,open_person,open_merge,open_decision,open_stuck,open_paused,open_pull,open_result,open_todo,open_total}` (counts over the readable workgroups;
@@ -1408,9 +1409,19 @@ Both routes take `people=1` (only while the feature `work_management` is on; any
 (`agent_hub.tasks.people`) - over the same workgroups and filters, `active` those of them in state `starting` or
 `working`; the most open tasks first, at most 200 people (`complete` false beyond; contracts/changes/TASKS-BY-PERSON.md).
 
+**The tasks of an organization in one list (contracts/changes/org-tasks-list.md).**
+`GET /v1/orgs/{org}/tasks` (org:member, audit read `read.org.tasks`) `?wg=&state=&status=&urgency=&assignee=&topic=&overview=&situation=&work_state=&done_today=&mine=&query=&tz=&before=&limit=` → `{tasks, readers?, next_before, total}`.
+It lists the tasks of every workgroup of the organization the caller reads, or of the readable ones `wg` names (repeated, 1-100 IDs; an unreadable one `404`, more or a malformed ID `400 request_invalid` `/wg`).
+The order is the latest activity, then the task ID, both descending; it is the only one, so the route takes no `order`, and a `query` with an order is `400 request_invalid` `/query/order`.
+The filters, `limit` (1-200, default 50), `before`, the rows and `readers` are those of `GET /v1/workgroups/{wg}/tasks`; `query` and `tz` are parameters only while the feature `work_management` is on.
+`total` is the number of tasks the filters leave in all listed workgroups, not only on the page or after it, from the statement of the rows; the hub counts at most 1001, so 1001 means more than 1000.
+Each page is a read of its own: a task with new activity since the page before stands at the start of the list, so the later pages do not hold it, also when no page showed it yet; `total` may change between two pages, and a fresh first page shows the list as it is now.
+A task and its number appear only for a workgroup the caller reads; a caller who reads none gets an empty list with `total` 0.
+A client that shows the first tasks beside other content reads them here with a small `limit` and links to the whole list with `total`, instead of reading a page of every workgroup and merging them.
+
 **The query language (ADR-906 §6, work package WM-10; only while the feature `work_management` is on).**
-`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts` take `query`, the hub
-part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/me/tasks/counts` take `query`, the hub part of a query: the JSON text (2–8192 characters) of a `query_tree` (`contracts/api/objects.json`)
 `{where?, order?}`.
 The hub never receives the text of a query or a name: the client parses the text, resolves every
 name to its ID through the sealed profiles and sends the part over values the hub holds in clear; the rest it
@@ -1481,7 +1492,7 @@ task without a value after those with one in either direction, then the task ID 
 that order (a cursor of another order is `/before`, and so is every text that is no cursor the hub wrote: more than
 256 characters, no base64url, no JSON, or JSON of another shape than `{id, k, o}` with an ID, the key values of the
 order and its mark - the shape is checked before anything of it is used).
-A counter request with an `order` is refused (`/query/order`).
+A counter request with an `order` is refused (`/query/order`), and so is one of `GET /v1/orgs/{org}/tasks`, whose order is fixed.
 The counters also take `group`, one of `workgroup`, `topic`, `status`, `priority`, `assignee`, `reporter`, `state`:
 the answer then holds `groups {field, values:[{value, count}], complete}`, the tasks `total` counts per value of that
 field (an ID or a code, null for the tasks without a value) from the same statement as the counters, the largest
@@ -1539,7 +1550,7 @@ Each entry of `people` (`people=1`) also names `by_work_state`: the person's tas
 The list takes `done_today=<zone>` (`UTC` or a region's zone, the form of `tz`; also while `work_management` is off): only the tasks closed at or after the start of the reader's day in that zone (`agent_hub.tasks.read.DONE_SINCE_SQL`), exactly the tasks `done_today` counts for a counters request in the same zone; another value is `400 request_invalid` `/done_today`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
-`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
 `GET /v1/me/tasks/counts` take `mine=0|1` (the form of `…/attention`; any other value is `400 request_invalid`
 `/mine`).
 `mine=1` keeps, and counts, only the tasks the caller created or is assigned to: the task's `owner_id` or
@@ -1547,7 +1558,7 @@ its `assignee_id` is the caller or an agent account of the caller.
 It combines with every other filter and order, and
 the counters keep their facets.
 The caller is the authenticated principal of the request, for an agent its user; the
-query names no person, so it selects nobody else's tasks, and the rights of the three routes are unchanged – it only
+query names no person, so it selects nobody else's tasks, and the rights of the four routes are unchanged – it only
 narrows what the caller reads anyway.
 The web client's "My tasks" and the agent tool's `task overview --mine` are this
 filter; neither works out from a row whose task it is.
@@ -3945,10 +3956,12 @@ and status only and not retried; the notification stays in the app.
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
-  - Right: user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity, except with the person's pass below)
+  - Right: user (owner) of an active `vnc.open` root, connecting with a key that acts as the one who signed that root: the user, or the user's agent for a root it sent itself (ADR-106 §3b).
+    Every other key of the user needs the person's pass below, and an agent paired to a platform session is refused.
+    That agent's `POST /v1/device-requests` of the kind `vnc.open` is `403 forbidden` with `detail.reason` `human_only`
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise
 - Endpoint: `POST /v1/vnc/{request}/passes`
-  - Right: user (owner) as for `GET /v1/vnc/{request}`, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
+  - Right: user (owner) of an active `vnc.open` root the user signed, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
   - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
   - The helper opens `GET /v1/vnc/{request}` with it: a key of the same user, also an agent's with its own identity, that presents the unused pass in the header `Agent-Screen-Pass` holds the client's end; the pass is used up, and a wrong one is refused before anything is relayed
 - Endpoint: `GET /v1/sessions/{session}/terminal/{request}` (WebSocket)
@@ -4396,8 +4409,10 @@ The hub widens `from` down to the start of its first hour (the hour table's unit
 `from` and `to` of the answer.
 The span is half open, `[from, to)`: it sums the `cost_hour` rows whose hour starts in
 it and the charges whose `at` lies in it.
+The whole UTC days of the span come from sums the hub keeps of these rows ([ADR-1010](../adr/1010-cost-monitoring.md) section 4a); the figures are the same.
 Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
 before the widening; `to` before `from` is `400` (`/to`).
+The `from` and `to` of an answer are accepted when they are asked again, also when the widening made that span up to an hour longer than the limit.
 A `day` bucket holds the hours whose start lies in that
 calendar day of `tz` (a zone with a half-hour offset shifts its days by that half hour).
 `series.buckets` names every
@@ -4475,6 +4490,19 @@ costs in the span answers zeros, not `404`):
   next }                                       # cursor for `?before=` (null at the end)
 ```
 
+**Short lists and pages** (`contracts/changes/LISTS-COSTS.md`), on both routes and on `GET /v1/orgs/{org}/costs/value` below:
+
+- `?limit=` (1-200) alone: the same answer with at most `limit` rows of each list (`models`, `by_person`, `top_tasks`; of a person `models` and `tasks`; of the AI value overview `tasks`, `people`, `models`, `subscriptions`).
+  The numbers of the whole lists stand beside them: `totals.people`, `totals.tasks`, `models_count` and `subscription.subscriptions`; every other figure and every share stay those of the span.
+  `limits` names `limit` for every list, and no `*_truncated` is sent, because `part` reads the rest.
+- `?part=&before=&limit=` (`limit` default 50): one page of one list alone, in the order of its sort parameter: the span as in the whole answer, `part`, the rows under the name the whole answer gives them, `next_before` (null at the end) and `total`, the rows of the whole list, counted up to 10001: 10001 means more than 10000.
+  `part` is `people`, `tasks` or `models`, of a person `tasks` or `models`, of the AI value overview `tasks`, `people`, `models` or `subscriptions`.
+  A client that reads on sends `period=range` with the `from` and `to` of the first page, so every page sums the same span.
+  Every page sums the span anew: a row whose amounts or person changed between two pages moves.
+  In front of the cursor it is missing until the list is read again, behind the cursor it comes a second time.
+- `people=all` and `tasks=all` go together with neither (`400 request_invalid`, `/people` or `/tasks`); another `part`, a `limit` out of range, a malformed `before` and, except of a person, a `before` without `part` are `400` with the parameter's pointer.
+- `part=subscriptions` is an `org:admin`'s: another member gets `403 forbidden`, as from the settings below.
+
 `next` is an opaque cursor, `<sort value>_<computed_micro_usd>_<real_micro_usd>_<task_id>` of the page's last task
 (the sort value: its computed or real amount or its number); the next page, asked with the same `sort`, lists the tasks
 after it in that order.
@@ -4497,7 +4525,7 @@ take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with m
 Its three routes exist only while the hub has the feature `ai_value` on; off, their paths answer like unknown paths.
 
 - `GET /v1/orgs/{org}/costs/value` (`org:member`, read log `read.org.costs.value`): the tokens of the organization's tasks in the span valued twice, as the API value (the `value_micro_usd` of the span's `cost_hour` token rows, without work-VM compute) and as the subscription value (the subscription cost of the span x the task's tokens / all tokens of the span).
-  It takes the period parameters above, `tasks=all`, `people=all`, and the orders `tasks_sort` (`api`, `subscription`, `tokens`, `number`), `people_sort` (`api`, `subscription`, `tokens`, `tasks`) and `models_sort` (`api`, `subscription`, `tokens`), each `<key>_desc|asc`, default `api_desc`.
+  It takes the period parameters above, `limit` and `part` as "Short lists and pages" above, `tasks=all`, `people=all`, and the orders `tasks_sort` (`api`, `subscription`, `tokens`, `number`), `people_sort` (`api`, `subscription`, `tokens`, `tasks`) and `models_sort` (`api`, `subscription`, `tokens`), each `<key>_desc|asc`, default `api_desc`.
 - The answer (`contracts/api/org-costs-value.response.json`): the span as above, `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` and `subscription` (value, price per million tokens, the subscription cost and the counted subscriptions), `factor` with `factor_reason`, `tiers` and `unassigned` (the subscription assumptions) and `subscriptions` (only for an `org:admin`).
   `factor_reason` is null when `factor` is a number, else why it is null, the first that applies in this order:
   `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
@@ -4619,7 +4647,8 @@ a task handled by an orchestrator session gets them; an older device gets the pr
 
 - Method and path: `GET /v1/support/releases`
   - Auth, right: browser, `user` (an active support person)
-  - Answer: `{releases: [{org_id, wg_id, access, granted_seq, granted_at}]}`, newest first; `404 not_found` for every other user
+  - Answer: `{releases: [{org_id, wg_id, access, granted_seq, granted_at}], truncated}`, newest first, at most 1,000; `404 not_found` for every other user.
+    With `?before=&limit=1..200` one page (§1, Pagination) with `next_before` and `total`, the number of active releases counted up to 10,001 (10,001: more than 10,000)
 - Method and path: `GET /v1/orgs/{org}/support`
   - Auth, right: browser, `org:member`
   - Answer: `{releases: [{wg_id, access, granted_seq, granted_at}], people: [{user_id, name}]}` (the current roster)
@@ -4636,7 +4665,7 @@ Every other route answers as for an outsider (`404`/`403`).
 The browser live channel stays members-only: the support
 view reads by polling, each read recorded in the read log.
 Notifications `support.release`, `support.access`,
-`support.people` (02-data-model.md §2.6).
+`support.people` (02-data-model.md §2.6); `support.access` is written by the job `support.tell_access` within seconds of the first access, not by the request that reads (ADR-096 §5).
 
 ### 4.15 Working modes **(new, ADR-098, KOR-75)**
 
@@ -4664,7 +4693,10 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
   - Answer: `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100;
-    `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`)
+    `total` and `by_state` count the monitors of those tasks (the state as `monitor` names it), `truncated` is true when more follow - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`).
+    With `?before=&limit=1..100` one page (§1, Pagination) with `next_before`; `state=running|degraded|stale|paused|off` lists and counts in `total` only the monitors in that state, `by_state` stays without the filter.
+    `total` and `by_state` are exact, whatever their number.
+    A monitor that changes moves to the top, so a reader that pages keeps one entry per `task_id`.
 
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above).
@@ -5457,7 +5489,10 @@ A record whose person no longer reads the workgroup is neither listed nor counte
 
 - Endpoint: `GET /v1/orgs/{org}/deploy-attention?before&limit`
   - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
-  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before, total}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`)
+  - `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+  - `total` is the number of these records, not only on the page or after it, counted by the hub in the statement of the page; it is counted up to 10001, so 10001 means more than 10000
+  - Each page is a read of its own: `total` may change between two pages, and a target with a newer request stands at the end of the list, so a later page may name it again with that request
 
 The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
 The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
@@ -6390,7 +6425,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:wg
   - Request → Response: → `{orders:[{id,task_id,session_id,priority,prompt_id,text,chat,rehand_after_s,hold_s}]}`: the open orders (`ordered`, `handed`) of the hub's decision to fix a merge conflict, of the open tasks whose newest main session runs on the calling device, in the workgroups it serves (at most 100, oldest first).
     `priority` is 1; `prompt_id` is a UUIDv7 derived from the order and the session (the order's time, bits of SHA-256 over both IDs), so a repeated hand-over to that session is the same prompt and a woken session gets its own;
-    `text` is the instruction v2 the hub built (ADR-1088 §9); `chat` `{repo,number,head_sha,base_ref,base_sha}` the facts of the sealed chat event `pr.fix_instruction` the device writes with the hand-over.
+    `text` is the instruction v3 the hub built (ADR-1088 §9); `chat` `{repo,number,head_sha,base_ref,base_sha}` the facts of the sealed chat event `pr.fix_instruction` the device writes with the hand-over.
     `rehand_after_s` (300) is the time after which the device hands a handed order again whose prompt was not taken, and `hold_s` (900) the longest it holds a person's prompt back behind a handed priority-1 prompt that was not taken.
     The hub sends the hint `fix_order_now` when it makes or re-opens an order; read-logged `read.device.fix_orders`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/fix-orders/{id}` **(ADR-1088 §6; feature `auto_fix_conflicts`)**

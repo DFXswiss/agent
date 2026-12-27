@@ -35,7 +35,7 @@ BOUNDS: dict[str, str] = {
     "/v1/community": "structural: the user's own community state (epoch, wrap, request, limits)",
     "/v1/community/messages": "paged",
     "/v1/community/moderators": "structural: the moderators the platform root granted (administrative set)",
-    "/v1/community/mutes": "structural: the users moderators muted, each an explicit moderator action",
+    "/v1/community/mutes": "paged",
     "/v1/community/requests": "capped:100",
     "/v1/config": "structural: the hub configuration",
     "/v1/device-requests/{id}": "structural: one request and its responses until it ends (15 min)",
@@ -309,7 +309,7 @@ BOUNDS: dict[str, str] = {
     "/v1/monitoring/runner-hours": "capped:2200",
     # one entry per person whose sessions of the organization measured CPU in the window; everybody without `limit`
     "/v1/monitoring/runner-usage": "paged",
-    "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
+    "/v1/monitors": "paged",
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
     "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
     "/v1/notifications": "paged",
@@ -319,6 +319,7 @@ BOUNDS: dict[str, str] = {
     # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
+    "/v1/orgs/{org}/tasks": "paged",  # `before` and `limit`; its `total` counts at most `read.ORG_TOTAL_MAX` + 1
     "/v1/orgs/{org}/tasks/counts": "structural: seven counters and a total of the org's task dashboard (ADR-108)",
     # ADR-108 section 1b: the job and the readable workgroups of the org (`agent_hub.tasks.kept.WORKGROUPS_MAX`)
     "/v1/orgs/{org}/tasks/counts/status": "capped:1000",
@@ -409,11 +410,14 @@ BOUNDS: dict[str, str] = {
         "structural: the platform's market price list (administrative set); with `before` or `limit` one page of it"
         " (contracts/changes/LISTS-BILLING.md)"
     ),
-    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
+    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models; with `limit` at
+    # most that many rows of each list, with `part` one page of one list (contracts/changes/LISTS-COSTS.md)
     "/v1/orgs/{org}/costs": "capped:10000",
-    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
+    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX); `limit` and `part` as
+    # above
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
-    # ADR-1164: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks, models and subscriptions
+    # ADR-1164: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks, models and subscriptions;
+    # `limit` and `part` as above
     "/v1/orgs/{org}/costs/value": "capped:10000",
     # ADR-1164: one price per tier, the newest tier of each subscription an admin assigned (administrative set)
     "/v1/orgs/{org}/costs/value/settings": "structural: the AI value settings (administrative set)",
@@ -425,7 +429,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/enrollments": "paged",
     "/v1/platform/invites": "paged",
     "/v1/platform/log": "paged",
-    "/v1/support/releases": "capped:1000",
+    "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks

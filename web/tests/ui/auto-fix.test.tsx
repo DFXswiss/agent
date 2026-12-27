@@ -18,6 +18,7 @@ import { idOf } from '../core/log/world';
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const ORDER = '0190f000-0000-7000-8000-0000000000f1';
@@ -262,7 +263,7 @@ describe('the conflict auto-fix of a linked pull request', () => {
     expect(asked(t.client.of(READ(t))[0]!.target)).toEqual(['Org/App#7']);
     const legacyRow = screen.getAllByTestId('pulls.item').find((item) => item.dataset.pull === '')!;
     expect(within((openAll(), legacyRow)).queryByTestId('pulls.auto-fix')).toBeNull();
-    fireEvent.click(screen.getByTestId('pulls.more'));
+    readOn('pulls.list');
     await waitFor(() => expect(opened().getAllByTestId('pulls.auto-fix')).toHaveLength(2));
     const calls = t.client.of(READ(t));
     expect(calls).toHaveLength(2);

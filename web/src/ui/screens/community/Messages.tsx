@@ -157,6 +157,7 @@ export function Messages({
         // painted as it is
         rowClassName="[&:has([role=dialog])]:[content-visibility:visible]"
         rowAttributes={attributes}
+        byHand
         testId="community.list"
       />
     </section>
