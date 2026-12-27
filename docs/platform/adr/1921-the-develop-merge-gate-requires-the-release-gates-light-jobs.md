@@ -82,7 +82,7 @@ Decision:
    - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself, which starts them on the review record.
    - It orders no review for it and neither marks it ready nor merges it on this ground.
    - It holds in every coordinated repository, not in this one alone.
-8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](../../a38.md#start-and-budget-of-the-checks)).
+8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
 
 An administrator of the repository applies each file once as a repository ruleset of its own, `staging.json` at any time and `develop.json` after this change is on `develop`:
 
