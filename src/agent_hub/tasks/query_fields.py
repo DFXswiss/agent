@@ -149,7 +149,10 @@ def _linked_batch(
     """The tasks linked to any of several named ones (`QueryFunction.batch`): what `_linked` answers for each call,
     as one select of two parts - the tasks named by ID and those named by handle, each with the kind of its call or
     none - so that forty-nine calls are planned as two parts, not as forty-nine sub-selects (ADR-1191). With `numbers`,
-    one per call, each member stands behind the number of its call."""
+    one per call, each member stands behind the number of its call.
+
+    Each handle is one probe of `task_org_number` per organization, as in `_linked`; `OFFSET 0` keeps it one. Joined
+    freely, the numbers were looked up by a walk through every task (30 ms at 200,000 tasks)."""
     named = range(len(calls)) if numbers is None else numbers
     asked = [(call[0], call[1] if len(call) > 1 else None, n) for n, call in zip(named, calls, strict=True)]
     by_id = [(ref.id, kind, n) for ref, kind, n in asked if ref.id is not None]
@@ -160,16 +163,17 @@ def _linked_batch(
     sql = (
         f"{end} FROM unnest(%s::uuid[], %s::text[]{more}) AS r(id, kind{column}) JOIN hub.task x ON x.id = r.id"
         f" {_LINK_OF} WHERE x.wg_id = ANY(%s)"
-        f" UNION ALL {end} FROM hub.wg w JOIN hub.task x USING (org_id)"
-        f" JOIN unnest(%s::bigint[], %s::text[]{more}) AS r(number, kind{column}) ON x.number = r.number"
-        f" {_LINK_OF} WHERE w.id = ANY(%s) AND x.wg_id = w.id"
+        f" UNION ALL {end} FROM unnest(%s::bigint[], %s::text[]{more}) AS r(number, kind{column})"
+        " CROSS JOIN (SELECT DISTINCT w.org_id FROM hub.wg w WHERE w.id = ANY(%s)) o"
+        " CROSS JOIN LATERAL (SELECT y.id, y.wg_id FROM hub.task y WHERE y.org_id = o.org_id AND y.number = r.number"
+        f" OFFSET 0) x {_LINK_OF} WHERE x.wg_id = ANY(%s)"
     )
     readable = reader.readable()
     params: list[Any] = []
-    for part in (by_id, by_number):
+    for part, times in ((by_id, 1), (by_number, 2)):
         params += [[ref for ref, _kind, _n in part], [kind for _ref, kind, _n in part]]
         params += [] if numbers is None else [[n for _ref, _kind, n in part]]
-        params.append(readable)
+        params += [readable] * times
     return sql, params
 
 

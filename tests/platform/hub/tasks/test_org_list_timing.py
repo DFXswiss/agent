@@ -17,8 +17,9 @@ reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the t
 slowest trees of the query language found on this route are four of the filters, one that half of the tasks match, two
 that none does and one of 49 different `linkedTasks` that few tasks match; two more hold 24 pairs of such a list and
 another clause, and two 15 pairs of such a list or a topic and another clause, which no single test of the lists
-decides. All the worst trees are in `test_query_cost.py`. The history of the figures is in the hub call inventory
-(`V-PR3275.md`).
+decides. Two more hold lists as long as they get, 49 tasks with nearly `links.LIST_MAX` links each: one list or the
+other, and 24 pairs of two such lists. All the worst trees are in `test_query_cost.py`. The history of the figures is
+in the hub call inventory (`V-PR3275.md`).
 """
 
 from __future__ import annotations
@@ -99,6 +100,10 @@ INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_b
 SELECT {LINK.format(value="n")}, %(org)s, {TASK.format(value="13 + 898 * n")},
   {TASK.format(value="13 + 898 * (n + 1)")}, 'blocks', %(writer)s, %(now)s
 FROM generate_series(0, (%(tasks)s - 13) / 898 - 1) n;
+INSERT INTO hub.task_link (id, org_id, from_task_id, to_task_id, kind, created_by, created_at)
+SELECT {LINK.format(value="1000 * (n + 1) + g")}, %(org)s, {TASK.format(value="13 + 898 * (50 + n)")},
+  {TASK.format(value="50000 + 1000 * n + g")}, 'relates', %(writer)s, %(now)s
+FROM generate_series(0, 48) n, generate_series(1, 998) g;
 DROP TABLE seed;
 SET session_replication_role = origin
 """
@@ -124,6 +129,7 @@ NO_MATCH = (
     "a tree without a match",
     "either of two without a match",
     "one of 15 pairs of a list or a topic, and low",
+    "one of 24 pairs of two long lists",
 )
 """The filters that leave nothing: a topic no task has, a tree over the attention record, one that joins another field
 to it with `or`, and pairs of which no task has both halves."""
@@ -174,6 +180,14 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         json.dumps({"where": {"or": [others, *({"and": [one, clause]} for one in either_way)]}}, separators=(",", ":"))
         for clause in (low, {**low, "op": "!="})
     )
+    # the tasks with 998 links each to tasks of all workgroups, no two of them to the same one (`VOLUME`)
+    long = [
+        {"field": "task", "op": "in", "list": {"fn": "linkedTasks", "args": [{"number": 1013 + 898 * (50 + n)}]}}
+        for n in range(query.MAX_LEAVES - 1)
+    ]
+    long_lists = json.dumps({"where": {"or": [*long, others]}}, separators=(",", ":"))
+    both = [{"and": long[n : n + 2]} for n in range(0, query.MAX_LEAVES - 2, 2)]
+    in_both = json.dumps({"where": {"or": [others, *both]}}, separators=(",", ":"))
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -201,6 +215,8 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "in none of 24 lists, or urgent": {"query": in_none},
         "one of 15 pairs of a list or a topic, and low": {"query": of_low},
         "one of 15 pairs of a list or a topic, and not low": {"query": of_others},
+        "one of 49 long lists": {"query": long_lists},
+        "one of 24 pairs of two long lists": {"query": in_both},
     }
 
 

@@ -398,7 +398,6 @@ def list_org_tasks(
     ticket: TicketFilter,
     joined: JoinedCondition = NO_JOINED_CONDITION,
     required: query.Required | None = None,
-    lists: tuple[str, list[Any]] | None = None,
 ) -> dict[str, Any]:
     """The tasks of the workgroups `wgs` of the organization in one list, by the latest activity, then the ID (both
     descending), and `total`, the tasks the filters leave in all of them, not only behind the cursor, counted up to
@@ -422,10 +421,7 @@ def list_org_tasks(
     total counts, a second statement walks from the cursor and ends with the page: both walks in one statement had the
     database plan the condition twice for every later page. Only the tasks of the page get their columns. Each is
     planned for its own values (`prepare=False`): the generic plan of a prepared statement knows neither how many
-    workgroups the caller reads nor what a filter leaves.
-
-    `lists` is the select of the query's list functions (`agent_hub.tasks.query.Lists`), which `joined` and `required`
-    read by their number: the statement holds it as one table."""
+    workgroups the caller reads nor what a filter leaves."""
     clauses_of, params_of, joins = joined
     if joins:
         # one condition, not one per clause: the planner takes each for a filter that halves the tasks, and for many of
@@ -454,21 +450,17 @@ def list_org_tasks(
     walk = " ORDER BY t.last_activity_at DESC, t.id DESC LIMIT %s"
     most = max(limit, ORG_TOTAL_MAX) + 1
     cursor = None if before is None else decode_cursor(before)
-    named = ""
-    named_params: list[Any] = []
-    if lists is not None:
-        named, named_params = f"{query.Lists.NAME} (n, member) AS MATERIALIZED ({lists[0]}), ", lists[1]
 
     def walked(condition: str, values: list[Any], ends: int, behind: str, start: list[Any]) -> list[Any]:
         """The first `ends` tasks of the walk counted, and of those `behind` the page with its columns."""
         return connection.execute(
-            f"WITH {named}matched AS MATERIALIZED ({matching}{condition}{walk}),"
+            f"WITH matched AS MATERIALIZED ({matching}{condition}{walk}),"
             " counted AS MATERIALIZED (SELECT count(*) AS total FROM matched),"
             f" page AS MATERIALIZED (SELECT m.id, m.at FROM matched m{behind} ORDER BY m.at DESC, m.id DESC LIMIT %s)"
             f" SELECT counted.total, page.at, {rows.task_columns('pl')} FROM counted"
             f" LEFT JOIN page ON true LEFT JOIN hub.task t ON t.id = page.id {rows.pr_links_join('page', 'pl')}"
             " ORDER BY page.at DESC, page.id DESC",
-            [*named_params, *params, *values, ends, *start, limit + 1],
+            [*params, *values, ends, *start, limit + 1],
             prepare=False,
         ).fetchall()
 

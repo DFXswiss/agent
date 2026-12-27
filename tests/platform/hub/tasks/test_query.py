@@ -1603,10 +1603,10 @@ def test_pairs_of_a_list_and_a_clause_stand_behind_one_test_of_their_lists(desk:
 
 
 def test_the_organization_s_list_reads_every_list_function_once(desk: Desk) -> None:
-    """The statement of the organization's list holds its list functions as one table (`query.Lists`): a call has one
-    number however often the query and what it requires ask for it, a function with a batch is one select of its
-    distinct calls and one without is a select per call, and a group looks at the task's own columns before a list.
-    The route answers what the counters answer, which read each list where it stands."""
+    """The organization's list reads the lists of a query in one statement of its own (`query.lists_of`), each distinct
+    call once: a function with a batch is one select of its calls and one without is a select per call. The clauses
+    then hold the members, and a group looks at the task's other columns before a list. The route answers what the
+    counters answer, which read each list where it stands."""
     first, second, third, fourth, child = (_capture(desk) for _index in range(5))
     for source, target, kind in ((first, second, "blocks"), (third, fourth, "relates")):
         body = {"link_id": new_id(), "to_task_id": target, "kind": kind}
@@ -1635,25 +1635,42 @@ def test_the_organization_s_list_reads_every_list_function_once(desk: Desk) -> N
         assert listed.status_code == 200, listed.text
         assert {row["task_id"] for row in listed.json()["tasks"]} == expected, tree
         assert listed.json()["total"] == len(expected) == _counted(desk, {"where": tree}), tree
-    lists = query.Lists()
-    reader = Reader(UUID(desk.scene.writer.id), NOW, UTC, lambda: [UUID(desk.wg)], lists)
+    reader = Reader(UUID(desk.scene.writer.id), NOW, UTC, lambda: [UUID(desk.wg)])
     parsed = query.parse(json.dumps({"where": {"or": [*pairs, *pairs, children, linked(first), empty]}}))
-    clauses, _params, _joins = query.joined_condition(parsed, reader, read.COUNTED_SOURCES)
-    query.required_of(parsed, reader, read.COUNTED_SOURCES)
-    assert "hub.task_link" not in clauses[0]
-    assert clauses[0].index("t.status") < clauses[0].index(f"FROM {query.Lists.NAME} WHERE n = %s")
-    selected = lists.select(reader)
-    assert selected is not None
-    sql, params = selected
-    assert sql.count("unnest(") == 2  # the batch: its part by ID and its part by handle
+    asked: list[str] = []
+
+    class Seen:
+        """The connection, noting each statement."""
+
+        def __init__(self, connection: Any) -> None:
+            self.connection = connection
+
+        def execute(self, sql: str, *args: Any, **options: Any) -> Any:
+            asked.append(sql)
+            return self.connection.execute(sql, *args, **options)
+
     with desk.hub.pool.connection() as connection:
-        members = connection.execute(cast(Any, sql), params).fetchall()
-    calls = lists._calls
-    assert [name for name, _function, _given in calls].count("linkedTasks") == 2
-    assert len(calls) == 3
-    of = {str(member): calls[n][2][0] for n, member in members}
-    assert {task: ref.number or str(ref.id) for task, ref in of.items()} == {second: first, fourth: number}
-    assert query.Lists().select(reader) is None
+        lists = query.lists_of(cast(Any, Seen(connection)), parsed, reader)
+        assert len(asked) == 1
+        assert asked[0].count("unnest(") == 2  # the batch: its part by ID and its part by handle
+        plain = query.parse(json.dumps({"where": {"or": [todo, empty]}}))
+        assert query.lists_of(cast(Any, Seen(connection)), plain, reader)._calls == []
+        assert len(asked) == 1  # no list, no statement
+        # as a parameter the members are a `uuid[]`, also those of an empty list
+        of = {
+            call[2][0].number or str(call[2][0].id): connection.execute(
+                "SELECT %s", [lists.among([call])]
+            ).fetchall()[0][0]
+            for call in lists._calls
+        }
+        union = connection.execute("SELECT %s", [lists.among(lists._calls)]).fetchall()[0][0]
+    assert of == {first: [UUID(second)], number: [UUID(fourth)], child: []}
+    assert sorted(union) == sorted([UUID(second), UUID(fourth)])
+    clauses, params, _joins = query.joined_condition(parsed, replace(reader, lists=lists), read.COUNTED_SOURCES)
+    assert "hub.task_link" not in clauses[0]
+    assert "SELECT" not in clauses[0]
+    assert clauses[0].index("t.status") < clauses[0].index("t.id = ANY(%s::uuid[])")
+    assert query.Members(UUID(second).bytes) in params
 
 
 def test_a_later_page_of_the_organization_s_list_follows_the_one_before(
@@ -1665,15 +1682,14 @@ def test_a_later_page_of_the_organization_s_list_follows_the_one_before(
     path = f"/v1/orgs/{desk.org}/tasks"
     todo = json.dumps({"where": _leaf("status", "=", value="todo")})
 
-    def pages(**params: str) -> tuple[list[str], set[int]]:
+    def pages(**params: Any) -> tuple[list[str], set[int]]:
         found: list[str] = []
         totals: set[int] = set()
-        before: dict[str, str] = {}
+        before: dict[str, Any] = {}
         while True:
             response = _get(desk.scene.writer, path, limit="2", **params, **before)
-            assert response.status_code == 200, response.text
+            found += _ids(response)
             body = response.json()
-            found += _ids(body)
             totals.add(body["total"])
             if body["next_before"] is None:
                 return found, totals

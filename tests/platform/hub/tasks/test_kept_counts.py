@@ -14,6 +14,7 @@ import contextlib
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -34,7 +35,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
-from tests.platform.hub.tasks.support import Desk, run_until_settled, settle_counts
+from tests.platform.hub.tasks.support import SETTLE_SECONDS, Desk, run_until_settled, settle_counts
 
 TASKS = large.LINKS + 1
 """The fewest tasks of the seeded scene: its hub task links to the next `LINKS` tasks."""
@@ -487,6 +488,21 @@ def test_parallel_writers_and_the_job_never_wait_for_each_other_and_stay_exact(
         assert kept.status(connection, [UUID(scene.wg)])["job"]["attempts"] == 0
 
 
+def _step(context: Any, until: float) -> int:
+    """One step of the backfill; the number of steps a test's bound counts: 0 while another transaction runs on the
+    server, also in the database of another test process. A catch-up passes the marks only up to the oldest running
+    transaction, so a step beside one says nothing of the job; such a transaction has until `until` to end."""
+    with transaction(context.pool) as connection:
+        assert kept.build_step(connection, context.clock())
+    with context.pool.connection() as connection:
+        oldest, following = connection.execute(f"SELECT ({kept.XMIN_SQL}), {kept.XMAX_SQL}").fetchone()
+    if oldest >= following:
+        return 1
+    assert time.monotonic() < until, f"transaction {oldest} did not end within {SETTLE_SECONDS} s"
+    time.sleep(0.05)
+    return 0
+
+
 def test_writes_during_a_backfill_are_counted(scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]) -> None:
     """The backfill goes in steps; tasks already counted, tasks not counted yet and new tasks change between them. The
     last step folds what was marked since the backfill began, and the workgroup is exact once it is ready."""
@@ -496,11 +512,9 @@ def test_writes_during_a_backfill_are_counted(scene: Desk, monkeypatch: pytest.M
         kept.register(connection, context.clock())
     built = "SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s"
     # the scene's other workgroups are counted first (in the order of their IDs) or after, each with its catch-up step
-    for _ in range(30):
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
-        if scene.rows(built, scene.wg) == [("building", 150)]:
-            break
+    made, until = 0, time.monotonic() + SETTLE_SECONDS
+    while made < 30 and scene.rows(built, scene.wg) != [("building", 150)]:
+        made += _step(context, until)
     assert scene.rows(built, scene.wg) == [("building", 150)]
     for statement in _writes(scene):
         scene.execute(statement)
@@ -532,11 +546,9 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
     with transaction(context.pool) as connection:
         kept.register(connection, context.clock())
     built = "SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s"
-    for _ in range(30):  # as in the test above: the other workgroups first, each with its catch-up step
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
-        if scene.rows(built, scene.wg) == [("building", 150)]:
-            break
+    made, until = 0, time.monotonic() + SETTLE_SECONDS
+    while made < 30 and scene.rows(built, scene.wg) != [("building", 150)]:
+        made += _step(context, until)  # as in the test above: the other workgroups first, each with its catch-up step
     assert scene.rows(built, scene.wg) == [("building", 150)]
     statements = _writes(scene)
     for statement in statements:
@@ -547,12 +559,11 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
         scene.wg,
     )[0][0]
     assert marked > 10 * kept.FOLD_BATCH
-    steps = 0
+    steps, made, until = 0, 0, time.monotonic() + SETTLE_SECONDS
     while scene.rows(built, scene.wg)[0][0] == "building":
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
+        made += _step(context, until)
         steps += 1
-        assert steps < 1000
+        assert made < 1000
         if steps % 3 == 0:  # writes between the steps of the catch-up
             scene.execute(statements[(steps // 3) % len(statements)])
     assert sizes
@@ -731,13 +742,12 @@ def test_the_previous_release_takes_over_a_catch_up_and_counts_no_task_twice(
     phase = "SELECT state, catch_xmin IS NOT NULL, catch_cursor IS NOT NULL FROM hub.task_count_wg WHERE wg_id = %s"
     wanted = ("building", True, handoff == "catching_up")
     statements = _writes(scene)
-    steps = 0
+    steps, made, until = 0, 0, time.monotonic() + SETTLE_SECONDS
     while scene.rows(phase, scene.wg)[0] != wanted:
         assert scene.rows(phase, scene.wg)[0][0] == "building", steps
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
+        made += _step(context, until)
         steps += 1
-        assert steps < 1000
+        assert made < 1000
         if steps % 2 == 0:  # writes between the steps of the backfill and of its catch-up
             scene.execute(statements[(steps // 2) % len(statements)])
     for statement in statements[:3]:
@@ -783,12 +793,11 @@ def test_a_workgroup_whose_writes_outpace_its_catch_up_holds_no_other_up(
         "UPDATE hub.task SET urgency = (ARRAY['low', 'normal', 'high', 'urgent'])[1 + (number + %s) %% 4]"
         " WHERE wg_id = %s AND number %% 7 = %s"
     )
-    steps = 0
+    steps, made, until = 0, 0, time.monotonic() + SETTLE_SECONDS
     while scene.rows(state, idle) != [("ready",)]:
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
+        made += _step(context, until)
         steps += 1
-        assert steps < 300, "the busy workgroup held the next one up"
+        assert made < 300, "the busy workgroup held the next one up"
         scene.execute(busy, steps, scene.wg, steps % 7)  # about 140 tasks marked after every step
     assert scene.rows(state, scene.wg) == [("building",)]
     with context.pool.connection() as connection:
@@ -843,13 +852,11 @@ def test_a_catch_up_round_ends_while_new_tasks_keep_coming(
         created[0] += 5
         scene.execute(_APPEND, ids, numbers, scene.wg)
 
-    steps = 0
+    made, until = 0, time.monotonic() + SETTLE_SECONDS
     while scene.rows(state, idle) != [("ready",)]:
         append()
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
-        steps += 1
-        assert steps < 300, "a catch-up round of the busy workgroup took every new task and never ended"
+        made += _step(context, until)
+        assert made < 300, "a catch-up round of the busy workgroup took every new task and never ended"
     assert scene.rows(state, scene.wg) == [("building",)]
     with context.pool.connection() as connection:
         rounds = {row["wg_id"]: row["catch_rounds"] for row in kept.status(connection, [UUID(scene.wg)])["workgroups"]}
@@ -936,12 +943,10 @@ def test_a_pinned_snapshot_keeps_a_catch_up_going_after_the_writes_stopped(
         assert [(row["state"], row["catch_rounds"]) for row in shown] == [("building", rounds[-1])]
         _same(scene, monkeypatch, used, kept_used=False)
     # the transaction ended: the catch-up ends without any write
-    steps = 0
+    made, until = 0, time.monotonic() + SETTLE_SECONDS
     while scene.rows(state, scene.wg)[0][0] != "ready":
-        with transaction(context.pool) as connection:
-            assert kept.build_step(connection, context.clock())
-        steps += 1
-        assert steps < 50, "the catch-up did not end after the pinning transaction ended"
+        made += _step(context, until)
+        assert made < 50, "the catch-up did not end after the pinning transaction ended"
     _settle(scene)
     _exact(scene)
     _same(scene, monkeypatch, used, kept_used=True)

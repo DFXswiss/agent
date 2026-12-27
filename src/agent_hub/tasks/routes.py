@@ -436,8 +436,8 @@ class Asked:
     ) -> read.JoinedCondition:
         """The same condition for a statement that joins the derived sources itself
         (`agent_hub.tasks.query.joined_condition`) - the counters', which holds the attention record of each task
-        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already, and `lists` where the
-        statement reads its list functions once (`agent_hub.tasks.query.Lists`)."""
+        (`read.COUNTED_SOURCES`); `readable` the workgroups the caller reads, known already, and `lists` its
+        lists of tasks where they are read already (`lists`)."""
         reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
         return task_query.joined_condition(self.query, reader, read.COUNTED_SOURCES)
 
@@ -448,11 +448,10 @@ class Asked:
         reader = task_query.Reader(user, now, self.zone, lambda: readable, lists)
         return task_query.required_of(self.query, reader, read.COUNTED_SOURCES)
 
-    def listed(
-        self, user: UUID, now: datetime, readable: list[UUID], lists: task_query.Lists
-    ) -> tuple[str, list[Any]] | None:
-        """The select of the list functions `joined` and `required` asked `lists` for."""
-        return lists.select(task_query.Reader(user, now, self.zone, lambda: readable))
+    def lists(self, connection: Connection, user: UUID, now: datetime, readable: list[UUID]) -> task_query.Lists:
+        """The query's lists of tasks, read once for `joined` and `required` (`agent_hub.tasks.query.lists_of`)."""
+        reader = task_query.Reader(user, now, self.zone, lambda: readable)
+        return task_query.lists_of(connection, self.query, reader)
 
     @property
     def sort(self) -> tuple[tuple[str, bool], ...]:
@@ -819,13 +818,14 @@ def _org_list(
             raise HubError("not_found")
         listed = readable if chosen is None else [wg for wg in readable if wg in chosen]
         ticket = _own(connection, user, ticket, mine)
-        lists = task_query.Lists()
-        joined = read.NO_JOINED_CONDITION if asked is None else asked.joined(user, now, readable, lists)
-        required = None if asked is None else asked.required(user, now, readable, lists)
-        named = None if asked is None else asked.listed(user, now, readable, lists)
         with task_query.bounded(connection, asked is not None):
+            joined, required = read.NO_JOINED_CONDITION, None
+            if asked is not None:
+                lists = asked.lists(connection, user, now, readable)
+                joined = asked.joined(user, now, readable, lists)
+                required = asked.required(user, now, readable, lists)
             body = read.list_org_tasks(
-                connection, org, listed, ticket=ticket, joined=joined, required=required, lists=named, **options
+                connection, org, listed, ticket=ticket, joined=joined, required=required, **options
             )
             return _with_readers(context, connection, user, body, asked, now=now)
 
