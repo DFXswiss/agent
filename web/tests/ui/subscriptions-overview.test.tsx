@@ -373,8 +373,8 @@ describe('My subscriptions: the overview', () => {
   it('names how many wait for the reader and leads straight to exactly them', async () => {
     const t = await manyWorld();
     asking(t, 4);
-    // the number of the tile counts by a rule of its own (a token file the page folds into its record): it changes
-    // neither the number of the hint nor whether an organization's subscription waits
+    // the number of the tile is another read of the hub, so it may differ for a moment: it changes neither the number
+    // of the hint nor whether an organization's subscription waits
     across(t, 5);
     const { router } = mount(t, PAGES, '/subscriptions');
     const link = await screen.findByTestId('subscriptions.waiting.link');
@@ -538,68 +538,23 @@ describe('My subscriptions: the overview', () => {
     expect(charts).toHaveAttribute('data-open', 'false');
   });
 
-  it("keeps an operator's ways while the list or the figures after it fail, until the next good figures", async () => {
-    byMinutes();
+  it('reads the figures alone for a holder of the role `operator` too: no list, no record, no name', async () => {
     const t = await manyWorld();
     asking(t, 4);
     await operatorOf(t);
-    const list = t.client.routes.get(LIST)!;
-    const figures = t.client.routes.get(SUMMARY)!;
-    const unavailable = () => {
+    // the figures wait for no list: one that cannot be read changes nothing
+    t.client.on(LIST, () => {
       throw new HubError('unavailable', 503);
-    };
-    const pending = () => new Promise(() => undefined);
-    /** The next minute, with the figures asked for `reads` times more (the records of the list are opened first). */
-    const next = async (reads: number) => {
-      const before = t.client.of(SUMMARY).length;
-      await minute();
-      while (t.client.of(SUMMARY).length < before + reads) await settled();
-      await settled();
-    };
-    const plain = () => {
-      const link = screen.getByTestId('subscriptions.all.link');
-      expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
-      expect(link).not.toHaveAttribute('data-total');
-      expect(screen.getByTestId('subscriptions.add')).toBeVisible();
-      expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
-    };
-    const known = () => {
-      expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
-      expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
-      expect(screen.queryByTestId('subscriptions.add')).toBeNull();
-      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    };
-    // the list fails first: the figures are never asked for
-    t.client.on(LIST, unavailable);
+    });
     mount(t, PAGES, '/subscriptions');
-    await withoutFigures();
-    expect(t.client.of(SUMMARY)).toHaveLength(0);
-    // the list is there again, the figures are not answered yet, then fail, then are there
-    t.client.on(LIST, list);
-    t.client.on(SUMMARY, pending);
-    await next(1);
-    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    plain();
-    t.client.on(SUMMARY, unavailable);
-    await next(1);
-    await withoutFigures();
-    t.client.on(SUMMARY, figures);
-    await next(1);
-    known();
-    // a later list fails: the figures stay with their time; no number of them comes back before new figures
-    t.client.on(LIST, unavailable);
-    await next(0);
-    expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
     expect(figureOf('free')).toHaveTextContent('48.8%');
-    plain();
-    t.client.on(LIST, list);
-    t.client.on(SUMMARY, pending);
-    await next(1);
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    plain();
-    t.client.on(SUMMARY, figures);
-    await next(1);
-    known();
+    expect(listReads(t)).toEqual([]);
+    const reads = t.client.of(SUMMARY);
+    expect(reads.length).toBeGreaterThan(0);
+    for (const { target } of reads) expect(new URLSearchParams(target.split('?')[1]).has('names')).toBe(false);
   });
 
   it('gives a reader without a subscription the ways as well once a refresh failed, and no claim about now', async () => {
@@ -695,8 +650,8 @@ describe('My subscriptions: the overview', () => {
     ['only an own one', 1, ['own'], 0, '1', false],
     ['an own one and one of the organization', 2, ['own'], 1, '1', true],
     ['only one of the organization', 1, [], 1, null, true],
-    // the tile counts a token file apart that the page folds into the record of its name: no organization's waits
-    ['an own one the tile counts twice', 2, ['own'], 0, '1', false],
+    // the tile is another read of the hub, which may count one more for a moment: no organization's waits
+    ['an own one while the tile counts two', 2, ['own'], 0, '1', false],
     ['an own one, from a hub that does not count those of the organizations', 5, ['own'], undefined, '1', false],
     ['one of the organization, from a hub whose summary names no keys', 1, null, 1, null, true],
   ])('leads an admin to everything that waits: %s', async (_, total, own, orgsCount, shown, orgs) => {

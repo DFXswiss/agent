@@ -423,10 +423,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/countdown/CountdownPanel.tsx': { count: 1, reason: 'the fixed steps of the countdown' },
   'src/ui/shell/bell/Bell.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/notifications.ts)' },
   'src/ui/shell/header/credentials.tsx': { count: 1, reason: 'at most 3 toasts (core/store/slices/credentials.ts)' },
-  'src/ui/settings/sections/model-quotas/index.tsx': {
-    count: 1,
-    reason: 'the operator subscriptions configured for the platform',
-  },
   'src/ui/settings/sections/model/index.tsx': {
     count: 3,
     reason:

@@ -615,7 +615,7 @@ describe('situation view', () => {
     await waitFor(() => expect(tile()).toHaveAttribute('data-count', '0'));
     expect(within(third).queryByTestId('attention.subscription')).toBeNull();
     // the tile shows the hub's number, also where it differs from the rows this browser opened (a record it cannot
-    // open, a token file it does not load): the database decides
+    // open): the database decides
     const differs = await world();
     differs.client.on('GET /v1/me/subscriptions', () => listed(false));
     requests(differs, 3);
