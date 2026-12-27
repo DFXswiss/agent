@@ -60,6 +60,7 @@
   "page.starts": "Who started whom",
   "page.repos": "Repositories",
   "page.pull-overview": "Open pull request overview",
+  "page.merge-rules": "When the hub merges",
   "page.subscriptions": "My subscriptions",
   "page.usage": "Who used how much",
   "page.manage": "Manage subscriptions",

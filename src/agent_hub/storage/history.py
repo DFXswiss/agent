@@ -189,6 +189,7 @@ DEVICE_WATCHED = (
     "placement_pause_reason",
     "placement_paused_release",
     "runner_commit",
+    "host_name",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
@@ -381,6 +382,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
         # the org's current unique name, overwritten by an admin's change (ADR-2813)
         "org_current_name": (Kept(ORG, ("org_id",)),),
+        # when the hub merges, per repository and base, overwritten by an admin's change (ADR-1153)
+        "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -762,6 +765,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
+        # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
+        "workflow_run_request": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
@@ -811,6 +816,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
         # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
         "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
+        # responsible task changes them, once, never deleted
+        "pull_note": (Kept(ORG, ("id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1146,6 +1154,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " never was a record of the organization; the rotation is in the audit chain, and no kept row of credential"
             " carries a ciphertext either (20261225014115_org_rotation_record)",
         ),
+        "support_access_due": (
+            "3c",
+            "the first accesses of support persons still to be told: the job support.tell_access takes off what it"
+            " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
+            " 20261226171500_support_access_due)",
+        ),
         "task_count_job": (
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
@@ -1181,9 +1195,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "audit_count": (
             "3c",
-            "the number of audit rows per workgroup, organization, ten minutes and UTC day, action and result with"
-            " their seq range, counted by the job audit.counts; every row is in hub.audit"
-            " (20261226113000_audit_counts)",
+            "the number of audit rows per workgroup, organization, action and result in ten minutes, a UTC day"
+            " and seven days with their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (
             "3c",
@@ -1231,9 +1245,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operation_count": (
             "3c",
-            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
-            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
-            " hub.operation (20261226160742_operation_counts)",
+            "the folded number of operations per workgroup, UTC hour, day and seven days, type, state and error code,"
+            " from operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts, 20261227042009_count_weeks)",
         ),
         "operation_count_delta": (
             "3c",
@@ -1455,7 +1469,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": (
             "cursor",
             "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
-            " by its steps (V54, 20261226113000_audit_counts); not exported, so a restored hub counts its audit again",
+            " by its steps (V54, 20261226113000_audit_counts); not exported, a restore counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",

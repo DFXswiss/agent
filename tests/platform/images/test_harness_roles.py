@@ -36,7 +36,22 @@ WINS = (
     '"Draft only", "no merge", "Ready only", a person\'s hold and an opt-out win over every state that would allow a'
     " merge."
 )
+UNASKED = (
+    "when it waits `not_eligible`, ask without one too, unless an instruction says draft only, no merge or Ready only"
+    " (an orchestrator session asks on instruction alone)"
+)
+"""The one merge a session asks for without an instruction, only where the hub does not merge every finished one."""
 STEP = "person.request"
+NAMES_A_STEP = re.compile(r"person\.request|\bopen[- ]steps?\b", re.IGNORECASE)
+OTHERS_STEP = re.compile(
+    r"\b[Tt]he main session records\b|\brecord no open step\b|\bnever a message to a person\b"
+    r"|\bnames an open step, a subagent reports the point to its main agent\b"
+)
+"""What a sentence a subagent reads says when it names an open step: whose it is, or that the subagent records none."""
+ORDERS_A_STEP = re.compile(
+    r"\b(?:record|(?<!pull )request) (?!no\b)[^.;:]*?(?:person\.request|\bopen[- ]steps?\b)", re.IGNORECASE
+)
+"""The order itself, also beside a word of the main session."""
 
 
 @pytest.fixture(scope="module")
@@ -82,13 +97,15 @@ def test_only_the_instructions_of_the_task_ask_for_a_merge(rules: harness.Rules,
         merge = reads(rules.topics["merge"], audience, switches)
         assert bool(merge) is not bool(audience.roles & {"hosted", "analysis"})
         if merge:
-            assert f"{ASKED}; that it waits `not_eligible` asks for none." in merge
+            assert f"{ASKED}." in merge
+            assert (UNASKED in merge) is ("hub_self_merge" not in switches)
             assert WINS in merge
-            assert "When an instruction says draft only, no merge or Ready only and the hub would merge it" in merge
+            assert "When an instruction says draft only or no merge and the hub would merge it by itself, hold" in merge
         for entry in (*rules.topics.values(), *rules.operations.values()):
             for sentence in sentences(reads(entry, audience, switches)):
                 if "not_eligible" in sentence:
-                    assert sentence.startswith(ASKED), entry.name
+                    assert UNASKED in sentence, entry.name
+                    assert "hub_self_merge" not in switches, entry.name
                 if "out of draft yourself" in sentence:
                     assert "unless an instruction says draft only" in sentence, entry.name
         own = reads(rules.topics["orchestrator-session"], audience, switches)
@@ -96,25 +113,49 @@ def test_only_the_instructions_of_the_task_ask_for_a_merge(rules: harness.Rules,
         assert not own or (ASKED in own and "An instruction that says draft only keeps the draft." in own)
 
 
+def orders(text: str) -> list[str]:
+    """The sentences of a text for a subagent that could make it record an open step itself."""
+    named = [sentence for sentence in sentences(text) if NAMES_A_STEP.search(sentence)]
+    return [sentence for sentence in named if not OTHERS_STEP.search(sentence) or ORDERS_A_STEP.search(sentence)]
+
+
 @pytest.mark.parametrize("session", SESSIONS, ids=str)
 def test_a_text_leaves_the_open_step_to_the_main_session(rules: harness.Rules, session: tuple[int, str]) -> None:
-    """The hub refuses `person.request` to a subagent (`agent_hub.operations.register`, check H4), so a text it reads
-    names the main session as the one who records the step, and the main agent as the one it reports to."""
+    """The hub refuses `person.request` to a subagent (`agent_hub.operations.register`, check H4), so every sentence it
+    reads in the core, a topic or an entry that names an open step says that the main session records it or that the
+    subagent records none, and the text names the main agent as the one it reports to."""
     assert STEP in types.MAIN_ONLY
     audience = SESSIONS[session]
     if "subagent" not in audience.roles:
         return
     told = set()
     for switches in STATES:
+        core = " ".join(harness.selected(rules.text, audience, switches).split())
+        assert "record no open step" in core
+        assert orders(core) == []
         for entry in (*rules.topics.values(), *rules.operations.values()):
             text = reads(entry, audience, switches)
-            found = [sentence for sentence in sentences(text) if "open step (`person.request`)" in sentence]
-            if not found:
+            if entry.name == STEP:
+                assert not text or "(main session only)" in text
                 continue
-            told.add(entry.name)
-            assert "main agent" in text, entry.name
-            for sentence in found:
-                assert "main session" in sentence or sentence.startswith("After `hub_writer_unavailable`"), sentence
-            assert re.search(r"(?:^|[-.:,] )[Rr]ecord an open step", text) is None, entry.name
+            assert orders(text) == [], entry.name
+            if "the main session records" in text.lower():
+                told.add(entry.name)
+                assert "main agent" in text, entry.name
     assert {"merge", "github.merge_base"} <= told
     assert ("pull-requests" in told) is audience.allows("github.push")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Record an open step.",
+        "Then record it as an open step with the reason `sign_in`.",
+        "Ask with `person.request`.",
+        "Request `person.request` once your work is done.",
+        "What is left is for a person (topic `open-steps`).",
+        "Where the main session records nothing, record an open step yourself.",
+    ],
+)
+def test_a_sentence_that_gives_a_subagent_an_open_step_is_found(text: str) -> None:
+    assert orders(f"The work goes on. {text} The next sentence.") == [text]

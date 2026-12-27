@@ -2339,6 +2339,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
   - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub
+- Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text
+  - Purpose: the page of the pull request, the notice to the responsible task
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)
@@ -2368,8 +2370,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per SSH forwarding into a job (`vault.ssh`) the job, the item's scope, the count of its host entries, the connections, signatures and refusals and how it ended; never the name, purpose, tags or a field (a key or a host key among them), nor the path, query, headers or body of a request
   - Purpose: routing, rights, policy, audit
 - Data: Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log);
-  the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`)
-  - Purpose: direct admission without consent steps; the name of a device without a label
+  the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`);
+  the host name of a platform device, its first label only (`device.host_name`, ADR-3033: operational metadata of the platform's own hardware, never kept in this column for an organization's own device, whose `device.name_hint` may still be its host name as above, never the label)
+  - Purpose: direct admission without consent steps; the name of a device without a label; the name of a platform device on the fleet page
 - Data: Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b;
   never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`;
   never repository, number, branch, path or text

@@ -3,9 +3,9 @@ acts outside the core repositories"): the job `records.outside_write`, behind th
 (`outside_read.acting`); off, it reads and writes nothing.
 
 Check H3e marks a Ready it accepted on the row of `hub.pull_record_pull` (`outside_ready.MARK`). Every
-`INTERVAL_SECONDS` one pass reads at most `LIMIT` such rows that wait for their outcome, the oldest first (`PENDING`,
-partial index `pull_record_pull_ready_due`), and carries each out at most once, as `prflow.ready` carries out the
-hub's Ready of the core repositories:
+`INTERVAL_SECONDS` one pass reads such rows that wait for their outcome, the oldest first, in pages of `LIMIT`
+(`PENDING`, partial index `pull_record_pull_ready_due`; `in_pages`: rows that go on waiting hold back none behind
+them), and carries each out at most once, as `prflow.ready` carries out the hub's Ready of the core repositories:
 
 1. In a first transaction the row is held by its primary key without waiting (`outside_ready.HELD`, `SKIP LOCKED`: a
    row another process holds is left to it) and revalidated: still the Ready the pass read (its operation) without an
@@ -13,8 +13,8 @@ hub's Ready of the core repositories:
    the installation no longer reaches (`outside_ready.reached`, the process's scope from memory), is `stale`, and so
    is one whose fresh read names the pull request out of draft already (#2549: someone else marked it ready, so the
    hub's Ready has nothing left to do and never waits for it). While the process's scope is not built or does not know
-   the installation's repositories yet (`github_access.Scope.known`, right after a start of the hub) it waits instead
-   of deciding on an empty scope. While the organization's writer is not available
+   the repositories of the row's account yet (`github_access.Scope.decides`, right after a start of the hub) it waits
+   instead of deciding on an empty or incomplete scope. While the organization's writer is not available
    (`live.WRITER`, registered by the hub's start, `prflow.ready_writer`) it waits. The hub's newest read and the records
    are asked again (`outside_ready.reason`, for the account the session acted as): a read that is not fresh or does
    not read waits for the reader's next one, any other refusal is `stale`. Then it is claimed (`claimed`) with the node
@@ -29,17 +29,19 @@ hub's Ready of the core repositories:
    unclear outcome).
 3. A second transaction records the outcome: `done`, `reverted`, `unconfirmed` or `refused:<code>`.
 4. The comparison, as `prflow.ready` compares an answer without its head with the reader's head: the first read that
-   started after the outcome `UNCONFIRMED` turns it into `COMPARE` (`outside_read.WRITE`). A pass takes at most `LIMIT`
-   such rows (`COMPARED`, partial index `pull_record_pull_compare`), holds each as in step 1 and decides it from that
-   read (`_compared`): the decided head out of draft is `done`, a draft is `unwritten`; a newer head out of draft that
-   the hub's own App took out of draft last (`ready_hold.ready.by` `hub`) is put back to draft as in step 2
+   started after the outcome `UNCONFIRMED` turns it into `COMPARE` (`outside_read.WRITE`). A pass reads such rows in
+   the same pages (`COMPARED`, partial index `pull_record_pull_compare`), holds each as in step 1 and decides it from
+   that read (`_compared`): the decided head out of draft is `done`, a draft is `unwritten`; a newer head out of draft
+   that the hub's own App took out of draft last (`ready_hold.ready.by` `hub`) is put back to draft as in step 2
    (`reverting`, then `reverted`, `refused:revert_<code>` or `revert_failed`), and one a person or another app took out
    of draft is `stale` - the hub never undoes someone else's Ready. While the writer is not available, or the scope is
    not built (step 1), it waits.
 
-A claimed row is never run again. A claim whose outcome a stopped hub never recorded is settled by a later pass after
-`STUCK` (`SETTLE`): `claimed` becomes `UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes
-`revert_failed`. A session's new Ready never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
+A claimed row is never run again, unless the writer sent nothing because GitHub's answer on the installation stopped
+deciding on its repository after the claim (`live.SCOPE_UNKNOWN`, ADR-2842): it then has no outcome and waits. A claim
+whose outcome a stopped hub never recorded is settled by a later pass after `STUCK` (`SETTLE`): `claimed` becomes
+`UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes `revert_failed`. A session's new Ready
+never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
 Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its
 primary key).
 """
@@ -47,10 +49,11 @@ primary key).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString
+from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
@@ -61,21 +64,28 @@ from agent_hub.records import outside, outside_read, outside_ready
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
 LIMIT = 20
-"""The most waiting Readies one pass reads (`PENDING`), and the most comparisons (`COMPARED`)."""
+"""The rows of one page of the waiting Readies (`PENDING`) and of the comparisons (`COMPARED`), and the most of each one
+pass gives an outcome (`in_pages`)."""
+PAGES = 10
+"""The most pages one pass reads (`in_pages`), as `prflow.live`: a pass still ends while many rows wait."""
+START: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+"""The position before every row (time, `id`), where a pass starts to read."""
 CLAIMED, DEFERRED, STALE, EXPIRED = "claimed", "deferred", "stale", "expired"
 UNCONFIRMED, COMPARE = outside_read.UNCONFIRMED, outside_read.COMPARE
 REVERTING, UNWRITTEN = "reverting", "unwritten"
 PENDING: LiteralString = (
-    "SELECT id, ready_operation FROM hub.pull_record_pull WHERE ready_head IS NOT NULL AND ready_outcome IS NULL"
+    "SELECT id, ready_operation, ready_at FROM hub.pull_record_pull"
+    " WHERE ready_head IS NOT NULL AND ready_outcome IS NULL AND (ready_at, id) > (%s, %s)"
     " ORDER BY ready_at, id LIMIT %s"
 )
-"""The Readies that wait for their outcome, the oldest first (one range of `pull_record_pull_ready_due`)."""
+"""The next page of the Readies that wait for their outcome after a position, the oldest first (one range of
+`pull_record_pull_ready_due`)."""
 COMPARED: LiteralString = (
-    "SELECT id, ready_operation FROM hub.pull_record_pull WHERE ready_outcome = 'compare'"
-    " ORDER BY ready_at, id LIMIT %s"
+    "SELECT id, ready_operation, ready_at FROM hub.pull_record_pull"
+    " WHERE ready_outcome = 'compare' AND (ready_at, id) > (%s, %s) ORDER BY ready_at, id LIMIT %s"
 )
-"""The Readies GitHub answered without their head whose later read waits for the comparison (step 4, one range of
-`pull_record_pull_compare`)."""
+"""The next page of the Readies GitHub answered without their head whose later read waits for the comparison (step 4,
+one range of `pull_record_pull_compare`)."""
 OUTCOME: LiteralString = (
     "UPDATE hub.pull_record_pull SET ready_outcome = %s, updated_at = %s WHERE id = %s AND ready_operation = %s"
 )
@@ -101,12 +111,13 @@ not end is `revert_failed`. So no such row stays busy for the reader for ever.""
 def _ours(connection: Any, row: outside_ready.Kept) -> bool | None:
     """The row is still one the hub acts for: its installation reaches it (`outside_ready.reached`, from memory) and the
     organization does not list it (`outside.LISTED`). None while the process's scope is not built or GitHub has not
-    named the installation's repositories yet (`Scope.known`, right after a start of the hub): nothing is decided on an
-    empty scope (Review 1 of #2549)."""
+    named the repositories of the installation of its account yet (`Scope.decides`, right after a start of the hub):
+    nothing is decided on an empty or incomplete scope (Review 1 of #2549, ADR-2842)."""
     scope = github_access.process_scope()
-    if scope is None or not scope.known:
+    seen = None if scope is None else scope.seen()  # both questions of one answer of GitHub
+    if seen is None or not seen.decides(row.repo):
         return None
-    if not outside_ready.reached(scope, row.org_id, row.repo):
+    if not outside_ready.reached(seen, row.org_id, row.repo):
         return False
     return outside.listed(connection, row.org_id, row.repo) is None
 
@@ -166,6 +177,8 @@ def _reverted(write: live.Write, head: str, writer: live.OrgWriters) -> str:
     try:
         writer.write(replace(write, kind="draft_hold", head_sha=head))
     except live.WriteRefused as refused:
+        if refused.code == live.SCOPE_UNKNOWN:
+            return UNCONFIRMED  # nothing was sent and nothing refused: the next read is compared again (step 4)
         return f"refused:revert_{refused.code}"[:64]
     except Exception:  # any other error of the way back is recorded and never stops the pass
         LOG.exception("records.outside_write repo=%s number=%d: the way back failed", write.repo, write.number)
@@ -174,11 +187,12 @@ def _reverted(write: live.Write, head: str, writer: live.OrgWriters) -> str:
 
 
 def _carried_out(write: live.Write, writer: live.OrgWriters) -> str:
-    """Step 2 of the module docstring, outside every transaction: the outcome of the write."""
+    """Step 2 of the module docstring, outside every transaction: the outcome of the write; `DEFERRED` when GitHub's
+    answer on the installation no longer decides on the repository, so nothing was sent and the row waits again."""
     try:
         head = writer.write(write)
     except live.WriteRefused as refused:
-        return f"refused:{refused.code}"
+        return DEFERRED if refused.code == live.SCOPE_UNKNOWN else f"refused:{refused.code}"
     except Exception:  # an error the writer did not name may come after the write: compared with the next read
         LOG.exception("records.outside_write repo=%s number=%d failed", write.repo, write.number)
         return UNCONFIRMED  # as `prflow.ready` compensates an unclear outcome (`_reverted` with `unsure`), step 4
@@ -196,8 +210,8 @@ def _one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str
             outcome, write = _claim(connection, pending, now, writer)
         if write is not None:
             outcome = _carried_out(write, writer)
-            with transaction(pool) as connection:
-                connection.execute(OUTCOME, (outcome, now, pending[0], pending[1]))
+            with transaction(pool) as connection:  # `DEFERRED` has no outcome: a later pass takes the row again
+                connection.execute(OUTCOME, (None if outcome == DEFERRED else outcome, now, pending[0], pending[1]))
     except Exception:  # one Ready's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_write row=%s failed", pending[0])
         outcome = "error"
@@ -261,21 +275,43 @@ def _compare_one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters
     return "locked" if outcome is None else outcome
 
 
+def in_pages(
+    pool: Any,
+    statement: LiteralString,
+    limit: int,
+    carry: Callable[[Any], str],
+    *,
+    waits: tuple[str, ...],
+    counted: dict[str, int],
+) -> None:
+    """Carry out each row of `statement` (`id` first, its time last) with `carry` and count the name it answers. The
+    next page is read while the page was full, at most `PAGES` pages, and it ends once `limit` rows got another name
+    than those of `waits`: rows that go on waiting, for example of an account GitHub did not answer for (ADR-2842), hold
+    back none behind them in those pages. No transaction stays open while `carry` runs."""
+    after, handled = START, 0
+    for _ in range(PAGES):
+        with transaction(pool) as connection:
+            rows = connection.execute(statement, (*after, limit)).fetchall()
+        for row in rows:
+            name = carry(row)
+            counted[name] = counted.get(name, 0) + 1
+            handled += name not in waits
+            if handled >= limit:
+                return
+        if len(rows) < limit:
+            return
+        after = (rows[-1][-1], rows[-1][0])
+
+
 def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int]:
     """One pass (module docstring): the stuck claims (`SETTLE`), the waiting Readies (`PENDING`), then the comparisons
     (`COMPARED`); the count of each outcome."""
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
-    with transaction(pool) as connection:
-        rows = connection.execute(PENDING, (LIMIT,)).fetchall()
-        compared = connection.execute(COMPARED, (LIMIT,)).fetchall()
     counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
-    for pending in rows:
-        name = _one(pool, pending, now, writer)
-        counted[name] = counted.get(name, 0) + 1
-    for pending in compared:
-        name = _compare_one(pool, pending, now, writer)
-        counted[name] = counted.get(name, 0) + 1
+    waits = (DEFERRED, "locked")
+    in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
+    in_pages(pool, COMPARED, LIMIT, lambda row: _compare_one(pool, row, now, writer), waits=waits, counted=counted)
     if counted:
         LOG.info("records.outside_write %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

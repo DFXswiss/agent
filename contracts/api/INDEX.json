@@ -1253,6 +1253,44 @@
       "owner": "KOR-48"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "name": "org-merge-rules",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-rules.request.json",
+      "response": "api/org-merge-rules.response.json",
+      "read_resource": "org.merge_rules",
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/merge-rules",
+      "name": "org-merge-rules-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-rules-put.request.json",
+      "response": "api/org-merge-rules-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1153"
+    },
+    {
       "method": "PUT",
       "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
       "name": "workgroup-pr-link-auto-merge-put",
@@ -4760,6 +4798,25 @@
       "read_resource": "org.attention.summary",
       "streaming": false,
       "owner": "KOR-39"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/tasks",
+      "name": "orgs-tasks",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks.request.json",
+      "response": "api/orgs-tasks.response.json",
+      "read_resource": "org.tasks",
+      "streaming": false,
+      "owner": "org-tasks-list"
     },
     {
       "method": "GET",
@@ -8680,6 +8737,28 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes",
+      "name": "pull-notes",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/pull-notes.request.json",
+      "response": "api/pull-notes.response.json",
+      "read_resource": "org.pull_notes",
+      "streaming": false,
+      "owner": "ADR-2925"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/records/{record}/findings",
       "name": "pull-record-findings",
       "section": "4.20",
@@ -11048,6 +11127,64 @@
       "read_resource": null,
       "streaming": false,
       "owner": "CI-START"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/workflow-run-requests",
+      "name": "org-workflow-run-requests-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-workflow-run-requests-post.request.json",
+      "response": "api/org-workflow-run-requests-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WORKFLOW-RUNS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflow-run-requests/{request}",
+      "name": "org-workflow-run-request",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "request": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-workflow-run-request.request.json",
+      "response": "api/org-workflow-run-request.response.json",
+      "read_resource": "org.workflow_run_request",
+      "streaming": false,
+      "owner": "WORKFLOW-RUNS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflow-runs",
+      "name": "org-workflow-runs",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-workflow-runs.request.json",
+      "response": "api/org-workflow-runs.response.json",
+      "read_resource": "org.workflow_runs",
+      "streaming": false,
+      "owner": "WORKFLOW-RUNS"
     }
   ]
 }

@@ -65,6 +65,8 @@ The rules below for automatic retries still apply to other repositories.
 - The hub cannot re-run a run itself (section "Context"), so the job `rerun` is the cheapest bounded job of the session: its text names the runs, the session requests `github.rerun` for each, changes nothing, reads no logs and ends its turn (`agent_hub.coordinator.texts`).
 - The trade-off: a flake (7 %) costs one short turn instead of a fix turn that reads logs and often pushes a needless new head, which then needs both reviews again; a real failure (45 %) costs one short turn more before its fix job.
 - With D-1 the hub re-runs the run itself and the job `rerun` disappears; the decision of section 2 stays as it is.
+  Amended by the addendum of #3056 to [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md): while `hub_pr_live` and `hub_pr_orchestration` are on and the organization has a writer, the hub alone re-runs the red runs of a head and the machine orders no `rerun`.
+  It waits up to `RERUN_WAIT` for the hub's re-run in place of the job's delivery and then gives `fix_checks`; everywhere else the job `rerun` stays.
 - The stale part of this ADR needs no write at all and saves its wake-ups in full.
 
 ### 4. The switch
@@ -93,7 +95,7 @@ The hub's own records count the model wake-ups per red check, for the measuremen
 
 ## Later
 
-- The hub re-runs a red run itself once D-1 gives it a write credential.
+- The hub re-runs a red run itself once D-1 gives it a write credential; done by step 5 of ADR-1661, which its switch `hub_pr_live` turns on (section 3, amendment).
 
 ## Consequences
 

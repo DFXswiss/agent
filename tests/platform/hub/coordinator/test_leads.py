@@ -13,9 +13,10 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, machine, store
+from agent_hub.coordinator import enrol, light, machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -533,3 +534,159 @@ def test_two_tasks_never_drive_the_same_pull_request(ops: Ops, responsible: int 
     _off(ops, driving)
     _sweep(ops, _now(ops))
     assert _state(ops, idle).order is not None
+
+
+def test_a_start_that_is_late_is_logged_audited_and_named_once(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
+    """The addendum "A review needs no fresh read" of ADR-1417: no run of the light checks after a clean Review 1."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _checks(ops, repo, "none", built=now, light_missing=True)
+    _sweep(ops, now)
+    assert _state(ops, task).late is None
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+    _checks(ops, repo, "none", built=after, light_missing=True)
+    caplog.clear()
+    _sweep(ops, after)
+    _sweep(ops, after + timedelta(minutes=1))
+    assert _state(ops, task).late == "light_missing"
+    rows = [row[3]["reason"] for row in audit_rows(ops.desk, "task.mode_driver") if "reason" in row[3]]
+    assert rows.count("light_late") == 1
+    assert [record.message for record in caplog.records if "light_late" in record.message] == [
+        f"coordinator task={task} pull={REPO}#{NUMBER} light_late cause=light_missing"
+    ]
+
+
+BOTH = ["platform-pr-check", "platform-static"]
+FILES = [f".github/workflows/{name}.yml" for name in BOTH]
+
+
+@pytest.mark.parametrize(
+    ("repo", "delivered", "kept", "built", "absent"),
+    [
+        # the platform runs the checks: the aggregate status of its controller, whatever other status lies on the head
+        ("DFXswiss/backend", {}, None, None, True),
+        ("DFXswiss/backend", {"statuses": ["agent/migrations", "agent/hub"]}, None, None, True),
+        ("DFXswiss/backend", {"workflows": ["agent/ci"]}, None, None, True),
+        ("DFXswiss/backend", {"statuses": ["agent/hub", "agent/ci"]}, None, None, False),
+        # GitHub runs them: the usable facts of the head
+        (REPO, {}, {"light_missing": True}, None, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True}, None, True),
+        (REPO, {}, {"light_missing": False}, None, False),
+        # without usable facts, as while the reader is throttled: every light workflow by its name or its file
+        ("DFXswiss/agent", {"workflows": ["another workflow"]}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": BOTH[:1]}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"statuses": BOTH}, None, {"fork": False}, True),
+        ("DFXswiss/agent", {"files": FILES}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": BOTH[:1], "files": FILES[1:]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"files": [".github/workflows/other.yml"]}, None, {"fork": False}, True),
+        # a run whose workflow nobody named yet: not known, whatever other run the mirror names
+        ("DFXswiss/agent", {"workflows": [""]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {"workflows": [""], "files": [".github/workflows/other.yml"]}, None, {"fork": False}, False),
+        ("DFXswiss/agent", {}, {"light_missing": False, "light_unread": True}, None, True),
+        ("DFXswiss/agent", {"workflows": BOTH}, {"light_missing": True, "light_unread": True}, None, False),
+        (REPO, {}, None, {"fork": False}, False),
+        # the hub starts none for a fork, a draft a person holds, or while it does not know
+        ("DFXswiss/agent", {}, None, None, False),
+        ("DFXswiss/agent", {}, None, {"fork": True}, False),
+        (REPO, {}, {"light_missing": True, "fork": True}, None, False),
+        (REPO, {}, {"light_missing": True, "draft_hold": "held"}, None, False),
+    ],
+)
+def test_the_light_checks_are_absent_only_where_the_hub_knows_it(
+    repo: str,
+    delivered: dict[str, list[str]],
+    kept: dict[str, Any] | None,
+    built: dict[str, Any] | None,
+    absent: bool,
+) -> None:
+    assert store.light_absent(repo, store.Delivered(**delivered), kept, built or kept) is absent
+
+
+def test_a_late_light_check_is_found_while_the_reader_is_throttled(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The facts grow old while the reader is throttled. A delivered status does not hide the late start; a delivered
+    run ends it while its workflow has no name, and the mirror's workflow run of its check suite tells which one it is,
+    also when the two arrive out of order."""
+    monkeypatch.setattr(light, "LIGHT", {REPO: ("platform-static.yml",)})
+    monkeypatch.setattr(light, "RUNS", {REPO: ("platform-static",)})
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _checks(ops, repo, "none", built=now, light_missing=True)
+    _sweep(ops, now)
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = %s,"
+        " github_id = 7 WHERE id = %s",
+        now + timedelta(hours=1),
+        repo,
+    )
+    target = handoff.Repo(UUID(str(repo)), UUID(str(ops.desk.org)), None, frozenset())
+
+    owner = REPO.split("/")[0]
+
+    def deliver(name: str, run: int | None = None, app: str = "github-actions") -> None:
+        """A status, or the check run `run` of the check suite of the same number, which the mirror takes as well."""
+        kind = "status" if run is None else "check_run"
+        check = handoff.Check(kind, HEAD, name, "queued", None, run or 1, None, None, now, run)
+        with transaction(ops.hub.pool) as connection:
+            assert handoff.write_check(connection, target, check, now)
+        if run is not None:
+            ops.desk.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_slug, status,"
+                " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, %s, %s, %s, 'queued',"
+                " sha256('f'), 1, now(), now(), 'delivery', %s)",
+                run,
+                HEAD,
+                name,
+                run,
+                app,
+                owner,
+            )
+
+    def mirrored(suite: int, file: str) -> None:
+        ops.desk.execute(
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+            " status, linked_numbers, fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 1, %s, %s,"
+            " 'queued', '{}', sha256('f'), 1, now(), now(), 'delivery', %s)",
+            suite,
+            HEAD,
+            f".github/workflows/{file}",
+            suite,
+            owner,
+        )
+
+    after = now + machine.LATE_AFTER + timedelta(minutes=1)
+
+    def late(minutes: int) -> str | None:
+        _sweep(ops, after + timedelta(minutes=minutes))
+        found: str | None = _state(ops, task).late
+        return found
+
+    deliver("agent/hub")
+    assert late(0) == "light_missing"
+    deliver("cancel", 5)
+    assert ops.desk.rows("SELECT workflow FROM hub.core_check WHERE kind = 'check_run'") == [("",)]
+    assert late(1) is None
+    mirrored(5, "other.yml")  # the run was another workflow's
+    assert late(2) == "light_missing"
+    deliver("scan", 6, app="another-app")  # has no workflow, so it hides nothing
+    assert late(3) == "light_missing"
+    deliver("static", 7)  # its workflow run comes later: not known, although the mirror names the other run
+    assert late(4) is None
+    mirrored(7, "platform-static.yml")
+    assert late(5) is None
+
+
+def test_a_review_1_newer_than_a_person_s_hold_ends_it_for_a_late_start() -> None:
+    kept = {"light_missing": True, "draft_hold": "held", "draft_held_at": "2026-12-26T20:00:00Z"}
+    held_at = datetime(2026, 12, 26, 20, tzinfo=UTC)
+    none = store.Delivered()
+    assert store.light_absent(REPO, none, kept, kept, held_at + timedelta(minutes=1)) is True
+    assert store.light_absent(REPO, none, kept, kept, held_at - timedelta(minutes=1)) is False
+    unavailable = {**kept, "draft_hold": "unavailable"}
+    assert store.light_absent(REPO, none, unavailable, unavailable, held_at) is False

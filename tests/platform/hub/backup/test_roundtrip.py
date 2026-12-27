@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 from collections.abc import Generator, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -33,7 +33,6 @@ from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
-    "audit_count_cursor": [("(1,0)",)],
     "github_delivery_relay": [("(1,0,)",)],
     "gh_position": [
         ('(compare_pull,0,,,,f,,,,,,t,0,0,"")',),
@@ -49,10 +48,11 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
-place of its newest figures from `20261224221700_subscription_newest`), the cursor of the audit's counts before the
-first row (migration `20261226113000_audit_counts`), and the finished cursor of the fill of the membership spans
-(migration `20261227003000_org_member_span_fill_seed`)."""
-assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
+place of its newest figures from `20261224221700_subscription_newest`), and the finished cursor of the fill of the
+membership spans (migration `20261227003000_org_member_span_fill_seed`)."""
+COUNTED_AUDIT = ("audit_count", "audit_prefix_count", "audit_count_cursor")
+"""The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor."""
+assert {*SEEDED_EXCLUDED_ROWS, "audit_count_cursor"} == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
@@ -122,8 +122,13 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
     the estate has open sessions, one of them on a VM), the source's numbers of the operations and its figures per
     session for their tables (non-empty as well), the source's rows for a refilled table (non-empty: the estate
-    has a stored subscription address and a row of token use), else the seeded rows."""
-    if table in RECOUNTED_OPERATIONS:
+    has a stored subscription address and a row of token use) and its counts of the audit, else the seeded rows. No
+    change waits for a fold."""
+    if table.endswith("_delta"):
+        assert table_rows(target, table) == [], table
+    if table in COUNTED_AUDIT:
+        assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table in RECOUNTED_OPERATIONS:
         kept = operation_numbers(source)
         assert kept != [], table
         assert operation_numbers(target) == kept, table
@@ -178,10 +183,23 @@ def test_every_exported_table_holds_rows_of_the_estate(estate: Estate) -> None:
     assert {item["table"] for item in lines(data)[1:-1]} == {rule.table for rule in RULES}
 
 
+def assert_agents_revoked(target: HubDatabase, source: HubDatabase, at: datetime) -> None:
+    """Every agent of `source` is there, revoked at `at` and without its sealed identity."""
+    agents = "SELECT id, user_id, state, bundle_ct, revoked_at FROM hub.agent ORDER BY id"
+    with target.admin() as connection:
+        restored_agents = connection.execute(agents).fetchall()
+    with source.admin() as connection:
+        source_agents = connection.execute(agents).fetchall()
+    assert [row[:2] for row in restored_agents] == [row[:2] for row in source_agents]
+    assert {row[2:] for row in restored_agents} == {("revoked", None, at)}
+
+
 def test_restore_of_every_org_reproduces_every_table(
     estate: Estate, migrated_db: HubDatabase, target: HubDatabase
 ) -> None:
     files = [estate.export(), estate.export(estate.other_org)]
+    with migrated_db.admin() as connection:  # the source's audit counted to its last row, as the restore counts its own
+        connection.execute("SELECT hub.audit_count_fold(2147483647)")
     count = restored(target, files)
     assert count == len({(item["table"], str(item["row"])) for data in files for item in lines(data)[1:-1]})
     changed_on_export = {
@@ -232,13 +250,7 @@ def test_restore_of_every_org_reproduces_every_table(
         numbers = connection.execute("SELECT removed_seq FROM hub.metric_rollup_removed ORDER BY 1").fetchall()
     assert len(numbers) == len({number for (number,) in numbers}) >= 2
     # agents are restored revoked and without their sealed identity (decisions KOR-24 item 16)
-    agents = "SELECT id, user_id, state, bundle_ct, revoked_at FROM hub.agent ORDER BY id"
-    with target.admin() as connection:
-        restored_agents = connection.execute(agents).fetchall()
-    with migrated_db.admin() as connection:
-        source_agents = connection.execute(agents).fetchall()
-    assert [row[:2] for row in restored_agents] == [row[:2] for row in source_agents]
-    assert {row[2:] for row in restored_agents} == {("revoked", None, estate.hub.clock())}
+    assert_agents_revoked(target, migrated_db, estate.hub.clock())
     # every ceremony of an owner comes back (rule E-66: by its user, its pairing's user or its invitation; one with
     # none of them in no export) without its secrets: zeros, a hub value only where one was set (so the recovery
     # readers classify it as before), `used_at` as it was, and expired

@@ -26,7 +26,7 @@ from .run10_kit import R10, no_pushes, run10, world
 from .test_objects import client, counted
 
 ZERO = "0" * 40
-A, B, C = "a" * 40, "b" * 40, "c" * 40
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 CAPS = b"report-status delete-refs ofs-delta object-format=sha1"
 
 
@@ -320,19 +320,95 @@ def in_double(start_github: Any, body: Any) -> GitHub:
     return github
 
 
-def test_a_ref_left_behind_is_deleted_once_it_is_stale(start_github: Any) -> None:
+def test_a_ref_left_behind_is_deleted_once_it_is_stale(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a ref this daemon has seen for `STALE_S` goes: the time in the name of another one is of another device,
+    whose clock may be hours behind while its transfer runs."""
+    now = [100.0]
+    monkeypatch.setattr(gitsend, "clock", lambda: now[0])
+
     async def body(github: GitHubClient, found: Any) -> None:
-        tip, now = found.refs["refs/heads/main"], int(github.wall() * 1000)
-        stale, young = ids.uuid7(now - 3_700_000), ids.uuid7(now - 1000)
-        found.refs |= {f"{gitsend.TRANSFER}{name}": tip for name in (stale, young, "no-id")}
+        tip, wall = found.refs["refs/heads/main"], int(github.wall() * 1000)
+        running, late = ids.uuid7(wall - 90_000_000), ids.uuid7(wall)
+        found.refs |= {f"{gitsend.TRANSFER}{name}": tip for name in (running, "no-id")}
         tree = gitobj.tree_content([])
         named = gitobj.object_sha("tree", tree)
-        async with gitsend.held(github, REPO, named, [("tree", tree)], [tip]) as failed:
+
+        async def transfer() -> set[str]:
+            async with gitsend.held(github, REPO, named, [("tree", tree)], [tip]) as failed:
+                assert failed is None
+            return {ref.removeprefix(gitsend.TRANSFER) for ref in found.refs if ref.startswith(gitsend.TRANSFER)}
+
+        assert await transfer() == {running, "no-id"}
+        found.refs[gitsend.TRANSFER + late] = tip
+        now[0] += gitsend.STALE_S - 1
+        assert await transfer() == {running, late, "no-id"}
+        now[0] += 1
+        assert await transfer() == {late, "no-id"}
+        del found.refs[gitsend.TRANSFER + late]
+        assert await transfer() == {"no-id"}
+        assert github.cache.transfers == {}  # what is gone is forgotten
+
+    in_double(start_github, body)
+
+
+def test_a_cancelled_push_leaves_no_ref_behind(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daemon stops while the push is out: GitHub took it, its answer is not awaited any more."""
+
+    async def body(github: GitHubClient, found: Any) -> None:
+        tree = gitobj.tree_content([])
+        real, calls = GitHubClient.receive_pack, 0
+
+        async def cancelled(self: Any, *args: Any) -> int:
+            nonlocal calls
+            calls += 1
+            done = await real(self, *args)
+            if calls == 1:
+                assert [ref for ref in found.refs if ref.startswith(gitsend.TRANSFER)]
+                raise asyncio.CancelledError
+            return done
+
+        monkeypatch.setattr(GitHubClient, "receive_pack", cancelled)
+        with pytest.raises(asyncio.CancelledError):
+            async with gitsend.held(github, REPO, gitobj.object_sha("tree", tree), [("tree", tree)], []):
+                raise AssertionError("the push did not end")
+        assert not [ref for ref in found.refs if ref.startswith(gitsend.TRANSFER)]
+
+    in_double(start_github, body)
+
+
+def test_a_removal_that_hangs_holds_up_nothing(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(github: GitHubClient, found: Any) -> None:
+        tree = gitobj.tree_content([])
+        async with gitsend.held(github, REPO, gitobj.object_sha("tree", tree), [("tree", tree)], []) as failed:
             assert failed is None
-            [mine] = [ref for ref in found.refs if ref.startswith(gitsend.TRANSFER)][3:]
-            assert found.objects.commit(found.refs[mine]).tree == named
-        left = {ref.removeprefix(gitsend.TRANSFER) for ref in found.refs if ref.startswith(gitsend.TRANSFER)}
-        assert left == {young, "no-id"}
+
+            async def hangs(*_args: Any) -> int:
+                await asyncio.sleep(60)
+                return 0
+
+            monkeypatch.setattr(gitsend, "DROP_S", 0.01)
+            monkeypatch.setattr(GitHubClient, "receive_pack", hangs)
+
+    in_double(start_github, body)
+
+
+def test_more_content_than_one_push_takes_is_not_sent(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(github: GitHubClient, found: Any) -> None:
+        before = dict(found.refs)
+        monkeypatch.setattr(gitsend, "CONTENT_LIMIT", 3)
+        async with gitsend.held(github, REPO, A, [("blob", b"ab"), ("blob", b"cd")], []) as failed:
+            assert failed == "too large"
+            assert found.refs == before
+
+    in_double(start_github, body)
+
+
+def test_a_large_body_is_sent_in_pieces(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(github: GitHubClient, found: Any) -> None:
+        monkeypatch.setattr(github_client, "GIT_PIECE_BYTES", 16)
+        tree = gitobj.tree_content([])
+        async with gitsend.held(github, REPO, gitobj.object_sha("tree", tree), [("tree", tree)], []) as failed:
+            assert failed is None
 
     in_double(start_github, body)
 
@@ -391,6 +467,61 @@ def test_without_the_parent_s_listing_nothing_is_sent(monkeypatch: pytest.Monkey
     assert asyncio.run(main(httpx.Response(404, json={}))) is None
     cut = {"sha": A, "tree": [], "truncated": True}
     assert asyncio.run(main(httpx.Response(200, json=cut))) is None
+
+
+def test_more_content_than_one_push_takes_is_not_read_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three new files, of which two reach the limit: the third is not read, and the commit goes over REST."""
+    before = {"y": (gitobj.FILE_MODE, D)}
+    new = {"a": A, "b": B, "c": C}
+    entries = [{"path": name, "mode": gitobj.FILE_MODE, "type": "blob", "sha": sha} for name, sha in new.items()]
+    after = {**before, **{name: (gitobj.FILE_MODE, sha) for name, sha in new.items()}}
+    monkeypatch.setattr(gitsend, "CONTENT_LIMIT", 5)
+    asked: list[str] = []
+
+    async def read(sha: str) -> bytes:
+        asked.append(sha)
+        return b"four"
+
+    async def main() -> Any:
+        tree = {"sha": gitobj.tree_objects(before)[""][0], "tree": listing(before), "truncated": False}
+        async with client(lambda _request: httpx.Response(200, json=tree)) as github:
+            data = {"parent_sha": D, "tree_sha": gitobj.tree_objects(after)[""][0], "entries": entries}
+            return await commit._content(github, "o/r", data, read)
+
+    assert asyncio.run(main()) is None
+    assert asked == [A, B]
+
+
+@pytest.mark.parametrize("pushes", [True, False], ids=["git", "rest"])
+def test_a_commit_keeps_the_empty_directories_of_its_parent(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pushes: bool
+) -> None:
+    """A tree may hold an entry of an empty directory, which no workspace shows: a commit that changes something else
+    keeps it, and so does the next one, which starts from the listing kept here."""
+    github = start_github(world=world())
+    found = repository(github)
+    objects, tip = found.objects, found.refs["refs/heads/main"]
+    empty = TreeEntry("void", gitobj.TREE_MODE, objects.put_tree([]))
+    who = Signature("A", "a@example.com", 1)
+    tree = objects.put_tree([*objects.tree(objects.commit(tip).tree), empty])
+    found.refs["refs/heads/main"] = objects.put_commit(Commit(tree, (tip,), who, who, "m", None))
+
+    async def body(r: R10) -> None:
+        if not pushes:
+            no_pushes(monkeypatch)
+        sid = await r.session()
+        assert (await r.run(sid, "github.checkout", {"repo": REPO})).state == "succeeded"
+        root = r.guest.work(sid) / "repos" / "octo-org" / "hello"
+        for index in range(2):
+            (root / f"new{index}.txt").write_text("new\n")
+            op = await r.run(sid, "github.commit", {"repo": REPO, "branch": "work", "message": f"{index}."})
+            assert op.result is not None, op.answer
+            made = op.result["commit_sha"]
+            assert [path for path, item in objects.walk(objects.commit(made).tree) if item == empty] == ["void"]
+            pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": made})
+            assert pushed.state == "succeeded", pushed.answer
+
+    run10(store_dsn, github, tmp_path, body)
 
 
 def test_the_hidden_blobs_of_a_merge_go_in_one_push(

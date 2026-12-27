@@ -531,7 +531,8 @@ def kept(outcome: str) -> bool:
 
 def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     """The pull request to write as the hub keeps its repository, for an organization the writer acts for and whose
-    scope it may write; else the outcome (`NO_WRITER` without a statement, `NOT_COORDINATED`, `refused:not_found`)."""
+    scope it may write; else the outcome (`NO_WRITER` without a statement, `NOT_COORDINATED`, `held:scope_unknown`,
+    `refused:not_found`)."""
     acting = ready(writer)
     if not acting:
         return NO_WRITER
@@ -541,7 +542,10 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     if not mine:
         return NOT_COORDINATED
     org, name = mine[0]
-    if not writer.permits(org, name):
+    permitted = writer.permission(org, name)
+    if permitted is None:
+        return _code(HELD, "scope_unknown")  # GitHub did not answer for its account yet (ADR-2842): the note stays
+    if not permitted:
         return "refused:not_found"
     return Target(repo=name, number=noted.number, org=org)
 

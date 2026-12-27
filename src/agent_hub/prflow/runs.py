@@ -7,9 +7,9 @@ write:
 - `ci_cancel`: the runs of a light workflow still going that come from the pull request's own branch (`_branch`) and
   name no other pull request; none while another open pull request has that branch or is at the same commit, whose
   checks they are as well (`head_shared`). A heavy suite, a visual update or another run a person started keeps going:
-  the mirror keeps no actor, so a run of the event `workflow_dispatch` is cancelled only when the hub's own records
-  prove that the hub started it (`started`), else left running (`run_starter`), as is one whose event the mirror does
-  not know (`run_unread`);
+  GitHub names no run when it accepts a dispatch and the mirror keeps no actor, so nothing kept says who started a run
+  of the event `workflow_dispatch`; every one is left running (`run_starter`), also one the hub started itself, as is
+  one whose event the mirror does not know (`run_unread`);
 - `ci_rerun`: the red runs of a light workflow that belong to this pull request, at their first attempt only: a run that
   a person, a session or the CI already re-ran is never re-run a second time by the hub;
 - `ci_approve`: the runs GitHub holds that are proven to be this pull request's (`_unproven`), but one a newer run of
@@ -23,10 +23,11 @@ others, is left alone.
 base (`base_moved`), come from a named fork (`no_head_repo`) and be the only open one of that fork's branch
 (`head_shared`). Of a held run the kept data must then prove, in this order: where it comes from (`run_unread`), an
 event `pull_request` (`run_event`), exactly the branch (`run_branch`) and the fork (`run_fork`), the initial attempt
-(`run_attempt`), made no earlier than the pull request (`run_before_pull`), and its link: it names exactly this pull
+(`run_attempt`), made no earlier than the pull request (`run_before_pull`) nor than its last reopening or change of the
+base, also when the head stayed the same (`run_before_cycle`), and its link: it names exactly this pull
 request with its head and its base's current commit (`run_link` otherwise), or it names none - as GitHub mostly answers
 for a fork - and no pull request of the same branch and head ended since this one was made, whose run it may be
-(`run_other_pull`), neither a reopening nor a change of the base followed it (`run_before_cycle`) and the base only
+(`run_other_pull`), and the base only
 moved by pushes that were not forced since (`base_history`, `hub.core_branch.linear_since`). What is not proven is not
 approved, and `Selection.refused` names why: a proven run is approved all the same, and a held run of another event,
 branch or fork is another pull request's, named only when no run of this one was found.
@@ -48,8 +49,10 @@ BEHIND = frozenset({"head_moved", "base_moved"})
 """The refusals of a pull request the mirror keeps at another state, head or base than the reader: the live job asks
 again later (`live._picked`)."""
 DISPATCHED = "workflow_dispatch"
-STARTED_BEFORE, STARTED_AFTER = timedelta(seconds=5), timedelta(seconds=60)
-"""How long before the hub's claim of a start and after its outcome GitHub's time of the run may lie (two clocks)."""
+CLOCKS = timedelta(seconds=5)
+"""How long before the hub's claim of a start GitHub's time of its run may lie (two clocks, `begun`)."""
+KNOWN_AFTER = timedelta(seconds=120)
+"""How long after a write the mirror, current as it is, knows what became of it (`closed`)."""
 SETTLE = timedelta(seconds=60)
 """How long after the newest run of the head an approval waits, since GitHub makes the runs of a head one by one."""
 FOREIGN = frozenset({"run_event", "run_branch", "run_fork"})
@@ -100,32 +103,25 @@ def _paths(workflows: Collection[str]) -> frozenset[str]:
     return frozenset(f".github/workflows/{name}" for name in workflows)
 
 
-def closed(starts: Sequence[tuple[datetime, datetime]], now: datetime) -> bool:
-    """Every start of the hub is so long ago that the mirror, current as it is, knows its runs (`started`)."""
-    return all(now > ended + 2 * STARTED_AFTER for _, ended in starts)
+def closed(tried: Sequence[tuple[datetime, datetime]], now: datetime) -> bool:
+    """Every attempt of `tried`, its claim and its outcome, is so long ago that the mirror knows what it did."""
+    return all(now > ended + KNOWN_AFTER for _, ended in tried)
 
 
-def started(found: PullRuns, starts: Sequence[tuple[datetime, datetime]]) -> frozenset[int]:
-    """The dispatched runs of the head the hub started itself, from its own records alone: `starts` are the claim and
-    the outcome `done` of each start of the light checks of the head, for which GitHub accepted one dispatch per
-    workflow.
-    The one run of a workflow made in that time is the hub's; of two, neither is proven."""
-    proven: set[int] = set()
-    for begun, ended in starts:
-        inside: dict[str | None, list[int]] = {}
-        for run in found.runs:
-            made = run.created_at
-            if run.event == DISPATCHED and made is not None and begun - STARTED_BEFORE <= made <= ended + STARTED_AFTER:
-                inside.setdefault(run.workflow_file, []).append(run.id)
-        proven.update(ids[0] for ids in inside.values() if len(ids) == 1)
-    return frozenset(proven)
+def begun(found: PullRuns, workflows: Collection[str], since: datetime) -> tuple[str, ...]:
+    """The files of `workflows` a start since `since` may have reached, although GitHub's answer to it is not known: a
+    dispatched run of the head exists, whatever became of it. A run whose event, time or workflow the mirror does not
+    know counts as one, so a workflow is started again only when the mirror shows that nothing started."""
+    seen = {
+        run.workflow_file
+        for run in found.runs
+        if run.event in (DISPATCHED, None) and (run.created_at is None or run.created_at >= since - CLOCKS)
+    }
+    return tuple(name for name in workflows if None in seen or seen & _paths((name,)))
 
 
-def cancelled(
-    found: PullRuns, number: int, workflows: Collection[str], hub_started: Collection[int] = frozenset()
-) -> Selection:
-    """The going runs of the light workflows `workflows` (module docstring), of the dispatched ones only `hub_started`
-    (`started`)."""
+def cancelled(found: PullRuns, number: int, workflows: Collection[str]) -> Selection:
+    """The going runs of the light workflows `workflows`, never a dispatched one (module docstring)."""
     files = _paths(workflows)
     going = [
         run
@@ -137,18 +133,18 @@ def cancelled(
     ]
     if going and (found.shared or found.beside):
         return Selection((), HEAD_SHARED)
-    left = {run.id: _not_ours(run, hub_started) for run in going}
+    left = {run.id: _not_ours(run) for run in going}
     return Selection(
         tuple(ident for ident, code in left.items() if code is None),
         next((code for code in left.values() if code is not None), None),
     )
 
 
-def _not_ours(run: Run, hub_started: Collection[int]) -> str | None:
+def _not_ours(run: Run) -> str | None:
     """Why a going light run of the head is left running although the head is gone; None for one to cancel."""
     if run.event is None:
         return "run_unread"
-    return "run_starter" if run.event == DISPATCHED and run.id not in hub_started else None
+    return "run_starter" if run.event == DISPATCHED else None
 
 
 def rerun(found: PullRuns, number: int, workflows: Collection[str]) -> Selection:
@@ -194,14 +190,15 @@ def _unproven(found: PullRuns, run: Run, target: Target, linear_since: datetime 
     for failed, code in checks:
         if failed:
             return code
+    made = run.created_at
+    # a link names the pull request, never its open cycle: a run from before a reopening stays that cycle's
+    if made is None or (found.changed_at is not None and found.changed_at > made):
+        return "run_before_cycle"
     if run.linked_numbers:
         named = (run.linked_numbers, run.linked_head_sha, run.linked_base_sha)
         return None if named == ((target.number,), target.head_sha, found.base_sha) else "run_link"
     if found.past:
         return "run_other_pull"
-    made = run.created_at
-    if made is None or (found.changed_at is not None and found.changed_at > made):
-        return "run_before_cycle"
     return None if linear_since is not None and linear_since <= made else BASE_HISTORY
 
 

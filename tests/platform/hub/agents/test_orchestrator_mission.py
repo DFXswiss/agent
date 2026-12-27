@@ -1,11 +1,11 @@
 """The mission of a user's orchestrators and the rights each duty needs (ADR-2807, KONZEPT E-91).
 
 `docs/platform/orchestrator-mission.md` is the matrix: per duty its needs - `op <type>`, an operation type of the
-hosted orchestrator's profile, and `tool <command>`, a command of the agent tool that runs in its session - and, under
-`Open`, a need another pull request still builds. This test fails when a duty is missing, when a duty lacks one of its
-needs, and when a need that must not be granted is granted. It also holds the bounds of a prompt injection the ADR
-states: what the session reads can never reach a commit, a merge past the hub, the web, a mailbox, a secret or a
-person's own step.
+hosted orchestrator's profile, and `tool <command>`, a command of the agent tool that runs in its session. This test
+fails when a duty is missing, when a duty lacks one of its needs, when a field is none of the known ones (no need may
+stand there as still open), and when a need that must not be granted is granted. It also holds the bounds of a prompt
+injection the ADR states: what the session reads can never reach a commit, a merge past the hub, the web, a mailbox, a
+secret or a person's own step.
 """
 
 from __future__ import annotations
@@ -28,24 +28,23 @@ ADR = MATRIX.parent / "adr" / "2807-both-orchestrators-of-a-user-have-the-same-m
 
 DUTY_RE = re.compile(r"^### (D\d+): (\S.*)$", re.MULTILINE)
 NEED_RE = re.compile(r"`(op|tool) ([a-z_.\- ]+)`")
-PULL_RE = re.compile(r"\]\(https://github\.com/DFXswiss/agent/pull/\d+\)")
 FIELDS = ("Duty", "Needs", "Before", "Closed by")
 
 MISSION = {
-    "D1": {"op github.list_pull_requests", "tool pr list", "tool task list"},
-    "D2": {"tool task overview", "tool mission watch list", "tool mission passes show"},
+    "D1": {"op github.list_pull_requests", "tool pr list", "tool task list", "tool mission show"},
+    "D2": {"tool task overview", "tool mission watch add", "tool mission watch list", "tool mission passes show"},
     "D3": {"op github.get_checks", "op github.get_job_logs", "tool task prompt", "tool task create"},
-    "D4": {"op github.get_checks"},
+    "D4": {"op github.get_checks", "tool workflow-run start"},
     "D5": {"tool task show", "tool task prompt"},
-    "D6": {"op github.get_pull_request", "op github.list_reviews", "tool task prompt"},
-    "D7": {"op github.comment"},
+    "D6": {"op github.get_pull_request", "op github.list_reviews", "tool task prompt", "tool mission lead list"},
+    "D7": {"op pull.note", "op pull.note_list", "op github.comment"},
     "D8": {"tool task overview", "tool session stop", "tool session interrupt"},
     "D9": {"tool task close"},
     "D10": {"tool pr merge", "tool pr ready"},
-    "D11": {"op github.update_pull_request"},
+    "D11": {"op github.update_pull_request", "tool workflow-run start", "tool workflow-run rerun"},
     "D12": {"op github.create_issue", "op github.update_issue"},
     "D13": {"tool mission show", "tool mission set", "tool mission instructions add"},
-    "D14": set(),
+    "D14": {"tool mission claim take", "tool mission claim handover", "tool mission claim show"},
     "D15": {"tool telegram ask"},
 }
 """The duties of the mission, each with the needs that must stand in the matrix whatever else changes there: the matrix
@@ -86,28 +85,26 @@ def test_the_matrix_names_every_duty_of_the_mission(matrix: str) -> None:
     assert [duty for duty, _title in DUTY_RE.findall(matrix)] == list(MISSION)
     for duty, wanted in MISSION.items():
         fields = section(matrix, duty)
-        assert all(fields.get(name) for name in FIELDS), duty
+        assert tuple(fields) == FIELDS, duty
         assert wanted <= needs(fields["Needs"]), duty
 
 
 def test_every_need_of_a_duty_is_granted(matrix: str) -> None:
-    """The matrix is true of the code: each need exists and reaches the hosted orchestrator, and each open one names the
-    pull request that builds it."""
+    """The matrix is true of the code: each duty has needs, and each of them exists and reaches the hosted
+    orchestrator."""
     operations, commands = model.BUILTIN[model.ORCHESTRATOR].operations, leaf_commands()
     for duty in MISSION:
-        fields = section(matrix, duty)
-        assert needs(fields["Needs"]) or fields["Needs"] == "none", duty
-        assert lacking(needs(fields["Needs"]), operations, commands) == set(), duty
-        if "Open" in fields:
-            assert needs(fields["Open"]), duty
-            assert PULL_RE.search(fields["Open"]), duty
+        wanted = needs(section(matrix, duty)["Needs"])
+        assert wanted, duty
+        assert lacking(wanted, operations, commands) == set(), duty
 
 
 def test_a_duty_without_its_right_fails(matrix: str) -> None:
     """The guard bites: without one operation type or one command, exactly the duties that need it are lacking."""
     operations, commands = model.BUILTIN[model.ORCHESTRATOR].operations, leaf_commands()
-    comment = needs(section(matrix, "D7")["Needs"])
-    assert lacking(comment, operations - {"github.comment"}, commands) == {"op github.comment"}
+    blocker = needs(section(matrix, "D7")["Needs"])
+    assert lacking(blocker, operations - {"pull.note"}, commands) == {"op pull.note"}
+    assert lacking(blocker, operations - {"github.comment"}, commands) == {"op github.comment"}
     merge = needs(section(matrix, "D10")["Needs"])
     assert lacking(merge, operations, commands - {("pr", "merge")}) == {"tool pr merge"}
     # a command that exists but is refused in a session is no right either
@@ -119,7 +116,7 @@ def test_each_operation_of_the_orchestrator_serves_a_duty_or_its_lookups(matrix:
     """The other direction: no write without a duty that needs it. The lookups of ADR-912 serve every duty."""
     wanted = {need for duty in MISSION for need in needs(section(matrix, duty)["Needs"])}
     used = {need.removeprefix("op ") for need in wanted if need.startswith("op ")}
-    assert model.ORCHESTRATOR_WRITES <= used <= model.ORCHESTRATOR_OPERATIONS
+    assert model.ORCHESTRATOR_WRITES | model.ORCHESTRATOR_NOTES <= used <= model.ORCHESTRATOR_OPERATIONS
 
 
 # ADR-2807 section 4: what a text the orchestrator reads can never reach, whatever the model makes of it.

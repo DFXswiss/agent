@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_doubles.github import appjwt
 from agent_doubles.github.repos import SeedError, World
+from agent_runner.github import rebase
 
 from .conftest import TOKEN
 
@@ -408,6 +409,40 @@ def test_a_draft_change_needs_pull_requests_and_contents_write(gh: Any) -> None:
     both = token_of(gh, {"permissions": {"pull_requests": "write", "contents": "write"}})
     done = gh.api("POST", "/graphql", ready, token=both).json()
     assert done["data"]["markPullRequestReadyForReview"]["pullRequest"]["isDraft"] is False
+
+
+def test_update_refs_needs_contents_write_and_a_fork(gh: Any) -> None:
+    """The mutation is part of the double for the branch of a fork, where GitHub takes no push of the runner."""
+    node = gh.get(f"/repos/{REPO}", token=token_of(gh))["node_id"]
+    head = gh.get(f"/repos/{REPO}/git/ref/heads/main", token=token_of(gh))["object"]["sha"]
+    values = {"repository": node, "name": "refs/heads/main", "before": head, "after": head}
+    body = {"query": rebase.MOVE, "variables": values}
+    reads = token_of(gh, {"permissions": {"contents": "read"}})
+    assert gh.api("POST", "/graphql", body, token=reads).json()["errors"][0]["type"] == "FORBIDDEN"
+    writes = token_of(gh, {"permissions": {"contents": "write"}})
+    assert gh.api("POST", "/graphql", body, token=writes).json()["errors"][0]["type"] == "UNPROCESSABLE"
+
+
+def test_a_tree_made_from_another_keeps_its_empty_directories(gh: Any) -> None:
+    """As git does: an empty directory stays until an entry removes, fills or replaces it."""
+
+    def tree(entries: list[dict[str, Any]], base: str | None = None) -> str:
+        body = {"tree": entries, **({} if base is None else {"base_tree": base})}
+        made = gh.api("POST", f"/repos/{REPO}/git/trees", body)
+        assert made.status == 201, made.body
+        return str(made.json()["sha"])
+
+    def paths(sha: str) -> list[str]:
+        return [item["path"] for item in gh.get(f"/repos/{REPO}/git/trees/{sha}?recursive=1")["tree"]]
+
+    folder: dict[str, Any] = {"mode": "040000", "type": "tree"}
+    file = {"mode": "100644", "type": "blob", "content": "x"}
+    base = tree([{"path": "f", **file}, {"path": "d/void", **folder, "sha": tree([])}])
+    assert paths(base) == ["d", "d/void", "f"]
+    assert paths(tree([{"path": "g", **file}], base)) == ["d", "d/void", "f", "g"]
+    assert paths(tree([{"path": "d/void/x", **file}], base)) == ["d", "d/void", "d/void/x", "f"]
+    assert paths(tree([{"path": "d/void", **folder, "sha": None}], base)) == ["f"]
+    assert paths(tree([{"path": "e", **folder, "sha": base}])) == ["e", "e/d", "e/d/void", "e/f"]
 
 
 def test_a_commit_of_the_app_without_author_is_signed_by_github_and_with_one_unsigned(gh: Any) -> None:

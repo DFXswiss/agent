@@ -6,12 +6,21 @@
 // one line per person (the largest first) and one per access kind. The hub sums every figure; the browser sums nothing:
 // it asks for the span of the range switch (`hoursWindow`, the hours of the viewer's clock), draws one series per line
 // of the chosen split, stacked, and shows the hub's totals.
-import { formatTime } from '../encoding/time';
 import type { ChartData } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import { type Hour, browserOffset, hoursWindow, type HoursWindow, zoneMinute, type ZoneOffset } from './hours';
+import {
+  type Hour,
+  browserOffset,
+  hoursQuery,
+  hoursWindow,
+  type HoursWindow,
+  preparedOf,
+  requestHours,
+  zoneMinute,
+  type ZoneOffset,
+} from './hours';
 import type { HistoryRange } from './summary';
 
 /** The access kinds of the hub (`agent_hub.subscriptions.tokens.ACCESS`), in its order. */
@@ -42,6 +51,8 @@ export interface WorkspaceHours {
   readonly peopleRest: WorkspaceRest | null;
   /** The same for the access kinds. */
   readonly categoriesRest: WorkspaceRest | null;
+  /** False while the hub still sums hours of the span (`Hours.prepared`). */
+  readonly prepared: boolean;
 }
 
 /** The hub's sum of the lines of a split beyond its first `SERIES - 1` (`people_rest`, `categories_rest`). */
@@ -66,15 +77,9 @@ export interface WorkspacePart {
   readonly tokens: readonly number[];
 }
 
-/** The target of the read of `window` for the organization `org`. */
-export function workspaceHoursTarget(org: string, window: HoursWindow): string {
-  const query = new URLSearchParams({
-    since: formatTime(window.since),
-    until: formatTime(window.until),
-    minute: String(window.minute),
-  });
-  return `/v1/orgs/${encodeURIComponent(org)}/usage/hours?${query.toString()}`;
-}
+/** The target of the read of `window` for the organization `org` (`partial`: `hoursQuery`). */
+export const workspaceHoursTarget = (org: string, window: HoursWindow, partial = true): string =>
+  `/v1/orgs/${encodeURIComponent(org)}/usage/hours?${hoursQuery(window, partial)}`;
 
 const isCount = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -135,6 +140,7 @@ export function parseWorkspaceHours(body: unknown): WorkspaceHours {
     categories: body.categories.map((line: unknown) => lineOf(line, 'category', order, isAccess)),
     peopleRest: restOf(body.people_rest, order),
     categoriesRest: restOf(body.categories_rest, order),
+    prepared: preparedOf(body.prepared),
   };
 }
 
@@ -147,7 +153,7 @@ export async function loadWorkspaceHours(
   offset: ZoneOffset = browserOffset,
 ): Promise<WorkspaceHours> {
   const window = hoursWindow(range, now, zoneMinute(now, offset));
-  return parseWorkspaceHours(await context.client.request('GET', workspaceHoursTarget(org, window)));
+  return parseWorkspaceHours(await requestHours(context, (partial) => workspaceHoursTarget(org, window, partial)));
 }
 
 /** The key of a series (its metric): the split and the line's key. */
