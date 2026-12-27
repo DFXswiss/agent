@@ -170,9 +170,9 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_results_check.py": "dac67212cc70c50c06a79a854fcc00395d93f535fcf6ea2ba9608b7d9479e2e9",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "4c3e77eb3189b9f5fd192bb600bc8806f8712f733d479fa8e839eedebb2c3ab4",
-    "scripts/list_entries.py": "cd89ffda42a74eb8966cedfb36ac1a27114cfbbc756c3e553864984c496ef438",
+    "scripts/list_entries.py": "6a7c6f6054768892c6da056fcb20f0875eafc1be1afed6a0f98c256a8d10874d",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "a80313baf50cce863ae847f660ec6072c56fd21c503c144955f39f440d8876ad",
+    "scripts/response_times.py": "a8058766d6f6dd9fbf1d40bd7cd97ca18f027dc29b41dd8c70aa8d54f325db41",
     "scripts/response_times_check.py": "596dcfb8950e87a53fe486503a56ddcbebb662c00ff38f740607b36659027464",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
@@ -6163,6 +6163,11 @@ CANCEL_EXCEPTIONS_RULE = (
 """A review of another repository of the rule: the cancellers' exceptions, all five, where the cancel rule is stated
 (the fifth is the path filter of ADR-957, addendum "No canceller run on a release commit": no loss of coverage stays
 unstated)."""
+MEASURING_EXCEPTION_RULE = (
+    "The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the "
+    "head it wrote itself, without any review"
+)
+"""ADR-2852 points 16 and 17, in the same words in CONTRIBUTING and ADR-902."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -6172,9 +6177,10 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per "
         "push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its "
         "runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end;",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
+        "The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
         "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
         "keep their light checks without a Review 1 comment.",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
         # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
         "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
@@ -6208,17 +6214,20 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
-        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
+        "measuring run wrote gets them from the hub without a review "
+        "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
         "a newer commit cancels everything of the older one at once (apart from the five cases of section 1 point 3; a "
         "heavy suite a person started by hand on develop, staging or main runs to its end);",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests",
+        "The first exception to the Review 1 hold: the bot-opened release pull requests",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
-Review 1 hold."""
+one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
+measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
     "The only exception are the bot-opened",

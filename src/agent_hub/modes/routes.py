@@ -15,7 +15,9 @@ ADR-1528).
 
 **Switching off** is open to every writer of the workgroup and every agent of one (a session agent included: off
 fails safe), reason `person` (`session` for a session agent, `modes.choice.session_agent`; the user's hosted
-orchestrator acts for its user, reason `person`, ADR-1528).
+orchestrator acts for its user, reason `person`, ADR-1528). One exception (`stays_on`, ADR-1417 addendum "A session
+leaves the mode on"): a session - by its agent or by the operation `task.mode` - never switches `coordinator` off while
+the task has an open pull request (`403 mode_stays_on`); a person still does.
 
 **The device route** accepts the outcome only for an operation `task.mode` of this task that the calling device
 registered and that is `accepted` or `executing` (the `executing` transition travels through the outbox and may
@@ -40,6 +42,7 @@ from pydantic import StrictBool
 
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Empty, Strict, Uuid7
+from agent_hub.coordinator import store as coordinator
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -88,6 +91,18 @@ def mode_name(text: str) -> str:
     return text
 
 
+def stays_on(connection: Any, task_id: UUID, name: str, reason: str) -> None:
+    """`403 mode_stays_on` for a session that switches the coordinator off while the task has an open pull request
+    (module docstring); a mode that is off already stays an unchanged answer."""
+    if (
+        reason == store.SESSION
+        and name == coordinator.MODE
+        and store.is_on(connection, task_id, name)
+        and coordinator.has_open_pull(connection, task_id)
+    ):
+        raise HubError("mode_stays_on")
+
+
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
     def run() -> T:
         with context.pool.connection() as connection, connection.transaction():
@@ -132,6 +147,7 @@ async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: 
             return Effects()
         row = cast(TaskRow, lock_task(connection, task_id))
         reason = store.SESSION if session_agent(connection, principal) else store.PERSON
+        stays_on(connection, task_id, name, reason)
         effects = Effects()
         if store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason):
             announce(connection, effects, row)
@@ -174,6 +190,7 @@ def sentence(
         choice = Choice(chosen_by=chooser, way=store.SENTENCE, operation_id=operation)
         record, changed = store.switch_on(connection, task, mode, choice, actor=actor, now=now)
     else:
+        stays_on(connection, task_id, name, store.SESSION)
         changed = store.switch_off(
             connection, task, name, actor=actor, now=now, reason=store.SESSION, operation_id=operation
         )

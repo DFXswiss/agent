@@ -1142,6 +1142,8 @@ Inside a platform session the hub refuses the switch (`mode_needs_instruction`):
 `task.mode` with a quote of the person's instruction switches a mode on.
 Your user's hosted orchestrator is the exception (ADR-1528): it acts for its user and switches a mode on with `task
 mode on` when its user asks for it, recorded as chosen by the user (`tool`).
+An agent inside a platform session never switches `coordinator` off while the task has an open pull request
+(`mode_stays_on`): it works on with the mode; your user, you and the hosted orchestrator still switch it off.
 Modes have no settings yet.
 In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
@@ -1898,6 +1900,7 @@ agent-platform github webhook list                        # every GitHub webhook
 agent-platform github webhook retire --id <hook_id>       # end a GitHub webhook at once (operators)
 agent-platform github capacity --hours 24                 # GitHub use per credential and hour against its limit, the margin (admins)
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
+agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
 
 **GitHub with an existing token.**

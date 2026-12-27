@@ -1,5 +1,5 @@
 """`github capacity [--hours N] [--identity ID [--resource R] [--top N]]`: the GitHub consumption of the platform's
-credentials (ADR-1914).
+credentials, and `github quota [--range R]`: what is left of their hourly quota over time (ADR-1914).
 
 - Without `--identity`: `GET /v1/platform/github-capacity?hours=<N>` (1 to 168, default 168) - per identity and
   resource the summary (peak hour, 95th percentile hour, margin at the peak, hours with a hold of a lane a person waits
@@ -9,8 +9,12 @@ credentials (ADR-1914).
   `--top` 1 to 25, default 10; ADR-1914 addendum) - that credential's requests per hour and over the window by
   outcome (what the response cache saved), the top endpoints, callers and tasks, and the share of background work.
 
-The hosted orchestrator runs this command for its user (KONZEPT E-91); no page of the web client reads these routes
-yet (ADR-1914 gap G2). The hub refuses anybody without the platform role (`forbidden`).
+- `github quota`: `GET /v1/platform/github-quota?range=<R>` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`, default `24h`) - per
+  credential with its name the share of the hourly `core` quota left in each step, the current figure and the held
+  requests: the figures of the chart "GitHub quota" of the organization's page.
+
+The hosted orchestrator runs these commands for its user (KONZEPT E-91); no page of the web client reads the capacity
+and the breakdown yet (ADR-1914 gap G2). The hub refuses anybody without the platform role (`forbidden`).
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ HOURS_MAX = 168
 DAY_MAX = 24
 """The hours of a breakdown (the hub's `breakdown.MAX_HOURS`)."""
 TOP_MAX = 25
+RANGES = ("1h", "5h", "24h", "7d", "30d", "90d")
 IDENTITY_RE = re.compile(r"^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$")
 RESOURCE_RE = re.compile(r"^[a-z_]{1,32}$")
 
@@ -70,6 +75,23 @@ def breakdown(
     return dict(answer)
 
 
+def quota(account: Account, range_id: str | None = None) -> dict[str, Any]:
+    """The quota over time (module docstring); `range_id` one of `RANGES`, the hub's default without it."""
+    path = "/v1/platform/github-quota"
+    if range_id is not None:
+        if range_id not in RANGES:
+            raise PlatformError("invalid_argument", field="range")
+        path += f"?range={range_id}"
+    answer = account.call("GET", path)
+    if not isinstance(answer.get("lines"), list) or not isinstance(answer.get("times"), list):
+        raise unverified("response_invalid")
+    return dict(answer)
+
+
+def _quota(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return quota(account, args.range)
+
+
 def _capacity(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if args.identity is not None:
         return breakdown(account, args.identity, resource=args.resource, hours=args.hours, top=args.top)
@@ -92,3 +114,12 @@ def register(tree: Tree) -> None:
     sub.add_argument("--identity", default=None, help="one credential's breakdown, e.g. installation:31")
     sub.add_argument("--resource", default=None, help="the GitHub resource of the breakdown (default core)")
     sub.add_argument("--top", type=int, default=None, help="the largest endpoints, callers and tasks per list (1-25)")
+    left = tree.command(
+        group,
+        "quota",
+        _quota,
+        "what is left of the hourly GitHub quota over time, per App installation and account (admins)",
+        example="agent-platform github quota --range 24h",
+        words="kontingent quota frei rest verlauf left remaining chart held zurueckgehalten",
+    )
+    left.add_argument("--range", default=None, help="the period: 1h, 5h, 24h, 7d, 30d or 90d (default 24h)")

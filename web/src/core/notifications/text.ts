@@ -356,8 +356,8 @@ export function notificationTarget(row: NotificationRow, member = true): string 
   const id = (name: 'org' | 'wg' | 'task' | 'subscription' | 'milestone') => encodeURIComponent(target[name]!);
   switch (target.kind) {
     case 'subscriptions':
-      // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
-      return target.subscription === undefined ? '/subscriptions' : `/subscriptions?login=${id('subscription')}`;
+      // one click opens the subscription's login (and with it a new check for humans) on the list of the subscriptions
+      return target.subscription === undefined ? '/subscriptions' : `/subscriptions/all?login=${id('subscription')}`;
     case 'settings':
       return '/settings';
     case 'org_skills':

@@ -269,11 +269,64 @@ def test_a_dormant_start_of_the_channel_does_no_work_of_the_images(
 
 
 def test_a_failure_of_the_disk_reports_nothing_this_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the lookup of an attempt's image fails, neither `stored` nor a noted refusal goes out for that attempt: a
+    refusal could end a build whose image is complete (Review 2 of #3292); another attempt's refusal still goes out."""
+    looked: list[str] = []
+
     def failing(self: archive.ImageStore, sha256: str) -> int | None:
+        looked.append(sha256)
         raise PermissionError(13, "denied")
 
     monkeypatch.setattr(archive.ImageStore, "size", failing)
-    assert imagerun.due(archive.ImageStore(Path("/nonexistent")), [store()], imagerun.Reports()) == []
+    kept = imagerun.Reports(refusals={(BUILD, 1): archive.IMAGE_MISMATCH, (OTHER_BUILD, 1): archive.OVERSIZED})
+    other = store(id=OTHER_BUILD, state="started", sha256=None, size_bytes=None)
+    found = imagerun.due(archive.ImageStore(Path("/nonexistent")), [store(), other], kept)
+    assert looked == [SHA]
+    assert found == [(OTHER_BUILD, {"event": "refused", "placements": 1, "reason": archive.OVERSIZED})]
+    monkeypatch.undo()
+    found = imagerun.due(archive.ImageStore(Path("/nonexistent")), [store()], kept)  # the lookup works again
+    assert found == [(BUILD, {"event": "refused", "placements": 1, "reason": archive.IMAGE_MISMATCH})]
+
+
+def test_a_wait_starts_when_the_hubs_answer_arrives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait of a `503` with `Retry-After` counts from the answer's arrival, not from the request's start: a slow
+    answer does not shorten it (Review 2 of #3292)."""
+    clock = [100.0]
+
+    class SlowHub(Hub):
+        async def request(self, method: str, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            clock[0] += 10.0  # the answer arrives ten seconds after the request left
+            return await super().request(method, target, body)
+
+    hub = SlowHub(HubRefusal(503, "unavailable", retry_after=5))
+    context = _context(tmp_path, monkeypatch, hub)
+    monkeypatch.setattr(imagerun, "clock", lambda: clock[0])
+    kept = imagerun.Reports()
+    body = {"event": "stored", "placements": 1, "sha256": SHA, "size_bytes": len(DATA)}
+    asyncio.run(imagerun.send(context, kept, BUILD, body, imagerun.clock()))
+    assert kept.waits == {(BUILD, 1, "stored"): 115.0}
+    clock[0] = 114.0
+    asyncio.run(imagerun.send(context, kept, BUILD, body, imagerun.clock()))
+    assert hub.posted == []  # still waiting, nothing sent
+    clock[0] = 115.0
+    asyncio.run(imagerun.send(context, kept, BUILD, body, imagerun.clock()))
+    assert [target for target, _body in hub.posted] == [f"/v1/device/image-builds/{BUILD}/report"]
+    assert kept.waits == {}
+
+
+def test_a_channel_no_longer_provisioned_takes_no_upload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running channel whose TLS material no longer loads drops the uploads it admitted (Review 2 of #3292)."""
+    context = _context(tmp_path, monkeypatch, Hub())
+    try:
+        _step(context, field(store()))
+        channel = buildrun.state_of(context).channel
+        assert channel is not None
+        assert channel.stores == [store()]
+        monkeypatch.setattr(buildseams, "channel_ready", lambda found: False)
+        _step(context, field(store()))
+        assert channel.stores == []
+    finally:
+        _stop(context)
 
 
 def test_the_due_reports_skip_what_is_not_built() -> None:

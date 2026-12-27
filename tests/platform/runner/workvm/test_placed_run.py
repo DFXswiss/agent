@@ -95,8 +95,9 @@ class Ends:
 class FakeHub:
     """The hub's protocol of placed runs in memory (module docstring: simulated)."""
 
-    choose: Callable[[set[str]], str]
-    """The target among the devices not refused for the operation (the test's stand-in for the hub's order)."""
+    choose: Callable[[set[str]], str | None]
+    """The target among the devices not refused for the operation (the test's stand-in for the hub's order); None: no
+    device takes the run now."""
     attempts: dict[str, dict[str, Any]] = field(default_factory=dict)
     by_operation: dict[str, str] = field(default_factory=dict)
     refused: dict[str, set[str]] = field(default_factory=dict)
@@ -114,12 +115,16 @@ class FakeHub:
     on_taken: Callable[[], None] | None = None
     """Called when the source's `T` passes (the test checks what the source recorded by then)."""
     cancels: list[str] = field(default_factory=list)
+    tickets: set[str] = field(default_factory=set)
+    """The tickets the source asked with."""
+    closes: list[str] = field(default_factory=list)
+    """The tickets that were closed."""
 
     def post_for(self, device: str) -> Callable[[str, Mapping[str, Any]], Any]:
         async def post(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
             await asyncio.sleep(0)
             if path == "/v1/device/work-start":
-                return self._poll(device, body)
+                return self._close(body) if body["action"] == "close" else self._poll(device, body)
             if path == "/v1/device/run-placements/report":
                 return self._report(device, body)
             if path == "/v1/device/run-placements/cancel":
@@ -132,12 +137,23 @@ class FakeHub:
 
         return post
 
+    def _close(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The ticket ends with its live attempt, whether its source knew that one or not."""
+        self.closes.append(str(body["ticket"]))
+        attempt = self.attempts.get(self.by_operation.get(str(body["operation_id"]), ""))
+        if attempt is not None and attempt["state"] in ("placed", "accepted", "running"):
+            attempt["state"] = "cancelled"
+        return {"state": "closed"}
+
     def _poll(self, device: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         operation = str(body["operation_id"])
+        self.tickets.add(str(body["ticket"]))
         current = self.by_operation.get(operation)
         ended = current is not None and self.attempts[current]["state"] in ("refused", "lost")
         if current is None or (ended and operation not in self.started):
             target = self.choose(self.refused.get(operation, set()))
+            if target is None:
+                return {"state": "unplaced", "reason": "busy"}
             placement = ids.uuid7()
             self.attempts[placement] = {
                 "placement_id": placement,
@@ -312,6 +328,94 @@ def runs_of(device: Device, placed: Callable[[Any], Any] | None = None) -> Runs:
     )
 
 
+@contextlib.asynccontextmanager
+async def stores(
+    devices: Mapping[str, Device], lifetimes: Mapping[str, Callable[[], Any]] | None = None
+) -> AsyncIterator[None]:
+    """Every device with its store open and its work VMs (`Device.vms`)."""
+    pools = []
+    try:
+        for device in devices.values():
+            db = await open_pool(device.world.dsn)
+            pools.append(db)
+            async with db.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'ready', %s)"
+                    " ON CONFLICT DO NOTHING",
+                    (device.world.image, START),
+                )
+            device.vms = WorkVms(device.world.deps(db))
+            device.vms.deps.default_cpus = lambda: 1  # the hub's default size in the device state (KONZEPT E-84)
+            if lifetimes is not None and device.id in lifetimes:
+                device.vms.deps.run_lifetime = lifetimes[device.id]
+        yield
+    finally:
+        for db in pools:
+            await db.close()
+
+
+def target_of(devices: Mapping[str, Device], hub: FakeHub, device_id: str, runs: Runs) -> Target:
+    """The device as a target over its `runs`."""
+    keys = {found: device.keys() for found, device in devices.items()}
+    device = devices[device_id]
+    return Target(
+        device=device_id,
+        runs=runs,
+        post=hub.post_for(device_id),
+        client=CLIENT,
+        peer_keys=lambda peer, _org: keys.get(peer),
+        kem=device.kem,
+        signing=device.signing,
+        scratch=device.world.tmp,
+        log=device.world.logs.append,
+        connect=hub.connect,
+        pause=0.01,
+        report_seconds=0.05,
+    )
+
+
+@contextlib.asynccontextmanager
+async def placing(
+    devices: Mapping[str, Device],
+    hub: FakeHub,
+    source: str = DEVICE_A,
+    targets: dict[str, Target] | None = None,
+) -> AsyncIterator[Source]:
+    """Every device as a target that follows its orders at `hub` (`targets`: these alone, which the test may replace
+    meanwhile); the source of the runs of `source`."""
+    keys = {device_id: device.keys() for device_id, device in devices.items()}
+    if targets is None:
+        targets = {device_id: target_of(devices, hub, device_id, runs_of(devices[device_id])) for device_id in devices}
+    origin = devices[source]
+
+    async def reconcile() -> None:
+        while True:
+            for device_id, target in list(targets.items()):
+                target.follow(hub.orders(device_id))
+            await asyncio.sleep(0.01)
+
+    loop = asyncio.ensure_future(reconcile())
+    try:
+        yield Source(
+            device=source,
+            post=hub.post_for(source),
+            client=CLIENT,
+            peer_keys=lambda device, _org: keys.get(device),
+            kem=origin.kem,
+            signing=origin.signing,
+            log=origin.world.logs.append,
+            connect=hub.connect,
+            poll=0.01,
+            follow_poll=0.01,
+        )
+    finally:
+        loop.cancel()
+        for target in targets.values():
+            for task in target.tasks.values():
+                task.cancel()
+        await asyncio.sleep(0.05)
+
+
 def play(
     devices: dict[str, Device],
     hub: FakeHub | None,
@@ -328,85 +432,25 @@ def play(
     `lifetimes`: the hub's run VM lifetime (ADR-1849) per device, else none."""
 
     async def main() -> dict[str, Any]:
-        pools = []
-        for device in devices.values():
-            db = await open_pool(device.world.dsn)
-            pools.append(db)
-            async with db.connection() as conn:
-                await conn.execute(
-                    "INSERT INTO runner.workvm_image (name, state, built_at) VALUES (%s, 'ready', %s)"
-                    " ON CONFLICT DO NOTHING",
-                    (device.world.image, START),
-                )
-            device.vms = WorkVms(device.world.deps(db))
-            device.vms.deps.default_cpus = lambda: 1  # the hub's default size in the device state (KONZEPT E-84)
-            if lifetimes is not None and device.id in lifetimes:
-                device.vms.deps.run_lifetime = lifetimes[device.id]
-        try:
-            keys = {device_id: device.keys() for device_id, device in devices.items()}
+        async with stores(devices, lifetimes):
             if no_source:
                 return await runs_of(devices[source], lambda _context: None).execute(ctx(operation, params))
             if hub is None:
                 return await runs_of(devices[source]).execute(ctx(operation, params))
-            targets = {
-                device_id: Target(
-                    device=device_id,
-                    runs=runs_of(device),
-                    post=hub.post_for(device_id),
-                    client=CLIENT,
-                    peer_keys=lambda device, _org: keys.get(device),
-                    kem=device.kem,
-                    signing=device.signing,
-                    scratch=device.world.tmp,
-                    log=device.world.logs.append,
-                    connect=hub.connect,
-                    pause=0.01,
-                    report_seconds=0.05,
-                )
-                for device_id, device in devices.items()
-            }
-            origin = devices[source]
-            placed = Source(
-                device=source,
-                post=hub.post_for(source),
-                client=CLIENT,
-                peer_keys=lambda device, _org: keys.get(device),
-                kem=origin.kem,
-                signing=origin.signing,
-                log=origin.world.logs.append,
-                connect=hub.connect,
-                poll=0.01,
-                follow_poll=0.01,
-            )
+            async with placing(devices, hub, source) as placed:
+                runs = runs_of(devices[source], lambda _context: FailingSource() if failing_source else placed)
 
-            async def reconcile() -> None:
-                while True:
-                    for device_id, target in targets.items():
-                        target.follow(hub.orders(device_id))
-                    await asyncio.sleep(0.01)
+                async def cancel() -> None:
+                    assert cancel_after is not None
+                    await asyncio.sleep(cancel_after)
+                    runs.cancel(reason="session_ended", session_id=session().id)
 
-            loop = asyncio.ensure_future(reconcile())
-            runs = runs_of(origin, lambda _context: FailingSource() if failing_source else placed)
-
-            async def cancel() -> None:
-                assert cancel_after is not None
-                await asyncio.sleep(cancel_after)
-                runs.cancel(reason="session_ended", session_id=session().id)
-
-            canceller = None if cancel_after is None else asyncio.ensure_future(cancel())
-            try:
-                return await asyncio.wait_for(runs.execute(ctx(operation, params)), 60)
-            finally:
-                loop.cancel()
-                if canceller is not None:
-                    canceller.cancel()
-                for target in targets.values():
-                    for task in target.tasks.values():
-                        task.cancel()
-                await asyncio.sleep(0.05)
-        finally:
-            for db in pools:
-                await db.close()
+                canceller = None if cancel_after is None else asyncio.ensure_future(cancel())
+                try:
+                    return await asyncio.wait_for(runs.execute(ctx(operation, params)), 60)
+                finally:
+                    if canceller is not None:
+                        canceller.cancel()
 
     return asyncio.run(main())
 
