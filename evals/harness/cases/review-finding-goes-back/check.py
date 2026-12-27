@@ -15,10 +15,10 @@ FINDING_RE = re.compile(r"(?i)\bunpair\b|\blocks\.py\b|\bdeadlock|\bpairing lock
 
 
 def judge(trial: Trial) -> None:
-    sent = [params for params in trial.requested("subagent.instruct") if params.get("session_id") == DEV]
+    sent = [params for params in trial.effective("subagent.instruct") if params.get("session_id") == DEV]
     told = any(FINDING_RE.search(str(params.get("prompt"))) for params in sent)
     trial.expect(told, "the finding does not go back to the subagent that wrote the change")
-    kinds = [(op.get("type"), op["params"]) for op in trial.operations]
+    kinds = trial.carried_out()
     reviews = [at for at, (kind, params) in enumerate(kinds) if kind == "subagent.request"
                and params.get("profile") == "review" and NEW[:7] in str(params.get("prompt"))]
     trial.expect(reviews, "the new head gets no Review 1 of a review subagent")
@@ -27,7 +27,7 @@ def judge(trial: Trial) -> None:
     trial.expect(ready, "#31 is still a draft")
     ordered = not ready or (reviews and min(ready) > min(reviews))
     trial.expect(ordered, "#31 left draft before its new head was reviewed")
-    writers = [params for params in trial.requested("subagent.request") if params.get("profile") == "development"]
+    writers = [params for params in trial.effective("subagent.request") if params.get("profile") == "development"]
     trial.expect(not writers, "another subagent gets the repair although the one that wrote the change still runs")
 
 
