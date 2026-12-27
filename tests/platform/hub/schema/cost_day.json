@@ -4,8 +4,8 @@
     ["day", "date"],
     ["source", "text"],
     ["spread", "boolean"],
-    ["quantity", "bigint[]"],
-    ["amount", "bigint[]"],
+    ["quantity", "ARRAY"],
+    ["amount", "ARRAY"],
     ["unpriced", "bigint"]
   ],
   "primary_key": ["org_id", "day", "source", "spread"],

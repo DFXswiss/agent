@@ -3,7 +3,7 @@
     ["org_id", "uuid"],
     ["day", "date"],
     ["task_id", "uuid"],
-    ["amount", "bigint[]"]
+    ["amount", "ARRAY"]
   ],
   "primary_key": ["org_id", "day", "task_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
