@@ -209,6 +209,22 @@ def _refused(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[
         took.setdefault("refused", []).append(ms)
 
 
+def _pages(
+    connection: Any, statement: Any, page: tuple[Any, Any, int], name: str, took: dict[str, list[float]]
+) -> list[tuple[Any, ...]]:
+    """The first page of waiting rows, and the one after it as a pass reads it while the first go on waiting
+    (`outside_write.in_pages`); each timed. The first page."""
+    found, ms = _timed(partial(connection.execute, statement, page))
+    rows: list[tuple[Any, ...]] = found.fetchall()
+    took.setdefault(name, []).append(ms)
+    found, ms = _timed(partial(connection.execute, statement, (rows[-1][-1], rows[-1][0], page[2])))
+    behind = found.fetchall()
+    took.setdefault(f"{name}, next page", []).append(ms)
+    assert (len(rows), len(behind)) == (page[2], page[2])
+    assert not {row[0] for row in rows} & {row[0] for row in behind}
+    return rows
+
+
 def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
     """The statements of the reader pass and of the writer, each on its own connection as the jobs send them."""
     now = ops.hub.clock()
@@ -222,17 +238,13 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         written = outside_read.write_params(rows[0], "open", FACTS, now)
         _cursor, ms = _timed(partial(connection.execute, outside_read.WRITE, written))
         took.setdefault("write", []).append(ms)
-        pending, ms = _timed(partial(connection.execute, outside_write.PENDING, (outside_write.LIMIT,)))
-        waiting = pending.fetchall()
-        assert len(waiting) == outside_write.LIMIT
-        took.setdefault("pending", []).append(ms)
-        compared, ms = _timed(partial(connection.execute, outside_write.COMPARED, (outside_write.LIMIT,)))
-        assert len(compared.fetchall()) == outside_write.LIMIT
-        took.setdefault("compared", []).append(ms)
+        page = (*outside_write.START, outside_write.LIMIT)
+        waiting = _pages(connection, outside_write.PENDING, page, "pending", took)
+        _pages(connection, outside_write.COMPARED, page, "compared", took)
         held, ms = _timed(partial(connection.execute, outside_ready.HELD, (waiting[0][0],)))
         assert held.fetchone() is not None
         took.setdefault("held", []).append(ms)
-        _cursor, ms = _timed(partial(connection.execute, outside_write.OUTCOME, ("done", now, *waiting[0])))
+        _cursor, ms = _timed(partial(connection.execute, outside_write.OUTCOME, ("done", now, *waiting[0][:2])))
         took.setdefault("outcome", []).append(ms)
         _cursor, ms = _timed(partial(outside.listed, connection, ops.desk.org, REPO))
         took.setdefault("listed", []).append(ms)
@@ -278,10 +290,8 @@ def _light_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
     """The statements of the job `records.outside_light`, on one connection as the job sends them."""
     now = ops.hub.clock()
     with ops.hub.pool.connection() as connection, connection.transaction():
-        pending, ms = _timed(partial(connection.execute, outside_light.PENDING, (outside_light.LIMIT,)))
-        waiting = pending.fetchall()
-        assert len(waiting) == outside_light.LIMIT
-        took.setdefault("light pending", []).append(ms)
+        page = (*outside_write.START, outside_light.LIMIT)
+        waiting = _pages(connection, outside_light.PENDING, page, "light pending", took)
         held, ms = _timed(partial(connection.execute, outside_light.HELD, (waiting[0][0],)))
         row = held.fetchone()
         assert row is not None
@@ -305,6 +315,15 @@ MERGE_SEED = (
 )
 """Some of the open pull requests ready for the hub's merge (`outside_merge.BUILD_DUE`, a row never built first), half
 of them with a build of their head that was not asked yet (`outside_merge.CANDIDATES`), the other half never built."""
+REQUEST_SEED = (
+    "UPDATE hub.pull_record_pull SET merge_asked = head_sha, merge_built_at = %(now)s - interval '1 day'"
+    f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 0 AND number %% 4 = 0",
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+    f" idempotency_key, state, created_at, updated_at) SELECT {V7}, %(org)s, %(wg)s, p.repo, p.number, 'develop',"
+    " p.head_sha, 'hub', 'records_outside', 'key-' || lpad(p.number::text, 8, '0'), 'queued', %(now)s, %(now)s"
+    " FROM hub.pull_record_pull p WHERE p.merge_asked IS NOT NULL",
+)
+"""Half of those builds asked a day ago, each with its request that still waits (`outside_merge.LIVE`)."""
 
 
 @pytest.mark.timing
@@ -317,8 +336,11 @@ def test_the_hubs_merge_outside_the_core_repositories_stays_below_100_ms(
     for statement in SEED.split(";"):
         owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
     owner.execute(MERGE_SEED, {"org": ops.desk.org, "now": now - timedelta(minutes=1)})
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
-    quiet(migrated_db, *SEEDED)
+    for statement in REQUEST_SEED:
+        owner.execute(statement, {"org": ops.desk.org, "wg": ops.desk.wg, "now": now})
+    seeded = (*SEEDED, "hub.merge_request")
+    owner.execute("ANALYZE " + ", ".join(seeded))
+    quiet(migrated_db, *seeded)
     took: dict[str, list[float]] = {}
     for _round in range(ROUNDS):
         ops.hub.clock.advance(1)
@@ -352,6 +374,9 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         row = found.fetchone()
         assert row is not None
         took.setdefault("merge held", []).append(ms)
+        found, ms = _timed(partial(connection.execute, outside_merge.REQUESTED, (row[0],)))
+        assert found.fetchone() is not None
+        took.setdefault("requested", []).append(ms)
         found, ms = _timed(partial(connection.execute, outside_merge.ROW, (row[1], row[3], row[4])))
         assert found.fetchone() is not None
         took.setdefault("row", []).append(ms)

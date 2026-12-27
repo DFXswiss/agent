@@ -6,6 +6,7 @@ from collections.abc import Mapping
 
 import pytest
 
+from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BRANCH
 from agent_hub.measuring import writer
 from agent_hub.measuring.store import Change
@@ -130,6 +131,20 @@ def test_the_hub_writes_only_where_the_installation_reaches(scope: Scope | None,
     with pytest.raises(writer.NotWritten) as raised:
         held.repository("org", CORE)
     assert raised.value.code == code
+
+
+def test_a_client_the_provider_refuses_is_named_by_its_code() -> None:
+    class Refusing:
+        def role(self, _name: str) -> Refusing:
+            return self
+
+        def client(self, *_args: str, **_named: str) -> None:
+            raise DfxAppError("permission_missing")
+
+    held = writer.ResultWriter(source=Refusing, scope=Scope)  # type: ignore[arg-type]
+    with pytest.raises(writer.NotWritten) as raised:
+        held.repository("org", CORE)
+    assert raised.value.code == "permission_missing"
 
 
 def test_without_the_apps_credentials_nothing_is_written() -> None:

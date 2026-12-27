@@ -38,6 +38,23 @@ VERDICTS = ("merge", "person", "wait", "blocked", "unknown")
 AUTHORIZATIONS = ("unattended", "person_order")
 EXECUTOR = "hub"
 ADR = "ADR-1658"
+BY_A_PERSON = frozenset({"protected_path", "fork", "base_not_allowed"})
+"""The rules that keep the hub from merging the head for good, and nobody else: a person merges it."""
+OPEN_CODES = frozenset({"not_mergeable", "draft", "closed", "facts", "assessment_unavailable"})
+"""The codes that say the hub waits for GitHub's state or for its own next pass, not for a condition of its own."""
+OPEN_TO_A_PERSON = frozenset(
+    {
+        "waits_for",
+        "earlier_open",
+        "draft_hold",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "changes_requested",
+        "pr_text",
+    }
+)
+"""The rules beside the reviews that a person's merge waits for as well, whoever merges the head."""
 
 
 @dataclass(frozen=True)

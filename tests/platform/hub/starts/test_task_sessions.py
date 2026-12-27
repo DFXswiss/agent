@@ -119,6 +119,18 @@ def test_the_total_ends_at_its_cap(
     assert body["next_before"] is not None  # the pages go on beyond the cap of the figure
 
 
+def test_the_children_end_at_their_cap(
+    situation: Situation, scene: tuple[str, list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count of each session ends at `CHILDREN_MAX` for itself: four children count as three, two stay two."""
+    created, (main, first, second, *_rest) = scene
+    monkeypatch.setattr(of_task, "CHILDREN_MAX", 3)
+    reader = situation.scene.reader
+    children = {item["session"]["session_id"]: item["children"] for item in _page(reader, created)["sessions"]}
+    assert (children[main], children[first], children[second]) == (3, 2, 0)
+    assert _page(reader, created, parent=main)["total"] == 4  # their own list goes on beyond the cap of the figure
+
+
 def test_a_task_without_sessions_answers_an_empty_list(situation: Situation) -> None:
     body = _page(situation.scene.reader, task(situation))
     assert body == {"sessions": [], "next_before": None, "total": 0}
