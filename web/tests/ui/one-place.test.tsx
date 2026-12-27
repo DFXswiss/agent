@@ -1120,6 +1120,11 @@ const SUB_PAGES: Readonly<
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
+  // every measuring run of the organization (ADR-2852)
+  '/o/:org/repos/measuring/runs/all': {
+    landing: '/o/:org/repos/measuring',
+    module: 'src/ui/screens/repos/AllMeasuringScreen.tsx',
+  },
   '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests

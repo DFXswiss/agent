@@ -967,6 +967,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
       'contracts/vm/packages.json: a closed set, ADR-1085)',
   },
+  'src/ui/screens/repos/MeasuringScreen.tsx': {
+    count: 2,
+    reason:
+      'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful) and what the ' +
+      'last start gave for each of them (ADR-2852)',
+  },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,
     reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',

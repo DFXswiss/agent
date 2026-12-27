@@ -80,6 +80,7 @@ def due(
     """The reports of this pass (module docstring, **The reports**): `(build, body)`."""
     found: list[tuple[str, dict[str, Any]]] = []
     stored: set[tuple[str, int]] = set()
+    unknown: set[tuple[str, int]] = set()
     listed = list(stores)
     for store in listed:
         sha256, size = store.get("sha256"), store.get("size_bytes")
@@ -88,7 +89,8 @@ def due(
         try:
             kept_size = images.size(sha256)
         except OSError:
-            continue  # the disk failed: no report this pass, the next one looks again
+            unknown.add(_attempt(store))  # the disk failed: neither report this pass, the next one looks again
+            continue
         if kept_size == size:
             build, placements = _attempt(store)
             stored.add((build, placements))
@@ -96,7 +98,7 @@ def due(
     for store in listed:
         attempt = _attempt(store)
         reason = kept.refusals.get(attempt)
-        if reason is not None and attempt not in stored:
+        if reason is not None and attempt not in stored and attempt not in unknown:
             found.append((attempt[0], {"event": "refused", "placements": attempt[1], "reason": reason}))
     return found
 
@@ -110,7 +112,7 @@ async def send(context: Any, kept: Reports, build: str, body: Mapping[str, Any],
         await cache._sync(context).client.request("POST", REPORT.format(build=build), dict(body))
     except HubRefusal as refusal:
         if refusal.status == 429 or refusal.status >= 500:
-            kept.waits[key] = now + (refusal.retry_after or 0)
+            kept.waits[key] = clock() + (refusal.retry_after or 0)  # from the answer's arrival, not the request's start
             return
     except HubTransportError:
         return
@@ -161,9 +163,13 @@ async def images_step(run: Run) -> None:
 def handed(context: Any, stores: list[Mapping[str, Any]]) -> tuple[archive.Channel, archive.ImageStore] | None:
     """The channel (started on its first use, `buildrun.channel_of`) handed the stores of this pass, and the store of
     its images with its directory (made on first use, `buildrun.images_of`); None while the channel is not provisioned
-    (`buildseams.channel_ready`, which loads the TLS material). In a thread, since all of it takes the disk or the
-    channel's lock, which its upload threads hold while they open, write and rename a part."""
+    (`buildseams.channel_ready`, which loads the TLS material), and a channel already running then takes no upload any
+    more. In a thread, since all of it takes the disk or the channel's lock, which its upload threads hold while they
+    open, write and rename a part."""
     if not buildseams.channel_ready(context):
+        existing = buildrun.existing(context)
+        if existing is not None and existing.channel is not None:
+            existing.channel.update_stores([])
         return None
     channel = buildrun.channel_of(context, buildrun.state_of(context))
     channel.update_stores(stores)
