@@ -153,11 +153,17 @@ jobs:
         working-directory: web
         run: npx playwright install --with-deps chromium
 
+      # Diagnosis on a branch that is never merged: it takes the place of the runs
+      - name: Compare the settings of the disk
+        run: |
+          sudo chmod 1777 /mnt
+          PYTHONPATH=src:deploy/monitoring python scripts/diag_runner_disk.py 75 3 2>&1
+
       # One process starts the runs in turn. A run that failed or cannot start here is named and the next one starts;
       # the step is red then. The files lie outside of the checkout, which some runs compare with git.
       - name: Run them one after the other
         id: run
-        if: steps.select.outputs.runs != '[]'
+        if: false
         timeout-minutes: 330
         env:
           RUNS: ${{ steps.select.outputs.runs }}
