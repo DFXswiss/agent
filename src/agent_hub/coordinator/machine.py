@@ -1204,7 +1204,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if state.waiting and _overtakes(facts, state):
         return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
     if state.waiting or (facts.leads and facts.held):
-        return state  # a pull request that waits for a person by its label gets no new job (`_named` says so)
+        return state  # a pull request that waits for a person by the hub's row gets no new job (`_named` says so)
     if not (facts.turn_ended or _urgent(facts, state)) or (state.step == ASKED and not _asked_out(facts, state)):
         return state
     return _head(facts, state, now, make_id)

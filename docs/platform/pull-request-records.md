@@ -131,7 +131,7 @@ A record has two halves.
 - Only a record a session gives has a sealed half, because the session authors the event.
   The hub cannot author a sealed event: the author of an event is a user, a device or an agent (`hub.event.author_kind`, migration `0026_agent_own_identity.sql`), and the hub never holds the workgroup key (`agent_hub.mergepolicy.constraints`).
   A record the hub gives (`closing`, `notice`) therefore has only its clear half; its facts are codes, and the page words them from the catalog.
-- A `notice` a session gives, the reason why a pull request waits for a named person or why it was closed, has both halves.
+- A `notice` a session gives, the reason why it closed a pull request, has both halves.
   Who a pull request waits for stands in the hub alone (`hub.pull_person_wait`), never as a label on GitHub (ADR-1517, amendment of 2026-12-27).
 - The sealed half never holds file contents, a patch or a diff ([E-67](KONZEPT.md#e-67)).
   A finding names file and line and says in words what is wrong.
@@ -1030,7 +1030,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
-  A release base is likewise named only once no condition is open that a person's merge waits for as well: a label for a person, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).
+  A release base is likewise named only once no condition is open that a person's merge waits for as well: a wait for a person the hub keeps, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).
   The read keeps the base of the pull request (`baseRefName`) for it (#2598): a pull request retargeted after its build is held `base_moved`, `release_base` for a release base, and `base_unread` while the read names no base.
   While a build of its head waits without a hold, the read counts the row busy, so a retarget is seen within a minute.
   The executor claims, revalidates, assesses and writes such a request as any other: its pull request's facts are the row (`requests.OUTSIDE_PULL`), none once the organization lists the repository, coordinated or for the overview, as every module outside the core decides it (`outside.listed`), and its assessor judges it on the row's build after the workgroup's kept criteria.
@@ -1376,7 +1376,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   Precondition: the start of the kind `visual_review`.
 - `src/agent_hub/notices/pull.py:82` and `src/agent_hub/notices/pull.py:89`, with `src/agent_hub/openpulls/store.py:263`: a notice asks the session to close a pull request with a comment that says why; since 2026-12-27 it no longer asks for a wait.
   The guard of open pull requests leaves a pull request alone that waits for a person by the hub's row.
-  Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
+  Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue`, which records only a close).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
   At `.github/workflows/platform-release-gate.yml:237` and `.github/workflows/platform-release-gate.yml:239`.

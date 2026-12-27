@@ -525,9 +525,9 @@ a person (`leading`)."""
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
     """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine while the hub leads
     (`_LEADING`, `agent_hub.autofix.store`): the machine orders it for the task, or it was ordered on this head already
-    (`machine.conflict_ordered`) - never a second time, whatever the label or the machine's question say since. A head
-    the machine gives no job - held by its label, without a change, or asked about for a reason a conflict does not end
-    (`machine.asks_on`) - stays auto-fix's."""
+    (`machine.conflict_ordered`) - never a second time, whatever the wait or the machine's question say since. A head
+    the machine gives no job - held by the wait the hub keeps, without a change, or asked about for a reason a conflict
+    does not end (`machine.asks_on`) - stays auto-fix's."""
     row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
     if row is None:
         return False

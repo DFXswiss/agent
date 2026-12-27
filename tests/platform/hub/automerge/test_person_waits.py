@@ -12,9 +12,10 @@ from agent_hub.automerge import store
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub import person_waits
 from tests.platform.hub.automerge.support import NUMBER
-from tests.platform.hub.automerge.test_decision import TAG, facts, setting
+from tests.platform.hub.automerge.test_decision import facts, setting
 from tests.platform.hub.automerge.test_selfmerge import switched
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.tasks.support import audit_rows
 
 MIGRATION = Path(agent_hub.db.__file__).parent / "migrations" / "20261227120033_pull_person_wait.sql"
