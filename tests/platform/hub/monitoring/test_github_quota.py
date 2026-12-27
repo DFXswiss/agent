@@ -58,7 +58,8 @@ def _hour(
     resource: str = "core",
 ) -> None:
     watch.desk.execute(
-        "INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min, held_read, limit_live)"
+        "INSERT INTO hub.github_budget_hour"
+        " (identity, resource, hour, rate_limit, remaining_min, held_read, limit_live)"
         " VALUES (%s, %s, %s, 5000, %s, %s, %s)",
         identity,
         resource,

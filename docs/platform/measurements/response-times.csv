@@ -1179,6 +1179,8 @@ GET /v1/platform/github-mirror,3.1,2026-12-26T11:04:54.837Z,
 
 POST /v1/platform/github-owners/{owner}/confirm,3.6,2026-12-26T11:10:38.017Z,
 
+GET /v1/platform/github-quota,0,0,
+
 POST /v1/platform/image-builds,3.6,2026-12-26T10:19:57.526Z,
 
 GET /v1/platform/images,2.6,2026-12-26T10:19:57.986Z,

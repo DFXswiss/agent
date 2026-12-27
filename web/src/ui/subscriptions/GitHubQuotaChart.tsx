@@ -14,6 +14,7 @@ import { type GitHubQuota, loadGitHubQuota, quotaChart, type QuotaLine } from '.
 import { requestErrorCode } from '../../core/requests/client';
 import { Chart } from '../charts/Chart';
 import type { ChartAxis, SeriesToken } from '../charts/types';
+import { useNow } from '../countdown/useNow';
 import { useUnits } from '../screens/monitoring/units';
 import { useAppEnv } from '../shell/context';
 import { ChartInfo } from './FreeChart';
@@ -96,6 +97,7 @@ function Figures({ quota }: { readonly quota: GitHubQuota }) {
   const { t, locale, percent } = useTexts();
   const { scarcest, held } = quota;
   const now = scarcest?.now ?? null;
+  const clock = useNow(true, REFRESH_MS);
   return (
     <p className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-sm text-gray-700">
       {scarcest === null || now === null ? (
@@ -111,7 +113,7 @@ function Figures({ quota }: { readonly quota: GitHubQuota }) {
           <span data-testid="subscriptions.github.scarcest">
             {t('subscriptions.github.scarcest', {
               name: quotaName(t, scarcest),
-              time: dayClock(now.resetAt, { locale, timeZone: localTimeZone(), now: Date.now() }),
+              time: dayClock(now.resetAt, { locale, timeZone: localTimeZone(), now: clock }),
             })}
           </span>
         </>

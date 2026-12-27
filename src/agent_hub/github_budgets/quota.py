@@ -8,8 +8,8 @@ hourly quota that was left in each step of the window, in percent.
 Ranges up to a day are read from the minutes (`hub.github_budget_count`), longer ones from the hours
 (`hub.github_budget_hour`).
 
-**A step's value** is the lowest share left that a word of GitHub named in it, so a quota that was used up for one minute
-of a six-hour step reads as 0. Three rules keep it honest:
+**A step's value** is the lowest share left that a word of GitHub named in it, so a quota that was used up for one
+minute of a six-hour step reads as 0. Three rules keep it honest:
 
 - Only an hour that holds a word whose window touched it (`limit_live`) has a value; without one the step is null - no
   request told the platform the quota in that time -, never 0 and never 100.
@@ -92,7 +92,8 @@ MINUTES = (
     + ") FILTER (WHERE h.limit_live),"
     " sum(" + _HELD.format("c") + ")::bigint"
     " FROM unnest(%s::text[]) WITH ORDINALITY AS n(identity, position)"
-    " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = %s AND c.minute >= %s AND c.minute < %s"
+    " JOIN hub.github_budget_count c ON c.identity = n.identity AND c.resource = %s"
+    " AND c.minute >= %s AND c.minute < %s"
     " LEFT JOIN hub.github_budget_hour h ON h.identity = c.identity AND h.resource = c.resource"
     " AND h.hour = date_trunc('hour', c.minute, 'UTC')"
     " GROUP BY 1, 2"
@@ -178,7 +179,7 @@ class Quota:
 
 
 def percent(share: float) -> float:
-    """A share in percent with one decimal. A quota that is not used up never reads as 0, so 0 always means none left."""
+    """A share in percent with one decimal; one that is not used up never reads as 0, so 0 always means none left."""
     found = round(share * 100, 1)
     return 0.1 if found == 0 and share > 0 else found
 
@@ -237,7 +238,7 @@ class _Steps:
 
 
 def _steps(
-    connection: Any, statement: str, identities: Sequence[str], start: datetime, end: datetime, step: int
+    connection: Any, statement: str, identities: Sequence[str], *, start: datetime, end: datetime, step: int
 ) -> dict[str, _Steps]:
     found: dict[str, _Steps] = {}
     rows = connection.execute(statement, (start, step, list(identities), RESOURCE, start, end)).fetchall()
@@ -253,12 +254,12 @@ def _by_minutes(
     connection: Any, identities: Sequence[str], start: datetime, end: datetime, step: int
 ) -> dict[str, _Steps]:
     """The steps of a range below an hour's step: from the minutes, and from the hours for an identity without any."""
-    found = _steps(connection, MINUTES, identities, start, end, step)
+    found = _steps(connection, MINUTES, identities, start=start, end=end, step=step)
     rest = [identity for identity in identities if identity not in found]
     if not rest:
         return found
     begun = _hour(start)
-    for identity, hours in _steps(connection, HOURS, rest, begun, end, HOUR_S).items():
+    for identity, hours in _steps(connection, HOURS, rest, start=begun, end=end, step=HOUR_S).items():
         shares: dict[int, float] = {}
         for index in range(int((end - start).total_seconds()) // step):
             at = start + timedelta(seconds=index * step)
@@ -296,7 +297,7 @@ def read(connection: Any, range_id: str, now: datetime) -> Quota:
     if step < HOUR_S:
         found = _by_minutes(connection, identities, start, end, step)
     else:
-        found = _steps(connection, HOURS, identities, start, end, step)
+        found = _steps(connection, HOURS, identities, start=start, end=end, step=step)
     shown = [
         identity for identity in identities if identity in found and (found[identity].shares or found[identity].held)
     ]

@@ -1,12 +1,12 @@
 """E-87 / ADR-1191 for `GET /v1/platform/github-quota` (ADR-1914): every single request of every period holds the bound
 of 100 ms at a volume above production's.
 
-`hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of minutes
-of `COUNT_BUDGETS` of them (`github_capacity_volume`), both also of a second resource, which the read must leave aside;
-the mirror holds `PULLS` pull requests of other authors, among which the hub looks for the logins. The rows reach up to
-the hub's clock (`NEWEST_MINUTES`, `NEWEST_HOUR`), so each range is read full. Each request is measured at the hub as ADR-1191
-section 2 says, from the request handed to the application to the last byte; the suite's guard holds every statement to
-the bound. The figures are printed (`pytest -s`).
+`hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of
+minutes of `COUNT_BUDGETS` of them (`github_capacity_volume`), both also of a second resource, which the read must
+leave aside; the mirror holds `PULLS` pull requests of other authors, among which the hub looks for the logins. The
+rows reach up to the hub's clock (`NEWEST_MINUTES`, `NEWEST_HOUR`), so each range is read full. Each request is
+measured at the hub as ADR-1191 section 2 says, from the request handed to the application to the last byte; the
+suite's guard holds every statement to the bound. The figures are printed (`pytest -s`).
 """
 
 from __future__ import annotations
