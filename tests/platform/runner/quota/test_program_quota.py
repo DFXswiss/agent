@@ -295,8 +295,11 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
         found = poller(env, endpoint)
+        assert program_quota.refused_version(env.context, RECORD_ID) is None  # this device has no poller yet
+        setattr(env.context, program_quota.ATTRIBUTE, found)
         endpoint.answers.append(httpx.Response(status, json={"error": {"message": "no"}}))
         await found.tick(desired(ALICE), NOW)
+        assert program_quota.refused_version(env.context, RECORD_ID) == 1  # the platform logs it in again
         [item] = await quota_items(env)
         assert item == {"owner_id": ALICE, "family": "openai", "unavailable": True, "fetched_at": time_text(NOW)}
         await found.tick(desired(ALICE), NOW + POLL_S)  # the same record version: not read again for a day
@@ -307,6 +310,7 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
         endpoint.answers.append(httpx.Response(200, json=USAGE))
         await found.tick(desired(ALICE), NOW + POLL_S + 1)
         assert len(endpoint.seen) == 2
+        assert program_quota.refused_version(env.context, RECORD_ID) is None
         assert endpoint.seen[1].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
         assert "access-SECRETMARK-quota-2" not in env.log()
         await assert_no_secret(env)
