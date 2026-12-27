@@ -227,9 +227,10 @@ export function RepoPullsScreen() {
       failed={failed}
       {...(more && {
         onLoadMore: () => {
+          // the list asks for no page while one is read (`loading`)
           if (failed) further();
           // the list also asks from an effect (the focus on its last row), where React allows no synchronous update
-          else if (!loading) setPages(String(pages + 1), 'effect');
+          else setPages(String(pages + 1), 'effect');
         },
       })}
       empty={
