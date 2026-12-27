@@ -679,6 +679,24 @@ def test_each_start_is_judged_and_recorded_at_its_own_time(
     assert times == [("claimed", start + timedelta(minutes=10)), ("done", start + timedelta(minutes=20))]
 
 
+@pytest.mark.parametrize(("minutes", "sent"), [(8, True), (9, False)])
+def test_a_start_whose_window_ends_while_it_is_checked_is_not_claimed(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, minutes: int, sent: bool
+) -> None:
+    """The start is 50 minutes old when the pass takes it, and the check before its claim takes `minutes`."""
+
+    class Slow(Assessing):
+        def assess(self, connection: Any, pull: Any) -> Any:
+            clock.advance(minutes * 60)
+            return super().assess(connection, pull)
+
+    key = _start(owner, _seed(owner), clock() - timedelta(minutes=50))
+    dispatcher = Dispatching()
+    counted = dispatch.run_pass(hub_pool, clock(), dispatcher, Slow(), clock=clock)
+    assert counted == ({"done": 1} if sent else {"deferred": 1})
+    assert (_runs(owner), len(dispatcher.writes)) == (({key: "done"}, 1) if sent else ({}, 0))
+
+
 def test_a_start_is_revalidated_as_prflow_live_revalidates_it(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:

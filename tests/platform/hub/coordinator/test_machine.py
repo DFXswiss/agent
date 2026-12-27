@@ -475,6 +475,21 @@ def test_a_pass_without_facts_never_ends_the_wait_of_a_fork_s_head() -> None:
     assert (moved.step, moved.head, moved.fork_wait) == ("review_1", "9" * 40, False)  # a new head starts over
 
 
+@pytest.mark.parametrize("reason", ["read_throttled", machine.CHECKS_PENDING])
+def test_a_fork_s_wait_stored_before_its_field_is_kept(reason: str) -> None:
+    """The first pass after the deployment asks nobody, whether it reads no facts or the first run."""
+    late = machine.CHECKS_WAIT * 3
+    stored = {key: value for key, value in step(_on_a_fork(), State()).json(NOW).items() if key != "fork_wait"}
+    first = step(_on_a_fork(wait=(reason, None, ())), State.of(stored), late)
+    assert (first.step, first.wait_reason, first.order) == ("checks", reason, None)
+    assert first.fork_wait == (reason == "read_throttled")
+    # any other wait of that time keeps its limit
+    other = State.of({**stored, "wait_reason": machine.LIGHT_MISSING})
+    asked = step(_on_a_fork(wait=("read_throttled", None, ())), other, late).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
+
+
 def test_red_checks_are_fixed_once_per_head() -> None:
     reviewed = {"review1": clean(1), "review2": clean(2), "ci": "failure"}
     fixing = step(facts(**reviewed), State())

@@ -429,10 +429,8 @@ DRIVER_WAITS = (
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset(
-    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_fork_head"}
-)
-"""What only a person ends; the change of a fork is moved by one with write access (`CONTRIBUTING.md`)."""
+DRIVER_PERSON = frozenset({"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait"})
+"""What only a person ends."""
 
 FOUND: frozenset[str] = frozenset(
     {

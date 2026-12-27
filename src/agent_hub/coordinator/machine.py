@@ -1132,7 +1132,9 @@ class State:
             conflict_given=value.get("conflict_given") is True,
             late_since=None if value.get("late_since") is None else parse_time(value["late_since"]),
             late=value.get("late"),
-            fork_wait=value.get("fork_wait") is True,
+            # a state stored before the field has the wait where `checks` names it
+            fork_wait=value.get("fork_wait") is True
+            or (value["step"] == CHECKS and value.get("wait_reason") == FORK_HEAD),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
