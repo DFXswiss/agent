@@ -27,7 +27,9 @@ def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
     from the index alone, migration 20261215234412_prompt_route_start, ADR-1191), and the step tables of the course of
     "net free", whose covering keys the read takes alone while samples keep arriving (migration
     20261224091001_subscription_step), and their packed rows, which each sample updates in place (migration
-    20261226203500_subscription_course, ADR-3046); every other table keeps the server's defaults."""
+    20261226203500_subscription_course, ADR-3046), and the kept counts of the operations, which the list's reads take
+    from the index alone while a job keeps folding them (migration 20261226160742_operation_counts); every other table
+    keeps the server's defaults."""
     rows = store.rows(
         "SELECT c.relname, c.reloptions FROM pg_catalog.pg_class c WHERE c.relnamespace = 'hub'::regnamespace"
         " AND c.reloptions IS NOT NULL ORDER BY 1"
@@ -36,6 +38,7 @@ def test_no_other_hub_table_carries_storage_parameters(store: Store) -> None:
         "audit",
         "context_chunk",
         "event",
+        "operation_count",
         "operator_course",
         "operator_step",
         "session_transition",

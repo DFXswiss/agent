@@ -336,6 +336,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row: from which hour on the token use per hour is complete (20261225031248_subscription_usage_hour)",
         ),
+        "usage_day_fill": (
+            "latest",
+            "one row per source (two): which hours of the token use are in the day sums (20261226115432_usage_day)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -398,6 +402,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts, the row of a number that reaches 0 removed (V57,"
             " 20261222182519_session_active_order)",
         ),
+        "token_usage_late": (
+            "retention",
+            "what was added to an hour of token_usage after its day sums took it; the job subscriptions.sum_usage_days"
+            " adds the rows to the day sums and deletes them every second (20261226115432_usage_day)",
+        ),
+        "subscription_usage_late": (
+            "retention",
+            "the same of subscription_usage (20261226115432_usage_day)",
+        ),
         "session_figure": (
             "latest",
             "one row per session: the usage counters, charge, runtime and operation counts"
@@ -413,6 +426,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the changes of the open sessions' numbers since the last fold, one row per workgroup and VM a statement"
             " changes; the job monitoring.session_counts folds and deletes them every 10 s (V57,"
             " 20261222182519_session_active_order)",
+        ),
+        "operation_count": (
+            "latest",
+            "one row per workgroup, UTC hour and day, type, state and error code with operations: their folded number,"
+            " written only by the job analysis.operation_counts, the row of a number that reaches 0 removed (V54,"
+            " 20261226160742_operation_counts)",
+        ),
+        "operation_count_delta": (
+            "retention",
+            "the changes of the operations' numbers since the last fold, one row per number a statement changes; the"
+            " job analysis.operation_counts folds and deletes them every 10 s (V54, 20261226160742_operation_counts)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
         "deploy_attention": (
@@ -972,6 +996,25 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261225031248_subscription_usage_hour)",
         ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
+        "token_usage_person_day": (
+            "record",
+            "the sums of token_usage per organization and person, twelve rows per day with use, one per minute an hour"
+            " can begin at (20261226115432_usage_day)",
+        ),
+        "token_usage_access_day": (
+            "record",
+            "the sums of token_usage per organization and access kind, twelve rows per day (20261226115432_usage_day)",
+        ),
+        "subscription_usage_org_day": (
+            "record",
+            "the sums of subscription_usage per subscription and organization, twelve rows per day"
+            " (20261226115432_usage_day)",
+        ),
+        "subscription_usage_person_day": (
+            "record",
+            "the sums of subscription_usage per person, subscription and organization, twelve rows per day"
+            " (20261226115432_usage_day)",
+        ),
         # --- records kept by decision ---
         "audit": (
             "record",
