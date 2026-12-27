@@ -333,7 +333,7 @@ describe('the scan', () => {
       ['src/ui/own.tsx', '<Overview />{ask({ limit: 20 })}'],
       ['src/ui/page.tsx', "import { get } from '../core/api';\n<Overview /><FullListPage />"],
       ['src/ui/spread.tsx', '<ResponsiveTable {...table} /><OverviewList {...(own && { label })} />'],
-      ['src/ui/press.tsx', '<WindowMoves /> t(\'a.more\') t("a.more")'],
+      ['src/ui/press.tsx', 't(\'a.more\') t("a.more")'],
     ]);
     const table = "const A = {\n  'src/ui/made.tsx': { count: 1, reason: 'at most 30 rows' },\n};";
     expect(places(sources, table, ['a.more', 'b.more']).map(line)).toEqual([
@@ -350,7 +350,6 @@ describe('the scan', () => {
       'src/ui/outer.tsx | limit | all | 2',
       'src/ui/own.tsx | request | src/ui/own.tsx | 1',
       'src/ui/press.tsx | control | a.more | 2',
-      'src/ui/press.tsx | control | WindowMoves | 1',
       'src/ui/spread.tsx | limit | ...table | 1',
     ]);
   });

@@ -794,6 +794,7 @@ const SHOWN = '/o/:org?show=';
 const LIST_ROUTES: Readonly<Record<string, string>> = {
   '/o/:org/audit': 'src/ui/screens/audit/AuditScreen.tsx',
   '/notifications': 'src/ui/screens/notifications/NotificationsScreen.tsx',
+  '/o/:org/starts': 'src/ui/screens/starts/StartsScreen.tsx',
   '/o/:org/workgroups': 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   '/o/:org/github': 'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx',
 };

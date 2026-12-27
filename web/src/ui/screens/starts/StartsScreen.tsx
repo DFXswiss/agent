@@ -20,8 +20,9 @@
 // support, two sets kept apart) drop the tree at once, and the first arrival of that state checks the listed tasks once
 // against the workgroups the person reads; a discarded answer writes nothing. No ID stands on the page or in
 // a tooltip, and nothing only a tooltip carries (the start time is the shared `TimeLabel`); where no link leads to it,
-// an ID is behind a copy control (`NameWithId`). The rows go through `WindowedList` (`starts.tree`), memoized on their
-// content.
+// an ID is behind a copy control (`NameWithId`). The page is the list of the start tree itself, in the shell of every
+// full list (`FullListPage`, `starts.tree`, rows memoized on their content): the next tasks come as the reader reaches
+// its end, and a later read covers what is loaded.
 //
 // Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
 // each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
@@ -31,7 +32,7 @@
 // every new read. The figures of a card's head and of a group are the hub's (`creators`), none without them; an open
 // card's head says only how many tasks it started, a closed one also how many wait and run.
 import '../../../core/i18n/lazy/starts';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { formatClock, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
@@ -44,6 +45,7 @@ import { RELOAD_MS } from '../../../core/store/slices/monitoring';
 import {
   type Attempt,
   type CardCounts,
+  loadMoreStarts,
   loadStarts,
   type ModelFamily,
   modelFamily,
@@ -71,13 +73,12 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
-import { WindowedList } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { NameWithId } from '../../calm/NameWithId';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { keyedWords, useLabeler } from '../../work/TaskName';
-import { PAGE as PAGE_FRAME, PAGE_TITLE } from '../../calm/Page';
+import { FullListPage } from '../../calm/FullListPage';
 import { DisclosureTrigger } from '../../calm/Disclosure';
 import { LoadError } from '../errors/pages';
 import { RowMenu } from '../../calm/RowMenu';
@@ -86,8 +87,7 @@ import { initials } from '../../work/Avatar';
 import { BUTTON } from '../task/look';
 import { WorkStateWord } from '../tasks/WorkStateLabel';
 
-/** Rows shown at first, added per move, rendered at most. */
-export const WINDOW = 100;
+/** Rows added per move (twice as many are shown at first), rendered at most. */
 export const PAGE = 50;
 export const MAX_ROWS = 200;
 
@@ -556,7 +556,9 @@ const watched = (state: OrgState, user: string): string[] =>
  * attempt that ended (`readAgain`), null before, `sentAt` when it was sent (client clock), `round` the read it was;
  * `round` is the newest read started. A failure in `DROPPED` drops the tree; any other failure keeps the last tree.
  * `drop(code)` drops the tree at once and ignores a read on its way: with `code` null it reads again (a workgroup was
- * lost), else it shows the refusal and waits for "Reload" (the live channel ended with it).
+ * lost), else it shows the refusal and waits for "Reload" (the live channel ended with it). A read covers the pages of
+ * tasks loaded so far; `loadMore()` appends the next one, and a page that a newer read outran is dropped (that read's
+ * tree asks for it anew).
  */
 function useStarts(org: string) {
   const { app } = useAppEnv();
@@ -566,6 +568,12 @@ function useStarts(org: string) {
     readonly attempt: (Attempt & { readonly sentAt: number; readonly round: number }) | null;
   }>({ status: { kind: 'loading' }, starts: null, attempt: null });
   const [round, setRound] = useState({ count: 0, retry: false, read: true });
+  // the page of tasks asked for: of which read's tree, and whether it failed
+  const [older, setOlder] = useState<{ readonly of: Starts; readonly failed: boolean } | null>(null);
+  const shown = useRef<Starts | null>(null);
+  useLayoutEffect(() => {
+    shown.current = state.starts;
+  }, [state.starts]);
   useEffect(() => {
     if (!round.read) return;
     let live = true;
@@ -573,7 +581,7 @@ function useStarts(org: string) {
     const sent = sentFrom(app.store.getState());
     const { retry, count } = round;
     // a read the page no longer wants (a newer read, a dropped tree) writes nothing, not even its task rows
-    loadStarts(app.tasks, org, () => live).then(
+    loadStarts(app.tasks, org, () => live, shown.current?.pages ?? 1).then(
       (starts) =>
         live &&
         setState({ status: { kind: 'ready' }, starts, attempt: { sent, failed: false, retry, sentAt, round: count } }),
@@ -601,7 +609,27 @@ function useStarts(org: string) {
     }));
     setRound((last) => ({ count: last.count + 1, retry: false, read: code === null }));
   }, []);
-  return { ...state, round: round.count, reload, retry, drop };
+  const { starts } = state;
+  // no newer read is on its way
+  const current = state.attempt?.round === round.count;
+  const loadMore = useCallback(() => {
+    if (starts === null || !current) return;
+    setOlder({ of: starts, failed: false });
+    const wanted = () => shown.current === starts;
+    loadMoreStarts(app.tasks, org, starts, wanted).then(
+      (next) => setState((previous) => (previous.starts === starts ? { ...previous, starts: next } : previous)),
+      (failure: unknown) => {
+        if (!wanted()) return;
+        const code = sendErrorCode(failure);
+        if (DROPPED.has(code)) drop(code);
+        else setOlder({ of: starts, failed: true });
+      },
+    );
+  }, [app, org, starts, current, drop]);
+  const asked = older !== null && older.of === starts ? older : null;
+  // a list whose tree is read anew waits for that read before it asks for a further page
+  const more = { loading: asked?.failed === false || !current, failed: asked?.failed === true };
+  return { ...state, round: round.count, reload, retry, drop, loadMore, more };
 }
 
 /**
@@ -631,7 +659,7 @@ function OrgStarts({ org }: { readonly org: string }) {
   const { t, locale, error } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { status, starts, attempt, round, reload, retry, drop } = useStarts(org);
+  const { status, starts, attempt, round, reload, retry, drop, loadMore, more } = useStarts(org);
   const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
     task: null,
     code: null,
@@ -721,7 +749,7 @@ function OrgStarts({ org }: { readonly org: string }) {
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const isOpen = useCallback((rowKey: string, atFirst: boolean) => chosen.get(rowKey) ?? atFirst, [chosen]);
   const onToggle = useCallback<Toggle>((rowKey, open) => setChosen((last) => new Map(last).set(rowKey, !open)), []);
-  // a cut read lists only part of the tree: no row counts what it started then (rule E-58)
+  // a tree with tasks still to come lists only part of what a row started: no row counts it then (rule E-58)
   const cut = starts !== null && (starts.more > 0 || starts.sessionsCut);
   const creators = starts === null ? null : starts.creators;
   // a card is grouped only while every task the read lists for it has a group (also one a cut left without a row)
@@ -789,105 +817,104 @@ function OrgStarts({ org }: { readonly org: string }) {
   }, [starts, lines, cut, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
   // the hub denied the read, the key or the live channel ended with a final refusal: the neutral page, no tree kept
   if (dropped) return <LoadError code={status.code} testId="starts.hidden" retry={reload} />;
+  const whole = starts !== null && starts.totals !== null && starts.nextBefore === null ? starts.totals : null;
   return (
-    <main className={PAGE_FRAME} data-testid="starts.screen">
-      {/* the design's head: the heading and "Reload", below the heading the quiet line of the data's time and the
-          sessions in total and per model (mono, the model in words) */}
-      <header className="flex min-w-0 flex-col gap-2 md:-mb-2" data-testid="starts.head">
-        <div className="flex min-w-0 flex-wrap items-center gap-4">
-          <h1 className={`${PAGE_TITLE} mr-auto`}>{t('starts.title')}</h1>
-          <button type="button" className={BUTTON} onClick={reload} data-testid="starts.reload">
-            {t('starts.reload')}
-          </button>
-        </div>
-        {starts !== null && (
-          <section
-            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-gray-500"
-            aria-label={t('starts.models')}
-            data-testid="starts.header"
-          >
-            <span data-testid="starts.as-of">
-              {t('starts.as-of', {
-                time: formatClock(parseTime(starts.generatedAt), {
-                  locale,
-                  timeZone: localTimeZone(),
-                  now: app.tasks.now(),
-                }),
-                count: formatNumber(starts.totals.sessions, locale),
-              })}
-            </span>
-            <ul className="contents" data-testid="starts.totals">
-              {starts.totals.models.map((entry) => (
-                <li
-                  key={entry.model ?? ''}
-                  className="flex items-center gap-2 before:content-['·']"
-                  data-testid="starts.total"
-                  data-model={entry.model ?? ''}
-                  data-count={entry.count}
-                >
-                  <span data-testid="starts.model" data-family={modelFamily(entry.model)}>
-                    {modelLabel(entry.model) ?? t('starts.model.unknown')}
-                  </span>
-                  <span>{formatNumber(entry.count, locale)}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </header>
-      {status.kind === 'error' && (
-        <p role="alert" className="text-sm text-red-800" data-testid="starts.error" data-code={status.code}>
-          {error(status.code).title}
-        </p>
-      )}
-      {pinning.code !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="starts.pin.error">
-          {t('starts.pin.failed', { error: error(pinning.code).title })}
-        </p>
-      )}
-      {starts === null ? (
-        status.kind === 'loading' && (
-          <p className="text-sm text-gray-600" data-testid="starts.loading">
-            {t('starts.loading')}
-          </p>
-        )
-      ) : (
+    <FullListPage
+      listId="starts.tree"
+      testId="starts"
+      title={t('starts.title')}
+      tools={
+        <button type="button" className={BUTTON} onClick={reload} data-testid="starts.reload">
+          {t('starts.reload')}
+        </button>
+      }
+      intro={
         <>
-          {starts.more > 0 && (
+          {starts !== null && (
+            // the quiet line of the data's time and the sessions in total and per model (mono, the model in words); the
+            // hub counts them over the tasks of one page, so they stand here only while that page is the whole list
+            <section
+              className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-gray-500"
+              aria-label={t('starts.models')}
+              data-testid="starts.header"
+            >
+              <span data-testid="starts.as-of">
+                {t(whole === null ? 'starts.as-of.time' : 'starts.as-of', {
+                  time: formatClock(parseTime(starts.generatedAt), {
+                    locale,
+                    timeZone: localTimeZone(),
+                    now: app.tasks.now(),
+                  }),
+                  count: whole === null ? '' : formatNumber(whole.sessions, locale),
+                })}
+              </span>
+              {whole !== null && (
+                <ul className="contents" data-testid="starts.totals">
+                  {whole.models.map((entry) => (
+                    <li
+                      key={entry.model ?? ''}
+                      className="flex items-center gap-2 before:content-['·']"
+                      data-testid="starts.total"
+                      data-model={entry.model ?? ''}
+                      data-count={entry.count}
+                    >
+                      <span data-testid="starts.model" data-family={modelFamily(entry.model)}>
+                        {modelLabel(entry.model) ?? t('starts.model.unknown')}
+                      </span>
+                      <span>{formatNumber(entry.count, locale)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
+          {status.kind === 'error' && (
+            <p role="alert" className="text-sm text-red-800" data-testid="starts.error" data-code={status.code}>
+              {error(status.code).title}
+            </p>
+          )}
+          {pinning.code !== null && (
+            <p role="alert" className="text-sm text-red-800" data-testid="starts.pin.error">
+              {t('starts.pin.failed', { error: error(pinning.code).title })}
+            </p>
+          )}
+          {starts !== null && starts.more > 0 && starts.nextBefore === null && (
+            // an older hub, which has no further page to ask for
             <p className="text-sm text-gray-600" data-testid="starts.more" data-count={starts.more}>
               {t('starts.more', { count: formatNumber(starts.more, locale), max: formatNumber(TASKS_MAX, locale) })}
             </p>
           )}
-          {starts.sessionsCut && (
+          {starts !== null && starts.sessionsCut && (
             <p className="text-sm text-gray-600" data-testid="starts.cut">
               {t('starts.cut', { max: formatNumber(SESSIONS_MAX, locale) })}
             </p>
           )}
-          <section aria-label={t('starts.title')} className="min-w-0">
-            <WindowedList
-              listId="starts.tree"
-              items={items}
-              getKey={key}
-              Row={Row}
-              same={sameItem}
-              newest="start"
-              size={WINDOW}
-              page={PAGE}
-              maxRows={MAX_ROWS}
-              as="ul"
-              className="flex flex-col"
-              rowHeight="sm"
-              rowAttributes={attributes}
-              testId="starts.tree"
-              empty={
-                <p className="text-sm text-gray-600" data-testid="starts.empty">
-                  {t('starts.empty')}
-                </p>
-              }
-            />
-          </section>
         </>
-      )}
-    </main>
+      }
+      tree
+      items={items}
+      getKey={key}
+      Row={Row}
+      same={sameItem}
+      rowAttributes={attributes}
+      page={PAGE}
+      maxRows={MAX_ROWS}
+      ready={starts !== null}
+      hasMore={starts !== null && starts.nextBefore !== null}
+      loading={more.loading}
+      failed={more.failed}
+      onLoadMore={loadMore}
+      empty={
+        starts !== null ? (
+          <p className="text-sm text-gray-600" data-testid="starts.empty">
+            {t('starts.empty')}
+          </p>
+        ) : status.kind === 'loading' ? (
+          <p className="text-sm text-gray-600" data-testid="starts.loading">
+            {t('starts.loading')}
+          </p>
+        ) : null
+      }
+    />
   );
 }

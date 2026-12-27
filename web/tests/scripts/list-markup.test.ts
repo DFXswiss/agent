@@ -53,7 +53,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
-    reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',
+    reason: 'the rows and the progress of one batch of subscriptions (at most ten, `MAX_BATCH`)',
   },
   'src/ui/subscriptions/fields.tsx': {
     count: 1,
@@ -737,8 +737,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,
     reason:
-      'the subscriptions of one organization and of the second program that do not open in this browser (at most 200, ' +
-      'as a rule none), named one by one in the note after a login or a move until it is closed (ADR-1882)',
+      'the first ten subscriptions of one organization and of the second program that do not open in this browser, ' +
+      'with their number, in the note after a login or a move until it is closed (ADR-1882)',
   },
   'src/ui/subscriptions/AddressOutcomes.tsx': {
     count: 1,

@@ -4,6 +4,7 @@
   "empty": "No session has started yet in the tasks you can read.",
   "reload": "Reload",
   "as-of": "As of {time} · {count} sessions",
+  "as-of.time": "As of {time}",
   "models": "Sessions per model",
   "model.unknown": "Model unknown",
   "started": "started {count}",

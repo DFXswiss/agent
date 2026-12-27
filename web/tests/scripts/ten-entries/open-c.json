@@ -1,7 +1,6 @@
 [
   { "file": "src/ui/screens/members/AccessParts.tsx", "kind": "limit", "what": "rows.length", "count": 2 },
   { "file": "src/ui/screens/members/AccessParts.tsx", "kind": "request", "what": "src/core/org/access.ts", "count": 1 },
-  { "file": "src/ui/screens/members/WindowMoves.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
   {
     "file": "src/ui/screens/platform-fleet/PlatformFleetScreen.tsx",
     "kind": "form",
@@ -32,8 +31,6 @@
     "what": "passkeys.length",
     "count": 1
   },
-  { "file": "src/ui/subscriptions/AddSeveral.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
-  { "file": "src/ui/subscriptions/NotComparedNote.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/OrgManager.tsx", "kind": "limit", "what": "limit", "count": 1 },
   { "file": "src/ui/subscriptions/OrgSubscriptions.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/subscriptions/OrgSubscriptions.tsx", "kind": "list", "what": "WindowedList", "count": 1 },

@@ -38,6 +38,7 @@ import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { T0 } from '../core/log/world';
 import { FakeClient, sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn } from './reach';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 const T1 = '0190f000-0000-7000-8000-000000000101';
@@ -121,6 +122,8 @@ class Hub {
   sessions: Session[] = [];
   tasks: { task: Record<string, unknown>; creator: unknown }[] = [];
   more = 0;
+  /** How many tasks one page holds; null: the whole list at once, without a `next_before` (an older hub). */
+  page: number | null = null;
   cut = false;
   /** Sessions the hub counts beyond those its answer lists (a cut answer). */
   uncounted = 0;
@@ -145,8 +148,9 @@ class Hub {
       this.failNext = null;
       if (once !== null) throw once;
       if (this.failure !== null) throw this.failure;
-      const only = new URLSearchParams(target.split('?')[1] ?? '').get('task');
-      const tasks = this.tasks
+      const params = new URLSearchParams(target.split('?')[1] ?? '');
+      const only = params.get('task');
+      const all = this.tasks
         .filter((item) => only === null || item.task.task_id === only)
         .map((item) => {
           const id = item.task.task_id as string;
@@ -166,6 +170,10 @@ class Hub {
             Number(b.pinned_at !== null) - Number(a.pinned_at !== null) ||
             (b.pinned_at ?? '').localeCompare(a.pinned_at ?? ''),
         );
+      const from = Number(params.get('before') ?? 0);
+      const to = this.page === null ? all.length : from + this.page;
+      const tasks = all.slice(from, to);
+      const partial = tasks.length < all.length;
       const listed = new Set(tasks.map((item) => item.task.task_id));
       const sessions = this.sessions.filter((item) => listed.has(item.task_id));
       // the hub counts the head's figures (owner rule 2026-12-10); the page shows them as they are
@@ -198,11 +206,12 @@ class Hub {
       return {
         generated_at: at(this.clock),
         tasks,
-        more: this.more,
+        more: this.page === null ? this.more : Math.max(0, all.length - to),
+        ...(this.page !== null && { next_before: to < all.length ? String(to) : null, total: all.length }),
         sessions,
         sessions_cut: this.cut,
         totals: { sessions: sessions.length + this.uncounted, models },
-        ...(!this.legacy && { creators: this.more > 0 || this.cut ? null : creators }),
+        ...(!this.legacy && { creators: this.more > 0 || this.cut || partial ? null : creators }),
       };
     });
     for (const task of [T1, T2, T3]) {
@@ -339,6 +348,9 @@ const listed = () =>
 const keyOf = (element: HTMLElement) => [element.dataset.key, Number(element.dataset.depth)];
 const starts = (client: FakeClient, t: TaskWorld) => client.of(`GET /v1/orgs/${t.org}/session-starts`);
 
+const targets = (t: TaskWorld) =>
+  t.client.calls.map((call) => call.target).filter((target) => target.includes('/session-starts'));
+
 /** Fake `setTimeout` (the page's window of `RELOAD_MS`), so a test sees every read over whole windows; `step(ms)` lets
  *  the time and the answers run. The real timers come back after each test. */
 function fakeTimers(): (ms: number) => Promise<void> {
@@ -448,7 +460,7 @@ describe('who started whom', () => {
     await userEvent.keyboard('{Enter}');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     // no ID on the page, not even in a tooltip (C7, C9)
-    expect(screen.getByTestId('starts.screen').querySelector('[title*="0190f000"]')).toBeNull();
+    expect(screen.getByTestId('starts').querySelector('[title*="0190f000"]')).toBeNull();
     expect(within(main).getByTestId('starts.started').dataset.count).toBe('2');
     expect(within(main).getByTestId('starts.started').textContent).toBe('2 subagents');
     expect(within(main).getByTestId('starts.task').textContent).toBe('Review the login flow');
@@ -832,6 +844,50 @@ describe('who started whom', () => {
     await waitFor(() => expect(screen.getByTestId('starts.empty')).toBeTruthy());
   });
 
+  it('reads the tasks page by page, a later read covering what is loaded', async () => {
+    const { t, hub } = await setup();
+    hub.page = 1;
+    mount(t);
+    await waitFor(() => expect(opened()).toHaveLength(6));
+    expect(starts(t.client, t)).toHaveLength(1);
+    readOn('starts.rows');
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2));
+    await waitFor(() => expect(opened()).toHaveLength(8));
+    readOn('starts.rows');
+    await waitFor(() => expect(opened()).toHaveLength(9));
+    expect(screen.queryByTestId('starts.rows.older')).toBeNull();
+    expect(targets(t).map((target) => target.split('?')[1] ?? '')).toEqual(['', 'before=1', 'before=2']);
+    // the hub counts the figures over one page: none of a tree of several pages, and no note of tasks left out
+    expect(screen.queryByTestId('starts.totals')).toBeNull();
+    expect(screen.getByTestId('starts.as-of').textContent).toMatch(/^As of [^·]+$/);
+    expect(screen.queryByTestId('starts.more')).toBeNull();
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(6));
+    await waitFor(() => expect(opened()).toHaveLength(9));
+    expect(
+      targets(t)
+        .slice(3)
+        .map((target) => target.split('?')[1] ?? ''),
+    ).toEqual(['', 'before=1', 'before=2']);
+  });
+
+  it('keeps the tree when a further page fails and reads it on request', async () => {
+    const { t, hub } = await setup();
+    hub.page = 2;
+    hub.during = (read) => {
+      if (read === 2) throw new HubError('unavailable', 503);
+    };
+    mount(t);
+    await screen.findAllByTestId('starts.node');
+    readOn('starts.rows');
+    await screen.findByTestId('starts.rows.retry');
+    expect(screen.getAllByTestId('starts.node').length).toBeGreaterThan(0);
+    readOn('starts.rows');
+    await waitFor(() => expect(opened()).toHaveLength(9));
+    expect(starts(t.client, t)).toHaveLength(3);
+    expect(screen.queryByTestId('starts.error')).toBeNull();
+  });
+
   it('shows a failure of the read and keeps the last tree, but drops it when the hub denies the read', async () => {
     const { t, hub } = await setup();
     hub.failure = new HubError('unavailable', 503);
@@ -860,7 +916,7 @@ describe('who started whom', () => {
       fresh.hub.failure = denied;
       fireEvent.click(screen.getByTestId('starts.reload'));
       await waitFor(() => expect(screen.getByTestId('starts.hidden')).toBeTruthy());
-      expect(screen.queryByTestId('starts.screen')).toBeNull();
+      expect(screen.queryByTestId('starts')).toBeNull();
       expect(screen.queryAllByTestId('starts.node')).toEqual([]);
       expect(screen.queryAllByTestId('starts.state')).toEqual([]);
     }

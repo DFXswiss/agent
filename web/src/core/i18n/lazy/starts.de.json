@@ -4,6 +4,7 @@
   "empty": "In den Aufgaben, die du lesen darfst, ist noch keine Session gestartet.",
   "reload": "Neu laden",
   "as-of": "Stand {time} · {count} Sessions",
+  "as-of.time": "Stand {time}",
   "models": "Sessions pro Modell",
   "model.unknown": "Modell unbekannt",
   "started": "startete {count}",

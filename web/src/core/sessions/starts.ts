@@ -13,6 +13,9 @@
 //   lists pinned tasks first, the newest pin first (pinning again keeps the time), so a pinned task stands first among
 //   its creator's tasks (in its group, or in the card's one list while the card is ungrouped) and the card at the top
 //   that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
+//   The tasks come in pages (`nextBefore`): the page asks for the next one as the reader reaches the end of the list
+//   (`loadMoreStarts`), and a later read covers the pages loaded so far. The hub counts the figures of the head and of
+//   the cards over the tasks of one page, so a tree of several pages carries none.
 // - `readAgain`: the one rule of when the page reads again, for the first read and every later one. Each attempt takes a
 //   snapshot of the store as it is sent (`sentFrom`: the sessions with their models, the version of each attention
 //   record); the page reads again for what the store holds now that was not in that snapshot in that form and that the
@@ -36,6 +39,7 @@
 import { modelName } from '../chat/claude';
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
+import { appendRows } from '../org/pages';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type SessionEntry, type TaskRow, type TasksState } from '../store/slices/tasks';
 import { type AttentionState, isAttentionRow, type WorkState } from '../store/slices/attention';
@@ -98,14 +102,19 @@ export interface CardCounts {
 export interface Starts {
   readonly generatedAt: string;
   readonly tasks: readonly StartTask[];
-  /** Tasks the read left out (beyond `TASKS_MAX`). */
+  /** Tasks after the last page read. */
   readonly more: number;
+  /** The `before` of the next page of tasks; null at the end, and from an older hub, which has one page only. */
+  readonly nextBefore: string | null;
+  /** How many pages of tasks this tree holds. */
+  readonly pages: number;
   readonly sessions: readonly StartSession[];
   /** The read cut the sessions at `SESSIONS_MAX`. */
   readonly sessionsCut: boolean;
   /** The figures of the head as the hub counted them over every session of the listed tasks (owner rule 2026-12-10:
-   *  the client counts nothing): the sessions and per model (null: none known), most used first. */
-  readonly totals: StartTotals;
+   *  the client counts nothing): the sessions and per model (null: none known), most used first. Null for a tree of
+   *  several pages: the hub counts each page alone. */
+  readonly totals: StartTotals | null;
   /** The figures of each creator's card by its key (`originKey`), as the hub counted them; null in a cut read and
    *  from an older hub (the page then shows no figure of a card). */
   readonly creators: ReadonlyMap<string, CardCounts> | null;
@@ -250,18 +259,21 @@ const isTotals = (value: unknown): value is StartTotals =>
   isRecord(value) && isCount(value.sessions) && Array.isArray(value.models) && value.models.every(isModelTotal);
 
 /**
- * The start tree of `org`; the task rows enter the store (not after a sign-out, and only while the caller still wants
- * the answer, `wanted`), their attention records do not: the
+ * One page of the start tree of `org` (`before` null: the first one); the task rows enter the store (not after a
+ * sign-out, and only while the caller still wants the answer, `wanted`), their attention records do not: the
  * page groups, rings and counts from this answer alone, never from a record another page left in the store. A hub
  * must not slip in another org's task or a session of a task it did not list: such rows are left out.
  */
-export async function loadStarts(
+async function readStarts(
   context: TasksContext,
   org: string,
-  wanted: () => boolean = () => true,
+  wanted: () => boolean,
+  before: string | null,
 ): Promise<Starts> {
   const generation = context.store.generation;
-  const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
+  const path = `/v1/orgs/${encodeURIComponent(org)}/session-starts`;
+  const query = before === null ? '' : `?${new URLSearchParams({ before }).toString()}`;
+  const body = await context.client.request('GET', `${path}${query}`);
   const creators = isRecord(body) ? readCreators(body.creators) : undefined;
   const valid =
     isRecord(body) &&
@@ -273,6 +285,7 @@ export async function loadStarts(
     body.sessions.every(isStartSession) &&
     typeof body.sessions_cut === 'boolean' &&
     isTotals(body.totals) &&
+    (body.next_before === undefined || isTextOrNull(body.next_before)) &&
     creators !== undefined;
   if (!valid) throw new HubError('unavailable', 200);
   const tasks = (body.tasks as ListedStart[]).filter((item) => item.task.org_id === org).map(startTask);
@@ -289,11 +302,53 @@ export async function loadStarts(
     generatedAt: body.generated_at as string,
     tasks,
     more: body.more as number,
+    nextBefore: (body.next_before as string | null | undefined) ?? null,
+    pages: 1,
     sessions: (body.sessions as StartSession[]).filter((item) => listed.has(item.task_id)),
     sessionsCut: body.sessions_cut as boolean,
     totals: body.totals as StartTotals,
     creators,
   };
+}
+
+/** `next`, the page after `starts`, appended to it: a task or session `starts` already holds stays as it is. */
+function joined(starts: Starts, next: Starts): Starts {
+  return {
+    generatedAt: starts.generatedAt,
+    tasks: appendRows(starts.tasks, next.tasks, (item) => item.task.task_id),
+    more: next.more,
+    nextBefore: next.nextBefore,
+    pages: starts.pages + 1,
+    sessions: appendRows(starts.sessions, next.sessions, (item) => item.session_id),
+    sessionsCut: starts.sessionsCut || next.sessionsCut,
+    totals: null,
+    creators: null,
+  };
+}
+
+/** `starts` with the next page of its tasks; `starts` itself at its end. */
+export async function loadMoreStarts(
+  context: TasksContext,
+  org: string,
+  starts: Starts,
+  wanted: () => boolean = () => true,
+): Promise<Starts> {
+  if (starts.nextBefore === null) return starts;
+  return joined(starts, await readStarts(context, org, wanted, starts.nextBefore));
+}
+
+/** The start tree of `org`: its first `pages` pages of tasks, so a later read covers what the page has loaded. */
+export async function loadStarts(
+  context: TasksContext,
+  org: string,
+  wanted: () => boolean = () => true,
+  pages = 1,
+): Promise<Starts> {
+  let starts = await readStarts(context, org, wanted, null);
+  while (starts.pages < pages && starts.nextBefore !== null && wanted()) {
+    starts = await loadMoreStarts(context, org, starts, wanted);
+  }
+  return starts;
 }
 
 /** Pins `task` for the signed-in person or removes the pin (`pinned`); the order a pin gives is the hub's (module

@@ -3376,11 +3376,16 @@ The page shows no ID, not even in a tooltip (§12.3c C7, C9): a subagent's row, 
 its task is listed (the hub names `creator.session` apart from the capped `sessions`), link to the session page, which
 shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
 a known name keep their ID behind the copy control of `NameWithId`.
-The header names the time of the data and the number of sessions, in total and per model.
+The page stands in the shell of every full list (`FullListPage`).
+The header names the time of the data and, while one page of the hub holds the whole list, the number of sessions, in
+total and per model.
 Structure only: no prompt, answer, brief or tool call.
 
-The tree comes from one read (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per session; the
-titles come from the event reader as in the task lists).
+The tree comes from the hub page by page (`GET /v1/orgs/{org}/session-starts`, 03-api.md §4.6; never one request per
+session; the titles come from the event reader as in the task lists): the first 200 tasks, then the next ones
+(`before`) as the reader reaches the end of the list.
+A later read covers the pages loaded so far.
+The hub counts the figures of the head and of the cards over one page, so a tree with further pages shows none of them.
 The order is the hub's: the tasks the user pinned first, then
 the latest activity.
 A pin (`PUT`/`DELETE /v1/tasks/{task}/pin`) is stored on the hub for the person (rule E-50) and
@@ -4970,7 +4975,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
-  Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
+  Subscriptions that do not open in this browser could not be compared: the page names the first ten with their short ID and reason, and the number of all when there are more, after the login and after a move of the own login to the organization, until the admin closes the message.
 - The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
   A record that does not verify offers only "Remove".
@@ -5014,7 +5019,7 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   written first (`PUT /v1/subscriptions/{id}`, `expected_version` 0, no token, `kind` `oauth_login`, with the mirror of
   the use), then `claude.login` goes out with `extended: true` and the subscription as plaintext `slot`; with a mailbox
   it is automatic and may carry `account`.
-- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
+- "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (ten) rows (label,
   address, own mailbox, new account) and one choice of organizations for all; "Log them all in" starts the logins one
   after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of
   the hub's limit per browser session) apart (`addSubscriptions`, one record, request and slot each; a start refused
