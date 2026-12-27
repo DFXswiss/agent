@@ -137,6 +137,14 @@ def test_only_a_placed_vm_that_never_started_is_forgotten(dsn: str) -> None:
         await records.forget_placed(db, "wvm-0000000b")
         assert await records.get(db, "wvm-0000000b") is None
         assert await records.get(db, ROW.id) is not None
+        # one whose start ended there first, its caller asks for this device under the same ID
+        await records.forget_placed(db, ROW.id, "deleted")
+        assert await records.get(db, ROW.id) is not None
+        await records.insert(db, dataclasses.replace(PLACED, id="wvm-0000000c", lima_name="c", state="deleted"))
+        await records.forget_placed(db, "wvm-0000000c")
+        assert await records.get(db, "wvm-0000000c") is not None
+        await records.forget_placed(db, "wvm-0000000c", "deleted")
+        assert await records.get(db, "wvm-0000000c") is None
 
     run(dsn, body)
 

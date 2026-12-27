@@ -179,9 +179,9 @@ def begin(connection: store.Connection, org_id: UUID, name: str | None, person: 
     return [start(connection, org_id, repo, now, person=person) for repo in repositories(connection, org_id, name)]
 
 
-def _cores(cores: int | None) -> int:
-    """The smallest VM with the cores a test run had last, at most the largest one."""
-    wanted = cores or DEFAULT_CORES
+def _cores(cores: int | None, least: int) -> int:
+    """The smallest VM with the cores a test run had last and the fewest of its repository, at most the largest one."""
+    wanted = max(cores or DEFAULT_CORES, least)
     return next((size for size in vm_size.ALL_SIZES if size >= wanted), vm_size.ALL_SIZES[-1])
 
 
@@ -190,7 +190,12 @@ def vms(
 ) -> list[store.Planned]:
     """The VMs of a run from the rows `(list, entry, duration, cores)` of its two lists."""
     tests = [
-        store.Planned(rules.TEST, _cores(cores), UNKNOWN_SECONDS if duration is None else duration, ((TESTS, entry),))
+        store.Planned(
+            rules.TEST,
+            _cores(cores, repository.least_cores),
+            UNKNOWN_SECONDS if duration is None else duration,
+            ((TESTS, entry),),
+        )
         for name, entry, duration, cores in rows
         if name == TESTS
     ]

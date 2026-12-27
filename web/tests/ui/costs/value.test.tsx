@@ -783,6 +783,10 @@ describe('the counted subscriptions and their tiers', () => {
       'Ada Lovelace',
       'Operator pool',
     ]);
+    expect(screen.getAllByTestId('value.subscription.provider').map((item) => item.textContent)).toEqual([
+      'Claude',
+      'ChatGPT',
+    ]);
     expect(screen.getByTestId('value.subscriptions.page').textContent).not.toMatch(/shared-|0000000a|0000000b/);
     expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(2);
     // the tier of each is the stored one
@@ -896,7 +900,11 @@ describe('the counted subscriptions and their tiers', () => {
 
   it('names such a record in German', async () => {
     const [first, ...rest] = answerOf().subscriptions as Record<string, unknown>[];
-    const subscriptions = [{ ...first, counted_by: 'served', owner_id: null, pool: false }, ...rest];
+    // an older hub names no provider, and the page guesses none
+    const subscriptions = [
+      { ...first, counted_by: 'served', owner_id: null, pool: false, provider: undefined },
+      ...rest,
+    ];
     open(
       PAGE,
       hub(() => answerOf({ subscriptions })),
@@ -906,6 +914,10 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
       /^Kein aktives Mitglied der Organisation$/,
     );
+    expect(screen.getAllByTestId('value.subscription.provider').map((item) => item.textContent)).toEqual([
+      'Anbieter nicht gemeldet',
+      'ChatGPT',
+    ]);
   });
 });
 
