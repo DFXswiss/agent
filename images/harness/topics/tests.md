@@ -75,5 +75,5 @@ It needs every row of both lists renewed within the last 72 hours, without a mar
 Only an ignored row holds nothing back until its time.
 It starts nothing itself: rows no pull request renewed are run and measured one by one.
 A repository may judge both lists early, as a light check on every pull request and on `develop`.
-There such a row holds `develop` -> `staging`; your pull request it holds only for a row your change breaks or lacks.
+There a red, old or missing row holds `develop` -> `staging`, your pull request only one it lacks or enters failing.
 <!-- for end -->
