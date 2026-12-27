@@ -1271,11 +1271,13 @@ describe('a refused move and the sprint it named', () => {
     plan(C, S2);
     // a type this browser has not read counts as a standard one, which follows no parent
     expect(await screen.findByTestId('backlog.task.refused')).toHaveTextContent('Sprint 2 no longer takes tasks');
-    // the type read as one of sub-tasks: its tasks follow their parent
+    // the type read as one of sub-tasks: its tasks follow their parent, and the next refusal says so
     await act(async () =>
       putTypes(w.t.store, w.t.org, { [parent]: { level: 'subtask', icon: 'feature', color: 'blue' } }),
     );
-    expect(screen.getByTestId('backlog.task.refused')).toHaveTextContent('of its parent');
+    fireEvent.click(screen.getByTestId('backlog.task.refused.dismiss'));
+    plan(C, S2);
+    expect(await screen.findByTestId('backlog.task.refused')).toHaveTextContent('of its parent');
   });
 });
 
