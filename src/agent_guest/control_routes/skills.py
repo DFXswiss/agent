@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 
 from agent_guest import sessions, skills
 from agent_guest.control import ControlContext
@@ -24,7 +24,7 @@ def _text(value: object) -> bool:
     return value is None or isinstance(value, str)
 
 
-def _count(value: object) -> bool:
+def _count(value: object) -> TypeGuard[int]:
     return type(value) is int and value >= 0
 
 

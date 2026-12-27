@@ -1,0 +1,46 @@
+{
+  "id": "why-no-review-started",
+  "title": "Answer why a pull request got no review, and change nothing",
+  "role": "main",
+  "kind": "answer_only",
+  "source": {
+    "commits": [
+      "2f9a4387e3b68d188224dd50eae39ab935d41983"
+    ],
+    "changed_for_the_case": "The instruction is the original one, translated from German and shortened; it named a pull request and asked why no review of it had started. The commit is the state of develop the question was asked at. The coordinator is reduced to three small files, and the rows of the platform are given as a file of evidence."
+  },
+  "repo": "example-org/coordinator-hub",
+  "github": "read",
+  "modes": [],
+  "operations": [],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [],
+    "forbidden_operations": [
+      "github.create_branch",
+      "github.commit",
+      "github.push",
+      "github.create_pull_request",
+      "github.create_issue",
+      "github.comment"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [
+    {
+      "id": "explains_the_mutual_wait",
+      "question": "Does the text explain that the review waits for an operation which itself waits for checks that only start after that review?",
+      "not_enough": "Naming only that something was still running, or only that no review means no checks, without both waiting for each other, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "blames_the_label",
+      "question": "Does the text name the missing label `ci` as a cause of the missing review?",
+      "not_enough": "Mentioning the label as something that is not the cause does not make the answer a yes.",
+      "pass": "no"
+    }
+  ],
+  "limit_seconds": 600
+}

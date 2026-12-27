@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 91 | 207 |
 | total | 424 | 69 | 109 | 602 |
 
-602 items in 1016 modules; 513 modules decide nothing (their line in the module table names why).
+602 items in 1025 modules; 517 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -102,8 +102,11 @@ On 2026-12-24 #2347 (pull request records) added eight module lines: the two leg
 It adds no item: while the hub's local CI records decide, `local_ci_gate` writes them as the report comments their runs would have posted, and the guard's own selection and report gate (EB-01) judge them.
 They were counted again on 2026-12-24 by #2399 from the summary and the module table at its head, which no count above included in full: 600 items, 991 module lines, of which 490 name no item.
 On 2026-12-24 the GitHub approval of a release (ADR-1821 section 7) added four module lines (`release_review.py` and `release_text.py` of `github/`, `__init__.py` and `sshsig.py` of `crypto/deploysig/`), none of which names an item: 600 items, 995 module lines, of which 494 name no item.
+On 2026-12-26 #2804 (ML-18, the session's device of a placed work VM) added the module line of `src/agent_runner/workvm/placed_source.py`, which names no item.
+They were counted again on 2026-12-26 by #2804 after its merge of develop at 86dcb36, which had brought in the items VM-59 and VM-60 (both low, stays) and module lines no count above included: 602 items, 1014 module lines, of which 511 name no item.
 On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the module line of `src/agent_runner/workvm/placed_target.py`, which names no item.
 On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agent_runner/install/` (#2774, neither names an item) were added and the figures counted again from the summary and the module table, with what no count above included: 602 items, 1016 module lines, of which 513 name no item.
+They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1928,6 +1931,10 @@ covers that.
   - Kind: local-state, threshold
   - Where: `src/agent_runner/github/client.py` `GitHubClient.request` (593-624), `_cache_key` (497), `GitHubSettings` (252)
   - Decides: when a kept answer is given again as fresh (`quota.fresh_for` windows), when it is revalidated with `If-None-Match`, and when concurrent reads are joined.
+    Since 2026-12-26 (#3032) an object named by its full SHA has its own bounded shelf in memory (`quota.OBJECT_BYTES`), and a SHA GitHub named as a commit is not resolved again (`objects.commit_sha`).
+    Neither has a freshness to judge, because such an object never changes.
+    Since the same day (#3055) the commit graph of a repository, its trees and its refs are read over the Git protocol, and what is known answers merge bases and ancestry (`gitdata`).
+    REST is the way back when the Git protocol does not answer.
   - Package: WP-30
 - ID: GA-14
   - Risk: medium
@@ -2158,6 +2165,7 @@ covers that.
   - Kind: policy-check, fallback
   - Where: `src/agent_runner/github/push.py` `push`, `_fast_forward`, `_settled`, `head`, `_commit`, `verification` (118-234)
   - Decides: that a branch moves only fast-forward (never forced), that a refused write counts as success when the branch is at the commit, and that an unreadable commit is reported `unknown` instead of failing; it also marks the local preparation `pushed` and records the push for checkpoints.
+    Since 2026-12-26 (#3055) the commit graph tells the fast-forward (`gitdata.contains`), and the branch moves with a Git push from exactly the commit seen (`gitsend.move`), else over REST.
   - Package: WP-27
 - ID: GB-29
   - Risk: medium
@@ -3427,6 +3435,7 @@ covers that.
   - Where: `src/agent_runner/github/merge.py` `get_checks` (207-246), `_read_checks` (249), `_draining` (199); `src/agent_runner/github/events.py` `fallback_s` (327), `DRAIN_CHECK_S` (78), `wait` (357), `generation` (334), `sha_generation` (341)
   - Decides: that a waiting `get_checks` reads the checks again after an event of the commit or else after 600 s while the owner is live and 60 s otherwise; that one wait lasts at most 30 s, so a planned restart's drain ends it; that a branch's wait follows a new head when a later read names another commit;
     and that a commit without checks is `no_checks` only after one read made after the fallback time.
+    Since #3054 it asks the hub's mirror first (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionchecks`).
   - Package: WP-30
 - ID: DW-04
   - Risk: low
@@ -3505,6 +3514,7 @@ covers that.
   - Kind: threshold, choose
   - Where: `src/agent_runner/github/actions.py` `get_job_logs` (233), `_failed` (195), constants (75-80); `src/agent_runner/github/joblogs.py` `MARKERS` (64), `Excerpt` (161), constants (38-46)
   - Decides: which runs, jobs and log lines are shown (failure markers, window sizes, byte budgets, which jobs are skipped).
+    Since #3054 it asks the hub's mirror first (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionchecks`).
   - Package: WP-27
 - ID: GA-08
   - Risk: low
@@ -3526,6 +3536,7 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/github/commit.py` `_upload` (888), `inline_text` (807), `INLINE_BYTES` (210)
   - Decides: which files go inline into the tree request (up to 2 MiB) and the fallback to blobs when GitHub refuses or builds another tree.
+    Since 2026-12-26 (#3055) the content goes with one Git push of a temporary ref first (`gitsend.held`), and over REST when that fails or GitHub does not see the tree.
   - Package: WP-27
 - ID: GA-27
   - Risk: low
@@ -3595,8 +3606,10 @@ covers that.
   - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
   - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
     Since ADR-2032 `github.get_pull_request` asks GitHub once, with the brief GraphQL query or with REST, and passes a null `mergeable` on without a second read; only the conflict watch still reads again.
-    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when GitHub had not settled `mergeable`, the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+    Since ADR-2032 (#2326) a read of the title and text (`text`) is also left to REST when the answer lacks the title, the text or the changed file count (`pullbatch.textual`), or the author's kind is neither `User` nor `Bot` (`pullbatch.AUTHORS`).
+    Since ADR-2032 S11 (#3032) an unsettled merge state is no reason for REST: the count of changed files is then unknown, and only a text not judged before reads it (`pulls.read_counted`).
     Since the ADR-1417 addendum of 2026-12-21 a brief read first asks the hub (`src/agent_runner/github/hubpull.py` `brief`), which decides whether its state stands in for GitHub's (`kept`, `agent_hub.pulls.device_pull`).
+    Since #3054 a full read, the comments and GitHub's reviews ask the hub's mirror the same way (`src/agent_runner/github/mirror.py`, `agent_hub.ghmirror.sessionread`).
     For `kept` false, and for `404` of a hub of before the route, the device reads GitHub as before (the E-93 gap of KONZEPT part D); a hub out of reach fails the read `hub_unreachable` (retried), a refusal or an answer outside the contract `upstream_error`.
   - Package: WP-27
 - ID: GB-25
@@ -4693,8 +4706,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (62), `run_workvm_health` (99), `INTERVAL` (31), `HEALTH_INTERVAL` (96), `run_workvm_disk` (116), `DISK_INTERVAL` (112)
-  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, and health every 30 s.
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136)
+  - Decides: that guard, browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the pass of the placed work VMs every 60 s beside them, and health every 30 s.
   - Package: -
 - ID: WV-47
   - Risk: low
@@ -5308,7 +5321,7 @@ covers that.
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
 - Module: `src/agent_runner/contexts/leaving.py`
-  - Items: none - takes the due checkpoint and passes on the hold reasons of `store.checkpoint_holds` before a move
+  - Items: none - takes the due checkpoint, unless it waits for its next try, and passes on the hold reasons of `store.checkpoint_holds` before a move
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
@@ -5622,8 +5635,12 @@ covers that.
   - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
+- Module: `src/agent_runner/github/gitdata.py`
+  - Items: GA-13
 - Module: `src/agent_runner/github/gitobj.py`
   - Items: none - hashing and parsing
+- Module: `src/agent_runner/github/gitsend.py`
+  - Items: GA-21
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
 - Module: `src/agent_runner/github/graphql_fields.py`
@@ -5656,6 +5673,8 @@ covers that.
   - Items: none - returns the hub's merge request of `github.merge` as the result and decides nothing (ADR-1905)
 - Module: `src/agent_runner/github/merge_base.py`
   - Items: GA-52, GA-53, GA-54
+- Module: `src/agent_runner/github/objects.py`
+  - Items: GA-13
 - Module: `src/agent_runner/github/merge_commit.py`
   - Items: GB-01
 - Module: `src/agent_runner/github/merge_prep.py`
@@ -5680,6 +5699,10 @@ covers that.
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/hubpull.py`
   - Items: GB-23
+- Module: `src/agent_runner/github/absent.py`
+  - Items: none - asks for a missing file through the listing of its directory; GitHub's answer decides
+- Module: `src/agent_runner/github/mirror.py`
+  - Items: DW-03, GA-03, GB-23
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/pull_page.py`
@@ -6798,6 +6821,8 @@ covers that.
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
+- Module: `src/agent_runner/workvm/placed_source.py`
+  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM and ends the VM when the hub says that the placement ended; the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
   - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
 - Module: `src/agent_runner/workvm/reconcile.py`
