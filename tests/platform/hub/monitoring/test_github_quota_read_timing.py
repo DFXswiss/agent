@@ -112,7 +112,7 @@ def test_every_request_of_every_period_holds_the_bound(
             # as many lines as a page has at most, each full: a day of minutes, 90 days of hours
             assert (len(found["lines"]), found["next_after"] is None) == (LISTED, False)
             assert any(value is not None for value in found["lines"][0]["values"])
-        rest = reader.get(QUOTA, params={"range": range_id, "after": found["next_after"]}).json()
+        rest = reader.get(QUOTA, params={"range": range_id, "after": found["next_after"], "to": found["to"]}).json()
         assert (len(rest["lines"]), rest["next_after"]) == (volume.BUDGETS - LISTED, None)
         volume.figures(f"GET {QUOTA}?range={range_id}", hub_time.seconds)
         assert len(hub_time.seconds) == RUNS + 1

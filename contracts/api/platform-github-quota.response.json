@@ -31,12 +31,12 @@
       "const": "core"
     },
     "held": {
-      "description": "The sum of `held` of the lines of this page.",
+      "description": "The requests held for the quota in the window by all identities, those of the other pages included.",
       "type": "integer",
       "minimum": 0
     },
     "scarcest": {
-      "description": "The identity of this page with the smallest current share; null while none has a live window.",
+      "description": "The identity with the smallest current share of all, also when it is on another page; null while none has a live window.",
       "anyOf": [
         {
           "type": "null"

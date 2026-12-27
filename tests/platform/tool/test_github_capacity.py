@@ -97,21 +97,34 @@ def test_quota_prints_what_is_left_over_the_period(tool: Tool, hub: HubFake, acc
 
 
 def test_quota_puts_the_pages_of_the_hub_together(tool: Tool, hub: HubFake, account: User) -> None:
-    """Each value stays at its time, also when a step began between two pages, and the scarcest is that of all."""
+    """Every page is of the window of the first, the lines are in the hub's order and its figures stay its own."""
 
-    def line(identity: str, values: list[int], remaining: int | None) -> dict[str, Any]:
-        now = None if remaining is None else {"limit": 5000, "remaining": remaining}
-        return {"identity": identity, "values": values, "now": now}
+    def page(identity: str, after: str | None, **other: Any) -> dict[str, Any]:
+        line = {
+            "identity": identity,
+            "kind": identity.partition(":")[0],
+            "app": None,
+            "account": None,
+            "values": [1, 2],
+        }
+        whole = {"to": "2026-12-27T11:00:00.000Z", "times": [60, 120], "held": 7, "scarcest": "key:b"}
+        return {**whole, "lines": [line], "next_after": after, **other}
 
-    pages: dict[str | None, dict[str, Any]] = {
-        None: {"times": [60, 120], "lines": [line("account:7", [1, 2], 10)], "held": 3, "next_after": "account:7"},
-        "account:7": {"times": [120, 180], "lines": [line("key:a", [3, 4], None)], "held": 0, "next_after": "key:a"},
-        "key:a": {"times": [60, 120], "lines": [line("key:b", [5, 6], 0)], "held": 4, "next_after": None},
-    }
-    hub.hooks[("GET", QUOTA)] = lambda body, request: (200, {"scarcest": None, **pages[request.query.get("after")]})
+    pages = {None: page("account:7", "account:7"), "account:7": page("installation:31", "installation:31")}
+    pages["installation:31"] = page("key:b", None)
+    seen: list[dict[str, str]] = []
+
+    def answer(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        seen.append(dict(request.query))
+        return 200, pages[request.query.get("after")]
+
+    hub.hooks[("GET", QUOTA)] = answer
     code, shown = tool.run("github", "quota", "--range", "1h")
     assert code == 0, shown
-    assert [found["values"] for found in shown["lines"]] == [[1, 2], [None, 3], [5, 6]]
+    assert [found["identity"] for found in shown["lines"]] == ["installation:31", "account:7", "key:b"]
     assert (shown["held"], shown["scarcest"], "next_after" in shown) == (7, "key:b", False)
-    pages["account:7"]["next_after"] = "account:7"  # a page that names itself never ends
-    assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    assert [query.get("to") for query in seen] == [None, shown["to"], shown["to"]]
+    # a page of another window, and one that names itself and so never ends
+    for wrong in (page("key:b", None, times=[120, 180]), page("key:b", "account:7")):
+        pages["account:7"] = wrong
+        assert tool.run("github", "quota")[1]["reason"] == "response_invalid"

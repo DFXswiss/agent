@@ -124,12 +124,13 @@ describe('sparkline', () => {
 
   it('tells the lines past the end of a palette apart by their dashes, in the drawing and beside the name', () => {
     const size = LIGHT.series.length;
-    const looks = Array.from({ length: 4 * size }, (_, index) =>
+    const looks = Array.from({ length: 10 * size }, (_, index) =>
       seriesMark(seriesColor(LIGHT, index), seriesDash(LIGHT, index)),
     );
-    expect(new Set(looks).size).toBe(4 * size);
+    expect(new Set(looks).size).toBe(10 * size);
     expect(seriesDash(LIGHT, size - 1)).toBeUndefined();
     expect(seriesDash(LIGHT, size)).toEqual([8, 4]);
+    expect(seriesDash(LIGHT, 4 * size)).toEqual([10, 3, 2, 3, 2, 3]);
     expect(seriesMark('red', undefined)).toBe('red');
     expect(seriesMark('red', [8, 4])).toBe(
       'linear-gradient(90deg, red 0.0% 33.3%, transparent 33.3% 50.0%, red 50.0% 83.3%, transparent 83.3% 100.0%)',

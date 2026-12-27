@@ -7,8 +7,8 @@ The owner's order of 2026-12-27: the organization's page shows how much of the h
 
 - Endpoint: `GET /v1/platform/github-quota` (`platform-github-quota`)
   - Right: `platform:admin`
-  - Query: `range`, one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`, default `24h`; `after`, the `next_after` of the page before
-  - Purpose: per GitHub identity, with its name, the lowest share of the hourly `core` quota left in each step, the current figure and the held requests; in pages of at most 16 identities, `next_after` null on the last one
+  - Query: `range`, one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`, default `24h`; `after` and `to`, the `next_after` and the `to` of the page before
+  - Purpose: per GitHub identity, with its name, the lowest share of the hourly `core` quota left in each step, the current figure and the held requests; in pages of at most 16 identities, `next_after` null on the last one, `held` and `scarcest` of all identities on each
 
 ## Audit
 

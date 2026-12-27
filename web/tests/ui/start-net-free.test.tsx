@@ -1176,6 +1176,7 @@ const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
 });
 const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
 const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234) => ({
+  to: new Date(NOW + 300_000).toISOString(),
   times: [NOW / 1000 - 300, NOW / 1000],
   lines,
   scarcest,

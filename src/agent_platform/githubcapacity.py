@@ -88,22 +88,21 @@ def quota(account: Account, range_id: str | None = None) -> dict[str, Any]:
     while after is not None:
         if not isinstance(after, str) or after == query.get("after"):
             raise unverified("response_invalid")
-        query["after"] = after
+        query |= {"after": after, "to": whole["to"]}  # every page of one window; `held` and `scarcest` are those of all
         page = _quota_page(account, query)
-        places = {at: place for place, at in enumerate(page["times"])}
-        for line in page["lines"]:  # a step may have begun between two pages: each value stays at its own time
-            values = [line["values"][places[at]] if at in places else None for at in whole["times"]]
-            whole["lines"].append({**line, "values": values})
-        whole["held"] += page["held"]
+        if page["times"] != whole["times"]:
+            raise unverified("response_invalid")
+        whole["lines"] += page["lines"]
         after = page.get("next_after")
         if after is None:
-            live = [
-                (line["now"]["remaining"] / line["now"]["limit"], line["identity"])
-                for line in whole["lines"]
-                if line["now"]
-            ]
-            whole["scarcest"] = min(live, key=lambda found: found[0])[1] if live else None
+            whole["lines"].sort(key=_quota_order)
     return whole
+
+
+def _quota_order(line: dict[str, Any]) -> tuple[int, str, str, str]:
+    """The order of the hub within a page: installations, Apps, accounts, tokens, each by name."""
+    kinds = ("installation", "app", "account", "key")
+    return (kinds.index(line["kind"]), line["account"] or "~", line["app"] or "~", line["identity"])
 
 
 def _quota_page(account: Account, query: dict[str, str]) -> dict[str, Any]:

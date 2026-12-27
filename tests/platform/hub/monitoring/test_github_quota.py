@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.dfx_app import identity as dfx_app
 from agent_hub.github_budgets import hub_meter, quota, store
 from tests.platform.hub.monitoring.support import Watch
@@ -37,8 +38,8 @@ def _at(watch: Watch, minute: int, hours: int = 0) -> datetime:
     return watch.now()
 
 
-def _read(watch: Watch, range_id: str | None = None, *, after: str | None = None) -> dict[str, Any]:
-    params = {name: value for name, value in (("range", range_id), ("after", after)) if value is not None}
+def _read(watch: Watch, range_id: str | None = None, **page: str) -> dict[str, Any]:
+    params = page if range_id is None else {"range": range_id, **page}
     answer = admin(watch).browser.get(QUOTA, params=params)
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
@@ -202,13 +203,56 @@ def test_every_identity_is_on_a_page(watch: Watch) -> None:
     report(watch, watch.shared, item(watch, 675, held={"read": 5}))
     for range_id in STEPS:
         first = _read(watch, range_id)
-        assert (len(first["lines"]), first["held"], first["next_after"]) == (quota.PAGE, 0, f"account:{9 + quota.PAGE}")
-        second = _read(watch, range_id, after=first["next_after"])
+        assert (len(first["lines"]), first["held"], first["next_after"]) == (quota.PAGE, 5, f"account:{9 + quota.PAGE}")
+        second = _read(watch, range_id, after=first["next_after"], to=first["to"])
         assert [line["identity"] for line in second["lines"]] == ["installation:31"], range_id
         assert (second["held"], second["scarcest"], second["next_after"]) == (5, "installation:31", None)
+        assert first["scarcest"] == "installation:31"  # the figures of all, also from another page
         assert second["lines"][0]["values"][-1] == 10
-    refused = admin(watch).browser.get(QUOTA, params={"after": "Bob"}, extensions={"contract": False})
-    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_step_that_begins_between_two_pages_moves_no_page(watch: Watch) -> None:
+    """The second page has the window of the first, its zero and its holds (Review 2 of 94e62fb3)."""
+    now = _at(watch, 20)
+    for number in range(10, 10 + quota.PAGE):
+        _hour(watch, f"account:{number}", now, 5000)
+    report(watch, watch.shared, item(watch, 0, held={"read": 5}))
+    _at(watch, 19, hours=1)
+    first = _read(watch, "1h")
+    assert (first["times"][0], first["held"]) == (int(now.timestamp()) // 60 * 60, 5)  # the zero is in its first minute
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 3000, held={"read": 2}))
+    second = _read(watch, "1h", after=first["next_after"], to=first["to"])
+    assert (second["times"], second["held"]) == (first["times"], 5)
+    line = _line(second)
+    assert (line["values"][0], line["values"][-1], line["held"]) == (0, None, 5)
+    assert _line(_read(watch, "1h", after=first["next_after"]))["values"][0] is None  # a window of its own has moved
+
+
+def test_a_page_that_follows_none_is_refused(watch: Watch) -> None:
+    to = _read(watch, "1h")["to"]
+    for query in (
+        {"after": "Bob"},
+        {"to": "now"},
+        {"to": to.replace(":00.000Z", ":00.001Z")},
+        {"to": format_time(parse_time(to) - timedelta(seconds=30))},
+        {"to": format_time(parse_time(to) + timedelta(seconds=60))},
+        {"to": format_time(parse_time(to) - timedelta(minutes=61))},
+        {"to": "0001-01-01T00:00:00.000Z"},
+    ):
+        refused = admin(watch).browser.get(QUOTA, params={"range": "1h", **query}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), query
+
+
+def test_the_held_requests_of_all_are_the_sum_of_the_lines(watch: Watch) -> None:
+    """Over hours the window cuts, whole ones and the newest, the hub's own holds beside the executors'."""
+    for minute, hours in ((10, 0), (50, 0), (10, 1), (30, 2), (20, 1)):
+        _at(watch, minute, hours=hours)
+        report(watch, watch.shared, item(watch, 3000, held={"read": 1}), item(watch, 9, identity="key:" + "a" * 32))
+        _hub(watch, 2900, held=10)
+    for range_id in STEPS:
+        found = _read(watch, range_id)
+        assert found["held"] == sum(line["held"] for line in found["lines"]) > 0, range_id
 
 
 def test_identities_whose_figures_lie_before_the_window_push_none_out(watch: Watch) -> None:

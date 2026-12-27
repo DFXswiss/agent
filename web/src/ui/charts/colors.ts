@@ -80,13 +80,17 @@ export function tokenColor(style: Pick<CSSStyleDeclaration, 'getPropertyValue'>,
 export const seriesColor = (colors: ChartColors, index: number): string => colors.series[index % colors.series.length]!;
 
 /** The looks of a line in a chart with its own palette, in canvas and SVG pixels: once every colour is used the next
- *  lines take the colours again dashed, then dotted, then in dashes and dots, so four times the palette stay apart. */
-const LOOKS: readonly (readonly number[])[] = [[], [8, 4], [2, 3], [10, 3, 2, 3]];
+ *  lines take the colours again dashed, then dotted, then in dashes with one dot between them, with two, and so on:
+ *  no two lines of a chart look alike, however many it has. */
+function lookOf(round: number): number[] {
+  if (round < 3) return [[], [8, 4], [2, 3]][round]!;
+  return [10, 3, ...Array.from({ length: round - 2 }, () => [2, 3]).flat()];
+}
 
 /** The dashes of the line at `index` of a chart with `colors` for its own palette; undefined for a solid line. */
 export function seriesDash({ series }: ChartColors, index: number): number[] | undefined {
-  const look = LOOKS[Math.floor(index / series.length) % LOOKS.length]!;
-  return look.length === 0 ? undefined : [...look];
+  const look = lookOf(Math.floor(index / series.length));
+  return look.length === 0 ? undefined : look;
 }
 
 /** The background of a line's mark beside its name: its colour, in the stripes of its dashes. */

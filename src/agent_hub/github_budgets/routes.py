@@ -56,7 +56,8 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -438,14 +439,21 @@ async def get_quota(
     principal: CurrentPrincipal,
     range_id: Annotated[Literal["1h", "5h", "24h", "7d", "30d", "90d"], Query(alias="range")] = "24h",
     after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
+    to: Annotated[str | None, Query(max_length=24)] = None,
 ) -> dict[str, Any]:
     """The share of the hourly `core` quota left over time, one line per GitHub identity, a page of them after `after`
-    (`quota` module docstring)."""
+    in the window that ends at `to` (`quota` module docstring)."""
     user, now = cast(UUID, principal.principal_id), context.clock()
+    try:
+        window = quota.window(range_id, now, None if to is None else parse_time(to))
+    except CryptoError:
+        window = None
+    if window is None:
+        raise HubError("request_invalid", detail={"pointers": ["/to"]})
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        found = quota.read(connection, range_id, now, after or "")
+        found = quota.read(connection, window, now, after or "")
         return {
             "range": range_id,
             "from": format_time(found.start),
