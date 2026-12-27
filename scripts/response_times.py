@@ -664,10 +664,10 @@ class Added(NamedTuple):
 
 
 def is_entry(form: Any, root: Path, name: str, text: str) -> bool:
-    """Whether the file `name` has the form of an entry; one of another form that is still there is an error for whoever
-    reads it, and one that was removed is no entry any more."""
+    """Whether the file `name` has the name and the form of an entry; one of another name or form that is still there is
+    an error for whoever reads it, and one that was removed is no entry any more."""
     try:
-        entries.read(form, name, text)
+        entries.merged(form, {}, {Path(name).name: text})
     except ValueError:
         return (root / name).is_file()
     return True

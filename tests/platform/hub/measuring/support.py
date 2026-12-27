@@ -49,6 +49,7 @@ class GitHub:
     pulls: list[dict[str, Any]] = field(default_factory=list)
     refused: dict[str, int] = field(default_factory=dict)
     writes: list[str] = field(default_factory=list)
+    asked: list[str] = field(default_factory=list)
     unverified: set[str] = field(default_factory=set)
     seen: results.Seen = field(default_factory=lambda: results.Seen(CORE))
 
@@ -87,6 +88,7 @@ class GitHub:
     ) -> Any:
         rest = path.removeprefix(f"/repos/{CORE}/")
         step = f"{method} {rest}"
+        self.asked.append(step)
         if step in self.refused:
             return SimpleNamespace(status=self.refused.pop(step), data={"message": "refused"})
         answer = self._answer(method, rest, step, json, dict(params or {}))
@@ -113,12 +115,14 @@ class GitHub:
             verification = {"verified": commit not in self.unverified}
             return found({"tree": {"sha": self._tree(self.commits[commit].files)}, "verification": verification})
         if rest.startswith("contents/"):
-            files, path = self.commits[params["ref"]].files, rest.removeprefix("contents/")
-            if path not in files:
-                below = [{"path": name} for name in files if name.startswith(f"{path}/")]
-                return found(below) if below else SimpleNamespace(status=404, data={})
-            text = files[path]
-            return found({"sha": base64.urlsafe_b64encode(text.encode()).decode()})
+            place = rest.removeprefix("contents/") + "/"
+            below: dict[str, dict[str, str]] = {}
+            for name, text in self.commits[params["ref"]].files.items():
+                if name.startswith(place):
+                    child, deeper, _ = name.removeprefix(place).partition("/")
+                    sha = _sha("tree", child) if deeper else base64.urlsafe_b64encode(text.encode()).decode()
+                    below[child] = {"path": place + child, "type": "dir" if deeper else "file", "sha": sha}
+            return found(list(below.values())) if below else SimpleNamespace(status=404, data={})
         if rest.startswith("git/blobs/"):
             text = base64.urlsafe_b64decode(rest.removeprefix("git/blobs/")).decode()
             return found({"content": base64.encodebytes(text.encode()).decode()})

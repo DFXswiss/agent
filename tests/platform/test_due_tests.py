@@ -630,6 +630,26 @@ def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
     assert "not renewed, ignored until" in judged(develop)[1]
 
 
+def test_a_file_that_is_not_named_as_an_entry_holds_the_branch_only_until_it_is_removed(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Also when the commit that removes it ignores a row, which is compared with the list before that commit."""
+    folder = RESULTS.removesuffix(".csv")
+    repository.write(f"{folder}/README.md", "What these files are.\n")
+    develop = repository.commit()
+    repository.git("checkout", "--quiet", "-b", "topic")
+    repository.write(PAGE, "it('adds', () => {});\n\n")
+    repository.write(f"{folder}/results.csv", "")
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 2
+    (repository.root / folder / "results.csv").unlink()
+    due.results.ignore(repository.root / RESULTS, UNITS, "2026-12-25T00:00:00Z", NOW)
+    repository.commit()
+    capfd.readouterr()
+    call(repository, "check", "--base", develop, now=NOW)
+    assert f"- {UNITS}: not renewed, ignored until 2026-12-25T00:00:00Z ({PAGE})" in capfd.readouterr().out
+
+
 @pytest.mark.parametrize("apart", [False, True], ids=["in one commit", "in two commits"])
 def test_a_failure_the_branch_ignored_stays_its_result_after_a_newer_pass_of_develop(
     repository: Repository, capfd: pytest.CaptureFixture[str], apart: bool

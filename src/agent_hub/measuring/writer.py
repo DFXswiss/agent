@@ -98,18 +98,19 @@ class Repository:
         found = self._ask("commit", "GET", f"git/commits/{commit}")
         return found["tree"]["sha"] == tree and _verified(found)
 
-    def _text(self, path: str, ref: str) -> str:
-        blob = self._ask("list", "GET", f"contents/{path}", params={"ref": ref})["sha"]
-        found = self._ask("list", "GET", f"git/blobs/{blob}")
+    def _list(self, path: str, ref: str) -> tuple[str, bool]:
+        """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
+        names them in one request."""
+        beside = self._ask("list", "GET", f"contents/{path.rpartition('/')[0]}", params={"ref": ref})
+        kinds = {(one["path"], one["type"]): one["sha"] for one in beside}
+        if (path, "file") not in kinds:
+            raise NotWritten("list_missing")
+        found = self._ask("list", "GET", f"git/blobs/{kinds[path, 'file']}")
         try:
-            return base64.b64decode(found["content"]).decode()
+            text = base64.b64decode(found["content"]).decode()
         except (binascii.Error, UnicodeDecodeError) as error:
             raise NotWritten("list_unreadable") from error
-
-    def _has_entries(self, path: str, ref: str) -> bool:
-        """Whether the list has the folder of its entries (ADR-3245)."""
-        folder = path.removesuffix(".csv")
-        return self._ask("entries", "GET", f"contents/{folder}", missing=True, params={"ref": ref}) is not None
+        return text, (path.removesuffix(".csv"), "dir") in kinds
 
     def standing(self) -> Standing:
         base = self._head(BASE)
@@ -123,8 +124,8 @@ class Repository:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
         files, newer = [], {}
         for path, lines in changes.items():
-            entries = self._has_entries(path, standing.base)
-            carried = carry(self._text(path, standing.base), lines, entries=entries)
+            held, entries = self._list(path, standing.base)
+            carried = carry(held, lines, entries=entries)
             newer[path] = carried.newer
             files.append({"path": path, "mode": "100644", "type": "blob", "content": carried.text})
         if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
