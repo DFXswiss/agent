@@ -895,7 +895,9 @@ def test_refused_arguments_and_a_missing_key(account: Account) -> None:
 def _expiry(seconds: float) -> str:
     from datetime import UTC, datetime, timedelta  # noqa: PLC0415
 
-    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+    # the contract's `time`: milliseconds and `Z`
+    found = datetime.now(UTC) + timedelta(seconds=seconds)
+    return found.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _login(refresh: str = "r1", *, expires_in: float = 6 * 3600) -> Json:

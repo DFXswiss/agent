@@ -921,9 +921,9 @@ def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
     assert code == 0, found
     [workspace] = found["categories"]
     # its address comes from the opened own login (owner order of 2026-12-23), as that of every own subscription; one
-    # the list does not hold (removed in between) says why there is none
+    # the list does not hold (removed in between) says why there is none; the login that ends it is the list's `next`
     named = (
-        _row(program, "gpt@example.com")
+        _row(program, "gpt@example.com", next=subsummary.login_command(program))
         if held
         else _row(program, subaddresses.missing("none", program)["title"], "none")
     )

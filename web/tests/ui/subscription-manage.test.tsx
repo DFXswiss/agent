@@ -206,7 +206,8 @@ describe('Manage subscriptions: the full list', () => {
     fireEvent.change(search, { target: { value: 'seat-4@' } });
     expect(cards('submanage.all.rows')).toEqual([id(4)]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    // the filters: use and state
+    // the filters: use and state, behind "More filters" since the provider is the first one (three controls are visible)
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'shared' } });
     expect(address(router)).toBe('/subscriptions/manage/all?use=shared');
     expect(cards('submanage.all.rows')).toEqual([id(0), id(1), id(2)]);

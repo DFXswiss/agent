@@ -162,7 +162,7 @@ describe('the one name of every subscription', () => {
       `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the ` +
         `subscription opens “All subscriptions”, which stores the new one for the members.`,
     );
-    expect(titleOf(PROGRAM)).toContain(`No address known (subscription ${PROGRAM})`);
+    expect(titleOf(PROGRAM)).toContain(`No address stored (subscription ${PROGRAM})`);
   });
 
   it('opens an address only with the key, organization and record it is sealed for', async () => {
