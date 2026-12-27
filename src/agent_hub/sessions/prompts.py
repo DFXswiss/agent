@@ -108,7 +108,7 @@ from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
 from agent_hub.scheduler import load
-from agent_hub.scheduler.core import Decision, Placement
+from agent_hub.scheduler.core import AFTER_ANSWER, Decision, Placement, after_answer
 from agent_hub.sessions.derive import DEVICE_FAILED, FAILED, MODEL_OUTDATED, RUNNER_NOT_UPDATED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
@@ -860,29 +860,63 @@ def moved_row(
 
 
 def moved_to(
-    connection: Connection, task: TaskRow, move: Released, now: datetime, *, plan: room.Plan | None = None
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    now: datetime,
+    *,
+    plan: room.Plan | None = None,
+    later: bool = False,
 ) -> Decision:
     """Where the next session of a moved task goes: the stored target after checking its room again (as `sweep.move`
     places a successor on the device `target` chose), else the next device with room (`agent_hub.capacity.room`), else
     the scheduler as today. `plan` is the room computed before the locks (`move_plan`); under them only the bookings
     are read again (`room.pick`). Without a plan of this task and device (a caller with none, such as a test that
-    applies a transition directly) the room is computed here."""
+    applies a transition directly) the room is computed here. `later`: a request, which leaves the scheduler's choice to
+    the worker right after its answer (`AFTER_ANSWER`, ADR-2431 decision 10; the caller records the signal, and the
+    worker writes the move's row, `moved_by_worker`)."""
     online = binding.online_window()
     if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
         plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
     found = room.pick(connection, plan, now, prefer=move.target)
     if found is not None:
         return found
+    return AFTER_ANSWER if later else _scheduled(connection, task, now)
+
+
+def _scheduled(connection: Connection, task: TaskRow, now: datetime) -> Decision:
+    """The scheduler's decision for a next main session of the task (`load.decide`)."""
     return load.decide(
         connection,
         task.wg_id,
         now,
-        online,
+        binding.online_window(),
         pin=load.task_pin(connection, task.id),
         owner=task.owner_id,
         task=task.id,
         model=load.task_model(connection, task.id),
     )
+
+
+NEXT_OF_MOVE_SQL = (
+    "SELECT m.id, m.device_id, s.failover_of IS NOT NULL FROM hub.session s JOIN hub.session m ON m.id = s.moved_from"
+    " WHERE s.id = %s"
+)
+"""The session a move released that main session `s` follows, its device, and whether `s` continues its cut turn: two
+probes of the primary key (`moved_by_worker`)."""
+
+
+def moved_by_worker(
+    connection: Connection, task: TaskRow, session_id: UUID | str, to_device: str, now: datetime
+) -> None:
+    """The scheduler's worker placed main session `session_id` on `to_device`: when a move released the session before
+    it (`moved_from`) and its end or the follow-up left the placement to the worker (`moved_to` with `later`), the row
+    `task.moved` that only this placement can name (`moved_row`, once per released session and target)."""
+    row = connection.execute(NEXT_OF_MOVE_SQL, (session_id,)).fetchone()
+    if row is not None:
+        moved_row(
+            connection, task, Released(str(row[1]), None, None), to_device, ended=row[0], now=now, cut=bool(row[2])
+        )
 
 
 def carry_over(
@@ -895,6 +929,7 @@ def carry_over(
     by_device: bool = True,
     create: bool = True,
     plan: room.Plan | None = None,
+    later: bool = False,
 ) -> UUID | None:
     """After main session `session_id` of the locked task ended: the next main session (module docstring, "Next
     session"); its ID, None when none is due. At most one per end: it runs once per end, under the task's lock.
@@ -920,7 +955,11 @@ def carry_over(
       without both, the next follow-up writes it with the device it placed the session on (`pending_move`,
       `follow_up`).
     Every next session is created after the end and after the last carried prompt, with `triggered_by` the author of
-    the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint."""
+    the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint.
+
+    `later`: a device's report, whose request leaves every choice of the scheduler to its worker right after the answer
+    (ADR-2431 decision 10): the next session is created waiting, unless the moved task's device was found before the
+    locks. The jobs place theirs here."""
     move = released(connection, session_id, now)
     if task.state == "closed" or not create:
         return None
@@ -953,20 +992,12 @@ def carry_over(
     # after every carried prompt of the task (all of them belong to the ended session, the newest), so they stay
     # carried ones; `triggered_by` is the author of the first carried one
     created = max(now, *(prompt.received_at + TICK for prompt in takes))
-    decision = (
-        moved_to(connection, task, move, created, plan=plan)
-        if move is not None
-        else load.decide(
-            connection,
-            task.wg_id,
-            created,
-            binding.online_window(),
-            pin=load.task_pin(connection, task.id),
-            owner=task.owner_id,
-            task=task.id,
-            model=load.task_model(connection, task.id),
-        )
-    )
+    if move is not None:
+        decision = moved_to(connection, task, move, created, plan=plan, later=later)
+    else:
+        decision = AFTER_ANSWER if later else _scheduled(connection, task, created)
+    if decision is AFTER_ANSWER:
+        after_answer(effects, task.wg_id)
     new_id = UUID(uuid7(int(created.timestamp() * 1000)))
     ended_id = UUID(str(session_id))
     create_main_session(

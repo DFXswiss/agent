@@ -37,6 +37,7 @@ from agent_hub.models import access, choice, pending
 from agent_hub.models.quotas import org_quotas
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
 from agent_hub.tasks.service import task_for_write
@@ -122,6 +123,7 @@ def task_model(context: HubContext, user: UUID, task_id: UUID, model_id: str | N
 @router.put("/v1/tasks/{task}/model", auth="browser", right="task:write")
 async def put_task_model(context: Context, principal: CurrentPrincipal, task: str, body: ModelBody) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
+    scheduler_signals.bind(context)  # the worker places the successor of a start this model ended (ADR-2431)
     effects = await asyncio.to_thread(task_model, context, user, path_id(task), body.model_id)
     effects.flush()
     return {}

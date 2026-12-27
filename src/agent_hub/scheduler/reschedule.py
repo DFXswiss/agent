@@ -58,9 +58,11 @@ No request runs it, whether the switch `child_anywhere` is on or off (ADR-2431; 
 same, Review 2 of #2046 at 0420519e, finding 4): a request that would place a number of sessions -
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (`agent_hub.sessions.model_retry`), the
 starts of `POST /v1/device/pr-watch` (`agent_hub.contexts.watch`) - and, since ADR-2431 decision 9 was amended, a
-request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`) - creates
-them waiting (`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL`
-of their workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
+request that creates one main session - `POST /v1/tasks` and a follow-up prompt (`agent_hub.tasks.service`), and since
+its decision 10 a device's report and a chosen model (`agent_hub.sessions.transitions`, `agent_hub.models.choice`; for a
+moved task this worker then writes `task.moved`, `prompts.moved_by_worker`) - creates them waiting
+(`core.AFTER_ANSWER`) or leaves the waiting ones as they are and records the signal `core.WAITING_SIGNAL` of their
+workgroup (`core.after_answer`); after its commit the subscriber queues this function for that workgroup on the
 scheduler's worker (`agent_hub.scheduler.signals.on_waiting`, which hands it to `on_workgroup`), which places them right
 after the answer, and the job `scheduler.reschedule` places them within 15 s when no context was bound or the hub
 process ended before the worker ran (its queue lives in memory; the waiting session is the durable mark). The callers
@@ -452,7 +454,11 @@ def _one(
     place(connection, task, session_id, decision, now, actor=HUB, effects=effects, ahead=looked)
     if isinstance(decision, NoPlacement):
         _told_waiting(connection, session_id, decision, now, effects)
-    return 1 if isinstance(decision, Placement) else 0
+        return 0
+    from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing imports the scheduler
+
+    prompts.moved_by_worker(connection, task, session_id, decision.device_id, now)
+    return 1
 
 
 LOG_EVERY = timedelta(minutes=5)

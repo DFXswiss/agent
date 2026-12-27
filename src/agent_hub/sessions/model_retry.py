@@ -207,7 +207,7 @@ def _continue(connection: Connection, owner: UUID, now: datetime, effects: Effec
             continue
         # ADR-2431: created waiting and placed by the scheduler's worker right after the answer, so a write that
         # continues many tasks makes no placement inside its request (20 attempts took about 250 ms there, #2397)
-        retry.start(connection, task, due, effects, REASON, later=True)
+        retry.start(connection, task, due, effects, REASON)
         started += 1
     return started, len(found) > bound
 
@@ -241,7 +241,7 @@ def _attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int 
             task = cast(TaskRow, lock_task(connection, task_id))
             due = retry.planned(connection, task, session_id, context.clock())
             if due is not None:
-                retry.start(connection, task, due, effects, REASON, later=True)
+                retry.start(connection, task, due, effects, REASON)
         effects.flush()
     except Exception:
         LOG.error("model_retry_failed owner_id=%s task_id=%s", owner, task_id, exc_info=True)

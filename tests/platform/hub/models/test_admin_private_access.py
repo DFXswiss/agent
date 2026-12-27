@@ -1539,9 +1539,9 @@ class _Reads:
             self.released += 1
             return released(*args)
 
-        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, released: Any) -> Any:
+        def counted_steps(connection: Any, facts: Any, org: Any, record: Any, released: Any, **read: Any) -> Any:
             self.steps.append(str(org))
-            return steps(connection, facts, org, record, released)
+            return steps(connection, facts, org, record, released, **read)
 
         monkeypatch.setattr(access, "_admin_records", counted_records)
         monkeypatch.setattr(access, "_read_admin_records", counted_read)

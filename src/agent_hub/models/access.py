@@ -1682,15 +1682,38 @@ def _admin_released(
     return found
 
 
-def _record_step(connection: Connection, facts: Facts, org: UUID, record: UUID, released: bool) -> Step:
+RecordRead = tuple[Sequence[limits.Limit], dict[str, Any] | None]
+"""The limits that hold for one record of an organization and its newest reading (`_records_read`)."""
+
+
+def _records_read(connection: Connection, facts: Facts, records: Mapping[UUID, UUID]) -> dict[UUID, RecordRead]:
+    """What `_subscription_step` reads of one record, for the one record of each organization of `records` (organization
+    -> record) together: two statements for all of them, none for none (ADR-1191, ADR-3361)."""
+    pinned = facts.pinned
+    assert pinned is not None
+    keys = {org: (str(record), limits.own_key(org, pinned.family)) for org, record in records.items()}
+    active = limits.active(connection, [key for found in keys.values() for key in found], facts.now)
+    readings = readings_of(connection, list(records.values()))
+    return {
+        org: ([limit for key in keys[org] for limit in active.get(key, [])], readings.get(record))
+        for org, record in records.items()
+    }
+
+
+def _record_step(
+    connection: Connection, facts: Facts, org: UUID, record: UUID, released: bool, *, read: RecordRead | None = None
+) -> Step:
     """The step of the record `record` of the pinned family that the organization `org` holds, exactly as
     `org_program_step` judges the session's own organization's: not usable until `RECHECK` while the one rule does not
     release it to the session's device (`released`), else judged by the rule of the owner's own subscription under the
-    record's ID and the family's key of `org`."""
+    record's ID and the family's key of `org`. `read`: its limits and reading, read with those of other organizations
+    (`_records_read`); None: read here."""
     pinned = facts.pinned
     assert pinned is not None
     if not released:
         return Step(UNUSABLE, source=SHARED, key=str(record), until=recheck(facts.now, RECHECK, facts.waiting))
+    if read is not None:
+        return replace(_judged(facts, *read), source=SHARED, key=str(record))
     keys = [str(record), limits.own_key(org, pinned.family)]
     found = _subscription_step(connection, facts, org, keys)
     return replace(found, source=SHARED, key=str(record))
@@ -1729,9 +1752,10 @@ def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UU
     switch `admin_private_accesses` is off) or for an API key; one statement finds the records of all of them and judges
     the volume bound again with them (`_admin_records`, `shared_rule.admin_records`), one batched `released_owners`
     call - two statements - their release
-    (`_admin_released`), both once per pass of `decide_again`. The steps are
-    lazy: each record's two reads (its limits, its newest reading) are made only when the caller asks for its step, so
-    a caller that stops at the first free record (`_program_order`) reads no record after it."""
+    (`_admin_released`), both once per pass of `decide_again`. The limits and the newest readings of the released
+    records are read for all of them in two statements (`_records_read`), as many as one record takes: walked one by
+    one, a session with 20 organizations whose last record alone is free read 40 (ADR-3361). The steps are
+    lazy: a caller that stops at the first free record (`_program_order`) judges no record after it."""
     pinned = facts.pinned
     assert pinned is not None
     if not admin or pinned.kind != "subscription":
@@ -1742,8 +1766,9 @@ def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UU
     if not holding:
         return
     released = _admin_released(connection, facts, holding, kept)
+    read = _records_read(connection, facts, {org: records[org] for org in holding if released[org]})
     for org in holding:
-        yield _record_step(connection, facts, org, records[org], released[org])
+        yield _record_step(connection, facts, org, records[org], released[org], read=read.get(org))
 
 
 @dataclass(frozen=True)
@@ -1768,10 +1793,12 @@ def _further_steps(
     kept = None if facts.verified is None else facts.verified.shared
     kind = pinned.credential_kind
 
-    def of(held: OrgRecords) -> list[Step]:
+    def of(held: OrgRecords, read: RecordRead | None = None) -> list[Step]:
         if held.further:
             return _ranked_steps(connection, facts, held, reader)
-        return [] if held.primary is None else [_record_step(connection, facts, held.org, held.primary, held.released)]
+        if held.primary is None:
+            return []
+        return [_record_step(connection, facts, held.org, held.primary, held.released, read=read)]
 
     primary = org_record(connection, facts.org, kind, kept)
     further = _kept(
@@ -1793,8 +1820,11 @@ def _further_steps(
     )
     holding = [org for org in admin if org in records or org in others]
     released = _admin_released(connection, facts, holding, kept) if holding else {}
+    # the organizations with one record are read together, as in `admin_program_steps`
+    single = {org: records[org] for org in holding if released[org] and not others.get(org)}
+    read = _records_read(connection, facts, single)
     for org in holding:
-        yield from of(OrgRecords(org, records.get(org), others.get(org, ()), released[org]))
+        yield from of(OrgRecords(org, records.get(org), others.get(org, ()), released[org]), read.get(org))
 
 
 _LATER = {None: 1, DEFERRED: 2, RATE_LIMITED: 3}

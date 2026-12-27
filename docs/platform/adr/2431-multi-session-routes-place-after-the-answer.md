@@ -6,6 +6,7 @@ It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts 
 Of ADR-608 it changes how many tasks one report starts: at most one of the tasks a start is allowed for (five until #2638, two until #3005), the others with the device's next reports; a task a start is refused for takes no place (decision 7).
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most two (five until #3004), the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
+Since its amendment of 2026-12-27 (#3361) a device's report and a chosen model do so too (decision 10).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
@@ -94,16 +95,22 @@ Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up promp
    The worker reads what the request stores: the chosen device (`load.task_pin`, still checked in the request, so its refusal stays the answer), the pinned program (`load.runtime_of`), the person's model (`load.task_model`) and the hold of a canary (`load.held`).
    Without a chosen device it prefers the device of the workgroup's booked Mac (`load.mac_preference`, ADR-1106) for every waiting main session, as `load.decide` does.
    A canary of a release keeps waiting `device_offline` from its request, as before.
-   A follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its placement on the stored target in the request ([ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 4, `prompts.moved_to`): only that placement knows the device the audit row `task.moved` names.
+   A follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its placement on the stored target in the request ([ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 4, `prompts.moved_to`): the room was judged before the locks; without a device with room decision 10 applies.
    What the request reported before reaches the person from the worker.
    The reason a task waits (`no_device`, `platform_access_required`, `device_offline`, `capacity_exhausted`, a missing runtime or model) is set on the task with its `task` frame and its attention (`task.attention`), and the decision of the model access with its notices (`models.access.decide_placed`).
    A main session the worker leaves waiting for a device tells the author of every follow-up prompt it received since its creation once per prompt (`prompt.waiting_for_device`, `reschedule._told_waiting`), also when its task waited for that reason already.
    That is the prompt that created it (a follow-up after the end of a session, or the first prompt of a captured task, which has no main session before it) and every later prompt that reached it before the worker decided, whose request found no waiting reason yet.
    The prompt of a new task (`POST /v1/tasks`) notifies nobody, as before (follow-up of #2763 after its Review 2).
    When the hub process ends between the answer and the worker, the waiting session is the durable mark: the job `scheduler.reschedule` places it within 15 s.
-   A device's report of one transition keeps placing the one session it creates in its request, unchanged.
    A route whose sessions are counted by its input or by the stored data places none.
    A job keeps its own placements (`autofix.wake`, `openpulls.start_main`, the coordinator's wake), since it answers no request.
+10. The remaining requests that create a main session leave it to the worker as well (amended 2026-12-27, #3361).
+    A device's report (`POST /v1/device/outbox`) creates it waiting after a start refused for capacity (`retry.start`), after a restart that ended an interrupted session (`transitions._continue`) and after an end with waiting prompts (`prompts.carry_over`).
+    A chosen model (`PUT /v1/tasks/{task}/model`) does so for the successor of a queued start its device cannot run (`models.choice.replace_outdated`).
+    The next session of a moved task is placed in the request only on a device whose room was found before the locks (`prompts.moved_to`); without one the worker chooses, also for a follow-up.
+    The worker then writes the audit row `task.moved` with the device it chose (`prompts.moved_by_worker`), once per released session and device, as the request did.
+    The reason: with 180 candidates of a private organization beside a device of its owner these requests took up to 127.7 ms at the hub, and the scheduler's decision was the largest part of each ([V33](../hub-call-inventory/V33.md)).
+    The jobs that end sessions (`failover.sweep`, `failover.watchdog`, `failover.keyless`, `failover.outdated`, `sessions.overflow`) keep placing theirs, and the next attempt of a refused child session is unchanged.
 
 ## Consequences
 
@@ -116,4 +123,4 @@ Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up promp
 - The job `scheduler.reschedule` runs one more read every 15 s, of the open marks through a partial index that holds only them; the figures are in [V48](../hub-call-inventory/V48.md).
 - One new table (`model_retry_due`, one row per owner that ever left tasks) and one partial index of `hub.task` (`task_model_access_failed`); a write of a task's state that changes only its reason now updates the task's indexes.
 - The re-scheduling also judges the monitor key epochs for every waiting main session, one more statement per session on the worker.
-- A device's batch of transitions that ends several sessions at once (`POST /v1/device/outbox`, `sessions.prompts.carry_over`, `retry.start` after a refusal) still places each successor in its request; it is no route of this decision, since its sessions are bounded by the batch and each one is a transition of its own, and it is named as further work in #2431.
+- A device's batch of transitions that ends several sessions at once (`POST /v1/device/outbox`) leaves every main successor for the worker since decision 10; a workgroup is signalled once per item, and pending signals of one workgroup are one pass.

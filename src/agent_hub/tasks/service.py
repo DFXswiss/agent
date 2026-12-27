@@ -1130,10 +1130,12 @@ def _follow_up_placement(
     request before), except within `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no
     next session (ADR-631 section 4, `prompts.pending_move`): then it is placed like that end would have placed it (the
     stored target first, `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the
-    move with the device it was placed on (`prompts.follow_up`), which only that placement knows."""
+    move with the device it was placed on (`prompts.follow_up`), which only that placement knows. Without a device with
+    room for it the scheduler's choice is the worker's as well, which then writes that row (`prompts.moved_by_worker`,
+    ADR-2431 decision 10)."""
     move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id, now)
     if move is not None:
-        return move, prompts.moved_to(connection, task, move, now, plan=plan)
+        return move, prompts.moved_to(connection, task, move, now, plan=plan, later=True)
     return None, AFTER_ANSWER
 
 

@@ -19,6 +19,7 @@ from uuid import UUID
 import httpx
 from psycopg.types.json import Jsonb
 
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.transitions import Applied, apply
 from agent_hub.stream.presence import record_load
 from agent_hub.stream.publish import MemoryPublisher
@@ -26,6 +27,7 @@ from agent_hub.tasks import kept
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
 
 CAPACITY = {
@@ -199,7 +201,10 @@ class Desk:
         at: datetime | None = None,
         **details: Any,
     ) -> Applied:
-        """A transition as the outbox applies it (reported by `device`, default the scene's device)."""
+        """A transition as the outbox applies it (reported by `device`, default the scene's device). A main session it
+        creates is placed by the scheduler's worker right after it (ADR-2431 decision 10): waited for here as the test
+        client waits after the route (`tests/platform/hub/conftest.placed_after_the_answer`), not while a test holds
+        the worker."""
         reporter = device or self.scene.device
         now = self.hub.clock()
         with self.hub.pool.connection() as connection, connection.transaction():
@@ -214,6 +219,8 @@ class Desk:
                 **details,
             )
         applied.effects.flush()
+        if not SCHEDULER_HELD.is_set():
+            scheduler_signals.wait()
         return applied
 
     def walk(self, session: str, *states: str, device: Actor | None = None) -> None:

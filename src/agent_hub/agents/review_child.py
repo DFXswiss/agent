@@ -227,9 +227,9 @@ def _access(
     organization's own in the walk's order - after it, by organization ID, before the owner's own record, an API key
     or the base model (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
     `shared.admin_records`, which judges the volume bound again with the records and fails closed) - each by the same
-    rule of a used-up subscription; they are read only when the
-    organization's own record is missing or used up, and only while `admin_on` - the switch `admin_private_accesses`
-    of the request's configuration - is on; nothing more is read while it is off.
+    rule of a used-up subscription, read for all of them in two statements (`review2_fallback.used_up`); they are read
+    only when the organization's own record is missing or used up, and only while `admin_on` - the switch
+    `admin_private_accesses` of the request's configuration - is on; nothing more is read while it is off.
 
     A further record counts while a device of the organization can run a session on it (`shared.takes_further`,
     ADR-1882), which is read once, and only when `org` holds a further record or is served for another organization.
@@ -256,31 +256,38 @@ def _access(
     def takes() -> bool:
         return org is not None and shared.takes_further(connection, org)
 
-    def candidates() -> Iterator[tuple[UUID, UUID | None, tuple[UUID, ...]]]:
+    def candidates() -> Iterator[tuple[UUID, UUID | None, tuple[UUID, ...], bool | None]]:
         """The holders of the family's subscriptions in the walk's order, lazily, each with its primary record and its
         further ones (while `takes`): the organization, then - for an admin's private organization, while `admin_on` -
         each organization it is served for by ID, read only when the organization's own are missing or not usable,
-        then the owner's own (no record named)."""
+        then the owner's own (no record named). Last whether the one record of an organization served for is used up,
+        judged for all of them together (`review2_fallback.used_up`); None where the caller judges."""
         if subscription is not None and org is not None:
             more = shared.org_further(connection, org, subscription.credential_kind)
             if more and not takes():
                 more = ()
             if record is not None or more:
-                yield org, record, more
+                yield org, record, more, None
         if subscription is not None and org is not None:
             admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
             if admin:
                 # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
                 held = shared.admin_records(connection, org, admin, subscription.credential_kind)
                 others = shared.admin_further(connection, org, admin, subscription.credential_kind) if takes() else {}
+                single = {UUID(served): held[served] for served in admin if served in held and not others.get(served)}
+                spent = (
+                    set() if now is None else review2_fallback.used_up(connection, single, family, model=model, now=now)
+                )
                 for served in admin:  # in the walk's order (`admin_program_steps`)
                     if served in held or served in others:
-                        yield UUID(served), held.get(served), others.get(served, ())
+                        holder = UUID(served)
+                        known = holder in spent if holder in single else None
+                        yield holder, held.get(served), others.get(served, ()), known
         if own:
-            yield owner, None, ()
+            yield owner, None, (), None
 
     usable = False
-    for holder, primary, more in candidates():
+    for holder, primary, more, known in candidates():
         family_key = limits.own_key(holder, family)
         if more and now is not None:
             records = [*(() if primary is None else (primary,)), *more]
@@ -292,9 +299,12 @@ def _access(
             continue
         usable = True
         keys = [family_key] if primary is None else [str(primary), family_key]
-        if now is None or not review2_fallback.quota_used_up(
-            connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
-        ):
+        spent_now = known
+        if known is None and now is not None:
+            spent_now = review2_fallback.quota_used_up(
+                connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
+            )
+        if not spent_now:
             if primary is None and more:  # without a clock no limit is judged, but only a further record is there
                 assert subscription is not None
                 return replace(subscription, needs=PROGRAM_RECORDS), None
