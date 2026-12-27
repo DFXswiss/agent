@@ -440,7 +440,14 @@ describe('the tasks and their to-dos', () => {
     );
     features(t, { pull_records: true, task_todos: true });
     show(t);
-    const rows = await screen.findAllByTestId('todos.row');
+    // the page holds the lists of up to ten tasks: each stands folded behind its count until it is asked for
+    const toggle = await screen.findByTestId('todos.folded.toggle');
+    expect(within(toggle).getByTestId('todos.summary')).toHaveTextContent('2 open to-dos');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('todos.overview')).toBeNull();
+    expect(screen.queryByTestId('todos.add')).toBeNull();
+    fireEvent.click(toggle);
+    const rows = screen.getAllByTestId('todos.row');
     expect(rows.map((row) => row.getAttribute('data-left'))).toEqual(['false', 'true']);
     expect(within(rows[1]!).getByTestId('todos.left')).toHaveTextContent('Left by this pull request');
     expect(screen.getByTestId('records.task.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
@@ -462,7 +469,8 @@ describe('the tasks and their to-dos', () => {
     features(t, { pull_records: true, task_todos: true });
     show(t);
     await screen.findByTestId('records.reviews');
-    fireEvent.click(await screen.findByTestId('todos.actions.more'));
+    fireEvent.click(await screen.findByTestId('todos.folded.toggle'));
+    fireEvent.click(screen.getByTestId('todos.actions.more'));
     fireEvent.click(screen.getByTestId('todos.done'));
     expect(screen.getByTestId('todos.done.pull')).toHaveValue(`${REPO}#${NUMBER}`);
     fireEvent.click(screen.getByTestId('todos.done.dialog.confirm'));

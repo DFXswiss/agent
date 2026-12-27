@@ -39,7 +39,8 @@ parent's and the child's device locally before:
   main session. A grandchild
   on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but
   its jobs do not: its device reports `jobs` only for a child placed for a parent on another device
-  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child.
+  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child. A child there that worked and has
+  not ended keeps the task as well while it rests: `remote_child_busy` counts it, not `busy` (05-runner.md section 6.7).
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
 """
