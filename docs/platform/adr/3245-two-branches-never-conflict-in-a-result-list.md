@@ -35,6 +35,8 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 3. **`ignored_until` follows the run.**
    A good run takes it back, and `0` in an entry takes it back by hand.
    A bad run leaves it and repeats it in its own line, so an older good run of another branch does not take it back.
+   For the same reason a time taken back by hand comes back with a newer bad run that another branch entered while the row was still ignored.
+   Whoever still wants the row to count then takes it back once more; until then every check names it as ignored.
    `new` in that column gives a row that never ran, `gone` takes a row away.
 4. **The time stands first in a line and the name last.**
    git takes a removed and an added file for one renamed file when half of it is the same, compared in pieces of 64 bytes, and two branches that rename one file differently do conflict.
@@ -47,8 +49,10 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
    Its tables, routes and pages stay as they are.
 7. **The measuring run of develop alone writes the CSV files** ([ADR-2852](2852-the-hub-measures-develop-every-night.md)).
-   Its VM writes the list with its entries into the file, and the hub takes over the lines of the rows it measured, as before.
-   A row only an entry has gets its line then.
+   Its VM writes the rows it entered itself into the file, and the hub takes over their lines, as before.
+   A row that only another entry renewed keeps its old line there, so the report holds no more lines than the job has rows.
+   A production value that stays leaves its line as it was, also when it stands in an entry.
+   A row only an entry has gets its line when it is measured.
    There is one such pull request at a time, so it conflicts with nothing.
 8. **A removed entry voids no review.**
    When the pull request removed an entry and the base branch removed it too, that is no change of the pull request ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
@@ -56,6 +60,10 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    It is the last kind of branch that can still conflict there.
 10. A value of a test VM that is newer than one of production now counts without a conflict that would have named it.
     `--keep-production` keeps the production value when the row is entered, as before.
+
+11. **`request-counts.csv` stays one file.**
+    It takes a row only from a fed log with several requests to one endpoint, and did not exist when this was decided.
+    Two branches that feed such logs of the same endpoint can conflict there, and `--resolve` settles that as before.
 
 ## Consequences
 

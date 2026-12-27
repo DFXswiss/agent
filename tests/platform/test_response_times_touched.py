@@ -298,7 +298,11 @@ def test_a_measurement_in_a_folder_of_entries_counts(
     commit()
     git(root, "branch", "unmeasured")
     assert touched.main(["--base", "base"], root) == 1
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T09:00:00Z"))
+    assert touched.entered(root, "base", ["GET /one"]) == {}  # it repeats the measurement of its row
+    git(root, "clean", "-fdq")
     enter("2026-12-24T10:00:00.000Z", "150.0")
+    assert touched.entered(root, "base", ["GET /two"]) == {}
     assert touched.main(["--base", "base"], root) == 0  # not committed yet
     commit()
     assert touched.main(["--base", "base"], root) == 0

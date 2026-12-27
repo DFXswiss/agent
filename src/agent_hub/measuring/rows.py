@@ -65,7 +65,7 @@ def _insert(lines: list[str], change: Change, *, apart: bool) -> None:
     """Put the line of a new row at its place, with the blank line between two rows the file has."""
     own = _order(change.entry, change.list)
     for at, line in enumerate(lines[1:], 1):
-        if line and _order(_fields(line)[0], change.list) > own:
+        if line and _order((_fields(line) or [""])[0], change.list) > own:
             lines[at:at] = [change.becomes, ""] if apart else [change.becomes]
             return
     end = len(lines) - (lines[-1] == "")

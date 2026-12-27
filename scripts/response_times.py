@@ -75,11 +75,13 @@ something adds one entry to that folder, and the list is the file with its entri
 ADR-3245). Only a file without a row is still written as a whole.
 
     python3 scripts/response_times.py --show
-    python3 scripts/response_times.py --fold
+    python3 scripts/response_times.py --fold <before>
     python3 scripts/response_times.py --new
 
-print the list as it stands, write it into the file, and give the file a row without a measurement for each one only its
-entries have. The hub's measuring run of develop alone changes the file, with the last two (`.agent/measuring.json`).
+print the list as it stands, write each row into the file that is another one than in `<before>`, an earlier output of
+`--show`, and give the file a row without a measurement for each one only its entries have. The hub's measuring run of
+develop alone changes the file, with the last two (`.agent/measuring.json`): it takes over the rows it entered itself,
+never one that only another entry renewed.
 """
 
 from __future__ import annotations
@@ -796,6 +798,9 @@ def as_file(args: argparse.Namespace) -> None:
         rows = file_rows(args.file) if args.column else held_in(args.file)
         if args.new:
             rows = {name: Row(name) for name in rows} | file_rows(args.file)
+        if args.fold:
+            before = read(args.fold.read_text(encoding="utf-8"))
+            rows = file_rows(args.file) | {name: row for name, row in rows.items() if row != before.get(name)}
         listed = sorted(rows.values(), key=order)
         if args.show:
             print(text_of(listed), end="")
@@ -816,7 +821,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--keep-production", action="store_true", help="merge lines of a test VM, keep production's")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
     parts.add_argument("--show", action="store_true", help="print the list with its entries")
-    parts.add_argument("--fold", action="store_true", help="write the list with its entries into the file")
+    parts.add_argument("--fold", type=Path, metavar="BEFORE", help="write the rows changed since into the file")
     parts.add_argument("--new", action="store_true", help="give the file a row for each one only its entries have")
     args = parser.parse_args(argv)
     try:

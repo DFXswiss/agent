@@ -34,6 +34,13 @@ def test_a_row_only_an_entry_had_gets_its_line_at_its_place(entry: str, place: i
     assert (carried.text, carried.newer) == ("endpoint,ms,at\n" + between.join(rows), ())
 
 
+def test_a_line_that_is_no_csv_names_no_row() -> None:
+    odd = "x\ry,1\n"
+    new = Change("test-results", "d", "d,0,0,", "d,1,2,pass")
+    with_odd = LIST + odd
+    assert carry(with_odd, [new]).text == with_odd + "d,1,2,pass\n"
+
+
 def test_a_row_that_left_the_list_does_not_come_back() -> None:
     carried = carry(LIST, [change("gone", "gone,pass", "gone,fail")])
     assert (carried.text, carried.newer) == (LIST, ("gone",))

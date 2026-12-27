@@ -299,6 +299,28 @@ def test_a_run_from_a_clock_that_is_ahead_counts_as_none() -> None:
     assert entries.merged(TESTS, {}, ahead).rows["a"] == TESTS.never
 
 
+def test_a_time_taken_back_comes_back_with_a_newer_failure_entered_while_it_was_ignored() -> None:
+    """ADR-3245 point 3: the failure repeats the time of its row, and nothing in it says that another branch took it
+    back. A failure entered after that says nothing of it."""
+    ignored = {file(1): text(TESTS, a=ran(0, "fail", UNTIL))}
+    back = {file(30): text(TESTS, a=ran(0, "fail", entries.TAKEN_BACK))}
+    assert entries.merged(TESTS, {}, ignored | back).rows["a"] == ran(0, "fail")
+    parallel = {file(21): text(TESTS, a=ran(20, "fail", UNTIL))}
+    assert entries.merged(TESTS, {}, ignored | back | parallel).rows["a"] == ran(20, "fail", UNTIL)
+    later = {file(41): text(TESTS, a=ran(40, "fail"))}
+    assert entries.merged(TESTS, {}, ignored | back | later).rows["a"] == ran(40, "fail")
+
+
+@pytest.mark.parametrize("value", ["slow", "nan"])
+def test_a_duration_that_is_no_number_is_the_worst_and_refused(tmp_path: Path, value: str) -> None:
+    moment = "2026-12-24T08:01:00.000Z"
+    lines = [text(TIMES, a=(ms, moment, "")) for ms in (value, "9999.0")]
+    files = {file(2, str(number) * 8): line for number, line in enumerate(lines)}
+    assert entries.merged(TIMES, {}, files).rows["a"][0] == value
+    with pytest.raises(ValueError, match="a: an entry holds a value of another form"):
+        times.with_entries({}, files)
+
+
 def test_new_rows_come_and_others_go(tmp_path: Path) -> None:
     place = tmp_path / "list.csv"
     base = {"a": ran(0), "b": ran(0)}
@@ -370,8 +392,8 @@ def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys:
         (entries.folder(made.file) / file(12)).write_text(lines, encoding="utf-8")
         before = made.file.read_text(encoding="utf-8")
 
-        def call(option: str, made: List = made, main: Any = main, now: datetime = now) -> int:
-            return int(main([option, "--file", str(made.file)], now=now))
+        def call(*option: str, made: List = made, main: Any = main, now: datetime = now) -> int:
+            return int(main([*option, "--file", str(made.file)], now=now))
 
         capsys.readouterr()
         assert call("--show") == 0
@@ -380,19 +402,30 @@ def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys:
         assert call("--new") == 0
         added = set(made.file.read_text(encoding="utf-8").splitlines()) - set(before.splitlines())
         assert added == {",".join(("new", *made.form.never))}
-        assert call("--fold") == 0
+        with_new = made.file.read_text(encoding="utf-8")
+        earlier = tmp_path / "before.csv"
+        earlier.write_text(shown, encoding="utf-8")
+        assert call("--fold", str(earlier)) == 0
+        assert made.file.read_text(encoding="utf-8") == with_new  # an entry of another call stays one
+        earlier.write_text(shown.splitlines()[0] + "\n", encoding="utf-8")
+        assert call("--fold", str(earlier)) == 0  # every row is another one than in a list without any
         assert made.file.read_text(encoding="utf-8") == shown
-        held = made.held()
-        assert held["new"] == made.form.never
+        assert made.held()["new"] == made.form.never
         assert made.time("a") == at(10)
+        made.renew("b", 50)
+        earlier.write_text(shown, encoding="utf-8")
+        assert call("--fold", str(earlier)) == 0
+        changed = set(made.file.read_text(encoding="utf-8").splitlines()) - set(shown.splitlines())
+        assert [line.split(",")[0] for line in changed] == ["b"]
 
 
-def test_the_measuring_run_folds_the_lists() -> None:
+def test_the_measuring_run_folds_the_rows_it_entered() -> None:
     """The hub takes over the lines of the files a measuring run changed, never an entry (ADR-2852)."""
     lists = json.loads((ROOT / ".agent" / "measuring.json").read_text(encoding="utf-8"))["lists"]
     setup = (ROOT / "scripts" / "measuring_setup.sh").read_text(encoding="utf-8")
     for name, script in (("test-results", "last_test_results"), ("response-times", "response_times")):
-        assert f"python3 scripts/{script}.py --fold && exit $code" in lists[name]["enter"]
+        assert f'python3 scripts/{script}.py --show > "$before" && {{' in lists[name]["enter"]
+        assert f'python3 scripts/{script}.py --fold "$before" && exit $code' in lists[name]["enter"]
         assert f"  python3 scripts/{script}.py --new\n" in setup
 
 

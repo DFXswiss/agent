@@ -35,11 +35,13 @@ ADR-3245). Only a file without a row is still written as a whole, with this call
 `heavy-results` does.
 
     python3 scripts/last_test_results.py --show
-    python3 scripts/last_test_results.py --fold
+    python3 scripts/last_test_results.py --fold <before>
     python3 scripts/last_test_results.py --new
 
-print the list as it stands, write it into the file, and give the file a row without a run for each one only its entries
-have. The hub's measuring run of develop alone changes the file, with the last two (`.agent/measuring.json`).
+print the list as it stands, write each row into the file that is another one than in `<before>`, an earlier output of
+`--show`, and give the file a row without a run for each one only its entries have. The hub's measuring run of develop
+alone changes the file, with the last two (`.agent/measuring.json`): it takes over the rows it entered itself, never one
+that only another entry renewed.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -706,6 +708,9 @@ def as_file(args: argparse.Namespace) -> None:
         rows = file_rows(args.file) if args.column else held(args.file)
         if args.new:
             rows = dict.fromkeys(rows, EMPTY) | file_rows(args.file)
+        if args.fold:
+            before = file_rows(args.fold)
+            rows = file_rows(args.file) | {name: run for name, run in rows.items() if run != before.get(name)}
         if args.show:
             print(text_of(rows), end="")
         else:
@@ -725,7 +730,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
     parts.add_argument("--show", action="store_true", help="print the list with its entries")
-    parts.add_argument("--fold", action="store_true", help="write the list with its entries into the file")
+    parts.add_argument("--fold", type=Path, metavar="BEFORE", help="write the rows changed since into the file")
     parts.add_argument("--new", action="store_true", help="give the file a row for each one only its entries have")
     parser.add_argument("reports", nargs="*", type=Path, help="reports and lists of tests")
     args = parser.parse_args(argv)
