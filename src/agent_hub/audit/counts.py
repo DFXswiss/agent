@@ -1,5 +1,5 @@
-"""The kept counts of a workgroup's audit rows (V54, ADR-1191; migrations `20261226113000_audit_counts` and
-`20261227042009_count_weeks`).
+"""The kept counts of a workgroup's audit rows (V54, ADR-1191; migrations `20261226113000_audit_counts`,
+`20261227042009_count_weeks` and `20261227073011_audit_count_closed`).
 
 `hub.audit_count` holds, per workgroup, organization, action and result, the number of audit rows of each ten minutes
 (`minutes` 10), UTC day (1440) and seven days (10080) with the smallest and largest `seq` among them. An
@@ -9,6 +9,9 @@ as the lists do.
 The job `audit.counts` (`fold`) takes the rows in the order of `seq`, and `hub.audit_count_cursor` names the last
 row it took: the chain is written in that order under the audit lock, so no row at or below the cursor appears later.
 The rows no list shows (`query.HIDDEN`) and those without a workgroup or an organization are left out.
+`hub.audit_count` is a view of two tables: the job counts into `hub.audit_count_open`, and after its folds it moves
+each day and seven days that are over into `hub.audit_count_closed` (`close`), written once and sorted, so the index
+of a long period is dense. A number is the sum over both, so it never depends on when a part moves.
 A step commits without waiting for the disk (`synchronous_commit` off for its transaction only, as a step of
 `agent_hub.reports.projection`): the counts and the cursor change in that one transaction, so a crash of the database
 before the next flush of the write-ahead log forgets the step as a whole, and the job counts the same rows again.
@@ -52,6 +55,9 @@ parts and in those of its prefixes, and a step of 250 rows took up to 158 ms (AD
 FOLD_STEPS = 10_000
 """At most this many statements per pass of the job, each its own transaction: a million rows, so the counts catch
 up within a few passes after a standstill of the job. A restore fills them itself (`agent_hub.backup.restore`)."""
+CLOSE_STEPS = 1_000
+"""At most this many days or seven days of a workgroup move per pass of the job, each in its own transaction; the next
+pass goes on."""
 _SMALL = timedelta(minutes=10)
 _DAY = timedelta(days=1)
 WIDTHS = (10, 1440, 10080)
@@ -254,10 +260,10 @@ def page(
     ).fetchall()
 
 
-_FOLD = (
-    "SELECT hub.audit_count_fold(%s) FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
-)
+_STEP = "SELECT hub.{step}(%s) FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
 """One step, and in the same statement `synchronous_commit` off for its transaction only (module docstring)."""
+_FOLD = _STEP.format(step="audit_count_fold")
+_CLOSE = _STEP.format(step="audit_count_close")
 
 
 def fold(connection: Connection, rows: int = FOLD_ROWS) -> int:
@@ -270,10 +276,20 @@ def fold(connection: Connection, rows: int = FOLD_ROWS) -> int:
     return int(row[0])
 
 
+def close(connection: Connection) -> int:
+    """Move the oldest day or seven days of a workgroup that is over (`hub.audit_count_close(false)`) in its own
+    transaction; 1, 0 when none is left, -1 when a fold held the lock."""
+    with connection.transaction():
+        row = connection.execute(_CLOSE, (False,)).fetchone()
+    # a function call always answers one row
+    assert row is not None
+    return int(row[0])
+
+
 def run_fold(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of the job `audit.counts`: steps until the counts have reached the newest row (at most `FOLD_STEPS`),
-    each with a connection of its own and followed by `sleep` of the seconds it took (module docstring); the number of
-    rows taken."""
+    then until no part that is over is left to move (at most `CLOSE_STEPS`), each with a connection of its own and
+    followed by `sleep` of the seconds it took (module docstring); the number of rows taken."""
     taken = 0
     for _ in range(FOLD_STEPS):
         started = time.monotonic()
@@ -281,6 +297,13 @@ def run_fold(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> in
             step = fold(connection)
         taken += max(step, 0)
         if step < FOLD_ROWS:
+            break
+        sleep(time.monotonic() - started)
+    for _ in range(CLOSE_STEPS):
+        started = time.monotonic()
+        with context.pool.connection() as connection:
+            step = close(connection)
+        if step < 1:
             break
         sleep(time.monotonic() - started)
     return taken

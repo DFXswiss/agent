@@ -25,7 +25,8 @@ GitHub as before.
 of one App share a name (`filter=latest` drops some of them), a combined status not beyond its first page, a status
 list not while a creator is unknown, and the workflow runs not while the mirror holds none of the head or lacks a time
 or file of one. The checks of GitHub's merge commit are never taken from here: nothing in the hub confirms that they are
-whole.
+whole. Both limits - only a draft, never the merge commit - fall where the mirror proves the whole pull request
+(`agent_hub.automerge.mirrored`), which answers first; this module then answers the drafts it cannot prove.
 
 The answers have GitHub's form with the fields the rules read, and nothing of them is kept: each is made for its caller
 (`hubfacts.AppRead` asks here before its memo, so no answer of the mirror reaches another pull request of the same
@@ -72,6 +73,13 @@ class Head:
     number: int
     sha: str
     checks: ci.HeadChecks
+    whole: bool = False
+    """The rows are proven to be all of the commit's (`agent_hub.automerge.mirrored`): then no row is an answer too, and
+    two runs of one name are both listed where their check suites differ, since GitHub's latest runs are the latest of
+    each suite; two of one suite stay GitHub's to tell apart."""
+    flows: bool = True
+    """The workflow runs are answered too. The counts the reader stored leave them out, so nothing of `head_of` shows a
+    lost one; `agent_hub.automerge.mirrored` clears this where the delivery ledger does not prove them either."""
 
     def answer(self, path: str, query: Query) -> Any:
         """GitHub's answer of `path` and `query` (an item list for a paged one), None for one the rows do not answer
@@ -94,7 +102,7 @@ class Head:
     def _runs(self, query: Mapping[str, str]) -> list[dict[str, Any]] | None:
         found = self.checks.runs
         if query.get("filter") != "all":
-            if query or len({(run.app_id, run.name) for run in found}) < len(found):
+            if query or not self._apart():
                 return None
         elif query.keys() - {"filter", "check_name"}:
             return None
@@ -112,6 +120,14 @@ class Head:
             for run in found
             if name is None or run.name == name
         ]
+
+    def _apart(self) -> bool:
+        """Whether every run is a latest one, so GitHub's list of the latest runs is the list of all."""
+        found = self.checks.runs
+        if len({(run.app_id, run.name) for run in found}) == len(found):
+            return True
+        suites = {(run.suite_id, run.name) for run in found if run.suite_id is not None}
+        return self.whole and len(suites) == len(found)
 
     def _status(self) -> dict[str, Any] | None:
         newest: dict[str, ci.Status] = {}
@@ -131,6 +147,8 @@ class Head:
         ]
 
     def _workflow_runs(self) -> list[dict[str, Any]] | None:
+        if not self.flows:
+            return None
         found: list[dict[str, Any]] = []
         for run in self.checks.workflow_runs:
             if run.created_at is None or not run.workflow_file:
@@ -148,7 +166,7 @@ class Head:
                     "pull_requests": [{"number": number} for number in run.linked_numbers],
                 }
             )
-        return found or None
+        return found if found or self.whole else None
 
 
 def head_of(connection: Any, repo_id: UUID, number: int, now: datetime, *, enabled: bool) -> Head | None:
