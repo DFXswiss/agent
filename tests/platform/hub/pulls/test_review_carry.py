@@ -441,15 +441,25 @@ def keep(writer: psycopg.Connection[Any], found: Due, judged: Judged) -> bool:
 PROVEN = Judged("lists", None, OLD_BASE, MAIN)
 
 
+def kept_bases(writer: psycopg.Connection[Any]) -> list[bool]:
+    """Whether each stored comparison read that the base never changed (ADR-3099), by run."""
+    return [row[0] for row in writer.execute("SELECT base_kept FROM hub.pull_record_comparison ORDER BY run")]
+
+
 def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.Connection[Any], scene: Scene) -> None:
     assert due(writer, scene) == []
     first, second = reviewed(writer, scene), reviewed(writer, scene, Finding("task_todo"), run=2)
     assert due(writer, scene) == [(1, first, OTHER), (2, second, OTHER)]
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {1, 2}
     assert not keep(writer, item(scene, record=first), Judged(None, "own_change", OLD_BASE, MAIN))
+    assert kept_bases(writer) == [True]
     assert due(writer, scene) == [(2, second, OTHER)]
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {2}
     assert review_carry.due(writer, []) == []
+    # the other run's comparison, read later, saw a change of the base: each run keeps its own answer
+    lapsed = Judged(None, "retargeted", OLD_BASE, MAIN)
+    assert not keep(writer, item(scene, run=2, record=second), lapsed)
+    assert kept_bases(writer) == [True, False]
 
 
 @pytest.mark.parametrize(
@@ -575,6 +585,7 @@ def test_a_lapsed_review_names_why_and_decides_nothing(writer: psycopg.Connectio
     assert not keep(writer, item(scene, record=record), Judged(reason="own_commit"))
     assert store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD) == []
     assert columns(writer, scene)[3] is False
+    assert kept_bases(writer) == [False]
     [carry] = store.review_carries(writer, scene.repo, NUMBER, HEAD)
     assert (carry["proof"], carry["reason"], carry["reviewed_head"]) == (None, "own_commit", OTHER)
 

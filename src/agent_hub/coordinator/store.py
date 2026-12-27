@@ -831,11 +831,11 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
             str(pull[1]), str(pull[23]), row[5], lambda: review2_fallback.for_pull(connection, pull[10], int(pull[2]))
         )
     }
-    heads = {reviewed[0] for reviewed in found.values()}
-    same = basehold.held(connection, pull[10], int(pull[2]), heads, head=str(pull[4]), base=str(pull[23]))
+    records = {record: head for head, record in found.values()}
+    same = basehold.held(connection, pull[10], int(pull[2]), records, head=str(pull[4]), base=str(pull[23]))
     if kept is None or any(tip is None for _started, tip in same.values()):
         return none, bool(same)
-    named = {run: (head, record, *same[head]) for run, (head, record) in found.items() if head in same}
+    named = {run: (head, record, *same[record]) for run, (head, record) in found.items() if record in same}
     return cast(Named, (named.get(1), named.get(2))), False
 
 

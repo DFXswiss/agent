@@ -714,30 +714,27 @@ def model_a(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: None)
 
 
-def _compared(ops: Ops, *, reason: str = "own_change", reviewed: str | None = None) -> None:
-    """The reader's comparison of the present head with the newest clean records of another head, as
-    `agent_hub.pulls.review_carry.keep` stores it: none while either run's newest record names a merge blocker. A row is
-    never changed, so a later reviewed head takes the run that is still free; `reviewed` replaces the reviewed head."""
+def _compared(ops: Ops, *reasons: str, kept: bool = True) -> None:
+    """The reader's comparisons of the present head with the newest clean record of each run on another head, as
+    `agent_hub.pulls.review_carry.keep` stores them: one per run and head, never changed, and none while either run's
+    newest record names a merge blocker. `reasons` are the answers by run (`own_change` without one); without `kept` the
+    rows of the hub before it kept what the history of the base says."""
     rows = ops.desk.rows(
-        "SELECT DISTINCT ON (run) id, org_id, repo_id, head_sha, blockers FROM hub.pull_record WHERE number = %s"
+        "SELECT DISTINCT ON (run) run, id, org_id, repo_id, head_sha, blockers FROM hub.pull_record WHERE number = %s"
         " AND kind = 'review' AND head_sha <> %s ORDER BY run, at DESC, id DESC",
         NUMBER,
         HEAD,
     )
-    if any(row[4] for row in rows):
+    if any(row[5] for row in rows):
         return
-    found = ops.desk.rows("SELECT run, reviewed_head FROM hub.pull_record_comparison WHERE head_sha = %s", HEAD)
-    kept = {int(run): str(head) for run, head in found}
-    for record, org, repo, head, _blockers in rows:
-        named = reviewed or str(head)
-        if named not in kept.values():
-            run = min({1, 2} - kept.keys())
-            kept[run] = named
-            ops.desk.execute(
-                "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
-                " record_id, reason, old_base, new_base, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())",
-                *(org, repo, NUMBER, HEAD, run, named, record, reason, MB, TIP),
-            )
+    for run, record, org, repo, head, _blockers in rows:
+        reason = reasons[int(run) - 1] if reasons else "own_change"
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head, record_id,"
+            " reason, old_base, new_base, base_kept, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())"
+            " ON CONFLICT DO NOTHING",
+            *(org, repo, NUMBER, HEAD, run, head, record, reason, MB, TIP, kept and reason == "own_change"),
+        )
 
 
 def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON, *, compared: bool = True) -> Any:
@@ -771,10 +768,10 @@ def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     ids = (task, session, repo)
     _proved(ops, repo, now, OLD, "e" * 40)
     assert _named(ops, task, now) == (None, None)  # the review comments of `OLD` are no records
-    first = _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
-    assert _named(ops, task, now) == ((OLD, first, MB, TIP), None)
-    second = _record(ops, ids, 2, OLD, blockers=0, at=now - timedelta(minutes=8))
+    _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
     newer = _record(ops, ids, 1, "e" * 40, blockers=0, at=now - timedelta(minutes=7))
+    assert _named(ops, task, now) == (("e" * 40, newer, MB, TIP), None)
+    second = _record(ops, ids, 2, OLD, blockers=0, at=now - timedelta(minutes=8))
     assert _named(ops, task, now) == (("e" * 40, newer, MB, TIP), (OLD, second, MB, TIP))
     _record(ops, ids, 1, HEAD, blockers=0, at=now)
     # Review 2 of the head still lacks
@@ -855,7 +852,7 @@ def test_a_change_request_or_a_release_base_names_no_reviewed_head(
     ops.desk.execute(f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s", value, repo)
     if value in {"staging", "main"}:  # the mirror agrees with the reader: the release base alone holds it
         ops.desk.execute("UPDATE hub.gh_pull SET base_ref = %s", value)
-        monkeypatch.setattr(basehold, "held", lambda *_args, **_named: {OLD: (MB, TIP)})
+        monkeypatch.setattr(basehold, "held", lambda *_args, **_named: dict.fromkeys(record.values(), (MB, TIP)))
     assert _named(ops, task, now) == ((None, None) if held else ((OLD, record[1], MB, TIP), (OLD, record[2], MB, TIP)))
 
 
@@ -975,19 +972,31 @@ def test_a_base_whose_tip_is_not_proved_names_no_reviewed_head(
 
 
 @pytest.mark.usefixtures("model_a")
-@pytest.mark.parametrize("case", ["none", "retargeted", "own_commit", "unreadable", "of another reviewed head"])
+@pytest.mark.parametrize("case", ["none", "retargeted", "own_commit", "unreadable", "before base_kept"])
 def test_a_head_without_github_s_own_history_of_the_base_names_no_reviewed_head(ops: Ops, case: str) -> None:
     """ADR-3099 point 3: two missing deliveries that undo each other show in nothing the hub was sent, so only a
-    comparison that ended with `own_change`, after GitHub named no change of the base, offers the reduced review."""
+    comparison that ended with `own_change`, after GitHub named no change of the base, offers the reduced review. An
+    `own_change` stored before the hub kept `base_kept` was stored without that read."""
     task, repo, now, named = _clean(ops)
     _proved(ops, repo, now)
-    if case == "of another reviewed head":
-        _compared(ops, reviewed="9" * 40)
+    if case == "before base_kept":
+        _compared(ops, kept=False)
     elif case != "none":
-        _compared(ops, reason=case)
+        _compared(ops, case, case)
     assert _named(ops, task, now, compared=False) == (None, None)
     if case == "none":  # everything else is proved
         assert _named(ops, task, now) == named
+
+
+@pytest.mark.usefixtures("model_a")
+@pytest.mark.parametrize("lapsed", [1, 2])
+def test_the_comparison_of_one_run_names_no_reviewed_head_of_the_other(ops: Ops, lapsed: int) -> None:
+    """The records of both runs name the same head, and their comparisons, made one after the other, disagree: the base
+    was changed in between. Each run counts by the comparison of its own record alone."""
+    task, repo, now, named = _clean(ops)
+    _proved(ops, repo, now)
+    _compared(ops, *("retargeted" if run == lapsed else "own_change" for run in (1, 2)))
+    assert _named(ops, task, now) == tuple(None if run == lapsed else named[run - 1] for run in (1, 2))
 
 
 @pytest.mark.usefixtures("model_a")

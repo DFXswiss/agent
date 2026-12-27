@@ -33,8 +33,8 @@ the one definition for every repository: no list, file or switch names one.
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
      side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
      those commits would count as reviewed. No stored time tells which base a review read, so any such change ends it.
-     It is read for another own change as well, so a stored `own_change` says that the base never changed: the reduced
-     review of a conflict resolution needs that answer (`agent_hub.coordinator.basehold`, ADR-3099).
+     It is read for another own change as well, and the comparison keeps that the base never changed (`base_kept`):
+     the reduced review of a conflict resolution needs that answer (`agent_hub.coordinator.basehold`, ADR-3099).
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
   pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
@@ -171,9 +171,9 @@ LOCK_OUTSIDE: LiteralString = "SELECT head_sha, '', true FROM hub.pull_record_pu
 open and into the default branch (`Reads.pull`)."""
 INSERT: LiteralString = (
     "INSERT INTO hub.pull_record_comparison (org_id, repo_id, pull_id, number, head_sha, run, reviewed_head, record_id,"
-    " proof, reason, old_base, new_base, at) VALUES (%(org)s, %(repo)s, %(pull)s, %(number)s, %(head)s, %(run)s,"
-    " %(reviewed)s,"
-    " %(record)s, %(proof)s, %(reason)s, %(old_base)s, %(new_base)s, %(at)s) ON CONFLICT DO NOTHING RETURNING run"
+    " proof, reason, old_base, new_base, base_kept, at) VALUES (%(org)s, %(repo)s, %(pull)s, %(number)s, %(head)s,"
+    " %(run)s, %(reviewed)s, %(record)s, %(proof)s, %(reason)s, %(old_base)s, %(new_base)s, %(base_kept)s, %(at)s)"
+    " ON CONFLICT DO NOTHING RETURNING run"
 )
 
 
@@ -208,6 +208,12 @@ class Judged:
     reason: str | None = None
     old_base: str | None = None
     new_base: str | None = None
+
+    @property
+    def base_kept(self) -> bool:
+        """GitHub's history of the base branch was read and names no change of it: `judge` gives a proof and
+        `OWN_CHANGE` only after that read."""
+        return self.proof is not None or self.reason == OWN_CHANGE
 
 
 @dataclass(frozen=True)
@@ -515,6 +521,7 @@ def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: date
         "reason": judged.reason,
         "old_base": judged.old_base,
         "new_base": judged.new_base,
+        "base_kept": judged.base_kept,
         "at": now,
     }
     if connection.execute(INSERT, values).fetchone() is None or judged.proof is None:

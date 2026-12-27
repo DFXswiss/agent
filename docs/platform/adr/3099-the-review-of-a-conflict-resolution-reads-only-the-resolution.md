@@ -41,7 +41,8 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    It proves from the clone that the tip holds the base commit and that the present base holds the tip.
    So a single force-push whose delivery is late or lost shows in the clone, whatever the hub knew when it wrote the job.
    Two missing deliveries that undo each other show in none of this.
-   Therefore the hub names a reviewed head only when its comparison of that head with the present one ended with `own_change` (`hub.pull_record_comparison`, ADR-2930): that comparison reads GitHub's own history of the base last, and any change, forced push or deletion of the base in the life of the pull request makes it `retargeted` instead.
+   Therefore the hub names a reviewed head only when its comparison of that very record with the present head ended with `own_change` and with `base_kept` (`hub.pull_record_comparison`, ADR-2930).
+   That comparison reads GitHub's own history of the base last, and any change, forced push or deletion of the base in the life of the pull request makes it `retargeted` instead.
    Every other answer, and a missing one, gives the full review.
    The present base (`--base-sha`) must itself be the tip of a branch of the clone's remote and not hold the head, so neither the proved tip repeated nor the pull request's own branch passes for it.
    The clone's base need not be the proved tip itself: `develop` moves every few minutes, and a base that only moved on still holds everything the earlier review left out of its diff.
@@ -97,9 +98,9 @@ Since 2026-12-27 it reads that history for a head with another own change too, a
   For example the base advances for a while to a commit the reviewed head contains, and the earlier review leaves that commit out of its diff.
   The base is then reset, and a clean merge of it brings the commit back into the pull request's diff, where nobody has read it.
   GitHub's own history of the base names both changes, so the comparison of point 3 closes the gap.
-  A comparison stored before that date ended with `own_change` without reading the history; it counts only for the head it was made for.
+  A comparison stored before migration `20261227142100_comparison_base_kept` says nothing about the history, so its head gets the full review.
 - A pull request that ever changed its base gets the full review for every later conflict resolution, also when its newest reviews came after the change.
-  So does one of 300 or more changed files, because its comparison proves nothing.
+  So does every head whose comparison proves nothing: 300 or more changed files, more than 20 merges since the reviewed head, or a file whose content GitHub does not give.
 
 ## Alternatives considered
 
