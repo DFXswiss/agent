@@ -252,8 +252,6 @@ def test_the_capacity_report(harness: Harness) -> None:
     assert without_disk == {
         "vm_memory_budget_mib": 4 * 8400,
         "vm_memory_used_mib": 8400 + 4096 + 208,
-        "vm_slots_total": 4,  # the memory budget alone (no fixed number of VMs)
-        "vm_slots_free": 2,
         "pool_ready": 0,
         "vm_pool_cpus": 4,  # the cores of the pool VMs (#1855: a session VM of these cores takes one without new disk)
         "cpus": 8,
@@ -274,12 +272,14 @@ def test_the_capacity_report(harness: Harness) -> None:
         # average nor the admission's bound: `cpu_load_pct` and `cpu_load_max_pct` left the heartbeat (ADR-819)
     }
     assert report == {**without_disk, "disk_free_mib": 51200}
+    # no number of VM places, in no form (contracts/changes/VM-SLOTS.md)
+    assert not {"vm_slots_total", "vm_slots_free", "sessions_per_vm", "vms_max"} & set(report)
 
 
-def test_a_busy_cpu_is_measured_and_reported_and_takes_no_slot(harness: Harness) -> None:
+def test_a_busy_cpu_is_measured_and_reported_and_takes_no_room(harness: Harness) -> None:
     """ADR-819 sections 2 and 8 (the finding of 2026-12-02 was a load of 60 on 36 cores): the runner reports the CPU
     and RAM use it measured and compares neither with a bound. With the load average over the bound of the work VM
-    queue and no core idle, the free slots still say only what the RAM holds, and the heartbeat carries neither the
+    queue and no core idle, the free RAM still says only what the RAM holds, and the heartbeat carries neither the
     load average nor that bound."""
     harness.add_golden()
     asked: list[tuple[int, int | None]] = []
@@ -308,7 +308,6 @@ def test_a_busy_cpu_is_measured_and_reported_and_takes_no_slot(harness: Harness)
     assert (report["cpu_use_pct"], report["memory_use_pct"]) == (100, 37)
     # the measurement is taken from the installed RAM and the reading of this heartbeat's own memory probe
     assert asked == [(physical, 4096)]
-    assert report["vm_slots_free"] == report["vm_slots_total"] > 0
     assert report["memory_free_mib"] == report["vm_memory_budget_mib"] > 0
     assert not {"cpu_load_pct", "cpu_load_max_pct"} & set(report)
     # a heartbeat without a measurement carries neither figure (both or neither)
@@ -346,12 +345,12 @@ def test_an_early_heartbeat_reads_no_counters_and_the_regular_one_covers_its_who
 
 def test_a_device_with_waiting_work_vms_reports_their_ram_beside_the_free_ram(harness: Harness) -> None:
     """Owner, 2026-12-03 (a full device makes the start go elsewhere) and 2026-12-04 (the M6 showed "Kapazität knapp:
-    Arbeitsspeicher" with 12 GB free and a free VM slot): the work VMs waiting in this device's queue will take their
-    RAM, so the heartbeat reports them on their own (`memory_queued_mib`, `vms_queued`) for the hub's order of the
-    devices and its reason `queued`; `memory_free_mib` stays the room `vm_slots_free` is derived from, so the two never
-    contradict each other. The hold of a refused session is not counted (its next attempt is placed by the hub)."""
+    Arbeitsspeicher" with 12 GB free): the work VMs waiting in this device's queue will take their RAM, so the
+    heartbeat reports them on their own (`memory_queued_mib`, `vms_queued`) for the hub's order of the devices and its
+    reason `queued`; `memory_free_mib` stays the free room itself. The hold of a refused session is not counted (its
+    next attempt is placed by the hub)."""
     harness.add_golden()
-    keys = ("memory_free_mib", "vm_slots_free", "memory_queued_mib", "vms_queued")
+    keys = ("memory_free_mib", "memory_queued_mib", "vms_queued")
 
     async def body(manager: VmManager) -> list[tuple[int, ...]]:
         admission = manager.env.admission
@@ -371,21 +370,20 @@ def test_a_device_with_waiting_work_vms_reports_their_ram_beside_the_free_ram(ha
 
     free, with_hold, queued, overfull = harness.run(rows_only(body), reconcile=False)
     assert free[0] > 2 * 8400
-    assert free[1] == free[0] // 8400 > 0
-    assert free[2:] == (0, 0)
+    assert free[1:] == (0, 0)
     assert with_hold == free
-    assert queued == (*free[:2], 2 * 8400, 1)
-    assert overfull == (*free[:2], 2 * 8400 + 1_000_000, 2)
+    assert queued == (free[0], 2 * 8400, 1)
+    assert overfull == (free[0], 2 * 8400 + 1_000_000, 2)
 
 
 def test_a_device_without_a_ready_golden_reports_no_room(harness: Harness) -> None:
-    """KOR-67: a device that still builds its first golden (no VM either) offers no slot, so the hub places nothing on
-    it and the task waits or runs elsewhere; once the golden is ready its slots count again."""
+    """KOR-67: a device that still builds its first golden (no VM either) reports no free RAM, so the hub places
+    nothing on it and the task waits or runs elsewhere; once the golden is ready its RAM counts again."""
 
     async def body(manager: VmManager) -> Any:
         return await manager.report()
 
     before = harness.run(rows_only(body), reconcile=False)
-    assert (before["vm_slots_free"], before["pool_ready"], before["vm_slots_total"]) == (0, 0, 4)
+    assert (before["memory_free_mib"], before["pool_ready"], before["vm_memory_budget_mib"]) == (0, 0, 4 * 8400)
     harness.add_golden()
-    assert harness.run(rows_only(body), reconcile=False)["vm_slots_free"] == 4
+    assert harness.run(rows_only(body), reconcile=False)["memory_free_mib"] == 4 * 8400
