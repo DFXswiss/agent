@@ -334,19 +334,56 @@ def default_ids(connection: Connection, user: UUID, orgs: list[UUID]) -> dict[st
     return found
 
 
+ENABLEMENT_MAX = 20_000
+"""The most entries `enablement` of one answer holds (`maxItems` of the contract `github-identities-list.response`)."""
+_ENABLED = (
+    " FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
+    " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
+    " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
+    " SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL))"
+)
+"""The enablement of the company records of `orgs` the user sees (`list_for`), `admin` those the user administers."""
+
+
+def _enabled(connection: Connection, user: UUID, orgs: list[UUID], named: list[UUID] | None) -> dict[str, Any]:
+    """The parameters of `_ENABLED`."""
+    admin = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
+    return {"orgs": orgs, "admin": admin, "user": user, "named": named}
+
+
+def enablement_fit(connection: Connection, user: UUID, listed: list[Identity]) -> int:
+    """How many of these identities, from the first one on, one answer holds with their enablement (`ENABLEMENT_MAX`).
+    A record is enabled for at most `MAX_ENABLED` workgroups, so only a longer page of company records is counted."""
+    company = [item for item in listed if item.owner.kind == ORG]
+    if len(company) * MAX_ENABLED <= ENABLEMENT_MAX:
+        return len(listed)
+    values = _enabled(connection, user, sorted({item.owner.id for item in company}), [item.id for item in company])
+    # the entries in the order of the page, record by record, and none behind the first one too many: the record that
+    # holds it may be counted in part, and the page ends before it
+    counts = dict(
+        connection.execute(
+            "SELECT f.id, count(*) FROM (SELECT n.id FROM unnest(%(named)s::uuid[]) WITH ORDINALITY AS n(id, place)"
+            f" CROSS JOIN LATERAL (SELECT 1{_ENABLED} AND e.identity_id = n.id OFFSET 0) AS x"
+            " ORDER BY n.place LIMIT %(most)s) AS f GROUP BY f.id",
+            {**values, "most": ENABLEMENT_MAX + 1},
+        ).fetchall()
+    )
+    entries = 0
+    for place, item in enumerate(listed):
+        entries += counts.get(item.id, 0)
+        if entries > ENABLEMENT_MAX:
+            return place
+    return len(listed)
+
+
 def enablement_for(
     connection: Connection, user: UUID, orgs: list[UUID], *, named: list[UUID] | None = None
 ) -> list[dict[str, Any]]:
     """`enablement` of `list_for` over the company records of the organizations; with `named` only of these records."""
     only = "" if named is None else " AND e.identity_id = ANY(%(named)s::uuid[])"
-    admin_orgs = [org for org in orgs if rights.can(connection, user, rights.ORG_ADMIN, org_id=org)]
     enabled = connection.execute(
-        "SELECT e.identity_id, e.wg_id FROM hub.github_enablement e JOIN hub.credential c ON c.id = e.identity_id"
-        " WHERE c.owner_kind = 'org' AND c.owner_id = ANY(%(orgs)s::uuid[])"
-        " AND (c.owner_id = ANY(%(admin)s::uuid[]) OR e.wg_id IN ("
-        f" SELECT a.wg_id FROM hub.wg_access a WHERE a.user_id = %(user)s AND a.revoked_seq IS NULL)){only}"
-        " ORDER BY e.identity_id, e.wg_id",
-        {"orgs": orgs, "admin": admin_orgs, "user": user, "named": named},
+        f"SELECT e.identity_id, e.wg_id{_ENABLED}{only} ORDER BY e.identity_id, e.wg_id",
+        _enabled(connection, user, orgs, named),
     ).fetchall()
     return [{"identity_id": str(identity), "wg_id": str(wg)} for identity, wg in enabled]
 

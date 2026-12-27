@@ -364,9 +364,9 @@ def items_of(connection: Connection, found: Collection, window: paging.Window) -
 
     `counts` are the figures of the collection the web shows (CONTRIBUTING.md, \"The frontend shows what the database
     holds\"): every item of the collection and the revoked ones among them, counted here over the collection - not over
-    the page - so no client counts, in the statement of the page and bounded (`agent_hub.events.totals`): over at most
-    the newest `totals.TOTAL_MAX` + 1 items, so `items` above `totals.TOTAL_MAX` says "more than that" and `revoked` is
-    then the count among those. The caller's right on the collection (`require`) already decides what it may see, also
+    the page - so no client counts, in the statement of the page (`agent_hub.events.totals`). They are exact whatever
+    the size of the collection, because the web shows them as they are: the index `vault_item_counted` holds all they
+    read. The caller's right on the collection (`require`) already decides what it may see, also
     for a personal collection, which is only its owner's (ADR-101 decision 13)."""
     page = totals.read(connection, LISTED, {"scope": found.scope, "scope_id": found.scope_id}, window)
     return {
@@ -381,8 +381,10 @@ LISTED = totals.Listing(
     columns=COLUMNS,
     where="scope = %(scope)s AND scope_id = %(scope_id)s",
     figures=("revoked_at IS NOT NULL",),
+    exact=True,
 )
-"""The items of a collection: one range of the index `vault_item_collection`."""
+"""The items of a collection: the page is one range of the index `vault_item_collection`, the figures are one of
+`vault_item_counted`."""
 
 
 # --- writes ---

@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.events import paging
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.github.support import NO_CONTRACT, Studio
 from tests.platform.hub.orgs.support import Actor
 
@@ -151,6 +152,28 @@ def test_a_page_goes_on_when_the_default_changed_meanwhile(studio: Studio) -> No
     put = admin.browser.put(f"/v1/github-defaults/org/{studio.org}", json={"identity_id": None})
     assert put.status_code == 200, put.text
     assert _ids(_get(admin, owner=studio.org, limit="1", before=page["next_before"])) == [company[1]]
+
+
+def test_a_page_ends_where_its_enablement_would_pass_the_contract(studio: Studio, migrated_db: HubDatabase) -> None:
+    """21 records of 1,000 workgroups each: the page shows the 20 whose 20,000 entries one answer holds, the next one
+    the last record; the order and the total are those of a page that is not cut."""
+    admin = studio.scene.admin
+    own = studio.raw_identity(admin.id, primary=True)
+    records = [studio.raw_identity(studio.org, owner_kind="org") for _ in range(21)]
+    with migrated_db.admin() as connection:
+        connection.execute(
+            "INSERT INTO hub.github_enablement (identity_id, wg_id, set_by, set_at)"
+            " SELECT record, ('01930000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, %s, %s"
+            " FROM unnest(%s::uuid[]) AS record, generate_series(1, 1000) AS n",
+            (admin.id, studio.hub.clock(), records),
+        )
+    newest = sorted(records, reverse=True)
+    first = _get(admin, limit="200")
+    assert (_ids(first), first["total"], len(first["enablement"])) == ([own, *newest[:20]], 22, 20_000)
+    assert {entry["identity_id"] for entry in first["enablement"]} == set(newest[:20])
+    rest = _get(admin, limit="200", before=first["next_before"])
+    assert (_ids(rest), rest["total"], rest["next_before"]) == ([newest[20]], 22, None)
+    assert len(rest["enablement"]) == 1000
 
 
 @pytest.mark.parametrize(

@@ -4,6 +4,7 @@ reads at most `TOTAL_MAX` + 1 rows; the settings that pin the plan end with the 
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -73,6 +74,48 @@ def test_the_total_and_the_figures_stop_at_the_bound(
     monkeypatch.setattr(totals, "TOTAL_MAX", 3)
     page = totals.read(listed, FIGURED, {"owner": 1}, paging.page(None, "2", UUID))
     assert (_numbers(page), page.total, page.figures) == ([7, 6], 4, (2, 2))
+
+
+def test_the_bounded_count_reads_the_rows_of_the_first_pages(
+    listed: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows of one time are cut by their ID as the pages are, also where an index has them the other way round."""
+    listed.execute("DROP INDEX pg_temp.listed_owner_created_at_id_idx")
+    listed.execute("CREATE INDEX ON pg_temp.listed (owner, created_at DESC, id)")
+    monkeypatch.setattr(totals, "TOTAL_MAX", 2)
+    page = totals.read(listed, FIGURED, {"owner": 1}, paging.page(None, "3", UUID))
+    # 7, 6 and 5 are counted, not 4, which has the time of 5: two old ones and one other
+    assert (_numbers(page), page.total, page.figures) == ([7, 6, 5], 3, (2, 1))
+
+
+def test_an_exact_list_is_counted_whole(listed: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(totals, "TOTAL_MAX", 2)
+    exact = dataclasses.replace(FIGURED, exact=True)
+    first = totals.read(listed, exact, {"owner": 1}, paging.page(None, "2", UUID))
+    assert (_numbers(first), first.total, first.figures) == ([7, 6], 7, (4, 3))
+    second = totals.read(listed, exact, {"owner": 1}, paging.page(first.next_before, "2", UUID))
+    assert (_numbers(second), second.total, second.figures) == ([5, 4], 7, (4, 3))
+
+
+@pytest.mark.parametrize(
+    ("fitting", "pages"),
+    [(2, [[7, 6], [5, 4], [3, 2], [1]]), (0, [[7], [6], [5], [4], [3], [2], [1]])],
+)
+def test_a_page_keeps_the_rows_that_fit(
+    listed: psycopg.Connection[Any], fitting: int, pages: list[list[int]]
+) -> None:
+    """The next page goes on behind the last row kept, and a page always keeps one."""
+    seen: list[list[int]] = []
+    before: str | None = None
+    while True:
+        window = paging.page(before, "3", UUID)
+        page = totals.read(listed, LISTING, {"owner": 1}, window, fit=lambda _rows: fitting)
+        assert page.total == 7
+        seen.append(_numbers(page))
+        if page.next_before is None:
+            break
+        before = page.next_before
+    assert seen == pages
 
 
 def test_a_ranked_list_has_the_highest_rank_first(listed: psycopg.Connection[Any]) -> None:

@@ -5,10 +5,12 @@ the cursor of `agent_hub.events.paging`. `read` answers both from one statement,
 same state, as the runs of a rule do (`agent_hub.automation.store.rule_runs`):
 
 - the **total** counts every row of the list at the time of the request, never only the page. It is bounded: the count
-  reads at most `TOTAL_MAX` + 1 rows of the list's index range, so `TOTAL_MAX` + 1 says "more than `TOTAL_MAX`"
-  (`maximum` of the contracts) and the cost never follows the size of the table (ADR-1191);
+  reads at most the first `TOTAL_MAX` + 1 rows in the order of the pages, so `TOTAL_MAX` + 1 says "more than
+  `TOTAL_MAX`" (`maximum` of the contracts) and the cost never follows the size of the table (ADR-1191). An `exact`
+  list is counted whole: a client shows its figures as they are, and an index holds all the count reads;
 - `figures` are counted beside the total over the same rows;
-- the **page** is newest first (`at DESC, id DESC`, keyset paging), at most `limit` rows after the cursor. A list with
+- the **page** is newest first (`at DESC, id DESC`, keyset paging), at most `limit` rows after the cursor, fewer where
+  the rest of the answer holds no more (`fit`), and the next page goes on behind the last of them. A list with
   a `rank` has the rows of the highest rank first, each rank newest first; its cursor carries the rank beside the ID
   (`ranked_key`), so a page goes on behind the place the row had when the reader saw it.
 
@@ -23,7 +25,7 @@ the range that gives its order without a sort; a list no index orders (several o
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -46,8 +48,9 @@ RELEASED = "SET LOCAL enable_sort TO DEFAULT; SET LOCAL jit TO DEFAULT"
 @dataclass(frozen=True)
 class Listing:
     """A list of a table with a unique `id`: its columns (`id` and `at` among them), the condition of its rows with
-    named parameters, the time it is ordered by, the conditions its further figures count and the whole number that
-    comes before the time in the order (empty: none)."""
+    named parameters, the time it is ordered by, the conditions its further figures count, the whole number that
+    comes before the time in the order (empty: none) and whether its rows are counted without a bound (`exact`, only
+    where an index holds every column of the condition and the figures)."""
 
     table: str
     columns: str
@@ -55,11 +58,12 @@ class Listing:
     at: str = "created_at"
     figures: tuple[str, ...] = ()
     rank: str = ""
+    exact: bool = False
 
 
 @dataclass(frozen=True)
 class Page:
-    """One page: the bounded total, the figures beside it, the rows (as `Listing.columns`) and the next cursor."""
+    """One page: the total, the figures beside it, the rows (as `Listing.columns`) and the next cursor."""
 
     total: int
     figures: tuple[int, ...]
@@ -98,19 +102,27 @@ def sql(listing: Listing, *, after: bool) -> str:
         *(f"r.{name.strip()}" for name in listing.columns.split(",")),
         *(["r.rank"] if listing.rank else []),
     ]
+    order = f" ORDER BY {first}{listing.at} DESC, id DESC"
+    bound = "" if listing.exact else f"{order} LIMIT %(bound)s"
     return (
         f"SELECT {', '.join(read)}"
         f" FROM (SELECT count(*) AS total{counted} FROM (SELECT 1 AS one{named} FROM {listing.table}"
-        f" WHERE {listing.where} ORDER BY {listing.at} DESC LIMIT %(bound)s) AS c) AS t"
+        f" WHERE {listing.where}{bound}) AS c) AS t"
         f" LEFT JOIN LATERAL (SELECT {columns} FROM {listing.table} WHERE {listing.where}{behind if after else ''}"
-        f" ORDER BY {first}{listing.at} DESC, id DESC LIMIT %(limit)s) AS r ON true"
+        f"{order} LIMIT %(limit)s) AS r ON true"
     )
 
 
 def read(
-    connection: psycopg.Connection[Any], listing: Listing, values: Mapping[str, Any], window: paging.Window
+    connection: psycopg.Connection[Any],
+    listing: Listing,
+    values: Mapping[str, Any],
+    window: paging.Window,
+    *,
+    fit: Callable[[list[tuple[Any, ...]]], int] | None = None,
 ) -> Page:
-    """The page of `window` and the total of the list (module docstring)."""
+    """The page of `window` and the total of the list (module docstring). `fit` names how many of the page's rows, from
+    the first one on, the answer holds; at least one is kept, so every page goes on."""
     names = [name.strip() for name in listing.columns.split(",")]
     key, at = names.index("id"), names.index(listing.at)
     params: dict[str, Any] = {**values, "limit": window.limit + 1, "bound": TOTAL_MAX + 1}
@@ -129,6 +141,9 @@ def read(
     listed = [row[width:] for row in found if row[width + key] is not None]
     ordered = sorted(listed, key=lambda row: (row[len(names) :], row[at], row[key]), reverse=True)
     rows, more = paging.cut(ordered, window.limit)
+    if fit is not None and rows:
+        kept = max(1, fit([row[: len(names)] for row in rows]))
+        rows, more = rows[:kept], more or kept < len(rows)
     after = None
     if more:
         last = rows[-1]

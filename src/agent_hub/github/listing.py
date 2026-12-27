@@ -13,8 +13,10 @@ as fit behind it; with `owner` it always shows the primary record of the caller 
 rights are those of `defaults`: a default the caller does not see gives its record no place either.
 
 `defaults` and `enablement` name only the identities of the page: with the rules of `list_for`, the defaults that name
-one of them and the workgroups each of them is enabled for. `choices` is not answered: what a task may choose is a
-figure of every record and workgroup, no part of a page, and stays in the answer without a parameter.
+one of them and the workgroups each of them is enabled for. A page ends before the record whose enablement the answer
+does not hold any more (`identities.enablement_fit`), and the next page begins with it. `choices` is not answered: what
+a task may choose is a figure of every record and workgroup, no part of a page, and stays in the answer without a
+parameter.
 """
 
 from __future__ import annotations
@@ -54,7 +56,12 @@ def page_for(
         shown = {"user": user if owner == user else None, "orgs": [org for org in orgs if org == owner]}
         if shown["user"] is None and not shown["orgs"]:
             raise HubError("not_found")
-    page = totals.read(connection, LISTED, {**shown, **identities.default_ids(connection, user, orgs)}, window)
+
+    def fit(rows: list[tuple[Any, ...]]) -> int:
+        return identities.enablement_fit(connection, user, [identity_of(row) for row in rows])
+
+    values = {**shown, **identities.default_ids(connection, user, orgs)}
+    page = totals.read(connection, LISTED, values, window, fit=fit)
     listed = [identity_of(row) for row in page.rows]
     company = [item for item in listed if item.owner.kind == ORG]
     return {

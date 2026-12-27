@@ -20,6 +20,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from agent_hub.events import paging, totals
 from agent_hub.vault import store
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, OrgDraft
@@ -274,17 +275,30 @@ def test_the_hub_counts_the_items_of_a_collection_on_every_page(desk: Desk) -> N
     assert _refused(other) == (404, {"error": "not_found"})
 
 
-def test_the_figures_of_a_collection_stop_at_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """contracts/changes/LISTS-ACCOUNT.md: the figures count at most the newest `TOTAL_MAX` + 1 items (ADR-1191)."""
-    monkeypatch.setattr(totals, "TOTAL_MAX", 2)
+def test_the_figures_of_a_large_collection_are_exact(desk: Desk, migrated_db: HubDatabase) -> None:
+    """contracts/changes/LISTS-ACCOUNT.md: the web shows the figures as they are, so no bound cuts them - 10,002 items,
+    one more than a bounded total reads, with the oldest one alone revoked, and each statement within 100 ms."""
     writer, wg = desk.scene.writer, desk.scene.wg
-    ids = [_stored(writer, _record(writer, "wg", wg)) for _ in range(4)]
-    for item in (ids[0], ids[3]):
-        assert writer.browser.post(f"/v1/vault/items/{item}/revoke", json={}).status_code == 200
-    answer = writer.browser.get("/v1/vault/items", params={"scope": "wg", "scope_id": wg, "limit": "1"}).json()
-    # four items, "more than two"; the revoked one behind the bound is not counted
-    assert answer["counts"] == {"items": 3, "revoked": 1}
-    assert [entry["id"] for entry in answer["items"]] == [ids[3]]
+    oldest = _stored(writer, _record(writer, "wg", wg))
+    names = (
+        "scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig, policy_wgs, policy_set_at, policy_set_by,"
+        " created_by, updated_at, updated_by"
+    )
+    size = totals.TOTAL_MAX + 2
+    with migrated_db.admin() as connection:
+        connection.execute(
+            f"INSERT INTO hub.vault_item (id, created_at, {names})"
+            " SELECT ('01930000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid,"
+            f" created_at + n * interval '1 second', {names} FROM hub.vault_item, generate_series(1, %s) AS n"
+            " WHERE id = %s",
+            (size - 1, oldest),
+        )
+    assert writer.browser.post(f"/v1/vault/items/{oldest}/revoke", json={}).status_code == 200
+    query = {"scope": "wg", "scope_id": wg, "limit": "3"}
+    first = writer.browser.get("/v1/vault/items", params=query).json()
+    assert first["counts"] == {"items": size, "revoked": 1}
+    second = writer.browser.get("/v1/vault/items", params={**query, "before": first["next_before"]}).json()
+    assert (second["counts"], len(second["items"])) == (first["counts"], 3)
 
 
 def test_a_personal_collection_is_only_its_owners(desk: Desk) -> None:

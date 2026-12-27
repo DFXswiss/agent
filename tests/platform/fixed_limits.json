@@ -3948,10 +3948,6 @@
    "/properties/mailboxes/maxItems": "open",
    "/properties/total/maximum": "integer"
   },
-  "contracts/api/vault-items-list.response.json": {
-   "/properties/counts/properties/items/maximum": "integer",
-   "/properties/counts/properties/revoked/maximum": "integer"
-  },
   "contracts/api/main-agents.response.json": {
    "/properties/items/maxItems": "page"
   },

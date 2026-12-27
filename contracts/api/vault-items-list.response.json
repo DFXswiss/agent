@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/vault-items-list.response.json",
   "title": "GET /v1/vault/items response",
-  "description": "One page of the items of the collection, newest first (created_at, then ID descending), next_before: the cursor of the next page, null at the end (ADR-086 section 2), and counts: the hub's figures of the whole collection on every page - items, every item, and revoked, the revoked ones among them (ADR-904 stage S1e; the client counts nothing). They are counted in the statement of the page over at most the newest 10001 items: items 10001 means more than 10000, and revoked is then the count among those (contracts/changes/LISTS-ACCOUNT.md).",
+  "description": "One page of the items of the collection, newest first (created_at, then ID descending), next_before: the cursor of the next page, null at the end (ADR-086 section 2), and counts: the hub's figures of the whole collection on every page - items, every item, and revoked, the revoked ones among them (ADR-904 stage S1e; the client counts nothing).",
   "type": "object",
   "properties": {
     "items": {
@@ -18,14 +18,10 @@
       "type": "object",
       "properties": {
         "items": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10001
+          "$ref": "../common.json#/$defs/count"
         },
         "revoked": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 10001
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [

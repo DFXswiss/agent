@@ -2,7 +2,7 @@
 
 Additive contract change (ADR-027 section 3) without a feature switch.
 A page that shows other content next to a list shows at most 10 entries of it, loads no more than these and leads with the total to the full list.
-A request without one of the new parameters gets exactly the answer of before, except the bound of the figures of the vault below.
+A request without one of the new parameters gets exactly the answer of before.
 
 ## Changed
 - `api/me-agents-list.request.json`: optional `state` (`live` or `ended`), `before` and `limit` (1 to 200, default 50).
@@ -13,7 +13,6 @@ A request without one of the new parameters gets exactly the answer of before, e
 - `api/mailboxes-list.response.json`: optional `next_before` and `total`.
 - `api/push-subscriptions-list.request.json`: optional `limit` (1 to 20) and `endpoint_sha256`.
 - `api/push-subscriptions-list.response.json`: optional `total` (at most 20) and `own`.
-- `api/vault-items-list.response.json`: `counts.items` and `counts.revoked` are at most 10001.
 
 ## Hub
 - One parameter is enough for a page; the answer then carries the new fields.
@@ -25,14 +24,15 @@ A request without one of the new parameters gets exactly the answer of before, e
   A page has an order of its own: the caller's primary record first, then the defaults of the organizations, then the defaults of the workgroups the caller reads, then the other records, each group newest change first.
   So the first page without `owner` always shows the primary record, however old it is, and as many defaults of organizations as fit behind it.
   With `owner` it always shows the primary record of the caller or the default of that organization.
+  A page ends before its `limit` where the `enablement` of its identities would pass 20000 entries, and `next_before` goes on behind the last identity shown.
   `defaults` and `enablement` of a page name only its identities; `choices`, which grows with the workgroups and not with the page, is left out.
 - The GitHub records and the mailboxes are ordered by their newest change, so a record that changes between two pages moves.
   In front of the cursor it is missing on the later pages until the list is read again, behind the cursor it comes a second time; so it is with a GitHub record that becomes or stops being a default or the primary one.
 - `GET /v1/me/push-subscriptions`: a user has at most 20 subscriptions, so the answer has no cursor.
   `own` is the row of the browser whose endpoint has the given SHA-256, also when it is not among the shown ones.
 - `GET /v1/vault/items` was always paged.
-  Its figures counted the whole collection without a bound; they now count its newest 10001 items, so `items` 10001 means more than 10000 and `revoked` is then the count among those.
-- The hub migration `20261226103100_agent_user_live` adds a partial index of the live agents of a user.
+  Its figures are now counted in the statement of the page and stay exact for a collection of any size, because the web client shows them as they are.
+- The hub migration `20261226103100_agent_user_live` adds a partial index of the live agents of a user, and `20261227070100_vault_item_counted` an index that holds all the figures of a vault collection read.
 
 ## Not changed
 - The Telegram bot and its linked accounts lie in the sealed record of `GET /v1/me/credentials/telegram_bot`.
@@ -51,4 +51,3 @@ A request without one of the new parameters gets exactly the answer of before, e
 - `mailboxes-list.response`: `valid/page.json`, `invalid/total-negative.json`.
 - `push-subscriptions-list.request`: `valid/preview.json`, `invalid/limit-over.json`, `invalid/digest-short.json`.
 - `push-subscriptions-list.response`: `valid/preview.json`, `valid/preview-without-own.json`, `invalid/total-over-bound.json`.
-- `vault-items-list.response`: `valid/more-than-counted.json`, `invalid/counts-over-bound.json`.
