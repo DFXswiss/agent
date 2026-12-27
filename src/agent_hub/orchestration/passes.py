@@ -247,9 +247,8 @@ def standing(facts: Facts, now: datetime) -> Standing:
     if blocked is not None:
         return blocked
     ended = SESSION_ENDED if facts.phase == "ended" else None
-    if facts.row.pass_id is not None:
-        return Standing(ORDERED, ended, next_at=now)
-    return Standing(SCHEDULED, ended, next_at=due)
+    ordered = facts.row.pass_id is not None
+    return Standing(ORDERED if ordered else SCHEDULED, ended, next_at=now if ordered else due)
 
 
 # --- the changes ----------------------------------------------------------------------------------------------------

@@ -52,8 +52,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D6: Pull requests with red checks, a conflict or open findings
 
 - Duty: wake the responsible task, never two tasks on one pull request, and leave alone what another session leads.
-- Needs: `op github.get_pull_request`, `op github.list_reviews`, `op github.get_checks`, `tool pr show`, `tool task prompt`
-- Open: `tool mission lead` ([#2809](https://github.com/DFXswiss/agent/pull/2809))
+- Needs: `op github.get_pull_request`, `op github.list_reviews`, `op github.get_checks`, `tool pr show`, `tool task prompt`, `tool mission lead set`, `tool mission lead handover`, `tool mission lead end`, `tool mission lead list`
 - Before: everything but the lead of a task and a pull request.
 - Closed by: the leads, which the hub also checks before a write.
 
@@ -111,8 +110,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D14: Never the same work twice
 
 - Duty: run passes only while holding the claim, and see who holds it.
-- Needs: none
-- Open: `tool mission claim` ([#2809](https://github.com/DFXswiss/agent/pull/2809))
+- Needs: `tool mission claim take`, `tool mission claim renew`, `tool mission claim handover`, `tool mission claim release`, `tool mission claim show`
 - Before: nothing.
 - Closed by: a claim with an expiry and a handover.
 
