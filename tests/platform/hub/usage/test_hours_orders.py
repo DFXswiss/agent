@@ -21,6 +21,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import hours, orders, tokens
+from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.models.test_subscription_orders import WAIT, _Held
 from tests.platform.hub.orgs.support import Actor, insert_platform_entries
 from tests.platform.hub.usage.support import Meter
@@ -101,6 +102,27 @@ def test_the_request_reads_no_figure_and_the_order_gives_them(meter: Meter, held
     # a kept answer is handed out again and nothing is read for it
     assert _first(writer, ME, **asked, order=placed[ME]["order"]["id"]).json() == found[ME]
     assert len(reads) == 2
+
+
+def test_a_fetch_repeats_the_read_that_left_its_order(meter: Meter) -> None:
+    """ADR-063 section 3: whatever its order is called, a fetch is counted with the read that left the order and stores
+    no audit row in the request; another span is another read."""
+    writer, hours_read = meter.scene.writer, "read.me.subscriptions.usage.hours"
+    for path, action, asked in (
+        (ME, hours_read, _since(meter)),
+        (_org(meter), "read.org.usage.hours", _since(meter)),
+        (SUMMARY, "read.me.subscriptions.summary", {}),
+    ):
+        named = [_first(writer, path, **asked).json()["order"]["id"]]
+        assert _fetched(writer, path, named[0], **asked).status_code == 200
+        named.append(_first(writer, path, **asked).json()["order"]["id"])
+        assert _fetched(writer, path, named[1], **asked).status_code == 200
+        assert named[0] != named[1]
+        firsts, repeats = feed_reads(meter.hub, writer.id, action)
+        assert (firsts, len(repeats)) == (1, 1)
+        assert repeats[0] >= 3
+    _first(writer, ME, **_since(meter, 5))
+    assert feed_reads(meter.hub, writer.id, hours_read)[0] == 2
 
 
 def test_the_right_is_checked_when_the_answer_is_fetched_too(meter: Meter) -> None:

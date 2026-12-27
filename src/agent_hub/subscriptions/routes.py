@@ -271,7 +271,11 @@ async def get_subscriptions_usage(
 
 
 @router.get(
-    "/v1/me/subscriptions/usage/hours", auth="browser", right="user", read_resource="me.subscriptions.usage.hours"
+    "/v1/me/subscriptions/usage/hours",
+    auth="browser",
+    right="user",
+    read_resource="me.subscriptions.usage.hours",
+    read_cursor=orders.FETCH,
 )
 async def get_subscriptions_usage_hours(
     context: Context,
@@ -388,6 +392,7 @@ def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, h
     auth="browser",
     right="org:member",
     read_resource="org.usage.hours",
+    read_cursor=orders.FETCH,
     feature=WORKSPACE_USAGE,
 )
 async def get_workspace_usage_hours(
@@ -412,7 +417,13 @@ async def get_workspace_usage_hours(
     return _hours(context, user, asked, lambda connection, begun, _kept: tokens.answer(connection, found, begun))
 
 
-@router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")
+@router.get(
+    "/v1/me/subscriptions/summary",
+    auth="browser",
+    right="user",
+    read_resource="me.subscriptions.summary",
+    read_cursor=orders.FETCH,
+)
 async def get_subscriptions_summary(
     context: Context,
     principal: CurrentPrincipal,

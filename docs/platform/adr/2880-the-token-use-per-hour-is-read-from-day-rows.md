@@ -81,6 +81,7 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), ev
    - An order is one for its span as well: `since`, `until` and `minute` as the request names them.
      The span is checked when the order is left, and its fetch goes by that check: a start exactly 92 days back would otherwise be too long ago at the first fetch.
      The same ID with another span is unknown, and that span is checked as any other.
+   - In the read log a fetch repeats the read that left its order (`orders.FETCH`, [ADR-063](063-audit-completeness-and-volume.md) §3, addendum of 2026-12-27), so it stores no audit row and waits for no disk.
    - The figures are those of the time the work begins; a span without an end ends then.
    - The statements of the work count under the read's own name (`task org.usage.hours`, `task me.subscriptions.usage.hours`) and hold the same bound of 100 ms.
    - A reader whose order was dropped or is no longer kept gets a new one and ends with figures.
@@ -279,8 +280,12 @@ Slowest single request / slowest single statement in ms over both routes and 24 
 - **What it costs**: the longer the job is behind, the longer the one thread reads, and the orders behind it wait: a reader of the summary beside two of the hours had its figures after 261 ms at the median and 269 ms at most behind a job that stood still for 7 days, 106 and 110 ms at rest.
   The job moves late rows in steps of 500, so that state ends by itself.
 - **At rest nothing changes**: one statement, as before.
-- **Once over the bound, not explained**: in an earlier run three requests of one moment (the summary and both routes) waited 117.6, 102.0 and 108.7 ms, each at its `COMMIT`, behind a job that stood still for 30 hours.
-  A repeat of 5,400 requests, half of them at rest and half in that state, had none over 15.8 ms and no statement over 15.7 ms; a stall of the VM's disk is likely, not proven.
+- **A fetch waited for the disk**: in an earlier run three requests of one moment (the summary and both routes) waited 117.6, 102.0 and 108.7 ms, each at its `COMMIT`.
+  The one commit of these requests that waits for the disk is the audit row of the read log ([ADR-063](063-audit-completeness-and-volume.md) §3), and the name of the order was a part of the read's key, so the first fetch of every order stored a row of its own.
+  Requests beside it waited as long for a connection of the pool.
+  The timing test's case of ten readers at once, repeated on a test VM with 4 cores (run tr-8cd52f0a48b8): 14 of 2,551 requests over 100 ms, up to 140.1 ms, the slowest statements that `COMMIT` with 104.5 and 102.2 ms.
+  With `order` left out of the key (run tr-25f2d4ee0987): none of 5,096 over 100 ms, at most 80.3 / 31.5 ms.
+  The first request of a read still commits its audit row before its answer leaves, as every read of the hub does, so a stall of the disk can still hold that one.
 - **Same figures**: 6 of 6 answers over 90 days equal the sums of the five-minute rows.
 
 A seventh measurement holds for the whole read together with the check of an answer at its fetch (points 5 and 9): on 2026-12-27 with the hub code of commit 81fdb1cc, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client, and 200 subscriptions of another member that the caller's answer shows.
@@ -308,8 +313,9 @@ Slowest single request / slowest single statement in ms over both routes and eve
   No statement of the check at the fetch was over the bound.
 - **The check at the fetch alone**, 24 rounds each with it and without it in turns, without the disk's waits, the caller's route over 24 hours and 90 days with ten readers at once: the slowest request of a round took 41.0 ms at the median with it and 29.5 ms without, at most 171 and 69 ms.
   The check takes 1.35 ms, of which 0.59 ms are processor time of the hub.
-- **Not repaired here**: every read of the hub has that commit.
-  The name of an order is part of the read's key, so the fetches of one order are one read more: a chart now has two such commits where it had one.
+- **What is repaired of it**: in this measurement the name of an order was part of the read's key, so a chart had two such commits where it had one before #3305.
+  Since then a fetch repeats the read that left its order (point 9; the sixth measurement above gives the figures), so a chart has one again.
+- **Not repaired here**: that one commit, which every read of the hub has.
 - **Beside the job that sums the rest**, 90 days with one reader: with the disk 10 of 11,890 requests over 100 ms (799.3 / 796.6 ms) and 14 of 11,070 at rest (624.0 / 621.0 ms).
   Without its waits 1 of 11,079 (158.7 ms, of which the row of the read log 154.6 ms) and none of 9,895 at rest (33.5 / 29.5 ms).
 - **Ten readers of the hours and one of the summary at once**, 90 days: with the disk 11 of 2,099 requests over 100 ms (470.4 / 464.5 ms), without its waits none of 2,131 (58.6 / 35.6 ms).

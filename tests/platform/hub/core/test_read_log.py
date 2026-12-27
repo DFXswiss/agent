@@ -362,7 +362,8 @@ def test_read_cursor_is_declared_with_the_route() -> None:
 
 
 def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
-    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14) and nothing else name a position."""
+    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14), the pages a device reads of the GitHub mirror, the
+    three routes whose answer is ordered and fetched (addendum of 2026-12-27) and nothing else name a position."""
     app = create_app(hub_config, run_jobs=False)
     declared = {
         str(getattr(route, "path", "")): spec.read_cursor
@@ -373,6 +374,12 @@ def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
         "/v1/device/pull": ("cursor", "kinds", "limit", "ref", "heads"),
         "/v1/device/github-events": ("after",),
         "/v1/scopes/{scope_id}/events": ("after",),
+        "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": ("after",),
+        "/v1/device/github-mirror/{owner}/{name}/pulls": ("page",),
+        "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": ("after",),
+        "/v1/me/subscriptions/summary": ("order",),
+        "/v1/me/subscriptions/usage/hours": ("order",),
+        "/v1/orgs/{org}/usage/hours": ("order",),
     }
 
 

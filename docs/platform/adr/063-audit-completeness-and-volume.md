@@ -160,6 +160,11 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   rows a day).
   The row of a feed read never named its position (the query is in the key as a fingerprint only), so no reader of
   the audit loses a fact it could see: the row still says that this reader read this feed in that window.
+- Addendum of 2026-12-27 (#3305): the name of an order is a position too.
+  `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours` answer an order first and hand out its figures to the requests that name it (`order`, [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) point 10, [ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md) point 9).
+  Every order has a new name, so every one of them was a key of its own: a second row that said the same, whose commit the fetch waited for the disk with.
+  They declare `order` as `read_cursor`: a fetch counts as a repeat of the read that left the order.
+  The first row of a read is committed before its answer leaves as before, and every other parameter (the span, the course) stays part of the key.
 - `GET /v1/stream` gets read rows: `read.stream` per opened stream (the organization) and `read.stream.terminal` per
   watched session (its terminal output).
   The route declaration allows `read_resource` on streaming `GET` routes; the
