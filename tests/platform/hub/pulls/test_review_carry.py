@@ -596,7 +596,9 @@ def test_a_text_counts_only_as_the_blob_the_commit_names(app: App, ref: str) -> 
     right = app.answers[f"contents/{TEXT}@{ref}"]
     other = {"sha": "8" * 40, "size": len(base64.b64decode(right["content"]))}
     app.answers[f"git/blobs/{'8' * 40}"] = right | other
-    for wrong in (right | other, right | other | {"encoding": "none", "content": ""}, right | {"sha": None}, [], None):
+    large = right | other | {"encoding": "none", "content": ""}
+    wrongs: tuple[Any, ...] = (right | other, large, right | {"sha": None}, [], None)
+    for wrong in wrongs:
         app.answers[f"contents/{TEXT}@{ref}"] = wrong
         app.asked.clear()
         assert judge(app) == Judged(reason="unreadable")
