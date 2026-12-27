@@ -1,7 +1,7 @@
 <!-- when: to ask the hub to merge a finished pull request of the task -->
 - `github.merge` – ask the hub to merge a finished pull request of your own task at exactly `head_sha`.
   Its executor merges once every condition holds at that head; nothing merges in your work VM or on a device.
-  The result names the request (`request_id`, `state`) and no merge: read the pull request again
+  The result names a request and no merge: read the pull request again
   (`github.get_pull_request`) to see it.
   Request none for a pull request stacked on another open one: topic `reviews`.
   A refusal names its reason: after `stale_head` ask again for the new head, and never try to grant what `no_grant`

@@ -867,6 +867,18 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 
 ## Changes of the session harness
 
+Where a new text of the session rules goes ([ADR-3248](docs/platform/adr/3248-session-rule-entries-say-what-no-mechanism-says.md)):
+
+- New text goes into a topic (`images/harness/topics/<topic>.md`) or into the entry of an operation type (`images/harness/operations/<type>.md`), which a session reads when it needs it.
+- The core (`images/harness/RULES.md`) has a fixed budget for every role: at most 200 lines, 24 000 bytes and 120 characters a line, held by `tests/platform/images/test_harness_reference.py`.
+  A change of the core stays inside it: a sentence that comes in takes another one's place.
+- An entry says when to use its type, shows one valid example and holds the rules no mechanism states.
+  It repeats neither the schema, which `get_reference` lists beside it, nor a refusal that explains itself, and what several types share is one topic.
+- A rule stands once.
+  A statement that leaves its place gets a row in [session-rules-mapping.md](docs/platform/session-rules-mapping.md) with its new place, or the reason and what enforces it.
+- Rules on secrets, production, destructive or outward-facing actions and a person's confirmation stay in words, also where a mechanism enforces them.
+- Core and topics are examined again with each new model generation: what does the model do right without the sentence ([runbook](docs/platform/runbooks/claude-code-upgrade-gate.md), section 2a).
+
 A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
 It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
 The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
