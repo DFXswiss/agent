@@ -277,6 +277,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.repairs",  # ADR-2778
         "read.org.github",  # ADR-2895
         "read.org.github_entries",  # ADR-2895
+        "read.org.pull_notes",  # ADR-2925
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
@@ -447,6 +448,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.assignee",
         "pr.conflict",
         "pr.unattended",
+        "pr.note",  # ADR-2925
         "pr.linked",
         "pr.outcome",
         "pr.involved",

@@ -211,6 +211,7 @@
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all",
       "/github/:owner/:repo/pull/:number/ci-starts/:wg",
+      "/github/:owner/:repo/pull/:number/notes/:org",
       "/github/:owner",
       "/github/:owner/tests",
       "/github/:owner/endpoints",

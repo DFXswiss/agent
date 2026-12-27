@@ -17,8 +17,9 @@
   "owner_written": true,
   "notes": {
     "columns": [
-      "the number of operations per workgroup, UTC hour and day, type, state and error code: the folded numbers",
-      "and the delta rows the triggers insert (V54, migration 20261226160742_operation_counts)"
+      "the number of operations per workgroup, UTC hour, day and seven days, type, state and error code: the",
+      "folded numbers and the delta rows the triggers insert (V54, migrations 20261226160742_operation_counts and",
+      "20261227042009_count_weeks)"
     ],
     "owner_written": [
       "[AO] tables only the owner role writes: the numbers of the operations only through the owner's trigger function",

@@ -224,7 +224,8 @@ def rewritten(before: str, after: str) -> bool:
 
 def repeats(text: str, sentence: str) -> bool:
     """Whether the whole sentence still stands in a text, whatever white space and punctuation lie between its words.
-    Another sentence that only begins like it does not repeat it."""
+    Upper and lower case and the closing period belong to the sentence: another one that only begins like it, or one
+    without the period, does not repeat it."""
     words = r"\W+".join(re.findall(r"\w+", sentence))
     return re.search(rf"\b{words}[^\w.]*\.", text) is not None
 

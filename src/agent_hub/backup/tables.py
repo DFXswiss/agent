@@ -478,6 +478,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
+    # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
+    TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -880,7 +882,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "token_usage_person_day": (
         "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
-        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows or,"
+        " when it takes a partial answer, the newest unsummed hours alone (usagedays.RAW_HOURS)"
     ),
     "token_usage_access_day": (
         "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"
@@ -1097,12 +1100,11 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
-        " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+        " derived from hub.session: a restore's triggers count the sessions again, and its step counts folds them"
     ),
     "audit_count": (
         "the number of audit rows per workgroup, organization, ten minutes and day, action and result (migration"
-        " 20261226113000_audit_counts), derived from hub.audit: the job audit.counts of a restored hub counts its"
-        " restored audit from the start, and until then the reads take the rows from the audit itself"
+        " 20261226113000_audit_counts), derived from hub.audit: the restore's step counts counts the restored audit"
     ),
     "audit_prefix_count": (
         "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and day (migration"
@@ -1110,29 +1112,29 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "audit_count_cursor": (
         "the hub-wide cursor of the audit's counts (migration 20261226113000_audit_counts): no org's data; the"
-        " migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at 0 and the hub counts again"
+        " migration seeds its row (`EXCLUDED_SEEDED`), and the restore's step counts moves it to the last restored row"
     ),
     "session_figure": (
         "the usage, charges, runtime and operations of each session in one row (migration"
         " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
-        " a restore inserts their rows, and the triggers sum them again"
+        " a restore inserts their rows, the triggers sum them again, and its step counts folds the changes"
     ),
     "session_figure_delta": (
         "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
-        " the same tables: a restore inserts their rows, and the triggers write them again"
+        " the same tables: a restore's triggers write them again, and its step counts folds and empties them"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"
-        " hub.session: a restore inserts the sessions, and the triggers count them again as delta rows"
+        " hub.session: a restore's triggers write them again, and its step counts folds and empties them"
     ),
     "operation_count": (
         "the folded number of operations per workgroup, hour and day, type, state and error code (migration"
-        " 20261226160742_operation_counts), derived from hub.operation: a restore inserts the operations, and the"
-        " triggers count them again"
+        " 20261226160742_operation_counts), derived from hub.operation: a restore's triggers count them again,"
+        " and its step counts folds them"
     ),
     "operation_count_delta": (
         "the operations' changes not folded yet (migration 20261226160742_operation_counts), derived from"
-        " hub.operation: a restore inserts the operations, and the triggers count them again as delta rows"
+        " hub.operation: a restore's triggers write them again, and its step counts folds and empties them"
     ),
     "prompt_route_start": (
         "the starts of the prompt routing (migration 20261215234412_prompt_route_start), derived from the sessions,"
@@ -1156,8 +1158,9 @@ EXCLUDED_SEEDED: frozenset[str] = frozenset(
 `20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
 of the audit's counts at 0; `20261227003000_org_member_span_fill_seed`: the finished cursor of the fill of the
 membership spans): a restore target holds that row from its migration, so the restore's emptiness check passes them
-over, and the row stays as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at
-0 against an empty table, and a restored hub's backfill of the step tables runs again."""
+over, and the row stays as seeded but for the audit's cursor, which the restore's step `counts` moves to the last
+restored row - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
+table, and a restored hub's backfill of the step tables runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 

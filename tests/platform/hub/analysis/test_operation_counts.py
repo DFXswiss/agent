@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub.analysis import counts, jobs
+from agent_hub.db.migrate import default_directory
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.analysis.support import Reads
@@ -24,9 +25,9 @@ _LAST = datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
 """The last time a request can name."""
 _DELTAS = "SELECT count(*) FROM hub.operation_count_delta"
 _DERIVED = (
-    "SELECT w.hours, date_bin(make_interval(hours => w.hours), o.created_at, timestamptz '2000-01-01 00:00:00+00'),"
+    "SELECT w.hours, date_bin(make_interval(hours => w.hours), o.created_at, timestamptz '1970-01-01 00:00:00+00'),"
     " o.type, o.state, COALESCE(o.error_code, ''), count(*) FROM hub.operation o"
-    " CROSS JOIN (VALUES (1), (24)) w (hours)"
+    " CROSS JOIN (VALUES (1), (24), (168)) w (hours)"
     " GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5"
 )
 _KEPT = "SELECT hours, start, type, state, error_code, operations FROM hub.operation_count ORDER BY 1, 2, 3, 4, 5"
@@ -66,15 +67,15 @@ def _fold(reads: Reads) -> int:
 
 
 def _scene(reads: Reads) -> tuple[str, list[str]]:
-    """240 operations over eight days, at whole hours and days as well, of three types and four outcomes."""
+    """240 operations over 24 days, at whole hours and days as well, of three types and four outcomes."""
     chosen = random.Random(54)
-    session = reads.session(reads.task(reads.ago(days=9)), reads.ago(days=9))
-    day = reads.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=8)
+    session = reads.session(reads.task(reads.ago(days=25)), reads.ago(days=25))
+    day = reads.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=24)
     outcomes = (("succeeded", None), ("failed", "timeout"), ("failed", None), ("rejected", "params_invalid"))
     made = []
     for index in range(240):
         whole = index % 6 == 0
-        at = day + timedelta(hours=chosen.randrange(192), seconds=0 if whole else chosen.random() * 3600)
+        at = day + timedelta(hours=chosen.randrange(576), seconds=0 if whole else chosen.random() * 3600)
         state, error = chosen.choice(outcomes)
         kind = chosen.choice(("github.push", "github.comment", "test.run"))
         made.append(reads.operation(session, at, op_type=kind, state=state, error=error))
@@ -86,7 +87,8 @@ def test_the_counts_of_any_period_are_those_of_its_operations(reads: Reads) -> N
     chosen = random.Random(1)
     day = reads.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
     periods = [
-        (day - timedelta(days=8), day),  # whole days
+        (day - timedelta(days=24), day),  # seven days and days
+        (day - timedelta(days=8), day),
         (day - timedelta(days=3, hours=5), day - timedelta(days=1, hours=-7)),  # whole hours
         (day - timedelta(days=2), day - timedelta(days=2) + timedelta(hours=1)),  # one hour
         (day - timedelta(days=2, minutes=20), day - timedelta(days=2, minutes=-20)),  # no whole hour, over midnight
@@ -97,8 +99,8 @@ def test_the_counts_of_any_period_are_those_of_its_operations(reads: Reads) -> N
         (day - timedelta(days=8), _LAST),
     ]
     for _ in range(30):
-        since = day - timedelta(days=chosen.random() * 8)
-        periods.append((since, since + timedelta(hours=chosen.choice((0.2, 1.1, 5, 30, 60, 150)))))
+        since = day - timedelta(days=chosen.random() * 24)
+        periods.append((since, since + timedelta(hours=chosen.choice((0.2, 1.1, 5, 30, 60, 150, 400)))))
     for since, until in periods:  # every number still a delta row
         _assert_equal(reads, since, until)
     _fold(reads)
@@ -109,7 +111,7 @@ def test_the_counts_of_any_period_are_those_of_its_operations(reads: Reads) -> N
 def test_the_counts_follow_every_write(reads: Reads, owner: psycopg.Connection[Any]) -> None:
     session, made = _scene(reads)
     assert _fold(reads) > 0
-    since, until = reads.ago(days=10), reads.now() + timedelta(hours=1)
+    since, until = reads.ago(days=26), reads.now() + timedelta(hours=1)
     # an operation goes through its states; the numbers of the states it leaves reach 0 and go
     current = reads.operation(session, reads.ago(minutes=5), state="received")
     _assert_equal(reads, since, until)
@@ -143,7 +145,7 @@ def test_a_rolled_back_write_counts_nothing(reads: Reads, migrated_db: HubDataba
     finally:
         writer.close()
     assert _rows(reads, _DELTAS) == [(0,)]
-    _assert_equal(reads, reads.ago(days=10), reads.now())
+    _assert_equal(reads, reads.ago(days=26), reads.now())
 
 
 def test_writers_never_wait_for_each_others_counts_or_the_fold(reads: Reads, migrated_db: HubDatabase) -> None:
@@ -192,6 +194,18 @@ def test_a_pass_folds_every_delta_row_in_bounded_steps(reads: Reads, monkeypatch
         assert counts.fold(connection) == 4
     _assert_equal(reads, reads.ago(hours=5), reads.now())
     assert _fold(reads) == 5
+
+
+def test_the_migration_sums_the_seven_days_of_the_days_already_counted(reads: Reads, migrated_db: HubDatabase) -> None:
+    _scene(reads)
+    _fold(reads)
+    kept = _rows(reads, _KEPT)
+    text = default_directory().joinpath("20261227042009_count_weeks.sql").read_text(encoding="utf-8")
+    [fill] = [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:] if part.startswith("hub.operation")]
+    with migrated_db.admin() as admin:
+        assert admin.execute("DELETE FROM hub.operation_count WHERE hours = 168").rowcount > 2
+        admin.execute(f"INSERT INTO {fill}")
+    assert _rows(reads, _KEPT) == kept
 
 
 def test_the_job_is_registered() -> None:
