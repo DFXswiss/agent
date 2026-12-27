@@ -155,19 +155,29 @@ describe('error mapping', () => {
     ]);
   });
 
-  it('reads the Retry-After seconds of a 429 (signed or not)', async () => {
+  it('reads the Retry-After seconds of a 429 and a 503 (signed or not), of no other status', async () => {
     const answers: Answer[] = [
       { status: 429, body: { error: 'rate_limited' }, sign: (headers) => headers.set('retry-after', '4') },
       { status: 429, body: { error: 'rate_limited' }, sign: false },
+      // the hub still builds the answer it keeps ready (`GET /v1/platform/fleet`)
+      { status: 503, body: { error: 'unavailable' }, sign: (headers) => headers.set('retry-after', '1') },
     ];
     let index = 0;
     const { client } = await setup(() => answers[index++]!);
     expect((await failure(() => client.request('POST', '/v1/x', { body: {} }))).retryAfter).toBe(4);
     expect((await failure(() => client.request('POST', '/v1/x', { body: {} }))).retryAfter).toBeNull();
+    expect(await failure(() => client.request('POST', '/v1/x', { body: {} }))).toMatchObject({
+      code: 'unavailable',
+      status: 503,
+      retryAfter: 1,
+    });
     const headers = (value: string) => new Headers({ 'retry-after': value });
     expect(errorOf(429, null, headers('12')).retryAfter).toBe(12);
     expect(errorOf(429, null, headers('Wed, 21 Oct 2026 07:28:00 GMT')).retryAfter).toBeNull();
-    expect(errorOf(503, null, headers('12')).retryAfter).toBeNull();
+    expect(errorOf(503, null, headers('12')).retryAfter).toBe(12);
+    expect(errorOf(503, null).retryAfter).toBeNull();
+    expect(errorOf(502, null, headers('12')).retryAfter).toBeNull();
+    expect(errorOf(403, null, headers('12')).retryAfter).toBeNull();
     expect(errorOf(429, null).retryAfter).toBeNull();
   });
 

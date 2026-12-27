@@ -80,38 +80,38 @@ def served(scene: Scene, device: str) -> dict[str, Any]:
 def test_every_measured_heartbeat_stores_the_free_figure_and_the_lists_serve_it(
     scene: Scene, hub: HubHarness, live: LiveHub
 ) -> None:
-    """The production case of 2026-12-22 13:44 UTC: CPU 19 %, memory 14 %, and a container with 120 GiB free of which
-    the disks may still take 115.5 GiB - the disk binds at 0.019. The next heartbeat binds on the CPU. Each is a row
-    of the history and the device holds the newest; a heartbeat without a measurement stores nothing; the device's
-    row of the API serves the stored figure."""
+    """The production case of 2026-12-22 13:44 UTC: CPU 19 %, memory 14 %, and a container with 120 GiB free - less the
+    reserve of a tenth the disk binds at 0.425, whatever the disks may still grow (ADR-2928). The next heartbeat binds
+    on the CPU. Each is a row of the history and the device holds the newest; a heartbeat without a measurement stores
+    nothing; the device's row of the API serves the stored figure."""
     device = scene.device.id
     client = live.device(device_key(hub.keys, scene.device, scene.org))
     assert client.hint()["type"] == "hello"
     first = hub.clock()
     client.heartbeat(measured(19, 14, **figures(120 * GIB, 115 * GIB + 512, first)))
     assert wait_for(lambda: len(history(hub, device)) == 1)
-    assert history(hub, device) == [(first, 19, "disk", 810, 860, 19)]
-    assert on_device(hub, device) == (19, "disk", first)
+    assert history(hub, device) == [(first, 425, "disk", 810, 860, 425)]
+    assert on_device(hub, device) == (425, "disk", first)
     assert served(scene, device) | {"measured_at": None} == {
         "score_pct": 19,
         "cpu_pct": 19,
         "memory_pct": 14,
         "measured_at": None,
         "fresh": True,
-        "free": 0.019,
+        "free": 0.425,
         "free_binding": "disk",
-        "free_shares": {"cpu": 0.81, "memory": 0.86, "disk": 0.019},
+        "free_shares": {"cpu": 0.81, "memory": 0.86, "disk": 0.425},
     }
     second = hub.clock.advance(INTERVAL_S)
     client.heartbeat(measured(90, 40, **figures(200 * GIB, 20 * GIB, second)))
     assert wait_for(lambda: len(history(hub, device)) == 2)
-    assert history(hub, device)[1] == (second, 100, "cpu", 100, 600, 788)
+    assert history(hub, device)[1] == (second, 100, "cpu", 100, 600, 776)
     assert on_device(hub, device) == (100, "cpu", second)
     load = served(scene, device)
     assert (load["free"], load["free_binding"], load["free_shares"]) == (
         0.1,
         "cpu",
-        {"cpu": 0.1, "memory": 0.6, "disk": 0.788},
+        {"cpu": 0.1, "memory": 0.6, "disk": 0.776},
     )
     # an early heartbeat, without a measurement: no row, the device's figure as it was
     hub.clock.advance(5)
@@ -135,17 +135,18 @@ def test_an_older_measurement_never_moves_the_device_s_figure_back(scene: Scene,
                 (Jsonb({**CAPACITY, **found}), at, device),
             )
             assert presence.record_load(connection, device, at, use, use, figures=found)
-    assert on_device(hub, str(device)) == (219, "disk", now)
-    assert [row[1:3] for row in history(hub, str(device))] == [(10, "cpu"), (219, "disk")]
+    assert on_device(hub, str(device)) == (119, "disk", now)
+    assert [row[1:3] for row in history(hub, str(device))] == [(10, "cpu"), (119, "disk")]
 
 
 def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
     """A session VM of 20 GiB the hub registered on the device after its last disk measurement is not yet in the
-    measured figures: the disk share counts it (`diskroom.reservations`), as the placement does. Once a heartbeat
-    measured more than `diskroom.SKEW` after the VM's creation holds the VM in its figures, the reservation ends with
-    that very heartbeat: the hub writes its changed capacity (`disk_measured_s`) before it records the load. With the
-    former order the reservations were read against the previous heartbeat's measurement and counted the VM a second
-    time beside its measured growth (40 GiB of room, 0.175, instead of 60 GiB, 0.262)."""
+    measured figures: the disk share counts what it takes at its start (16 GiB) (`diskroom.reservations`), as the
+    placement does. Once a heartbeat measured more than `diskroom.SKEW` after the VM's creation holds the VM in its
+    figures, the reservation ends with that very heartbeat: the hub writes its changed capacity (`disk_measured_s`)
+    before it records the load. With the former order the reservations were read against the previous heartbeat's
+    measurement and counted the VM a second time beside the measured disk that already holds it (0.180 instead of
+    0.250)."""
     desk = Desk(scene)
     device = scene.device.id
     client = live.device(device_key(hub.keys, scene.device, scene.org))
@@ -153,22 +154,22 @@ def test_the_hub_s_reservations_count_against_the_disk_share(scene: Scene, hub: 
     before = hub.clock()
     client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, before)))
     assert wait_for(lambda: len(history(hub, device)) == 1)
-    assert history(hub, device)[0][1:] == (350, "disk", 1000, 1000, 350)  # 80 GiB of 228.22
+    assert history(hub, device)[0][1:] == (338, "disk", 1000, 1000, 338)  # 100 GiB less the reserve, of 228.22
     created = hub.clock.advance(INTERVAL_S)
     desk.vm(scene.device, "running")  # 20 GiB, created now
     # measured a second after the VM's creation: the measurement does not hold it yet, the hub reserves it
     soon = hub.clock.advance(1)
     client.heartbeat(measured(0, 0, **figures(100 * GIB, 20 * GIB, soon)))
     assert wait_for(lambda: len(history(hub, device)) == 2)
-    assert history(hub, device)[1][1:] == (262, "disk", 1000, 1000, 262)  # 60 GiB of 228.22
-    assert served(scene, device)["free"] == 0.262
-    # measured 100 s after the creation (beyond `SKEW`): the VM's 20 GiB are in the measured growth, no reservation
+    assert history(hub, device)[1][1:] == (268, "disk", 1000, 1000, 268)  # 16 GiB less
+    assert served(scene, device)["free"] == 0.268
+    # measured 100 s after the creation (beyond `SKEW`): the VM's 20 GiB are in the measured free space, no reservation
     later = hub.clock.advance((created + timedelta(seconds=100) - soon).total_seconds())
     assert later - created > diskroom.SKEW
-    client.heartbeat(measured(0, 0, **figures(100 * GIB, 40 * GIB, later)))
+    client.heartbeat(measured(0, 0, **figures(80 * GIB, 20 * GIB, later)))
     assert wait_for(lambda: len(history(hub, device)) == 3)
-    assert history(hub, device)[2][1:] == (262, "disk", 1000, 1000, 262)  # 60 GiB, the VM counted once
-    assert on_device(hub, device) == (262, "disk", later)
+    assert history(hub, device)[2][1:] == (250, "disk", 1000, 1000, 250)  # the VM counted once
+    assert on_device(hub, device) == (250, "disk", later)
 
 
 def test_a_device_without_the_size_or_the_disk_figures_has_no_figure(
