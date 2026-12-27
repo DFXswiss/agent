@@ -406,8 +406,10 @@ def _read_piece(piece: Path, offset: int) -> bytes:
 
 
 async def _tail_of(spool: Spool) -> str:
-    """The end of the mirrored output as a result's `tail`. Its pieces are files: never read on the event loop."""
-    return jobs.text(await bulkio.run(spool.last, TAIL_CHARS * 4))[-TAIL_CHARS:]
+    """The end of the mirrored output as a result's `tail`. Its pieces are files: never read on the event loop; an
+    output still wholly in memory needs no step in the pool."""
+    size = TAIL_CHARS * 4
+    return jobs.text(await bulkio.run(spool.last, size) if spool.stored else spool.last(size))[-TAIL_CHARS:]
 
 
 # -- runs ------------------------------------------------------------------------------------------------------------
