@@ -1,0 +1,526 @@
+"""`scripts/list_entries.py` (ADR-3245): two branches that renew rows of a list merge without a conflict, in either
+order, and the newer run of a row stays. The merges are those of git in small repositories, and
+the scripts enter the rows."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+START = datetime(2026, 12, 24, 8, tzinfo=UTC)
+UNTIL = "2027-01-10T00:00:00Z"
+LONGEST = "a name as long as the longest one of the two lists has, " + "x" * 14
+
+
+def load(name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"{name}_with_entries", ROOT / "scripts" / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+entries = load("list_entries")
+results = load("last_test_results")
+times = load("response_times")
+TESTS, TIMES = entries.TESTS, entries.TIMES
+
+
+def git(root: Path, *args: str) -> str:
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+    done = subprocess.run(["git", "-C", str(root), *who, *args], check=False, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout.strip()
+
+
+def at(minutes: float) -> datetime:
+    return START + timedelta(minutes=minutes)
+
+
+def ran(minutes: float, result: str = "pass", until: str = "") -> tuple[str, ...]:
+    return (f"{at(minutes):%Y-%m-%dT%H:%M:%SZ}", "1.000", "4", result, until)
+
+
+class List:
+    """A list with its folder in a repository, entered into as the scripts do."""
+
+    form: Any
+    rows = ("a", "b", LONGEST)
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.file = root / "docs" / "list.csv"
+        folder = self.file.with_suffix("")
+        folder.mkdir(parents=True)
+        (folder / "README.md").write_text("What these files are.\n", encoding="utf-8")
+        self.first()
+        git(root, "init", "-q", "--template=", "-b", "develop")
+        self.commit()
+
+    def first(self) -> None:
+        raise NotImplementedError
+
+    def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
+        raise NotImplementedError
+
+    def ignore(self, name: str, until: str, minutes: float) -> None:
+        raise NotImplementedError
+
+    def held(self) -> dict[str, tuple[str, ...]]:
+        raise NotImplementedError
+
+    def commit(self) -> None:
+        git(self.root, "add", "--all")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "state")
+
+    def branch(self, name: str, *steps: Callable[[], None]) -> None:
+        """A branch from develop with these steps, a commit each."""
+        git(self.root, "checkout", "-q", "-b", name, "develop")
+        for step in steps:
+            step()
+            self.commit()
+
+    def merged(self, *branches: str) -> dict[str, tuple[str, ...]]:
+        """The rows after develop took these branches one after the other, as their squashed merges."""
+        git(self.root, "checkout", "-q", "-B", "result", "develop")
+        for name in branches:
+            git(self.root, "merge", "-q", "--squash", name)
+            self.commit()
+        return self.held()
+
+    def time(self, name: str) -> datetime | None:
+        found: datetime | None = entries.moment(self.held()[name][self.form.time])
+        return found
+
+
+class Tests(List):
+    form = TESTS
+    __test__ = False
+
+    def first(self) -> None:
+        rows = {name: results.Run(*ran(0)) for name in self.rows}
+        self.file.write_text(results.text_of(rows), encoding="utf-8")
+
+    def _definition(self) -> Any:
+        class Named:
+            def __init__(self, name: str) -> None:
+                self.name = name
+
+        class Definition:
+            runs = tuple(Named(name) for name in self.rows)
+
+        return Definition()
+
+    def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
+        run = results.Run(*ran(minutes, "fail" if bad else "pass"))
+        results.enter(self.file, {name: run}, self._definition(), at(minutes + 1))
+
+    def ignore(self, name: str, until: str, minutes: float) -> None:
+        results.ignore(self.file, name, until, at(minutes))
+
+    def held(self) -> dict[str, tuple[str, ...]]:
+        return {name: tuple(run) for name, run in results.held(self.file).items()}
+
+
+class Times(List):
+    form = TIMES
+
+    def first(self) -> None:
+        rows = [times.Row(name, "5.0", at(0)) for name in sorted(self.rows)]
+        self.file.write_text(times.text_of(rows), encoding="utf-8")
+
+    def renew(self, name: str, minutes: float, *, bad: bool = False) -> None:
+        rows = times.held_in(self.file)
+        row = times.Row(name, "150.0" if bad else "7.0", at(minutes), rows[name].ignored_until if bad else "")
+        times.save(self.file, list((rows | {name: row}).values()), at(minutes + 1))
+
+    def ignore(self, name: str, until: str, minutes: float) -> None:
+        times.ignore(self.file, name, until, at(minutes))
+
+    def held(self) -> dict[str, tuple[str, ...]]:
+        rows: dict[str, tuple[str, ...]] = times.values_of(times.held_in(self.file).values())
+        return rows
+
+
+@pytest.fixture(params=[Tests, Times], ids=["test runs", "response times"])
+def made(request: pytest.FixtureRequest, tmp_path: Path) -> List:
+    found: List = request.param(tmp_path)
+    return found
+
+
+ORDERS = pytest.mark.parametrize("order", [("one", "two"), ("two", "one")], ids="-".join)
+
+
+@ORDERS
+def test_two_branches_that_renew_different_rows_merge(made: List, order: tuple[str, str]) -> None:
+    before = made.held()
+    made.branch("one", lambda: made.renew("a", 10))
+    made.branch("two", lambda: made.renew("b", 20))
+    after = made.merged(*order)
+    assert (made.time("a"), made.time("b")) == (at(10), at(20))
+    assert after[LONGEST] == before[LONGEST]
+
+
+@ORDERS
+@pytest.mark.parametrize("name", ["a", LONGEST], ids=["short", "longest"])
+def test_two_branches_that_renew_the_same_row_merge_and_the_newer_run_stays(
+    made: List, order: tuple[str, str], name: str
+) -> None:
+    """Also when both of them remove the entry their own one supersedes (module docstring of the script)."""
+    git(made.root, "checkout", "-q", "develop")
+    made.renew(name, 5)
+    made.commit()
+    old = entries.held(made.file).keys()
+    assert len(old) == 1
+    made.branch("one", lambda: made.renew(name, 10, bad=True))
+    assert not old & entries.held(made.file).keys()
+    made.branch("two", lambda: made.renew(name, 20), lambda: made.renew("b", 21))
+    assert not old & entries.held(made.file).keys()
+    made.merged(*order)
+    assert made.time(name) == at(20)
+    made.renew("b", 30)  # the next one tidies what the merges left
+    assert len(entries.held(made.file)) == 2
+
+
+@ORDERS
+def test_a_failure_that_is_newer_stays_and_an_ignored_time_with_it(made: List, order: tuple[str, str]) -> None:
+    made.branch("one", lambda: made.renew("a", 10, bad=True), lambda: made.ignore("a", UNTIL, 11))
+    made.branch("two", lambda: made.renew("a", 5))
+    assert made.merged(*order)["a"][-1] == UNTIL
+    assert made.time("a") == at(10)
+
+
+@ORDERS
+def test_a_newer_good_run_takes_the_ignored_time_back(made: List, order: tuple[str, str]) -> None:
+    made.branch("one", lambda: made.renew("a", 10, bad=True), lambda: made.ignore("a", UNTIL, 11))
+    made.branch("two", lambda: made.renew("a", 20))
+    assert made.merged(*order)["a"][-1] == ""
+
+
+@ORDERS
+def test_an_older_good_run_takes_no_ignored_time_from_a_newer_failure(made: List, order: tuple[str, str]) -> None:
+    """As on 2026-12-27: the row was ignored, one branch passed it, and another one saw it fail again after that."""
+    made.ignore("a", UNTIL, 1)
+    made.commit()
+    made.branch("one", lambda: made.renew("a", 10))
+    made.branch("two", lambda: made.renew("a", 20, bad=True))
+    assert made.merged(*order)["a"][-1] == UNTIL
+    assert made.time("a") == at(20)
+
+
+def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
+    made.ignore("a", UNTIL, 10)
+    assert made.held()["a"][-1] == UNTIL
+    made.renew("a", 20, bad=True)
+    assert made.held()["a"][-1] == UNTIL
+    made.ignore("a", "", 30)
+    assert (made.held()["a"][-1], made.time("a")) == ("", at(20))
+    assert len(entries.held(made.file)) <= 2
+
+
+def test_many_branches_with_the_same_row_merge_in_any_order(made: List) -> None:
+    names = [f"branch-{number}" for number in range(4)]
+    for number, name in enumerate(names, 1):
+        steps = [lambda n=number: made.renew("a", n), lambda n=number: made.renew(LONGEST, n + 10)]
+        made.branch(name, *steps)
+    assert made.merged(*names) == made.merged(*reversed(names)) == made.merged(*names[2:], *names[:2])
+    assert (made.time("a"), made.time(LONGEST)) == (at(4), at(14))
+
+
+def test_the_list_file_itself_never_changes(made: List) -> None:
+    before = made.file.read_bytes()
+    made.renew("a", 10)
+    made.ignore("b", UNTIL, 11)
+    assert made.file.read_bytes() == before
+    assert not git(made.root, "diff", "--name-only")
+
+
+# The merge of the entries by itself.
+
+
+MARK = "0" * 8
+
+
+def text(form: Any, **rows: tuple[str, ...]) -> str:
+    found: str = entries.text_of(form, MARK, rows)
+    return found
+
+
+def file(minutes: float, end: str = "00000000") -> str:
+    return f"{at(minutes):%Y%m%dT%H%M%SZ}-{end}.csv"
+
+
+def test_a_line_has_the_mark_first_and_the_name_last() -> None:
+    line = text(TESTS, a=ran(5, until=UNTIL))
+    assert line == f"{MARK},2026-12-24T08:05:00Z,1.000,4,pass,{UNTIL},a\n"
+    assert entries.read(TESTS, file(5), line) == {"a": ran(5, until=UNTIL)}
+    line = text(TIMES, a=("7.0", "2026-12-24T08:05:00.000Z", ""))
+    assert line == f"{MARK},2026-12-24T08:05:00.000Z,7.0,,a\n"
+    assert entries.read(TIMES, file(5), line) == {"a": ("7.0", "2026-12-24T08:05:00.000Z", "")}
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [("other.csv", ""), (file(1), "a,b\n"), (file(1), text(TIMES, a=("1", "0", ""))), (file(1), '"')],
+)
+def test_an_entry_of_another_form_is_refused(name: str, content: str) -> None:
+    with pytest.raises(ValueError, match=name):
+        entries.merged(TESTS, {}, {name: content})
+
+
+def test_a_row_twice_in_one_entry_is_refused() -> None:
+    line = text(TESTS, a=ran(1))
+    with pytest.raises(ValueError, match="no entry of test rows"):
+        entries.merged(TESTS, {}, {file(1): line + line})
+
+
+def test_of_two_runs_of_one_time_the_worse_one_stays() -> None:
+    good, bad = {file(2, "0" * 8): text(TESTS, a=ran(1))}, {file(2, "1" * 8): text(TESTS, a=ran(1, "fail"))}
+    for files in (good | bad, bad | good):
+        assert entries.merged(TESTS, {}, files).rows["a"][3] == "fail"
+    moment = "2026-12-24T08:01:00.000Z"
+    slow = {file(2, "2" * 8): text(TIMES, a=("90.0", moment, "")), file(2, "3" * 8): text(TIMES, a=("8.0", moment, ""))}
+    assert entries.merged(TIMES, {}, slow).rows["a"][0] == "90.0"
+
+
+def test_a_run_from_a_clock_that_is_ahead_counts_as_none() -> None:
+    ahead = {file(1): text(TESTS, a=ran(60))}
+    assert entries.merged(TESTS, {"a": ran(0)}, ahead).rows["a"] == ran(0)
+    assert entries.merged(TESTS, {}, ahead).rows["a"] == TESTS.never
+
+
+def test_a_time_taken_back_comes_back_with_a_newer_failure_entered_while_it_was_ignored() -> None:
+    """ADR-3245 point 3: the failure repeats the time of its row, and nothing in it says that another branch took it
+    back. A failure entered after that says nothing of it."""
+    ignored = {file(1): text(TESTS, a=ran(0, "fail", UNTIL))}
+    back = {file(30): text(TESTS, a=ran(0, "fail", entries.TAKEN_BACK))}
+    assert entries.merged(TESTS, {}, ignored | back).rows["a"] == ran(0, "fail")
+    parallel = {file(21): text(TESTS, a=ran(20, "fail", UNTIL))}
+    assert entries.merged(TESTS, {}, ignored | back | parallel).rows["a"] == ran(20, "fail", UNTIL)
+    later = {file(41): text(TESTS, a=ran(40, "fail"))}
+    assert entries.merged(TESTS, {}, ignored | back | later).rows["a"] == ran(40, "fail")
+
+
+def test_an_older_ignored_time_that_comes_late_holds_a_newer_failure_once_the_pass_between_is_tidied() -> None:
+    """ADR-3245 point 5: the list saw no ignored time, so nothing kept the pass."""
+    passed, failed = {file(11): text(TESTS, a=ran(10))}, {file(21): text(TESTS, a=ran(20, "fail"))}
+    late = {file(2): text(TESTS, a=ran(0, "fail", UNTIL))}
+    assert entries.merged(TESTS, {}, passed | failed | late).rows["a"] == ran(20, "fail")
+    assert entries.superseded(TESTS, {}, passed | failed) == [file(11)]
+    assert entries.merged(TESTS, {}, failed | late).rows["a"] == ran(20, "fail", UNTIL)
+
+
+@ORDERS
+def test_two_branches_that_set_an_ignored_time_again_merge(made: List, order: tuple[str, str]) -> None:
+    """Each of them has the line of the entry on develop again; git does not take it for that entry renamed."""
+    git(made.root, "checkout", "-q", "develop")
+    made.renew("a", 1, bad=True)
+    made.ignore("a", UNTIL, 3)
+    made.commit()
+    (old,) = {name for name, content in entries.held(made.file).items() if UNTIL in content}
+    for name, minutes in (("one", 10), ("two", 20)):
+        back, again = lambda m=minutes: made.ignore("a", "", m), lambda m=minutes: made.ignore("a", UNTIL, m + 1)
+        made.branch(name, back, again)
+        assert old not in entries.held(made.file)
+    assert made.merged(*order)["a"][-1] == UNTIL
+
+
+def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -> None:
+    """The measuring run writes its runs into the CSV file, and only that file reaches develop (ADR-3245 point 7)."""
+    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("150.0", ran(60)[0], "")}
+    kind = "tests" if form is TESTS else "times"
+    base = made.held()
+    entries.write(form, made.file, base, {name: row for name, row in base.items() if name != "a"}, at(5))
+    assert "a" not in made.held()
+    good = ran(10) if form is TESTS else ("7.0", ran(10)[0], "")
+    entries.write(form, made.file, base, made.held() | {"a": good}, at(11))
+    assert made.time("a") == at(10)
+    texts = entries.held(made.file)
+    for list_file in (base, base | {"a": bad[kind]}):
+        rows = entries.merged(form, list_file, texts).rows
+        assert rows["a"] == (good if list_file is base else bad[kind])
+        assert rows == made.held() | {"a": rows["a"]}
+    # what the line of the row that went says of the time is no run of the branch
+    brought = [name for name, _values in times.runs_in(form, texts, dict)]
+    assert brought == ["a"]
+    # also without an entry after the one that took the row away
+    first = dict([min(texts.items())])
+    assert "a" not in entries.merged(form, base, first).rows
+    assert entries.merged(form, base | {"a": bad[kind]}, first).rows["a"] == bad[kind]
+
+
+def test_a_row_of_a_wrong_clock_in_the_list_file_goes_for_good(tmp_path: Path) -> None:
+    place, base = tmp_path / "list.csv", {"a": ran(10**6)}
+    entries.write(TESTS, place, base, {"a": ran(5)}, at(6))
+    assert entries.merged(TESTS, base, entries.held(place)).rows["a"] == ran(5)
+    entries.write(TESTS, place, base, {}, at(8))
+    assert not entries.merged(TESTS, base, entries.held(place)).rows
+    entries.write(TESTS, place, base, {"a": ran(9)}, at(10))
+    assert entries.merged(TESTS, base, entries.held(place)).rows["a"] == ran(9)
+
+
+@pytest.mark.parametrize("value", ["slow", "nan"])
+def test_a_duration_that_is_no_number_is_the_worst_and_refused(tmp_path: Path, value: str) -> None:
+    moment = "2026-12-24T08:01:00.000Z"
+    lines = [text(TIMES, a=(ms, moment, "")) for ms in (value, "9999.0")]
+    files = {file(2, str(number) * 8): line for number, line in enumerate(lines)}
+    assert entries.merged(TIMES, {}, files).rows["a"][0] == value
+    with pytest.raises(ValueError, match="a: an entry holds a value of another form"):
+        times.with_entries({}, files)
+
+
+def test_new_rows_come_and_others_go(tmp_path: Path) -> None:
+    place = tmp_path / "list.csv"
+    base = {"a": ran(0), "b": ran(0)}
+
+    def write(minutes: float, rows: dict[str, tuple[str, ...]]) -> None:
+        entries.write(TESTS, place, base, rows, at(minutes))
+        assert entries.merged(TESTS, base, entries.held(place)).rows == rows
+
+    write(1, {"a": ran(0), "c": TESTS.never})
+    write(2, {"a": ran(0), "c": ran(2)})
+    write(3, {"b": ran(3), "c": ran(2)})  # one that went comes back with a run of its own
+    write(4, {"b": ran(3), "c": (*TESTS.never[:-1], UNTIL)})  # a row that loses its run
+    write(5, {"b": ran(1), "c": TESTS.never})  # or gets an older one
+    before = entries.held(place)
+    write(6, {"b": ran(1), "c": TESTS.never})
+    assert entries.held(place) == before
+
+
+def test_a_name_comes_and_goes_with_an_entry_alone(made: List) -> None:
+    """So whoever compares the names of a list with its inventory reads the entries as well."""
+    before, base = made.file.read_bytes(), made.held()
+    rows = {name: row for name, row in base.items() if name != "a"} | {"new": made.form.never}
+    entries.write(made.form, made.file, base, rows, at(5))
+    assert made.file.read_bytes() == before
+    assert sorted(made.held()) == sorted({*made.rows, "new"} - {"a"})
+
+
+def test_a_call_removes_a_few_files_no_row_needs(tmp_path: Path) -> None:
+    place = tmp_path / "list.csv"
+    folder = entries.folder(place)
+    folder.mkdir()
+    for number in range(30):
+        (folder / file(number)).write_text(text(TESTS, a=ran(number)), encoding="utf-8")
+    entries.write(TESTS, place, {}, {"a": ran(40)}, at(40))
+    assert len(entries.held(place)) == 31 - entries.TIDIED
+    assert file(0) not in entries.held(place)
+    kept = len(entries.held(place))
+    long = "x" * entries.PIECES  # git could take such a file for a renamed one (module docstring)
+    for minutes in (41, 42, 43, 44):
+        entries.write(TESTS, place, {}, {"a": ran(40), long: ran(minutes)}, at(minutes))
+    assert len(entries.held(place)) == kept - 20 + 4
+
+
+def test_every_name_of_the_two_lists_keeps_its_line_short() -> None:
+    """Else its entries would be removed by nobody; that is so only while a row with a very long name is ignored."""
+    for form, module, path in ((TESTS, results, results.RESULTS), (TIMES, times, times.FILE)):
+        rows = module.held(path) if module is results else times.values_of(times.held_in(path).values())
+        longest = max(len(text(form, **{name: (*values[:-1], "")}).encode()) for name, values in rows.items())
+        assert longest < entries.PIECES
+
+
+def test_the_csv_text_of_a_list_with_its_entries() -> None:
+    header = ",".join(TESTS.header) + "\n"
+    old = header + "a,2026-12-24T08:00:00Z,1.000,4,pass\n\nb,1\nc,0,0,,,\nc,0,0,,,\nd,0,0,,,\n"
+    assert entries.merged_text(TESTS, old, {}) == old
+    found = entries.merged_text(TESTS, old, {file(1): text(TESTS, a=ran(1), b=ran(1))})
+    run = ",".join(ran(1))
+    assert found == header + f"d,0,0,,,\na,{run}\nb,{run}\nc,0,0,,,\nc,0,0,,,\n"
+
+
+def test_the_hub_has_the_same_file() -> None:
+    """The checks run without the hub's code and the hub without the scripts (module docstring)."""
+    copies = [ROOT / "scripts" / "list_entries.py", ROOT / "src" / "agent_hub" / "pulls" / "list_entries.py"]
+    assert copies[0].read_bytes() == copies[1].read_bytes()
+
+
+# The options of the scripts that change the file.
+
+
+def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for made, main in (
+        (Tests(tmp_path / "tests"), results.main),
+        (Times(tmp_path / "times"), times.main),
+    ):
+        made.renew("a", 10)
+        now = at(60)
+        rows = {**made.held(), "new": (*made.form.never[:-1], entries.NEW)}
+        lines = entries.text_of(made.form, MARK, {"new": rows["new"]})
+        (entries.folder(made.file) / file(12)).write_text(lines, encoding="utf-8")
+        before = made.file.read_text(encoding="utf-8")
+
+        def call(*option: str, made: List = made, main: Any = main, now: datetime = now) -> int:
+            return int(main([*option, "--file", str(made.file)], now=now))
+
+        capsys.readouterr()
+        assert call("--show") == 0
+        shown = capsys.readouterr().out
+        assert made.file.read_text(encoding="utf-8") == before
+        assert call("--new") == 0
+        added = set(made.file.read_text(encoding="utf-8").splitlines()) - set(before.splitlines())
+        assert added == {",".join(("new", *made.form.never))}
+        with_new = made.file.read_text(encoding="utf-8")
+        earlier = tmp_path / "before.csv"
+        earlier.write_text(shown, encoding="utf-8")
+        assert call("--fold", str(earlier)) == 0
+        assert made.file.read_text(encoding="utf-8") == with_new  # an entry of another call stays one
+        earlier.write_text(shown.splitlines()[0] + "\n", encoding="utf-8")
+        assert call("--fold", str(earlier)) == 0  # every row is another one than in a list without any
+        assert made.file.read_text(encoding="utf-8") == shown
+        assert made.held()["new"] == made.form.never
+        assert made.time("a") == at(10)
+        made.renew("b", 50)
+        earlier.write_text(shown, encoding="utf-8")
+        assert call("--fold", str(earlier)) == 0
+        changed = set(made.file.read_text(encoding="utf-8").splitlines()) - set(shown.splitlines())
+        assert [line.split(",")[0] for line in changed] == ["b"]
+
+
+def test_the_measuring_run_folds_the_rows_it_entered() -> None:
+    """The hub takes over the lines of the files a measuring run changed, never an entry (ADR-2852)."""
+    lists = json.loads((ROOT / ".agent" / "measuring.json").read_text(encoding="utf-8"))["lists"]
+    setup = (ROOT / "scripts" / "measuring_setup.sh").read_text(encoding="utf-8")
+    for name, script in (("test-results", "last_test_results"), ("response-times", "response_times")):
+        assert f'python3 scripts/{script}.py --show > "$before" && {{' in lists[name]["enter"]
+        assert f'python3 scripts/{script}.py --fold "$before" && exit $code' in lists[name]["enter"]
+        assert f"  python3 scripts/{script}.py --new\n" in setup
+
+
+def test_a_log_is_entered_as_one_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    made = Times(tmp_path)
+    monkeypatch.setattr(times, "endpoints", lambda *_: list(made.rows))
+    line = "2026-12-24T09:00:00.000Z hub.request method=GET route=/a status=200 ms=3.0"
+    before = made.file.read_bytes()
+    counts = {"a": times.Count("a", 1, 0, at(60))}
+    monkeypatch.setattr(times, "fed", lambda _lines: ({"a": times.Row("a", "3.0", at(60))}, counts, 0))
+    assert times.main(["--file", str(made.file)], stdin=io.StringIO(line)) == 0
+    assert made.file.read_bytes() == before
+    assert [entries.read(TIMES, name, content) for name, content in entries.held(made.file).items()] == [
+        {"a": ("3.0", "2026-12-24T09:00:00.000Z", "")}
+    ]
+
+
+@pytest.mark.parametrize("folder", ["docs/platform/test-results", "docs/platform/measurements/response-times"])
+def test_git_ignores_no_entry(tmp_path: Path, folder: str) -> None:
+    """The Playwright reports lie in folders of the same name, `test-results/`, and those are ignored."""
+    assert (ROOT / folder).is_dir()
+    git(tmp_path, "init", "-q", "--template=")
+    (tmp_path / ".gitignore").write_text((ROOT / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8")
+    (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / folder / "20261227T080000Z-0a1b2c3d.csv").write_text("x\n", encoding="utf-8")
+    git(tmp_path, "add", "--all")
+    assert git(tmp_path, "ls-files", folder) == f"{folder}/20261227T080000Z-0a1b2c3d.csv"
