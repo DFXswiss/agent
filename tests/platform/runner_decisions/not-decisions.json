@@ -420,6 +420,10 @@
     "agent_runner.runplace.modelaccess": {
       "SHELL_SECONDS": "transport"
     },
+    "agent_runner.runplace.target": {
+      "LAST_SIGN_S": "transport",
+      "STOP_S": "transport"
+    },
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
@@ -477,6 +481,9 @@
     "agent_runner.sync.backoff": {
       "BASE_S": "transport",
       "CAP_S": "transport"
+    },
+    "agent_runner.sync.confirm": {
+      "ASK_S": "transport"
     },
     "agent_runner.sync.http": {
       "BULK_DEADLINE_S": "transport",
@@ -636,6 +643,7 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "CHECKPOINT_SECONDS": "bound",
+      "KEEP_END_SECONDS": "transport",
       "POLL_SECONDS": "transport",
       "SETTLED_SECONDS": "transport"
     },
