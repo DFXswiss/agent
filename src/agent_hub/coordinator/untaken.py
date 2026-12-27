@@ -60,6 +60,7 @@ _CONTACT = (
 )
 """Whether the device is online, its last contact and when it connected."""
 
+
 def _holds(connection: Connection, task: TaskRow, session: UUID, now: datetime) -> bool:
     """The session holds its prompts on purpose (module docstring): its model-quota wait, by the watchdog's rule, or a
     credit or budget stop while the credit or the day's budget is really used up. The reason of the stop alone is no
@@ -124,6 +125,7 @@ def able_since(
         return None
     if (
         store.operating(connection, task.id)
+        or store.helpers_of(connection, task.id)[0] is not None
         or _holds(connection, task, session, now)
         or _updating(connection, device, now, online_seconds)
     ):

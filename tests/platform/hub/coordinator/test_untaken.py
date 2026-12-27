@@ -419,6 +419,20 @@ def test_a_session_with_a_reason_to_rest_stays(ops: Ops, monkeypatch: pytest.Mon
     assert _main_sessions(ops, task)[0][1] in store.TURN_ENDED
 
 
+def test_the_end_of_a_subagent_gives_the_session_its_time_again(ops: Ops) -> None:
+    """The subagent ends after the hour: its result wakes the session, which is replaced only 15 minutes later."""
+    task, session, now = _ordered(ops)
+    helper = _helper(ops, session, now)
+    ended = now + timedelta(minutes=90)
+    for minutes, sessions in ((-1, 1), (0, 1), (14, 1), (16, 2)):
+        at = ended + timedelta(minutes=minutes)
+        if minutes == 0:
+            _ended(ops, helper, "idle", at)
+        _online(ops, at)
+        _sweep(ops, at)
+        assert len(_main_sessions(ops, task)) == sessions
+
+
 def test_a_session_whose_quota_wait_just_ended_takes_the_job_in_place(ops: Ops) -> None:
     """The hub lifts the wait before the runner knows: the session gets 15 minutes from then on, and is replaced when it
     still does not take the job. The reason of the pause stays on the session (the watchdog's rule)."""
