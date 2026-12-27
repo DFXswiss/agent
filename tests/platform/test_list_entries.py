@@ -231,6 +231,29 @@ def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
     assert len(entries.held(made.file)) <= 2
 
 
+def test_the_ignored_time_of_the_list_file_holds_when_it_is_taken_back_and_set_again(made: List) -> None:
+    made.renew("a", 2, bad=True)
+    made.ignore("a", UNTIL, 3)
+    files = entries.held(made.file)
+    folded_text = entries.merged_text(made.form, made.file.read_text(encoding="utf-8"), files)
+    made.file.write_text(folded_text, encoding="utf-8")
+    for name in files:
+        (entries.folder(made.file) / name).unlink()
+    # each of the two calls also gives a line to another row, so that its entry stays
+    folded = made.held()
+    other = {"b": (*folded["b"][:-1], UNTIL)}
+    entries.write(made.form, made.file, folded, folded | {"a": (*folded["a"][:-1], "")} | other, at(5))
+    assert made.held()["a"][-1] == ""
+    made.ignore("a", UNTIL, 6)
+    assert made.held()["a"][-1] == UNTIL
+    assert len(entries.held(made.file)) == 2
+    # once no entry says something else, the one that repeats the list file goes
+    made.renew("b", 7)
+    made.renew("b", 9)
+    assert made.held()["a"][-1] == UNTIL
+    assert len(entries.held(made.file)) == 1
+
+
 def test_many_branches_with_the_same_row_merge_in_any_order(made: List) -> None:
     names = [f"branch-{number}" for number in range(4)]
     for number, name in enumerate(names, 1):
@@ -424,7 +447,7 @@ def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -
         assert rows["a"] == (good if list_file is base else bad[kind])
         assert rows == made.held() | {"a": rows["a"]}
     # what the line of the row that went says of the time is no run of the branch
-    brought = [name for name, _values in times.runs_in(form, texts, lambda _run: False)]
+    brought = [name for name, _values in times.runs_in(form, texts, lambda _runs: set())]
     assert brought == ["a"]
     # but not without an entry that brought the row back
     first = dict([min(texts.items())])

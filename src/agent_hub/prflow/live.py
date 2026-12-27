@@ -42,7 +42,7 @@ beyond its first request, which the next ones wait for. A write that finds no ro
 **Time.** Each intent is judged and recorded at its own time (`run_pass`, `clock`), never at the start of a slow pass.
 One that is within `MARGIN` of the end of `LIVE_WINDOW` is left alone: the planner may count it as lost
 (`plan.Done.lost`) and plan its next attempt. The time is read once more right before the claim is written (`_claim`),
-since the checks before it can take long.
+since the checks before it can take long, and the claim is recorded at that time: the planner's waits begin with it.
 
 Each intent is carried out at most once:
 
@@ -195,6 +195,10 @@ GATE_SECONDS = 120
 """How long an unmarked `ci_dispatch` waits for the CI gate's own start of the light checks (module docstring)."""
 STATUS_STATE = "success"
 """The only state the hub posts its status `CONTEXT` with until part 6 of ADR-1661 (module docstring)."""
+INTERNAL = frozenset({"waits_for", "not_admin", "release_needs_person"})
+"""The explanations that name a person's part or an account's role instead of a fact of the code (`public_text`)."""
+ON_PLATFORM = "not_merged_yet"
+"""What the status on GitHub says in place of an internal explanation; the reason stands on agent.dfx.swiss alone."""
 SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 """The explanations `state_of` maps to `success`; a hold, a defect, a failure or an off-route pull request maps to
 `failure` (`FAILURE_MARKS`), everything else to `pending`."""
@@ -425,6 +429,12 @@ Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
 method, path below `https://api.github.com`, JSON body; the status and the parsed answer."""
 
 
+def public_text(explanation: str) -> str:
+    """The explanation as GitHub may show it: who waits for whom, who holds a pull request (`held:`) and whose account
+    opened it are internal and stay on agent.dfx.swiss (#3317); every other explanation is about the code."""
+    return ON_PLATFORM if explanation in INTERNAL or explanation.startswith("held:") else explanation
+
+
 def state_of(explanation: str) -> str:
     """The state the hub's explanation is to carry once part 6 of ADR-1661 retires the guard (`SUCCESS`,
     `FAILURE_MARKS`); until then every status is posted with `STATUS_STATE` (module docstring)."""
@@ -540,7 +550,7 @@ class GitHubWriter:
         return handler(write)
 
     def _status(self, write: Write) -> None:
-        explanation = str(write.detail.get("description", ""))
+        explanation = public_text(str(write.detail.get("description", "")))
         body = {"state": STATUS_STATE, "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
         self._ok("POST", f"/repos/{write.repo}/statuses/{write.head_sha}", body)
 
@@ -808,7 +818,8 @@ def _claim(
     left for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
     holds its lock or claimed it first. `undecided` (`OrgWriters.undecided`) holds a write to a repository on which
     GitHub's answer does not decide yet. An intent whose window came within `MARGIN` of its end by `clock` while it was
-    checked is `DEFERRED` as well: no later pass reads it, and the planner records the next attempt."""
+    checked is `DEFERRED` as well: no later pass reads it, and the planner records the next attempt. The row gets that
+    time of `clock` (None: `now`), since the planner counts its waits from the claim (`store.read_done`)."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
@@ -822,10 +833,11 @@ def _claim(
     write = found if isinstance(found, Write) else None
     if write is not None and undecided is not None and undecided(write.org, write.repo):
         return f"{HELD}{SCOPE_UNKNOWN}", None
-    if clock is not None and clock() - row[7] >= LIVE_WINDOW - MARGIN:
+    at = now if clock is None else clock()
+    if clock is not None and at - row[7] >= LIVE_WINDOW - MARGIN:
         return DEFERRED, None
     outcome = found if isinstance(found, str) else CLAIMED
-    connection.execute(_RUN, (uuid7(), org, key, outcome, now))
+    connection.execute(_RUN, (uuid7(), org, key, outcome, at))
     return outcome, write
 
 
@@ -859,8 +871,8 @@ def _one(
     clock: Callable[[], datetime] | None = None,
 ) -> str:
     """Steps 1 to 3 of the module docstring for one pending intent, whose requests `pace` counts; the name it is counted
-    by. `clock` gives the times of the claim's last check (`_claim`; None: no such check) and of its outcome (None:
-    `now`)."""
+    by. `clock` gives the times of the claim, with its last check (`_claim`; None: `now` without that check), and of its
+    outcome (None: `now`)."""
     orgs = writer if isinstance(writer, OrgWriters) else None
     if orgs is not None and orgs.waits(cast(UUID, row[0])):
         return DEFERRED  # registered but not ready, or held by a rate limit: the write waits without a record

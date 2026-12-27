@@ -329,6 +329,10 @@ LISTS_STEP = "The two lists of the release gate"
 commit statuses of their own, on a push to develop as well: a verdict, not the result of a run, so it is none of
 `STEPS`; tests/platform/test_list_checks.py runs its script."""
 
+LISTS_CONDITION = "${{ !cancelled() && steps.static.outcome == 'success' }}"
+"""Its condition: also after a failed consistency test, and never unless the static checks passed, which run only after
+the fail-closed head check (ADR-902)."""
+
 LISTS_CONTEXTS = ("heavy results check", "response times check")
 """The contexts it posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
 
@@ -338,6 +342,36 @@ the result of its own run, so its step is none of `STEPS`; tests/platform/test_r
 
 RESULTS_CHECK_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
 """The job permissions of the heavy results check: it finds the pull request and posts its status."""
+
+
+DEVELOP_CONTEXT = "light checks of develop"
+"""The light result of a head of develop (ADR-957, addendum "Every head of develop gets its light result"): the release
+automation posts it `pending` on every pushed head, the job `check` of platform-pr-check its result. No ruleset requires
+it, and it is no context of `all_contexts`, which holds the statuses of dispatched runs."""
+
+DEVELOP_OPEN = ("auto-release-pr.yaml", "create-release-pr")
+DEVELOP_OPEN_STEP = "Show the light checks of this head of develop as open"
+DEVELOP_OPEN_PERMISSIONS = {"actions": "write", "contents": "read", "pull-requests": "write", "statuses": "write"}
+"""The job that posts it `pending`, its last step (tests/platform/test_auto_release_pr.py runs its script) and the job's
+permissions."""
+
+DEVELOP_RESULT = ("platform-pr-check.yml", "check")
+DEVELOP_RESULT_STEP = "Report the light result of this head of develop"
+DEVELOP_STEPS = frozenset({DEVELOP_OPEN_STEP, DEVELOP_RESULT_STEP})
+"""The two steps, none of `STEPS`: they report a push as well."""
+
+
+def develop_result() -> dict[str, Any]:
+    """The step of the job `check` that posts the result of a head of develop, also after a failed or cancelled part. A
+    dispatch by hand counts only for the head it checked: one whose head moved fails before any check and says nothing
+    about the tip."""
+    step = status_step("final", DEVELOP_CONTEXT)
+    step["name"] = DEVELOP_RESULT_STEP
+    step["if"] = (
+        "always() && github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)"
+    )
+    step["env"]["RESULT"] = PARTS_RESULT
+    return step
 
 
 def release_source_final() -> dict[str, Any]:

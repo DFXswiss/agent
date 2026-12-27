@@ -116,7 +116,9 @@ measure only). The token is created on the device and never printed here.
   the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
   `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
   `people_total` their figures together; with `--session` or `--task` they are built from the subscriptions and
-  people the filter keeps (a person counts only the subscriptions the person is kept on).
+  people the filter keeps (a person counts only the subscriptions the person is kept on). A chosen span (`range`) is
+  ordered and its answer fetched (SUB-USAGE-ORDER, `_usage_answer`); `hub_refused` (`usage_waiting`) when the hub has
+  not made it within a minute.
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
   further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
@@ -412,7 +414,8 @@ UNKNOWN_PROVIDER = "unknown"
 SUMMARY_COUNTS = (
     "a line of `summary` counts a category of the page, not a list of this answer: `DFX Workspace` counts every"
     " subscription your sessions may use - those under `shared`, the own ones released for sessions, your own login of"
-    " the second agent program and, for an operator, the token files, the last two of which are in neither list -,"
+    " the second agent program and, for an operator, the token files, the last two of which are in neither list; an own"
+    " one that does not verify is in the list with its `status` and counts in no line -,"
     " `View only` the own ones that are only measured; `providers` counts exactly the entries listed beside it"
 )
 """What the counts of `summary` are, so that nobody compares them with the length of a list."""
@@ -1845,7 +1848,7 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     return shown
 
 
-CANDIDATE_TEXTS = ("subscription_id", "label", "reason", "measured_at", "until")
+CANDIDATE_TEXTS = ("provider", "subscription_id", "label", "reason", "measured_at", "until")
 DECISION_FLAGS = ("applied", "most_free", "in_flight")
 DECISION_SHOWN = ("seq", "trigger", "decided_at", "kind", "source", "wait", "reason", *DECISION_FLAGS)
 DECISION_TEXTS = {
@@ -1947,7 +1950,8 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
     another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
     one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
-    `net_free_percent` the hub's number). `address_fallback` stands beside the title when that is the stored address
+    `net_free_percent` the hub's number) and its `provider` as the hub names it, null when it names none (an older hub,
+    a record that is gone). `address_fallback` stands beside the title when that is the stored address
     of an undecodable token (`subaddresses.address_fallback`)."""
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
@@ -1956,6 +1960,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     naming: dict[str, Any] = {} if record is None else names.title(str(record))
     return {
         **{key: value for key, value in item.items() if key != "free_percent"},
+        "provider": item.get("provider"),
         "own": bool(own),
         "name": own.get("name"),
         # an own record's address (null: none) and what the page shows for it (`email_text`): it or nothing
@@ -2124,19 +2129,40 @@ SESSIONS_NOTE = (
 """Why `by_session` of a person is null (ADR-103 section 8)."""
 
 
-def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
-    """The hub's answer. A hub before SUB-USAGE-SESSIONS refuses the unknown query parameter `subscription` without a
-    pointer (03-api.md section 1); it is asked once more without it, and the entry is taken from its full answer. Its
-    `people` count every subscription, so they are left out: the entry names its own."""
-    path = "/v1/me/subscriptions/usage?"
+USAGE_ROUTE = "/v1/me/subscriptions/usage"
+
+
+def _known_or_none(ask: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+    """The answer of `ask`; None when the hub does not know a query parameter: it refuses one without a pointer
+    (03-api.md section 1), a wrong value with it."""
     try:
-        return account.call("GET", path + urlencode(query))
+        return ask()
     except PlatformError as error:
-        refused = error.fields.get("hub_error") == "request_invalid" and not error.detail
-        if "subscription" not in query or not refused:
-            raise
-    wanted = query["subscription"]
-    answer = account.call("GET", path + urlencode({k: v for k, v in query.items() if k != "subscription"}))
+        if error.fields.get("hub_error") == "request_invalid" and not error.detail:
+            return None
+        raise
+
+
+def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """The hub's answer. A chosen span is ordered and fetched (SUB-USAGE-ORDER): it can cover 92 days, more than one
+    request may work on. An older hub is asked once more without what it does not know: one before SUB-USAGE-ORDER
+    without `order`, one before SUB-USAGE-SESSIONS without `subscription`, whose entry is then taken from its full
+    answer. The `people` of that one count every subscription, so they are left out: the entry names its own."""
+    if query["period"] == "range":
+        placed = {**query, "order": "new"}
+        made = _known_or_none(lambda: subsummary.ordered(account, USAGE_ROUTE, placed, waiting="usage_waiting"))
+        if made is not None:
+            return made
+    wanted = query.get("subscription")
+    every = USAGE_ROUTE + "?" + urlencode({name: value for name, value in query.items() if name != "subscription"})
+    if wanted is not None:
+        one = USAGE_ROUTE + "?" + urlencode(query)
+        made = _known_or_none(lambda: account.call("GET", one))
+        if made is not None:
+            return made
+    answer: dict[str, Any] = account.call("GET", every)
+    if wanted is None:
+        return answer
     rows = [
         row
         for row in rows_of(answer, "subscriptions")

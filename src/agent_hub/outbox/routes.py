@@ -9,7 +9,8 @@ of a push this process still runs waits for its end without a connection, `agent
 runs in a worker thread in consecutive parts of one transaction each (`agent_hub.outbox.process`, rule 2): one part
 as a rule, more where an item that may wait for a lock meets an event, so that no append of the workgroup waits for the
 push's items. A failure of the first part fails the push; one of a later part is logged and ends the push at the part
-before, whose items are stored and acknowledged. After the last commit its frames, hints and
+before, whose items are stored and acknowledged. How many parts a push stored and whether it ended at the limit with
+items left is counted in memory (`agent_hub.outbox.parts`). After the last commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
 I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 part that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
@@ -32,6 +33,7 @@ from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
+from agent_hub.outbox import parts
 from agent_hub.outbox.base import EventsFirst
 from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
@@ -85,11 +87,13 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
 
     def run() -> Outcome:
         outcome = part(None)
+        resends = [result.status for result in outcome.results] == ["replayed"] * len(body.items)
+        stored = int(outcome.stores or resends)  # a push of nothing but resends is one part
         for _ in range(PARTS - 1):
             if outcome.following is None:
                 break
             try:
-                outcome.join(part(outcome))
+                following = part(outcome)
             except Exception as error:
                 # the parts before are committed and acknowledged: the runner pushes the rest, whose first part this
                 # one is then, and gets its failure as the answer; the class and codes only, no value of an item
@@ -101,6 +105,10 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                     getattr(error, "code", None) or getattr(error, "sqlstate", None),
                 )
                 break
+            outcome.join(following)
+            stored += following.stores
+        if stored:
+            parts.PUSHES.ended(stored, left=outcome.following is not None)
         return outcome
 
     outcome = await run_push(device, body.items, run)

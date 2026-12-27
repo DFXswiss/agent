@@ -12,6 +12,7 @@ import '../../core/i18n/lazy/monitoring';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatCompact, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
+import { refreshed } from '../../core/subscriptions/orders';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
 import {
@@ -43,7 +44,7 @@ interface Read {
   readonly hours: Hours;
 }
 
-/** The hours of `range`, read at once and every `REFRESH_MS` (`read` false: nothing is read - the chart shows the
+/** The hours of `range`, read at once and every `REFRESH_MS` (`refreshed`; `read` false: nothing is read - the chart shows the
  *  hours its page read, `HoursChart`'s `hours`). */
 export function useHours(range: HistoryRange, read = true) {
   const { app } = useAppEnv();
@@ -52,24 +53,15 @@ export function useHours(range: HistoryRange, read = true) {
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!read) return;
-    let live = true;
-    const load = () => {
-      const at = app.tasks.now();
-      return loadHours(app.tasks, range, at).then(
-        (hours) => {
-          if (!live) return;
-          setFound({ range: range.id, hours });
-          setError(null);
-        },
-        (failure: unknown) => live && setError(requestErrorCode(failure)),
-      );
-    };
-    void load();
-    const timer = setInterval(() => void load(), REFRESH_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
+    return refreshed(
+      (live) => loadHours(app.tasks, range, app.tasks.now(), live),
+      REFRESH_MS,
+      (hours) => {
+        setFound({ range: range.id, hours });
+        setError(null);
+      },
+      (failure) => setError(requestErrorCode(failure)),
+    );
   }, [app, range, round, read]);
   const reload = useCallback(() => {
     setError(null);

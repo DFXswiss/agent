@@ -96,7 +96,13 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
     if (invalid) return;
     let live = true;
     const read = () =>
-      loadUsage(app.tasks, period, since === null || until === null ? undefined : { since, until }, subscription).then(
+      loadUsage(
+        app.tasks,
+        period,
+        since === null || until === null ? undefined : { since, until },
+        subscription,
+        () => live,
+      ).then(
         (value) => {
           if (!live) return;
           setAnswer({ key, value });
