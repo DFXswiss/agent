@@ -259,6 +259,13 @@ async def _pools(given: Pool | None, config: HubConfig, clock: Clock) -> tuple[P
     return own_pool, own_pool
 
 
+async def _logs_verified(pool: Pool, config: HubConfig) -> None:
+    """The stored logs are verified here, before the hub serves, not in the first request that needs one (ADR-1300): the
+    whole platform log, then the membership logs, the longest first and within a limit of time."""
+    await asyncio.to_thread(org_logs.warm_platform_state, pool, config.platform_root_key)
+    await asyncio.to_thread(org_logs.warm_org_logs, pool, config.platform_root_key)
+
+
 async def _first_requests_prepared(own_pool: HubPool | None, config: HubConfig, clock: Clock) -> None:
     """What every process does once and the first requests after its start did before (V1 of
     docs/platform/hub-call-inventory/V1.md, ADR-1191), before the hub listens: the asynchronous library loads its
@@ -311,10 +318,7 @@ def create_app(
         _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
-            # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
-            await asyncio.to_thread(org_logs.warm_platform_state, active, config.platform_root_key)
-            # and the membership logs, the longest first and within a limit of time (ADR-1191)
-            await asyncio.to_thread(org_logs.warm_org_logs, active, config.platform_root_key)
+            await _logs_verified(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool

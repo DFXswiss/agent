@@ -140,6 +140,28 @@ def _store_log(world: World, database: HubDatabase, draft: OrgDraft, members: li
         admin.execute(OTHER_WRAPS, (OTHERS,))
 
 
+def _started(world: World, entries: int) -> None:
+    """The kept logs as a new process has them, which verifies the stored ones before it serves (`agent_hub.app`)."""
+    logs.ORG_LOGS.clear()
+    begun = time.perf_counter()
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
+    print(f"\nms of the start for {entries} entries: {(time.perf_counter() - begun) * 1000:.1f}")
+
+
+def _within_the_bound(took: dict[str, list[float]], seen: timing.Timings) -> None:
+    """Every call and every statement of the route within the bound; prints the figures."""
+    for name, durations in took.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    statements = [item for item in seen.snapshot().statements if "/catch-up" in item.owner]
+    assert statements, [item.owner for item in seen.snapshot().statements]
+    for item in statements:
+        print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:90])
+    over = {name: [round(value * 1000, 1) for value in found if value >= BOUND_SECONDS] for name, found in took.items()}
+    slow = [(item.shape.text[:90], item.largest) for item in statements if item.largest >= BOUND_SECONDS]
+    assert not any(over.values()), over
+    assert slow == []
+
+
 @pytest.mark.timing
 def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -181,10 +203,7 @@ def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     inherited = [wg for wg in wgs if (promoted.id, wg) not in log.state.access]
     history = {("wg", wg, epoch, promoted.id) for wg in inherited for epoch in range(1, EPOCHS + 1)}
     shared = {(CRED, draft.id, epoch, promoted.id) for epoch in range(1, CRED_EPOCHS + 1)}
-    logs.ORG_LOGS.clear()  # as in a new process, which then verifies the logs before it serves (`agent_hub.app`)
-    begun = time.perf_counter()
-    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
-    print(f"\nms of the start for {len(draft.entries)} entries: {(time.perf_counter() - begun) * 1000:.1f}")
+    _started(world, len(draft.entries))
     assert set(call(founder)) == history | shared
     print(f"ms of the first call: {timer.seen[-1] * 1000:.1f}")
     # the new admin fills its own slots of the workgroups; it holds nothing of the organization's credential key
@@ -198,14 +217,5 @@ def test_the_catch_up_stays_below_100_ms_with_a_long_history_of_keys(
     assert call(founder) == []
     took["nothing missing"] = measured(founder)
     took["every call, the first ones included"] = timer.seen
-    for name, durations in took.items():
-        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    statements = [item for item in seen.snapshot().statements if "/catch-up" in item.owner]
-    assert statements, [item.owner for item in seen.snapshot().statements]
-    for item in statements:
-        print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:90])
-    over = {name: [round(value * 1000, 1) for value in found if value >= BOUND_SECONDS] for name, found in took.items()}
-    slow = [(item.shape.text[:90], item.largest) for item in statements if item.largest >= BOUND_SECONDS]
-    assert not any(over.values()), over
-    assert slow == []
+    _within_the_bound(took, seen)
     assert UUID(draft.id) in logs.ORG_LOGS._items  # the measured calls read the kept log
