@@ -173,6 +173,46 @@ def of_each_rule(
         assert "number = " in key, plan
 
 
+def under_old_statistics(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    scene_: Any,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """`_REVIEWED_ONCE` while the statistics say that no fact is fresh and all are, with 2,500 pull requests: the index
+    on `built_at` looks cheapest then and cost up to 512.5 ms (#3323). Only a table this small shows it."""
+    org = str(scene_.org)
+    role(owner, scene_, "member")
+    owner.execute(
+        "UPDATE hub.core_pull SET review1_on_head = number <= 50, review1_result = 'no_defect',"
+        " review2_on_head = false, review2_result = NULL, ci = 'success', base = 'develop' WHERE org_id = %s",
+        (org,),
+    )
+    with database.admin() as admin:
+        admin.execute("ALTER TABLE hub.core_pull_facts SET (autovacuum_enabled = false)")
+        admin.execute("DELETE FROM hub.core_pull_facts WHERE org_id = %s AND number > 50", (org,))
+        admin.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 day' WHERE org_id = %s", (org,))
+        admin.execute("VACUUM (FULL, ANALYZE) hub.core_pull_facts")
+    quiet(database, "hub.core_pull", "hub.org_member")
+    owner.execute("UPDATE hub.core_pull_facts SET built_at = built_at + interval '1 day' WHERE org_id = %s", (org,))
+    values = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S), "limit": hubdecide.SCAN_LIMIT}
+    fresh = owner.execute("SELECT count(*) FROM hub.core_pull_facts WHERE built_at >= %(fresh)s", values).fetchone()
+    assert fresh == (2_500,)
+    rows = owner.execute("EXPLAIN " + hubdecide._REVIEWED_ONCE.replace("{pulls}", ""), values).fetchall()
+    plan = "\n".join(row[0] for row in rows)
+    assert "core_pull_facts_pkey" in plan
+    assert "core_pull_facts_built" not in plan, plan
+    with hub.pool.connection() as connection:
+        connection.execute("DISCARD PLANS")  # the plans of the states before
+        assert hubdecide._candidates(connection, now, None) == []
+        measured["2,500 clean Review 1 under old statistics"] = timed(
+            lambda: hubdecide._candidates(connection, now, None)
+        )
+
+
 @pytest.mark.timing
 def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     checkpoints: Checkpoints,
@@ -250,6 +290,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     ).fetchall()
     assert "core_pull_finished_draft" in "\n".join(row[0] for row in plan)
     reviewed_once(owner, hub, now, scene_, database=migrated_db, measured=measured)
+    under_old_statistics(owner, hub, now, scene_, database=migrated_db, measured=measured)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {
