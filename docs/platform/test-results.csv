@@ -361,7 +361,7 @@ runner/task wipe and vault,2026-12-26T22:15:08Z,59.193,2,pass,
 
 runner/telegram,2026-12-26T22:15:51Z,125.701,2,pass,
 
-runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
+runner/terminal and vnc,2026-12-27T01:48:24Z,6.244,4,pass,
 
 runner/vm,2026-12-26T20:07:11Z,69.299,2,pass,
 
@@ -397,11 +397,11 @@ tool/identity and keys,2026-12-26T23:51:52Z,99.695,4,pass,
 
 tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
 
-tool/sessions,2026-12-26T21:51:01Z,168.153,2,pass,
+tool/sessions,2026-12-27T01:48:35Z,165.826,4,pass,
 
 tool/setup,2026-12-25T00:03:43Z,156.046,4,pass,
 
-tool/subscriptions,2026-12-26T22:20:08Z,344.193,2,pass,
+tool/subscriptions,2026-12-27T01:50:09Z,342.650,4,pass,
 
 tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
@@ -415,7 +415,7 @@ web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
 
 web core/agents and chat,2026-12-26T22:24:18Z,8.767,4,pass,
 
-web core/basics,2026-12-26T20:43:13Z,6.293,4,pass,
+web core/basics,2026-12-27T01:44:43Z,4.861,4,pass,
 
 web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
@@ -499,7 +499,7 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T20:44:05Z,115.283,4,pass,
+web ui/basics,2026-12-27T01:44:52Z,108.008,4,pass,
 
 web ui/calm pages and shell,2026-12-26T20:45:21Z,5.937,4,pass,
 
