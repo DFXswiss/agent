@@ -26,45 +26,53 @@ is at most one pass behind the hub's state. A refresh reads a bounded number of 
 found.
 Last it books the tasks whose agent reported them done while something was still open, once nothing is
 (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
+
+Neither job waits for the global audit lock, and `attention.recheck` takes it only with something to write (ADR-1191):
+it derives the records of the tasks it looks at without a lock first (`store.moved`, `LOOKED` tasks at once) and
+refreshes only those that change; a report is checked the same way before its task is locked. Each write is a step that
+only tries the lock (`agent_hub.audit.steps`); one that finds it held to the end is done by the next pass.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import pulls, store
 from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
+from agent_hub.audit.steps import Connection, Steps
+from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 
 INTERVAL_SECONDS = 60.0
 BATCH = 20
+LOOKED = 20
+"""The tasks whose records one look without a lock compares (`store.moved`)."""
 PULLED = 5
 """The idle tasks whose pull requests one statement reads (`_moved`): with `pulls.LINKS` links of each, a statement
 stays within the bound of ADR-1191."""
 
 
-def _batch(context: Any) -> int:
-    now = context.clock()
-    with context.pool.connection() as connection, connection.transaction():
-        found = connection.execute(
-            "SELECT t.id FROM hub.task t WHERE NOT EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id)"
-            " ORDER BY t.id LIMIT %s",
-            (BATCH,),
-        ).fetchall()
-        for (task_id,) in found:
-            store.refresh(connection, task_id, now, Effects())
+def _batch(connection: Connection, now: datetime) -> int:
+    found = connection.execute(
+        "SELECT t.id FROM hub.task t WHERE NOT EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id)"
+        " ORDER BY t.id LIMIT %s",
+        (BATCH,),
+    ).fetchall()
+    store.refresh_all(connection, [task_id for (task_id,) in found], now, Effects())
     return len(found)
 
 
 def backfill(context: Any) -> int:
     """Derive every missing record (module docstring); how many were derived."""
     total = 0
+    steps = Steps(context.pool, "attention.backfill")
     while True:
-        count = _batch(context)
+        count = steps.run(partial(_batch, now=context.clock()), 0)  # 0 ends the pass: the next one goes on
         total += count
         if count < BATCH:
             return total
@@ -104,28 +112,35 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
     has passed and of the tasks whose pull requests moved (module docstring); how many were looked at."""
+    changed: list[UUID] = []
     with context.pool.connection() as connection:
         with connection.transaction():
             params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
-        moved = _moved(connection, context.clock())
-        found += moved
-        for task_id in found:
-            effects = Effects()
+        lacking = _moved(connection, context.clock())
+        found += lacking
+        for start in range(0, len(found), LOOKED):
             with connection.transaction():
-                store.refresh(connection, task_id, context.clock(), effects, pull_known=moved)
-            effects.flush()
-    reports = 0
-    with context.pool.connection() as connection:
-        with connection.transaction():
-            waiting = completion.pending_reports(connection)
-        for task_id in waiting:
-            effects = Effects()
-            with connection.transaction():
-                completion.recheck_reports(connection, task_id, context.clock(), effects)
-            effects.flush()
-            reports += 1
-    return len(found) + reports
+                changed += store.moved(connection, found[start : start + LOOKED], context.clock(), pull_known=lacking)
+
+    def refresh(connection: Connection, task_id: UUID) -> Effects:
+        effects = Effects()
+        store.refresh(connection, task_id, context.clock(), effects, pull_known=lacking)
+        return effects
+
+    def book(connection: Connection, task_id: UUID) -> Effects:
+        effects = Effects()
+        completion.recheck_reports(connection, task_id, context.clock(), effects)
+        return effects
+
+    steps = Steps(context.pool, "attention.recheck")
+    for task_id in changed:
+        steps.run(partial(refresh, task_id=task_id), Effects()).flush()
+    with transaction(context.pool) as connection:
+        waiting = completion.pending_reports(connection)
+    for task_id in waiting:
+        steps.run(partial(book, task_id=task_id), Effects()).flush()
+    return len(found) + len(waiting)
 
 
 JOBS = (

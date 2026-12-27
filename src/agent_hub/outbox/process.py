@@ -46,6 +46,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    none is answered); any other content refusal (as in rule 3) rejects that event. Resealing is only offered for E6:
    the checks of `append_events` stop at the first failing rule, and E7 comes after E6, so an event that also breaks E7
    is rejected after its reseal.
+2c. **A part without an event gives the audit lock back soon.** The first item that takes the global audit lock (a
+   transition of an operation or a session) keeps it to the commit of the part, and every audited write of the hub
+   waits for it. Once the part has held it for `HOLD_SECONDS`, it ends before its next item and commits, as where an
+   item meets an event (rule 2): the next part takes the rest, after `PARTS` parts the runner's next push. A part always
+   takes at least one new item.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -101,6 +106,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, AuditRo
 from agent_hub.audit.eventbatch import BATCHED_KINDS
 from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
+from agent_hub.http.timing import audit_lock_held
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_event, handlers_session, runtime
@@ -815,6 +821,14 @@ class Handled:
     kept: list[tuple[Planned, ItemContext]] = field(default_factory=list)
     rejected: list[tuple[Planned, str]] = field(default_factory=list)
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = field(default_factory=list)
+    cut: int | None = None
+    """How many items the part took when it ended early for its hold of the audit lock (`HOLD_SECONDS`), else None."""
+
+
+HOLD_SECONDS = 0.010
+"""How long a part may have held the global audit lock when it takes one more item (rule 2c): every audited write of the
+hub waits for the holder, so a push of many transitions gives the lock back between them. One item costs a few
+milliseconds; with `PARTS` parts a push stays within the 100 ms of a request (ADR-1191)."""
 
 
 def _run_items(
@@ -826,12 +840,18 @@ def _run_items(
     last: int,
     checked: bool,
     unlogged: Collection[int] = (),
+    bounded: bool = False,
 ) -> Handled:
     """Rule 3: every item up to the stop, in its order. With `checked` (rule 2a) the events are stored later, and their
-    handlers run then (`process`). The items of `unlogged` (rule 3a) get their answer and receipt alone."""
+    handlers run then (`process`). The items of `unlogged` (rule 3a) get their answer and receipt alone. `bounded`: the
+    part ends before an item once it has held the audit lock for `HOLD_SECONDS` (rule 2c), never before its first new
+    one."""
     outcome = Outcome(acked_through=last, results=[])
     handled = Handled(outcome)
-    for entry in planned:
+    for at, entry in enumerate(planned):
+        if bounded and handled.receipts and audit_lock_held(push.connection) > HOLD_SECONDS:
+            handled.cut = at
+            break
         seq = entry.origin_seq
         if entry.resend:
             outcome.results.append(Result(seq, "replayed"))
@@ -946,7 +966,9 @@ def process(
             raise EventsFirst  # a refused event beside other items
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
+    handled = _run_items(
+        push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged, bounded=not events
+    )
     outcome = handled.outcome
     if handled.receipts:
         columns = [list(column) for column in zip(*handled.receipts, strict=True)]
@@ -959,7 +981,10 @@ def process(
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
         _keep(outcome, item)
     outcome.reads = push.reads
-    if phase.reseal is None and len(planned) == size < len(rest):
+    more = phase.reseal is None and len(planned) == size < len(rest)
+    # rule 2c: after a part that ended early the next one begins at the first item it did not take
+    size, more = (size, more) if handled.cut is None else (handled.cut, True)
+    if more:
         outcome.following = begun + size
     if before is not None or outcome.following is not None:
         # another push of the device may have moved the position past this part: what lies behind it is not compared yet

@@ -29,6 +29,10 @@ statement of no owner counts under `UNATTRIBUTED`; the running hub has none. A s
 one line `hub.statement` (WARNING). Its shape (`shape_of`) is the text of the query without its parameters, its quoted
 and numeric constants replaced by `?`.
 
+**Audit lock.** Every audited write holds one lock of the whole hub from its taking to its commit
+(`agent_hub.audit.chain`). A slow statement names only who waited for it, so a transaction that held it longer than
+`LOCK_HELD_SECONDS` writes one line `hub.audit_lock` (WARNING) with its owner and the time of its hold (`lock_held`).
+
 **Figures.** `Timings` keeps per route (method, template, kind) the count, the count over the budget, the sum, the
 largest of the interval and a histogram with the bounds `BUCKETS`, and per statement shape and owner the same without
 the histogram. The interval of a written maximum begins at the copy behind the file written before (`Timings.snapshot`
@@ -917,6 +921,39 @@ def statement_done(query: Any, seconds: float, *, command: bool = False, fixed: 
         TIMINGS.failed()
 
 
+LOCK_HELD_SECONDS = 0.05
+"""A transaction that held the global audit lock longer writes its line `hub.audit_lock` (`lock_held`): half the budget,
+since every audited writer behind it waits that long before its own work."""
+
+
+def audit_lock_taken(connection: object) -> None:
+    """The running transaction of `connection` took the global audit lock (`agent_hub.audit.chain`): its hold is
+    timed from the first taking to the end of the transaction. Never raises; nothing on a connection of no pool."""
+    if isinstance(connection, TimedConnection) and connection.lock_since is None:
+        connection.lock_since = time.perf_counter()
+
+
+def audit_lock_held(connection: object) -> float:
+    """The seconds the running transaction of `connection` has held the global audit lock; 0 while it does not. A lock
+    sent in a pipeline or by a writer's own statement counts from the first append after it, so the hold may be longer
+    than this says; one taken inside a savepoint that was rolled back still counts."""
+    since = connection.lock_since if isinstance(connection, TimedConnection) else None
+    return 0.0 if since is None else time.perf_counter() - since
+
+
+def lock_held(seconds: float) -> None:
+    """A transaction of this context's owner held the global audit lock for `seconds`, its commit or rollback included:
+    the line `hub.audit_lock` (WARNING) above `LOCK_HELD_SECONDS`. It names the holder the other writers waited for,
+    where `hub.statement` names only those who waited; it is no statement and counts in no figure of one."""
+    try:
+        if seconds > LOCK_HELD_SECONDS:
+            owner = CURRENT.get()
+            name = owner.name if owner is not None else UNATTRIBUTED
+            LOG.warning("hub.audit_lock owner=%s held_ms=%.1f", json.dumps(name), seconds * 1000)
+    except Exception:
+        TIMINGS.failed()
+
+
 class TimedCursor(psycopg.Cursor[Any]):
     """The client-side cursor of the hub's pooled connections: times `execute` and `executemany` (module docstring)."""
 
@@ -953,6 +990,10 @@ class TimedCursor(psycopg.Cursor[Any]):
             statement_done(query, time.perf_counter() - begun)
 
 
+ENDED = (pq.TransactionStatus.IDLE, pq.TransactionStatus.UNKNOWN)
+"""The states of a connection without a running transaction: idle, or broken (the server released its locks)."""
+
+
 class TimedConnection(psycopg.Connection[Any]):
     """The connection class of the pools of `agent_hub.db.pool.open_pool`: times every command psycopg sends through
     its private hook `_exec_command` outside a statement of a `TimedCursor` (`COMMANDS`), and every wait for the server
@@ -972,6 +1013,14 @@ class TimedConnection(psycopg.Connection[Any]):
     statement then notifies itself (`agent_hub.events.notify.carried`)."""
     held: tuple[str, ...] = ()
     """The notifications that wait for the commit of the running transaction (`hold`)."""
+    lock_since: float | None = None
+    """When the running transaction took the global audit lock (`audit_lock_taken`); None while it does not hold it."""
+
+    def _lock_ended(self) -> None:
+        """The transaction that held the global audit lock ended: time its hold (`lock_held`)."""
+        if self.lock_since is not None and self.pgconn.transaction_status in ENDED:
+            since, self.lock_since = self.lock_since, None
+            lock_held(time.perf_counter() - since)
 
     def hold(self, texts: Sequence[str]) -> None:
         """Hand `texts` to the `carrier` once the running transaction is committed; a rollback, also one of the
@@ -999,11 +1048,16 @@ class TimedConnection(psycopg.Connection[Any]):
         except BaseException:
             self.held = ()
             raise
+        finally:
+            self._lock_ended()
         self._hand_over()
 
     def rollback(self) -> None:
         self.held = ()
-        super().rollback()
+        try:
+            super().rollback()
+        finally:
+            self._lock_ended()
 
     @contextlib.contextmanager
     def transaction(self, savepoint_name: str | None = None, force_rollback: bool = False) -> Iterator[Transaction]:
@@ -1019,6 +1073,7 @@ class TimedConnection(psycopg.Connection[Any]):
         finally:
             if not kept:
                 self.held = before
+            self._lock_ended()
             self._hand_over()
 
     def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:

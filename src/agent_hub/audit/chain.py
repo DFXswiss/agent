@@ -36,7 +36,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
-from psycopg.pq import TransactionStatus
+from psycopg.pq import PipelineStatus, TransactionStatus
 from psycopg.types.json import Jsonb
 
 from agent_core.signing import sha256_hex
@@ -46,6 +46,7 @@ from agent_hub.audit.recorder import note
 from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, canonical, format_time, is_printable_ascii
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.blocks import blocks, size_sql
+from agent_hub.http.timing import audit_lock_taken
 
 AUDIT_LOCK = 742180101
 HASH_LABEL = "agent-audit-v1"
@@ -75,6 +76,8 @@ _HELD: ContextVar[tuple[psycopg.Connection[Any], list[AuditRow]] | None] = Conte
 """The connection of the open `held` block and the rows `hold` keeps for it (prepared, `_prepared`)."""
 _WITHOUT: ContextVar[psycopg.Connection[Any] | None] = ContextVar("audit_without_lock", default=None)
 """The connection of the open `without_audit_lock` block."""
+_TRYING: ContextVar[psycopg.Connection[Any] | None] = ContextVar("audit_trying_lock", default=None)
+"""The connection of the open `trying_audit_lock` block."""
 MAX_DETAIL_KEYS = 32
 MAX_DETAIL_TEXT = 256
 
@@ -442,11 +445,35 @@ def need_audit_lock(connection: psycopg.Connection[Any]) -> None:
         raise AuditNeeded
 
 
+@contextmanager
+def trying_audit_lock(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A block of one transaction on `connection` that waits for the global audit lock nowhere: `wait_audit_lock` and
+    an append of the functions it shares with the requests only try it and raise `AuditHeld` while another transaction
+    holds it, so the caller rolls the step back and does it later (`agent_hub.audit.steps`, ADR-1191: a job waits for
+    no lock another transaction holds)."""
+    token = _TRYING.set(connection)
+    try:
+        yield
+    finally:
+        _TRYING.reset(token)
+
+
+def is_trying_audit_lock(connection: psycopg.Connection[Any]) -> bool:
+    """Whether `connection` is inside a block of `trying_audit_lock`."""
+    return _TRYING.get() is connection
+
+
 def wait_audit_lock(connection: psycopg.Connection[Any]) -> None:
     """Take the global audit lock (`AUDIT_LOCK`) for the transaction, waiting for it; nothing inside
-    `without_audit_lock`. A transaction that holds it already gets it again at once."""
-    if not is_without_audit_lock(connection):
+    `without_audit_lock`, and only a try inside `trying_audit_lock`. A transaction that holds it already gets it again
+    at once."""
+    if is_trying_audit_lock(connection):
+        try_audit_lock(connection)
+    elif not is_without_audit_lock(connection):
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        if connection.info.pipeline_status == PipelineStatus.OFF:
+            # in a pipeline the lock is only sent, not got: its wait is no hold, so the first append marks it
+            audit_lock_taken(connection)
 
 
 BRIEF_WAIT_MS = 80
@@ -466,6 +493,7 @@ def brief_audit_lock(connection: psycopg.Connection[Any]) -> None:
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     except psycopg.errors.LockNotAvailable as held_by_another:
         raise AuditHeld from held_by_another
+    audit_lock_taken(connection)
 
 
 def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
@@ -479,6 +507,7 @@ def try_audit_lock(connection: psycopg.Connection[Any]) -> None:
     taken = connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone()
     if not cast(tuple[bool], taken)[0]:
         raise AuditHeld
+    audit_lock_taken(connection)
 
 
 _LOCK_WAITING = "SELECT pg_catalog.current_setting('transaction_isolation'), pg_catalog.pg_advisory_xact_lock(%s)"
@@ -490,7 +519,13 @@ def _append(
 ) -> list[StoredAudit] | None:
     """Append prepared rows under the audit lock (`append_audits`); without `wait` None when the lock is held by
     another transaction (`try_append_audits`). Inside `without_audit_lock` nothing is appended: `AuditNeeded`, or
-    without `wait` None, as while the lock is held."""
+    without `wait` None, as while the lock is held. Inside `trying_audit_lock` a waiting append only tries the lock:
+    `AuditHeld` while another transaction holds it."""
+    if wait and is_trying_audit_lock(connection) and not is_without_audit_lock(connection):
+        tried = _append(connection, stored_rows, wait=False)
+        if tried is None:
+            raise AuditHeld
+        return tried
     if not stored_rows:
         return []
     if is_without_audit_lock(connection):
@@ -512,6 +547,7 @@ def _append(
         head = reading.fetchone()
         if not wait and locked[1] is not True:
             return None
+        audit_lock_taken(connection)
         seq, prev_hash = (0, None) if head is None else (int(head[0]), str(head[1]))
         for stored_row in stored_rows:
             seq += 1

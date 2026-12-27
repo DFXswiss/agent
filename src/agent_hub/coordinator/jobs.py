@@ -4,17 +4,21 @@ of the pass before), each in a transaction of its own (`store.step`), so it hold
 one decision (ADR-1191 section 3). A new job is told to the device of the task's newest main session after the
 commit (the hint `notice_now`, ADR-1316 P4); the device fetches it with `GET /v1/device/notices`. A job no session can
 take starts a main session (`store.wake`), whose placement hints go out after the same commit. A task whose
-decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task. While the hub
-leads every pull request (switch `hub_leads_pulls`), a pass first switches the mode on for the tasks whose open pull
-requests nobody leads (`enrol`), so the same pass decides them.
+decision fails is logged with its ID and its transaction rolled back; the pass goes on with the next task. A decision
+that writes only tries the global audit lock and is tried again while another transaction holds it, at the latest by the
+next pass (`agent_hub.audit.steps`), so the job waits for no other writer; one that changes nothing never takes it.
+While the hub leads every pull request (switch `hub_leads_pulls`), a pass first switches the mode on for the tasks whose
+open pull requests nobody leads (`enrol`), so the same pass decides them.
 """
 
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import Any
 from uuid import UUID
 
+from agent_hub.audit.steps import Connection, Steps
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
@@ -40,18 +44,24 @@ def sweep(context: Any) -> int:
         tasks = store.candidates(connection, SWEEP_LIMIT, _after[0])
     _after[0] = tasks[-1] if tasks else store.FIRST
     told = 0
-    for task_id in tasks:
+    steps = Steps(context.pool, "coordinator.sweep")
+
+    def decide(connection: Connection, task_id: UUID) -> tuple[store.Stepped | None, Effects]:
         effects = Effects()  # the hints of a session the wake started (`store.wake`), sent after the commit
+        stepped = store.step(
+            connection,
+            task_id,
+            now,
+            context.config.features,
+            online_seconds=context.config.device_online_seconds,
+            effects=effects,
+        )
+        return stepped, effects
+
+    left: tuple[store.Stepped | None, Effects] = (None, Effects())  # a decision left to the next pass
+    for task_id in tasks:
         try:
-            with transaction(context.pool) as connection:
-                stepped = store.step(
-                    connection,
-                    task_id,
-                    now,
-                    context.config.features,
-                    online_seconds=context.config.device_online_seconds,
-                    effects=effects,
-                )
+            stepped, effects = steps.run(partial(decide, task_id=task_id), left)
         except Exception:  # one task's failure is logged with its ID and never stops the others' decisions
             LOG.exception("coordinator.sweep task=%s failed", task_id)
             continue

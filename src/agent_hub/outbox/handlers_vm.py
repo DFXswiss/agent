@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.device.features import VM_CHOICE, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment
@@ -72,7 +72,7 @@ def handle(item: ItemContext, body: VmStateBody) -> None:
         # transition holds the audit lock and waits for its row. The push holds no scope head here
         # (`agent_hub.outbox.process`, rule 2), and the VM row above comes before the audit lock, as in
         # `agent_hub.vmswitch.service.request_switch`, which holds the VM row and then audits.
-        item.connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        wait_audit_lock(item.connection)
         item.connection.execute(
             "UPDATE hub.session SET vm_id = %s WHERE device_id = %s AND wg_id = %s AND ended_at IS NULL"
             " AND vm_id IS DISTINCT FROM %s",

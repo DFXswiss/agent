@@ -598,6 +598,9 @@ The hub writes its lines on the logger `agent_hub.timing`, on its standard error
   `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
 - One line per statement over 100 ms (WARNING):
   `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
+- One line per transaction that held the global audit lock for longer than 50 ms (WARNING):
+  `hub.audit_lock owner="POST /v1/device/outbox" held_ms=62.4`.
+  Slow statements on `pg_advisory_xact_lock` name who waited for that lock, this line names who held it.
 - `budget` is `over` when `ms` is above 100 and `ok` otherwise.
 - A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
 - In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).

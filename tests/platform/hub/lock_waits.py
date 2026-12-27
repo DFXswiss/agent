@@ -13,10 +13,14 @@ cannot pass without the wait it proves.
 
 from __future__ import annotations
 
+import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 from psycopg_pool import ConnectionPool
+
+from agent_hub.audit.chain import AUDIT_LOCK
 
 WAITING = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
 """How many connections of the test's database wait for a lock."""
@@ -33,6 +37,35 @@ def waiting(pool: ConnectionPool[Any]) -> int:
     with pool.connection() as probe:
         found = probe.execute(WAITING).fetchone()
     return int(found[0]) if found else 0
+
+
+def while_audit_held[T](pool: ConnectionPool[Any], call: Callable[[], T]) -> T:
+    """The answer of `call`, a job's pass, run to its end while another transaction holds the global audit lock; the
+    test fails as soon as the pass waits for a lock."""
+    answers: list[T] = []
+    failed: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            answers.append(call())
+        except BaseException as error:  # raised below, in the test's own thread
+            failed.append(error)
+
+    running = threading.Thread(target=run)
+    waited = 0
+    with pool.connection() as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        running.start()
+        deadline = time.monotonic() + LIMIT
+        while running.is_alive() and not waited:
+            assert time.monotonic() < deadline, "the pass did not end while the audit lock was held"
+            waited = waiting(pool)
+            time.sleep(STEP)
+    running.join(LIMIT)
+    if failed:
+        raise failed[0]
+    assert not waited, "the pass waited for a lock another transaction holds"
+    return answers[0]
 
 
 def until_waiting(pool: ConnectionPool[Any], count: int = 1, *, what: str = "the other transaction") -> None:

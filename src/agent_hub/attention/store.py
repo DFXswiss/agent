@@ -646,6 +646,34 @@ def refresh(
     return bool(refresh_all(connection, [task_id], now, effects, pull_known=pull_known))
 
 
+def moved(
+    connection: Connection, task_ids: Sequence[UUID | str], now: datetime, *, pull_known: Mapping[UUID, str]
+) -> list[UUID]:
+    """The tasks of `task_ids` whose record `refresh` would change now, in the order of their IDs, read without a lock:
+    a job looks here first and refreshes only them, because a refresh holds the global audit lock, also one that writes
+    nothing (ADR-1191). A change after this read is the next pass's; `refresh` derives again under the lock."""
+    ids = sorted(set(_ids(task_ids)))
+    if not ids:
+        return []
+    stored = {
+        cast(UUID, row[0]): Stored(*row[1:])
+        for row in connection.execute(
+            f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])", (ids,)
+        ).fetchall()
+    }
+    rows = connection.execute(*_inputs_query(ids, now)).fetchall()
+    known = sorted(cast(UUID, row[0]) for row in rows)  # a task deleted meanwhile has no inputs
+    if not known:
+        return []
+    reads = read_inputs_all(connection, known, now, rows=rows, pull_known=pull_known)
+    found = []
+    for task_id in known:
+        current, read = stored.get(task_id), reads[task_id]
+        if current is None or _next(current, False, derive(read.inputs), read, now) != current:
+            found.append(task_id)
+    return found
+
+
 _WRITE_ALL = (
     "UPDATE hub.task_attention a SET category = k.category, reason = k.reason, ref_kind = k.ref_kind,"
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"

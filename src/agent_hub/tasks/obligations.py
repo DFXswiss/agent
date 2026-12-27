@@ -98,11 +98,13 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.steps import Steps
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -924,13 +926,21 @@ _RESPONSIBLE = (
 newest link."""
 
 
-def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
-    """The hub's facts of a merged core pull request (module docstring, "The hub"): the obligation it opened or that
-    the pull request has, None when it has none. Locks the task."""
+def _merged_facts(connection: Connection, pull: Pull) -> Facts | None:
+    """The hub's facts of a core pull request whose merge the hub judges (module docstring, "The hub"), with the runs
+    it carried over; None for every other one."""
     row = connection.execute(_CORE_PULL, pull).fetchone()
     if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
         return None
-    facts = carried(connection, pull, core_facts(row[4:10]))
+    return carried(connection, pull, core_facts(row[4:10]))
+
+
+def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
+    """The hub's facts of a merged core pull request (module docstring, "The hub"): the obligation it opened or that
+    the pull request has, None when it has none. Locks the task."""
+    facts = _merged_facts(connection, pull)
+    if facts is None:
+        return None
     found = find_pull(connection, pull)
     if found is None:
         if not facts.decisive:
@@ -1185,9 +1195,32 @@ def due(connection: Connection, now: datetime) -> list[Pull]:
     return sorted((cast(UUID, row[0]), int(row[1])) for row in rows)
 
 
+def _unchanged(connection: Connection, pull: Pull, now: datetime) -> tuple[bool, Obligation | None]:
+    """Whether `sweep_pull` would write nothing for the core pull request now, read without a lock, and its obligation
+    then (None without one, or one the pass does not look at). The steps are those of `observe_core` and `settle`, kept
+    in a page nothing saves. A change that comes after the read is the next pass's."""
+    facts = _merged_facts(connection, pull)
+    if facts is None:
+        return True, None
+    found = find_pull(connection, pull)
+    if found is None:
+        opens = facts.decisive and connection.execute(_RESPONSIBLE, pull).fetchone() is not None
+        return not opens, None
+    unsaved = Page({}, {}, {}, {}, {})
+    current = _facts(connection, found, HUB, facts, now, page=unsaved)
+    owed = [current if each.id == current.id else each for each in of_task(connection, found.task_id)]
+    _settled(connection, owed, now, _fixes_sent(connection, owed)(), unsaved)
+    return not unsaved.steps, found
+
+
 def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation | None:
     """The hub's facts of one core pull request (`observe_core`) and what the obligations of its task now meet
-    (`settle`), under the job's advisory lock; its obligation after it, None without one."""
+    (`settle`), under the job's advisory lock; its obligation after it, None without one. Read without a lock first
+    (`_unchanged`): the task's lock comes behind the global audit lock, which every audited write of the hub waits for,
+    and nearly every pass finds nothing to write (ADR-1191)."""
+    unchanged, kept = _unchanged(connection, pull, now)
+    if unchanged:
+        return kept
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
     found = observe_core(connection, pull, now)
     if found is None:
@@ -1199,12 +1232,14 @@ def sweep_pull(connection: Connection, pull: Pull, now: datetime) -> Obligation 
 def sweep_job(context: Any) -> int:
     """One pass of the job `pulls.merge_obligations` (`agent_hub.pulls.jobs`; module docstring, "The hub"): each due
     core pull request in a transaction of its own, so a pass holds one task's lock at a time; the number of open
-    obligations of the core pull requests it looked at."""
+    obligations of the core pull requests it looked at. A pull request with something to write only tries the global
+    audit lock (`agent_hub.audit.steps`); while it stays held the next pass takes the pull request, which is still
+    due."""
     with transaction(context.pool) as connection:
         pulls = due(connection, context.clock())
     still = 0
+    steps = Steps(context.pool, "pulls.merge_obligations")
     for pull in pulls:
-        with transaction(context.pool) as connection:
-            found = sweep_pull(connection, pull, context.clock())
+        found = steps.run(partial(sweep_pull, pull=pull, now=context.clock()), None)
         still += found is not None and found.state in OPEN_STATES
     return still

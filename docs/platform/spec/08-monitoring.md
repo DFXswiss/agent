@@ -633,6 +633,9 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
   - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+  - `hub.audit_lock owner="<owner>" held_ms=` (WARNING): a transaction held the global audit lock for longer than 50 ms, from getting it to its commit or rollback.
+    A slow statement names only who waited for that lock; this line names who held it.
+    A lock taken in a pipeline or by a writer's own statement counts from the first audit row after it.
 - **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
   - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`
   - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop; `outbound_ms` and `outbound` the time and number of its calls to the log store and to GitHub.

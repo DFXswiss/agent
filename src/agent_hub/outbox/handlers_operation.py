@@ -39,7 +39,7 @@ from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.operations import reviews
@@ -124,7 +124,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     """Apply the reported operation step (module docstring)."""
     connection = item.connection
     # the audit lock before the operation row and its dedupe slot (lock order of the module docstring)
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    wait_audit_lock(connection)
     found = connection.execute(
         "SELECT o.id, o.org_id, o.wg_id, o.task_id, o.session_id, o.device_id, o.type, o.state, o.duplicate_of,"
         " o.github_identity, o.triggered_by, s.depth, o.executor_id FROM hub.operation o"

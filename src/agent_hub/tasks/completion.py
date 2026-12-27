@@ -161,6 +161,7 @@ from agent_hub.sessions.taskstate import (
     lock_task,
     lock_tasks,
     lock_tasks_sent,
+    read_task,
 )
 from agent_hub.tasks import obligations
 
@@ -800,9 +801,9 @@ def _link_pending(connection: Connection, task_id: UUID) -> bool:
     return found is not None
 
 
-def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:
-    """Book the locked task as done by its agent when it reported so and the steps hold (module docstring): the closed
-    row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived."""
+def _done_report(connection: Connection, task: TaskRow) -> tuple[UUID, UUID, UUID | None] | None:
+    """The report (`_reported`) that books the task as done by its agent when the steps hold now (module docstring),
+    None when it stays open. Reads only."""
     if task.state != IDLE:
         return None
     reported = _reported(connection, task.id)
@@ -823,6 +824,15 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
     ).fetchone()
     if category is None or tuple(category) != ("done", IDLE) or _busy(connection, task) or _asked(connection, task.id):
+        return None
+    return reported
+
+
+def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow | None:
+    """Book the locked task as done by its agent when it reported so and the steps hold (`_done_report`): the closed
+    row, None when it stays open. Called at the end of `refresh_task`, after the task's attention record was derived."""
+    reported = _done_report(connection, task)
+    if reported is None:
         return None
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
 
@@ -1161,7 +1171,12 @@ def pending_reports(connection: Connection) -> list[UUID]:
 
 
 def recheck_reports(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> bool:
-    """Book one candidate of `pending_reports` when its steps hold now (its own transaction): whether it was booked."""
+    """Book one candidate of `pending_reports` when its steps hold now (its own transaction): whether it was booked.
+    The steps are read without a lock first, so a report that still waits for something never takes the global audit
+    lock (ADR-1191); they are read again with the task locked."""
+    seen = read_task(connection, task_id)
+    if seen is None or _done_report(connection, seen) is None:
+        return False
     task = lock_task(connection, task_id)
     if task is None:
         return False

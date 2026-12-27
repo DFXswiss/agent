@@ -105,6 +105,7 @@ from agent_hub.audit.chain import (
     AUDIT_LOCK,
     BRIEF_WAIT,
     AuditHeld,
+    is_trying_audit_lock,
     is_without_audit_lock,
 )
 from agent_hub.features import CENTRAL_IMAGES, Switches
@@ -211,9 +212,12 @@ _TRY_LOCK = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s)"
 def lock(connection: Connection) -> None:
     """Take the transaction lock of the placements after the global audit lock (module docstring, "Lock order"); a
     second call in the same transaction waits for nothing. Inside `audit.chain.without_audit_lock` the placement lock
-    alone, which that transaction holds already (`lock_alone`)."""
+    alone, which that transaction holds already (`lock_alone`). Inside `audit.chain.trying_audit_lock` both are only
+    tried (`tried`)."""
     if is_without_audit_lock(connection):
         connection.execute(_LOCK, (LOCK,))
+    elif is_trying_audit_lock(connection):
+        tried(connection)
     else:
         connection.execute(_BOTH_LOCKS, (AUDIT_LOCK, LOCK))
 

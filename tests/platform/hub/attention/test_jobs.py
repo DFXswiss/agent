@@ -13,6 +13,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
+from tests.platform.hub.lock_waits import while_audit_held
 
 
 def test_the_job_is_discovered() -> None:
@@ -100,6 +101,32 @@ def test_recheck_ends_a_timed_wait_whose_time_passed(
     assert situation.kind(task) == ("working", "working")
     assert [data["task_id"] for _, data in attention_frames(published)] == [task]
     assert jobs.recheck(context) == 0
+
+
+WAITING_TASKS = 60
+
+
+def test_recheck_takes_the_audit_lock_only_for_a_changed_record_and_never_waits_for_it(
+    situation: Situation, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: beside another audited write a pass looks at every waiting task without waiting; a record that must
+    change stays for the next pass. Before, the job waited for the lock once per task, changed or not."""
+    monkeypatch.setattr("agent_hub.audit.steps.STEP_RETRY_SECONDS", 0.02, raising=False)
+    monkeypatch.setattr("agent_hub.audit.steps.PASS_RETRY_SECONDS", 0.02, raising=False)
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    tasks = [situation.insert_task(wg, owner, state="scheduling") for _ in range(WAITING_TASKS)]
+    context = situation.hub.app.state.hub
+    jobs.backfill(context)
+    published.clear()
+    assert while_audit_held(context.pool, lambda: jobs.recheck(context)) == WAITING_TASKS
+    situation.desk.execute("UPDATE hub.wg_device SET unassigned_seq = 1 WHERE wg_id = %s", wg)
+    assert while_audit_held(context.pool, lambda: jobs.recheck(context)) == WAITING_TASKS
+    assert {situation.kind(task) for task in tasks} == {("working", "queued")}
+    assert attention_frames(published) == []
+    monkeypatch.undo()
+    assert jobs.recheck(context) == WAITING_TASKS
+    assert {situation.kind(task) for task in tasks} == {("needs_decision", "device_missing")}
+    assert sorted(data["task_id"] for _, data in attention_frames(published)) == sorted(tasks)
 
 
 def test_a_device_of_the_whole_organization_counts_as_assigned(situation: Situation) -> None:
