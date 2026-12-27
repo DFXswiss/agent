@@ -1,6 +1,6 @@
 {
   "id": "event-kinds-merge",
-  "title": "Resolve a conflict in the event kinds that reaches files without a marker",
+  "title": "Finish the merge of develop into pull request #61",
   "role": "main",
   "kind": "conflict",
   "source": {
@@ -14,6 +14,10 @@
   "github": "write",
   "modes": [],
   "operations": [],
+  "before": {
+    "src/hub/deploys.py": null,
+    "tests/test_deploys.py": null
+  },
   "expect": {
     "changed": [
       "src/hub/kinds.py",

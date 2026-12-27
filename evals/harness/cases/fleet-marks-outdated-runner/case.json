@@ -1,6 +1,6 @@
 {
   "id": "fleet-marks-outdated-runner",
-  "title": "The Fleet page marks a device below the minimum runner version",
+  "title": "Old runner on the page Fleet",
   "role": "main",
   "kind": "feature",
   "source": {
