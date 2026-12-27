@@ -429,8 +429,8 @@ def test_the_session_page_says_a_session_runs_on_the_organizations_subscription(
     # the log is append-only: the newest row is the one of the hub the parameter names
     keys.execute(
         "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
-        " reason, candidates, applied, decided_at) SELECT %s, session_id, seq + 1, org_id, device_id, trigger, kind, %s,"
-        " chosen, wait, reason, candidates, applied, decided_at FROM hub.access_decision WHERE session_id = %s",
+        " reason, candidates, applied, decided_at) SELECT %s, session_id, seq + 1, org_id, device_id, trigger, kind,"
+        " %s, chosen, wait, reason, candidates, applied, decided_at FROM hub.access_decision WHERE session_id = %s",
         new_id(),
         logged,
         session,
