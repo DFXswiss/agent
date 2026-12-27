@@ -91,9 +91,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
-  reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
-  every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
-  by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
+  reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the
+  workflow runs, which the reader does not follow; mostly `304`s) - never on every pass; a pull
+  request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the
+  least recently built first within a rank: a live merge request, then a pull request that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
   without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
   merely aged, a finished pull request's first. Reviewed pull requests whose facts are older than `RENEW_S` take turns
@@ -2450,7 +2451,9 @@ def _ended(state: _Pass) -> int:
 def _follow(context: Any, state: _Pass, job: _Job) -> None:
     """What follows one build of the reader at once (`build_due`): facts that are missing are asked for once more
     (`_missed`), a finished pull request is decided, not at a device's next report (`_decide`), and the coordinator
-    takes its step (`_step`). All of it asks the hub's own database alone and waits for no lock."""
+    takes its step (`_step`). All of it asks the hub's own database alone. The decision waits for no lock here
+    (`hubdecide._decide_one`); a step that changes a task's state writes its audit row (`audit.chain.append_audit`) and
+    waits for the global audit lock, as in the coordinator's sweep, and the builds of the call wait with it."""
     key = (job.pull.repo_id, job.pull.number)
     missed = _missed(state, key)
     if key in state.finished:
@@ -2749,9 +2752,9 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
 
     pull, key = job.pull, (job.pull.repo_id, job.pull.number)
     times, drafted = TOLD.readied_of(key), readied.DRAFTS.of(key)
-    if times is None or drafted is None:
+    if times is None or drafted is None or job.tips.get(drafted.base) != drafted.tip:
         return False
-    if drafted.inputs != _inputs(context, job) or job.tips.get(drafted.base) != drafted.tip:
+    if drafted.inputs != _inputs(context, job):
         return False
     aged = job.at - timedelta(seconds=REBUILD_S)
     with transaction(context.pool) as connection:

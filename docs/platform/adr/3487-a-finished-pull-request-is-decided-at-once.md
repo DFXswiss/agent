@@ -76,6 +76,8 @@ DFXswiss/agent#3449 was finished on 2026-12-27 and still waited 4 minutes and 4 
   When the reader's read then changes the row as well, it is built a second time; before, only that second build ran.
 - The decisions run one after the other on the loop of the builds, as every statement of a build does.
   They ask GitHub nothing, and two at once would only take the audit lock from each other.
+  The coordinator's step after them writes its audit row and waits for the global audit lock, as in its sweep.
+- Known case: when the reader's queued read after a Ready finds the merge state not computed yet, it sets `mergeable_pending_since`, which moves `changed_at`, so the kept facts are old again and cost one whole build; a later pull request repairs it.
 - The database does not change, and no request of the API runs any of this.
 
 ## Alternatives

@@ -8,12 +8,12 @@
 - `assess`: the executor's job (never a request) reads, in one statement by the request's key, the request's origin,
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
-  fresh and name GitHub's merge state (`hubfacts.decidable`)
-  and assesses exactly the pinned head (`assess.assess`). While the switch `finding_classes` is on, the same statement also counts the merge blockers of the review records at the head
-  it reads (`HEAD_BLOCKERS`), a condition of the assessment (ADR-2294); no record of that head is an unknown count,
-  which holds the merge. While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
-  review columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull
-  request is always one of a listed coordinated repository (`_ROW`), the switch's scope. Each state of the two
+  fresh and name GitHub's merge state (`hubfacts.decidable`) and assesses exactly the pinned head (`assess.assess`).
+  While the switch `finding_classes` is on, the same statement also counts the merge blockers of the review records at
+  the head it reads (`HEAD_BLOCKERS`), a condition of the assessment (ADR-2294); no record of that head is an unknown
+  count, which holds the merge. While the switch `records_decide` is on, Review 1 and Review 2 come from the pull
+  request's review columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's
+  pull request is always one of a listed coordinated repository (`_ROW`), the switch's scope. Each state of the two
   switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,

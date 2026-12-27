@@ -820,10 +820,11 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
         return outcome
 
     pull = pull_store.read_pull(connection, repo_id, number)
-    if pull is None or pull.view.state != "open":
-        return dropped(NOT_NOW, "not_open")
-    if pull.view.head_sha != head_sha or not pull.view.draft:
-        return dropped(NOT_NOW, "stale_head" if pull.view.head_sha != head_sha else "no_draft")
+    if pull is None or pull.view.state != "open" or pull.view.head_sha != head_sha or not pull.view.draft:
+        moved = "stale_head" if pull is not None and pull.view.head_sha != head_sha else "no_draft"
+        if pull is None or pull.view.state != "open":
+            moved = "not_open"
+        return dropped(NOT_NOW, moved)
     if not writes_for(pull.org_id):
         return dropped(NO_WRITER, "hub_writer_unavailable")
     assessment = FactsAssessor().assess(connection, pull)
