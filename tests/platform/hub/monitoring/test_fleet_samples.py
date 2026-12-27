@@ -6,6 +6,7 @@ way, and a new column of the sample fails here until the database writes it as w
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -19,7 +20,7 @@ from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, fleet_pages, fleet_store, routes
 from agent_hub.sessions import work_cap
-from tests.platform.hub.fleet_beat import built, builds, idle
+from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -458,7 +459,7 @@ def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
     def ids(items: list[dict[str, Any]]) -> list[str]:
         return [item["device_id"] for item in items]
 
-    kept = {
+    kept: dict[tuple[str, str], Callable[[dict[str, Any]], bool]] = {
         ("presence", "online"): lambda item: item["online"],
         ("presence", "offline"): lambda item: not item["online"],
         ("presence", "paused"): lambda item: item["pause"] is not None,

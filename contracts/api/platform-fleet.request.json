@@ -74,7 +74,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 100,
-      "pattern": "\\S",
+      "pattern": "^.*[^ ].*$",
       "description": "a part of the host name, the hardware name or the ID of a device, or of the ID, the session ID or the task ID of a VM, without regard to case"
     },
     "group": {
