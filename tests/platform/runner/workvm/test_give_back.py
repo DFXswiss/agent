@@ -630,7 +630,7 @@ def test_a_workspace_that_moved_holds_no_more_what_it_held_before() -> None:
 
 def _found(argv: list[str], root: Path) -> bytes:
     """What the look finds in the tree `root` in place of `/`, run by the real `find`."""
-    placed = [f"{root}{part}" if part.startswith("/") else part for part in argv[2:]]
+    placed = [f"{root}{part}" if part.startswith("/") and part != "/bin/sh" else part for part in argv[2:]]
     result = subprocess.run(placed, capture_output=True, check=True)
     return result.stdout.strip(b"\n\0").replace(str(root).encode(), b"")
 
@@ -647,12 +647,15 @@ def tree(tmp_path: Path) -> Path:
     starts = ("/run/systemd/transient", "/run/user", "/usr/lib/systemd/system", "/usr/local/lib", "/var/spool")
     for start in (unsaved.CGROUPS, *starts):
         (tmp_path / start[1:]).mkdir(parents=True)
+    (tmp_path / "proc/self").mkdir(parents=True)
+    (tmp_path / "proc/self/cgroup").write_text("0::/user.slice/user-606.slice/session-5.scope\n")
     _write(tmp_path, "etc/systemd/system/image.service")
     _write(tmp_path, "etc/cron.daily/image")
     _write(tmp_path, "home/image.txt")
     (tmp_path / unsaved.MARK[1:]).mkdir(parents=True)
     time.sleep(0.05)  # the change time of a file has the granularity of the kernel's clock
     for left_out in (
+        *("var/lib/fwupd/metadata/x", "sys/fs/cgroup/user.slice/user-606.slice/user@606.service/cgroup.procs"),
         *("root/.nuget/v3-cache/x", "etc/systemd/system/multi-user.target.wants/lima-guestagent.service"),
         *("etc/hosts", "etc/systemd/system/lima-guestagent.service", "usr/bin/tool", "usr/local/lib/python3/x.py"),
         *("mnt/lima-cidata/user-data", "workspace/a.txt", "workspace/node_modules/a\\b", "var/lib/dpkg/status"),
@@ -668,7 +671,7 @@ def tree(tmp_path: Path) -> Path:
     return tmp_path
 
 
-ROOTS = unsaved.ROOT_SLICE.removeprefix(unsaved.CGROUPS + "/")
+USERS = ("user.slice/user-0.slice", "user.slice/user-1001.slice/user@1001.service/app.slice/x.service")
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the Linux work VM, with GNU find")
 
 
@@ -713,6 +716,7 @@ def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: 
         *("etc/crontab", "etc/init.d/mine", "var/spool/cron/crontabs/root", "etc/systemd/user/mine.timer"),
         *("run/systemd/system/mine.service", "run/systemd/transient/run-r1.scope"),
         *("run/systemd/transient/run-r1.timer", "run/systemd/transient/session-c1.scope"),
+        *("run/systemd/transient/session-6.scope", "run/systemd/transient/session-55.scope"),
         *("run/user/0/systemd/transient/run-r1.service", "etc/cron.d/netplan-backup", "etc/cron.d/workvm-mine"),
         *("etc/systemd/system/netplan-export.service", "run/systemd/system/netplan-mine.service"),
         *("etc/systemd/system/lima-mine.service", "etc/systemd/system/x.service.d/10-netplan.conf"),
@@ -725,7 +729,7 @@ def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: 
         (tree / linked).symlink_to("/usr/bin/tool")
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", linked
         (tree / linked).unlink()
-    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope", ROOTS):
+    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope", *USERS):
         cgroup = tree / unsaved.CGROUPS[1:] / running
         cgroup.mkdir(parents=True)
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use"
@@ -759,8 +763,8 @@ def test_the_listing_of_what_the_pack_left_out(tree: Path) -> None:
 def test_the_looks_start_only_where_every_image_has_a_directory() -> None:
     """`find` fails for a start that does not exist, which would keep every VM; it takes an option only after them."""
     argv = unsaved.first_argv()
-    assert argv[:5] == ["sudo", "-n", "env", "LC_ALL=C", "find"]
-    assert argv[5 : argv.index("-ignore_readdir_race")] == [
+    assert argv[:8] == ["sudo", "-n", "env", "LC_ALL=C", "/bin/sh", "-c", unsaved.FIRST_LOOK, "/proc/self/cgroup"]
+    assert argv[8 : argv.index("-ignore_readdir_race")] == [
         *("/sys/fs/cgroup", "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
         "/workspace",
     ]
