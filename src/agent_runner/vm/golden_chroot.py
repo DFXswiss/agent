@@ -38,7 +38,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm import golden
@@ -61,6 +61,7 @@ LARGEST_UID = 65533
 Shell = Callable[[list[str], float], tuple[int, str]]
 """Run an argument list as root in the build VM within a time in seconds: `(exit code, standard output)`."""
 Announce = Callable[[str, dict[str, str | int | bool]], None]
+T = TypeVar("T")  # not the 3.12 form `def f[T]`: the package supports Python 3.11 (CONTRIBUTING.md)
 
 
 @dataclass(frozen=True)
@@ -76,12 +77,13 @@ class Built:
 
 
 def built(text: str, max_bytes: int = MAX_IMAGE_BYTES) -> Built:
-    """The image the phase `close` names on its last line; `golden_chroot_failed` `close` for anything else, a digest
-    out of form, or a size of 0 or above `max_bytes`."""
+    """The image the phase `close` names on its last line; `golden_chroot_failed` `close` for anything else (a line that
+    is no JSON or nested too deep for the decoder, which raises `RecursionError`), a digest out of form, or a size of 0
+    or above `max_bytes`."""
     lines = text.strip().splitlines()
     try:
         found = json.loads(lines[-1]) if lines else None
-    except ValueError:
+    except (ValueError, RecursionError):
         found = None
     if not isinstance(found, dict) or set(found) != {"sha256", "size_bytes"}:
         raise RunnerError("golden_chroot_failed", "close")
@@ -127,7 +129,7 @@ class ChrootBuilder:
         """One call of the builder and its standard output (`_read`)."""
         return self._read(name, phase, timeout, str)
 
-    def _read[T](self, name: str, phase: list[str], timeout: float, read: Callable[[str], T]) -> T:
+    def _read(self, name: str, phase: list[str], timeout: float, read: Callable[[str], T]) -> T:
         """One call of the builder, its output read by `read` before the phase counts as done: its time in `steps` and
         `image.step`; a failed call, a shell that cannot run it (a timeout, a broken transport: any `Exception`, as the
         Lima shell turns a timeout into a failed call) or an output `read` refuses announce `image.failed step=<name>`
