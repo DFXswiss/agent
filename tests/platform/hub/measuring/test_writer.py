@@ -60,6 +60,15 @@ def test_a_row_renewed_on_develop_meanwhile_stays_and_is_named() -> None:
     assert github.pulls[0]["body"] == "newer: ['a']"
 
 
+def test_a_row_only_an_entry_has_gets_a_line_where_the_list_has_entries() -> None:
+    new = Change(A.list, "c", "c,0,0,", "c,1,2,pass")
+    entered = {**FILES, f"{TESTS.removesuffix('.csv')}/README.md": "What these files are."}
+    for files, lines in ((entered, RUNS + "c,1,2,pass\n"), (FILES, RUNS)):
+        github = GitHub(files)
+        write(github, B, new)
+        assert github.branch().files[TESTS] == lines.replace("b,pass", "b,fail")
+
+
 def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() -> None:
     github = GitHub(FILES)
     write(github, A)

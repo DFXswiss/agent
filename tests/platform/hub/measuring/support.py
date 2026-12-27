@@ -113,7 +113,11 @@ class GitHub:
             verification = {"verified": commit not in self.unverified}
             return found({"tree": {"sha": self._tree(self.commits[commit].files)}, "verification": verification})
         if rest.startswith("contents/"):
-            text = self.commits[params["ref"]].files[rest.removeprefix("contents/")]
+            files, path = self.commits[params["ref"]].files, rest.removeprefix("contents/")
+            if path not in files:
+                below = [{"path": name} for name in files if name.startswith(f"{path}/")]
+                return found(below) if below else SimpleNamespace(status=404, data={})
+            text = files[path]
             return found({"sha": base64.urlsafe_b64encode(text.encode()).decode()})
         if rest.startswith("git/blobs/"):
             text = base64.urlsafe_b64decode(rest.removeprefix("git/blobs/")).decode()

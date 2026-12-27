@@ -106,6 +106,11 @@ class Repository:
         except (binascii.Error, UnicodeDecodeError) as error:
             raise NotWritten("list_unreadable") from error
 
+    def _has_entries(self, path: str, ref: str) -> bool:
+        """Whether the list has the folder of its entries (ADR-3245)."""
+        folder = path.removesuffix(".csv")
+        return self._ask("entries", "GET", f"contents/{folder}", missing=True, params={"ref": ref}) is not None
+
     def standing(self) -> Standing:
         base = self._head(BASE)
         if base is None:
@@ -118,7 +123,8 @@ class Repository:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
         files, newer = [], {}
         for path, lines in changes.items():
-            carried = carry(self._text(path, standing.base), lines)
+            entries = self._has_entries(path, standing.base)
+            carried = carry(self._text(path, standing.base), lines, entries=entries)
             newer[path] = carried.newer
             files.append({"path": path, "mode": "100644", "type": "blob", "content": carried.text})
         if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
