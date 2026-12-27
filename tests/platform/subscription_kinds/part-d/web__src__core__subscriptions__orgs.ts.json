@@ -3,6 +3,7 @@
   "why": "The answer holds the records of one kind in a field of its own.",
   "found": {
     "alias": 1,
+    "value": 2,
     "term": 3
   }
 }

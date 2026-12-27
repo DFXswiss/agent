@@ -14,7 +14,7 @@ Status: Accepted (2026-12-27).
 - Owner order of 2026-12-27 ([E-100](../KONZEPT.md#e-100)): the subscriptions of all agent programs are treated the same in every part of the platform.
   No path, right, limit, state, text or figure may exist for one and not the other, and a technical difference of a provider is hidden behind the same commands, routes, states and screens.
 - [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) already said on 2026-12-14 that the second program runs exactly like the first.
-  Nothing checked it: at the start of this change about 580 places in 130 files of the platform's code named or singled out a kind.
+  Nothing checked it: at the start of this change about 640 places in 138 files of the platform's code named or singled out a kind.
 - Every feature was built for the first kind and the second was added later, each time by a new branch, a new query or a second test.
 
 ## Decision
@@ -31,7 +31,9 @@ Status: Accepted (2026-12-27).
    `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest` and `web/src`.
    It finds a kind in a string, in SQL text, in a catalog key or as an object key; a kind put together from its parts; a constant or alias that holds some but not all kinds, through imports; and a comparison with the family, program or agent name of some kinds.
    It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
-   A constant that holds every kind is no finding, and becomes one as soon as the registry grows.
+   It finds the name of one provider as a fixed value as well: in a list of allowed values (`Literal`, a union of texts, the choices of a command), as a default (of an argument, a class field, an option, a lookup, `or`, a conditional expression) and, in the web, as a field (`provider: 'claude'`).
+   An object of the web whose keys are all providers is a table of providers, with or without quotes; the colour `claude` of a theme is none.
+   A constant, a list or a table keyed by provider names that holds every kind is no finding, and becomes one as soon as the registry grows.
 4. **Excluded by rule, never by an entry.**
    Applied SQL migrations, raise files and records of contract changes are immutable history; generated files follow their source; `contracts/` and its shipped copies have to list the values of a schema.
    Comments and docstrings decide nothing.
@@ -45,13 +47,14 @@ Status: Accepted (2026-12-27).
    `test_subscription_kinds_ceiling.py` compares the list with the one of the merge base: no entry may be raised.
    A file the base does not list takes only what other entries give up, so a renamed or split file keeps its places and anything beyond fails even though it is listed.
    There is no total in the list, so two repairs of different files never change the same line.
-   The list is empty when the order is carried out.
+   The list is empty when the order is carried out, and from then on every new exception fails; only a base without the check, where the list begins, is not compared.
 6. **It runs in `make platform-lint`.**
    The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
-   A run takes about 8 s on one core.
+   A run takes about 10 s on one core.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.
    Where the code does not treat every kind alike yet, the other kinds are strict expected failures that name who repairs it; the repair makes them pass, which fails the run until the exception is deleted.
+   Such a test names the exact outcome of a kind that is still treated apart (`outcome`), and only that one is expected: a broken fixture or another refusal fails the run.
    Nobody writes a second test for another kind.
 
 ## A third provider
@@ -74,6 +77,9 @@ The review looks for these:
 - a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
 - a query without a condition on the kind that serves one kind only through its joins, and what applied migrations left in the database;
 - a neutral name for one kind (`FIRST_PROGRAM_API = 6`), and an import re-exported under another name;
+- the name of one provider that a constant only declares (`FIRST_FAMILY = 'claude'`): a provider's own module has to state its name, so the check finds the uses of the constant and not its declaration;
+- such a name as a positional argument (`useState('claude')`), as a returned value, inside a longer text such as SQL or a command line, as an attribute of a web element (`look="claude"`), and in Python as a field or a keyword (`{"family": "openai"}`), which a provider's own module writes as well;
+- a table with a key for one provider among other keys, and one that has every provider today beside the registry (`PROVIDERS` in `web/src/core/subscriptions/subscriptions.ts`), which the check finds only once a third provider is registered;
 - a difference between two schemas in `contracts/`, or between two provider modules that both answer the call;
 - a single API key kind: the order is about subscriptions, so the scan leaves these alone.
 

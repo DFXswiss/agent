@@ -2,6 +2,7 @@
   "source": "src/agent_runner/model/access.py",
   "why": "The upstream and the kinds of an access are chosen by comparing with one provider.",
   "found": {
-    "provider": 4
+    "provider": 4,
+    "value": 1
   }
 }

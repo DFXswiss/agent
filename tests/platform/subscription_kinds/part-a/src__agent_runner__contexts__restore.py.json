@@ -2,6 +2,7 @@
   "source": "src/agent_runner/contexts/restore.py",
   "why": "A restore depends on one program instead of asking its adapter.",
   "found": {
-    "provider": 2
+    "provider": 2,
+    "value": 1
   }
 }

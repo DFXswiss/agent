@@ -2,6 +2,7 @@
   "source": "src/agent_guest/sandbox/selftest.py",
   "why": "The self test finds the program by comparing with one.",
   "found": {
-    "provider": 2
+    "provider": 2,
+    "value": 3
   }
 }

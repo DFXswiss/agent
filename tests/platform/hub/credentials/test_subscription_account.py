@@ -13,35 +13,39 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import each_kind, outcome
 
 ONE_ACCOUNT = each_kind(
     works="claude_subscription",
     because="part B: the upload of a login names its account for one kind only (credentials/routes.py)",
 )
 REF, OTHER = "a" * 64, "b" * 64
+UNNAMED = (400, {"error": "params_invalid"})
+"""The answer to an upload of a kind that may not name its account."""
 
 
-def _org_subscription(desk: Desk, owner: Actor, ref: str, kind: str, *, orgs: list[str], pool: bool = False) -> str:
-    """A further subscription of `owner` whose mirrored use names `orgs` and whose measured account is `ref`."""
+def _org_subscription(desk: Desk, ref: str, kind: str, *, orgs: list[str], pool: bool = False) -> str:
+    """A further subscription of the scene's organization whose mirrored use names `orgs` and whose measured account is
+    `ref`. An organization may own a further record of every kind (`credential_primary_check`), a person may not."""
+    owner = desk.scene.org
     record = uuid7()
     now = desk.hub.clock()
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
-            (record, owner.id, kind, secrets.token_bytes(32), secrets.token_bytes(64), now, now),
+            " created_at, owner_kind, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, 'org', false)",
+            (record, owner, kind, secrets.token_bytes(32), secrets.token_bytes(64), now, now),
         )
         if orgs or pool:
             connection.execute(
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
-                (record, owner.id, pool, Jsonb(orgs), now),
+                (record, owner, pool, Jsonb(orgs), now),
             )
         connection.execute(
             "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
             " VALUES (%s, %s, %s, %s, 'measured')",
-            (record, owner.id, ref, now),
+            (record, owner, ref, now),
         )
     return record
 
@@ -69,9 +73,10 @@ def test_an_account_of_an_organization_subscription_is_refused_and_nothing_is_st
     desk: Desk, subscription_kind: str
 ) -> None:
     scene = desk.scene
-    _org_subscription(desk, scene.admin, REF, subscription_kind, orgs=[scene.org])
+    _org_subscription(desk, REF, subscription_kind, orgs=[scene.org])
     response = _upload(desk, scene.writer, REF, subscription_kind)
-    assert (response.status_code, response.json()) == (409, {"error": "subscription_duplicate_account"})
+    refused = (409, {"error": "subscription_duplicate_account"})
+    outcome((response.status_code, response.json()), refused, apart=UNNAMED)
     assert desk.stored(scene.writer, subscription_kind) == []
     assert _named(desk, scene.writer) == []
 
@@ -79,9 +84,9 @@ def test_an_account_of_an_organization_subscription_is_refused_and_nothing_is_st
 @ONE_ACCOUNT
 def test_another_account_is_stored_and_named_as_before(desk: Desk, subscription_kind: str) -> None:
     scene = desk.scene
-    _org_subscription(desk, scene.admin, REF, subscription_kind, orgs=[scene.org])
+    _org_subscription(desk, REF, subscription_kind, orgs=[scene.org])
     response = _upload(desk, scene.writer, OTHER, subscription_kind)
-    assert (response.status_code, response.json()) == (200, {"version": 1})
+    outcome((response.status_code, response.json()), (200, {"version": 1}), apart=UNNAMED)
     assert _named(desk, scene.writer) == [(OTHER, "upload")]
     # a write without a reference (an older client) forgets the naming until the next measurement
     assert _upload(desk, scene.writer, None, subscription_kind, version=2).status_code == 200
@@ -92,11 +97,12 @@ def test_another_account_is_stored_and_named_as_before(desk: Desk, subscription_
 def test_only_a_subscription_of_one_of_the_owners_organizations_counts(desk: Desk, subscription_kind: str) -> None:
     scene = desk.scene
     # the stranger is no member of the scene's organization
-    _org_subscription(desk, scene.admin, REF, subscription_kind, orgs=[scene.org])
-    assert _upload(desk, scene.stranger, REF, subscription_kind).status_code == 200
+    _org_subscription(desk, REF, subscription_kind, orgs=[scene.org])
+    response = _upload(desk, scene.stranger, REF, subscription_kind)
+    outcome((response.status_code, response.json()), (200, {"version": 1}), apart=UNNAMED)
     # measured only, or only the operator's pool: no organization's subscription
-    _org_subscription(desk, scene.admin, OTHER, subscription_kind, orgs=[])
-    _org_subscription(desk, scene.reader, OTHER, subscription_kind, orgs=[], pool=True)
+    _org_subscription(desk, OTHER, subscription_kind, orgs=[])
+    _org_subscription(desk, OTHER, subscription_kind, orgs=[], pool=True)
     assert _upload(desk, scene.writer, OTHER, subscription_kind).status_code == 200
     # the owner's own primary record never counts against itself
     assert _upload(desk, scene.writer, OTHER, subscription_kind, version=2).status_code == 200
@@ -104,5 +110,5 @@ def test_only_a_subscription_of_one_of_the_owners_organizations_counts(desk: Des
 
 def test_the_reference_belongs_to_the_subscription_kind_only(desk: Desk) -> None:
     response = _upload(desk, desk.scene.writer, REF, "github")
-    assert (response.status_code, response.json()) == (400, {"error": "params_invalid"})
+    assert (response.status_code, response.json()) == UNNAMED
     assert desk.stored(desk.scene.writer) == []

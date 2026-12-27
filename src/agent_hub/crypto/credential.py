@@ -44,8 +44,8 @@ KINDS = (
         "telegram_bot",
     }
 )
-"""The record kinds sealed under the owner's `CK`. The subscription login and the API key of every provider come from the
-registry of the subscription kinds (ADR-3383), so the same devices read the records of each provider (ADR-1027,
+"""The record kinds sealed under the owner's `CK`. The subscription login and the API key of every provider come from
+the registry of the subscription kinds (ADR-3383), so the same devices read the records of each provider (ADR-1027,
 ADR-538)."""
 MAX_CT_BYTES = 1024 * 1024
 """No own limit in the specification; bounded by the signed request body limit of 03-api.md section 1."""

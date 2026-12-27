@@ -8,6 +8,8 @@ script scans the platform's code (`ROOTS`) for everything else that names or sin
 - `alias`: a use of a constant that holds some of the registered kinds, but not all of them, also through imports;
 - `provider`: a comparison with the family, the agent program or the agent name of some kinds, but not of all, and a
   table with such keys;
+- `value`: such a name in a list of allowed values (`Literal`, a union of texts, the choices of a command), as a default
+  (of an argument, a class field, an option, a lookup, `or`, a conditional expression) or, in a script, as a field;
 - `term`: a code or field name that means one kind (`first_program_only`, `program_records`);
 - `text`: a text that calls a kind "first program", "second program" or "program record".
 
@@ -67,6 +69,9 @@ FIELDS = ("kind", "family", "program", "agent", "api_key_kind", "name")
 KIND = re.compile(r"[a-z]+(?:_[a-z]+)*_subscription")
 """The form of a kind: the scan finds a kind put together from its parts by its ending."""
 PROVIDER_FIELDS = ("family", "program", "agent")
+OTHER_PROVIDERS = frozenset({"google", "openrouter", "antigravity-cli", "agy"})
+"""The providers without a registered kind. An object of a script is a table of providers when each of its keys is
+one of them or of the registry; the colour `claude` of a theme makes none."""
 
 TERM = re.compile(
     r"(?<![a-z])(?:first|second)_program|(?<![a-z])program_records?(?![a-z])|(?<![a-z])org_program(?![a-z])"
@@ -79,11 +84,13 @@ TEXT = re.compile(
 )
 STATEMENT = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b")
 """A whole SQL statement: naming the kind there is the finding, and running the statement is none of its own."""
-SHAPES = ("kind", "built", "alias", "provider", "term", "text")
+SHAPES = ("kind", "built", "alias", "provider", "value", "term", "text")
 """The shapes of a finding (module docstring), which an entry of the allow-list counts."""
 HISTORY = ("/migrations/", "/runner_raises/", "/contract_changes/")
 """Folders of files that are never changed after their merge."""
 GENERATED = re.compile(r"generated[^\n]{0,40}do not edit", re.IGNORECASE)
+LOOKUPS = {"get": 2, "pop": 2, "setdefault": 2, "getattr": 3}
+"""The calls whose last argument is a default, with their number of arguments then."""
 WRAPPERS = frozenset({"frozenset", "set", "tuple", "list", "sorted", "dict", "MappingProxyType"})
 
 
@@ -180,7 +187,7 @@ def relevant(
     a term or a word for one kind, and those that name a constant holding one. `holders` gives the constants of some
     modules that name a kind or a provider."""
     marks = "|".join(re.escape(mark) for mark in registry.marks)
-    seed = re.compile(rf"_subscription\b|['\"`](?:{marks})['\"`]|{TERM.pattern}")
+    seed = re.compile(rf"_subscription\b|['\"`](?:{marks})['\"`]|\b(?:{marks}):|{TERM.pattern}")
     chosen = {name for name, text in texts.items() if seed.search(text) or TEXT.search(text)}
     words = {name: frozenset(re.findall(r"[\w$]+", text)) for name, text in texts.items() if name not in chosen}
     known: set[str] = set()
@@ -336,6 +343,7 @@ class PythonScan:
             target = node.targets[0] if isinstance(node, ast.Assign) else node.target
             where = ",".join(name.id for name in ast.walk(target) if isinstance(name, ast.Name))
         self.judge(node, where)
+        self.judge_values(node, where)
         if isinstance(node, ast.Import | ast.ImportFrom):
             return
         for child in ast.iter_child_nodes(node):
@@ -363,10 +371,52 @@ class PythonScan:
             keys = [self.python.strings(self.module, key) for key in node.keys if key is not None]
             self.provider(node, where, frozenset[str]().union(*keys))
 
-    def provider(self, node: ast.AST, where: str, values: frozenset[str]) -> None:
+    def judge_values(self, node: ast.AST, where: str) -> None:
+        """The names of providers `node` fixes: allowed values and defaults."""
+        for value in listed_values(node):
+            self.provider(value, where, self.python.strings(self.module, value), "value")
+        for value in defaults(node):
+            if isinstance(value, ast.Constant | ast.Name | ast.Attribute):
+                names = self.python.strings(self.module, value)
+                if len(names) == 1:  # a name, not a table or a command line that holds it
+                    self.provider(value, where, names, "value")
+
+    def provider(self, node: ast.AST, where: str, values: frozenset[str], shape: str = "provider") -> None:
         kinds = self.registry.providers(values)
         if self.registry.some(kinds):
-            self.add(node, where, "provider", self.registry.shown(values))
+            self.add(node, where, shape, self.registry.shown(values))
+
+
+def called(node: ast.expr) -> str:
+    """The last name of what is called or subscribed: `get` of `row.get`."""
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+
+
+def listed_values(node: ast.AST) -> Iterator[ast.expr]:
+    """The expressions of `node` that list the values allowed: the texts of a `Literal` and the choices of a command."""
+    if isinstance(node, ast.Subscript) and called(node.value) == "Literal":
+        yield node.slice
+    elif isinstance(node, ast.Call):
+        yield from (keyword.value for keyword in node.keywords if keyword.arg == "choices")
+
+
+def defaults(node: ast.AST) -> Iterator[ast.expr]:
+    """The expressions of `node` that stand in for a missing value: the default of an argument, a class field, an
+    option or a lookup, the sides of an `or` and the branches of a conditional expression."""
+    if isinstance(node, ast.arguments):
+        yield from (value for value in (*node.defaults, *node.kw_defaults) if value is not None)
+    elif isinstance(node, ast.ClassDef):
+        for statement in node.body:
+            if isinstance(statement, ast.Assign | ast.AnnAssign) and statement.value is not None:
+                yield statement.value
+    elif isinstance(node, ast.BoolOp) and isinstance(node.op, ast.Or):
+        yield from node.values
+    elif isinstance(node, ast.IfExp):
+        yield from (node.body, node.orelse)
+    elif isinstance(node, ast.Call):
+        if len(node.args) == LOOKUPS.get(called(node.func)):
+            yield node.args[-1]
+        yield from (keyword.value for keyword in node.keywords if keyword.arg == "default")
 
 
 def texts_of(registry: Registry, text: str) -> Iterator[tuple[str, str]]:
@@ -458,6 +508,56 @@ class Script:
 
     def line(self, offset: int) -> int:
         return self.code.count("\n", 0, offset) + 1
+
+    def near(self, index: int, count: int) -> list[str]:
+        """The texts of `count` tokens from `index` on, empty beyond the ends."""
+        size = len(self.tokens)
+        return [self.tokens[at].text if 0 <= at < size else "" for at in range(index, index + count)]
+
+    def fixed(self, index: int) -> bool:
+        """Whether the token is the whole value of a field, a type, a branch or a default (`??`, `||`, `= value` of an
+        argument), but no part of a union (`unions`) and no value of a constant or of an attribute."""
+        *start, first, before = self.near(index - 6, 6)
+        [after] = self.near(index + 1, 1)
+        if after in {"|", ".", "(", "["} or (after == ":" and before != "?"):
+            return False
+        if before == "=":
+            # `name = value` or `name: Type = value`, with what stands before the name
+            opener = start[-3] if start[-1] == ":" else start[-1]
+            return first != "" and opener in {"(", ",", "{", "type"}
+        return before in {":", "?"} or (first, before) == ("|", "|")
+
+    def asked(self, index: int) -> bool:
+        """Whether the token is a named list that is asked for a value (`NAMES.includes(...)`)."""
+        return self.near(index + 1, 3) == [".", "includes", "("]
+
+    def unions(self) -> Iterator[tuple[int, frozenset[str]]]:
+        """The types that list texts (`'a' | 'b'`), with their place."""
+        at, size = 0, len(self.tokens)
+        while at < size:
+            end = at
+            while end + 2 < size and self.near(end + 1, 1) == ["|"] and self.tokens[end + 2].form == "string":
+                end += 2
+            texts = frozenset(token.value for token in self.tokens[at : end + 1 : 2])
+            sign, following = self.near(end + 1, 2)
+            if self.tokens[at].form == "string" and (end > at or (sign == "|" and following not in {"|", ""})):
+                yield self.tokens[at].start, texts
+            at = end + 1
+
+    def objects(self) -> Iterator[tuple[int, frozenset[str]]]:
+        """The keys written as `key: value` of every pair of braces that has some, with its place."""
+        stack: list[tuple[str, int, set[str]]] = []
+        for index, token in enumerate(self.tokens):
+            if token.text in {"(", "[", "{"}:
+                stack.append((token.text, token.start, set()))
+            elif token.text in {")", "]", "}"} and stack:
+                _, start, keys = stack.pop()
+                if keys:
+                    yield start, frozenset(keys)
+            elif stack and stack[-1][0] == "{" and token.form in {"name", "string"}:
+                [before], [after] = self.near(index - 1, 1), self.near(index + 1, 1)
+                if before in {"{", ","} and after == ":":
+                    stack[-1][2].add(token.value)
 
     def constant(self, name: str) -> list[Token] | None:
         """The tokens of the value of a top-level constant, None for a function or no constant."""
@@ -558,14 +658,8 @@ class Scripts:
                 return self.held(self.resolve(source, path), token.text) if path is not None else frozenset()
             return self.held(source, token.text)
 
-        for match in registry.pattern.finditer(script.code):
-            add(match.start(), "kind", match.group(0))
-        for pattern, shape in ((TERM, "term"), (TEXT, "text")):
-            for match in pattern.finditer(script.code):
-                add(match.start(), shape, match.group(0) if shape == "term" else match.group(0).lower())
-        for match in re.finditer(r"\}_subscription\b", script.code):
-            add(match.start(), "built", "_subscription")
-
+        for place in (*words_of(registry, script.code), *lists_of(registry, script)):
+            add(*place)
         padded: list[Token | None] = [None, None, *script.tokens, None, None]
         for index, token in enumerate(script.tokens, start=2):
             first, before, after = padded[index - 2], padded[index - 1], padded[index + 1]
@@ -577,11 +671,37 @@ class Scripts:
             signs = {side.text for side in (before, after) if side is not None}
             if signs & {"===", "!==", "==", "!=", "case"} and registry.some(registry.providers(held)):
                 add(token.start, "provider", registry.shown(held))
-        for match in re.finditer(r"\[([^\[\]]*)\](?: as const)?\)?\.includes\(", script.code):
-            listed = {token.value for token in tokens_of(match.group(1)) if token.form == "string"}
-            if registry.some(registry.providers(listed)):
-                add(match.start(), "provider", registry.shown(listed))
+            elif len(held) == 1 and script.fixed(index - 2) and registry.some(registry.providers(held)):
+                add(token.start, "value", registry.shown(held))
+            elif script.asked(index - 2) and registry.some(registry.providers(held)):
+                add(token.start, "provider", registry.shown(held))
         return found
+
+
+def words_of(registry: Registry, code: str) -> Iterator[tuple[int, str, str]]:
+    """The kinds, terms and words for one kind in the code of a script: place, shape and what stands there."""
+    for match in registry.pattern.finditer(code):
+        yield match.start(), "kind", match.group(0)
+    for match in TERM.finditer(code):
+        yield match.start(), "term", match.group(0)
+    for match in TEXT.finditer(code):
+        yield match.start(), "text", match.group(0).lower()
+    for match in re.finditer(r"\}_subscription\b", code):
+        yield match.start(), "built", "_subscription"
+
+
+def lists_of(registry: Registry, script: Script) -> Iterator[tuple[int, str, str]]:
+    """The tables, types and lists of a script that name some providers, but not all: place, shape and names."""
+    listed = [
+        (start, "provider", keys) for start, keys in script.objects() if keys <= registry.marks.keys() | OTHER_PROVIDERS
+    ]
+    listed += [(start, "value", texts) for start, texts in script.unions()]
+    for match in re.finditer(r"\[([^\[\]]*)\](?: as const)?\)?\.includes\(", script.code):
+        texts = frozenset(token.value for token in tokens_of(match.group(1)) if token.form == "string")
+        listed.append((match.start(), "provider", texts))
+    for start, shape, names in listed:
+        if registry.some(registry.providers(names)):
+            yield start, shape, registry.shown(names)
 
 
 # --- catalogs and other texts -----------------------------------------------------------------------------------------

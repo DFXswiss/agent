@@ -18,7 +18,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
 from tests.platform.hub.tasks.support import Desk, hints
-from tests.platform.kind_cases import cases, each_kind
+from tests.platform.kind_cases import cases, each_kind, outcome
 
 REASON = "model_access_unavailable"
 WORKS, WHY = "claude_subscription", "part A: a session waits only for a login of one kind (sessions/model_retry.py)"
@@ -67,7 +67,7 @@ def _failed(desk: Desk) -> tuple[str, str]:
 def test_a_stored_model_credential_continues_the_task(desk: Desk, published: MemoryPublisher, kind: str) -> None:
     task, first = _failed(desk)
     published.clear()
-    assert _store(desk, desk.scene.writer.id, kind) == 1
+    outcome(_store(desk, desk.scene.writer.id, kind), 1, apart=0)
     found = mains(desk, task)
     assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
     second = found[1][0]
@@ -97,8 +97,8 @@ def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: D
     _credential(desk, desk.scene.writer.id, subscription_kind, desk.hub.clock.advance(1))
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", REASON)
-    found = mains(desk, task)
-    assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
+    found = [(state, reason) for _, state, _, reason in mains(desk, task)]
+    outcome(found, [("failed", None), ("requested", REASON)], apart=[("failed", None)])
     assert desk.task(task)["state"] == "starting"
 
 
@@ -113,7 +113,8 @@ def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, subscrip
     desk.walk(first, "vm_assigning")
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", REASON)
-    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
+    state = (desk.task(task)["state"], desk.task(task)["state_reason"])
+    outcome(state, ("scheduling", "recovering"), apart=("failed", REASON))
     assert desk.rows(
         "SELECT recovery_cause, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1)"
         " FROM hub.session s WHERE s.task_id = %s AND s.recovery_of = %s",

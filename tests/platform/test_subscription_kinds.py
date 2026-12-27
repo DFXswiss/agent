@@ -293,6 +293,49 @@ def name() -> str:
     ]
 
 
+def test_a_provider_as_an_allowed_value_or_a_default_is_found(tmp_path: Path) -> None:
+    code = """
+import typing
+from typing import Literal
+
+ONE = "claude"
+ARGV = ("claude", "login")
+
+
+class Body:
+    family: Literal["openai", "google"] | None = None
+    program: typing.Literal["claude", "codex"]
+    agent: str = ONE
+    argv: tuple[str, ...] = ARGV
+
+
+def options(parser: object, row: dict[str, str], name: str = ONE, *, last: str = "codex", none: str) -> object:
+    parser.add_argument("--family", choices=["openai"], default="claude")
+    parser.add_argument("--agent", choices=("claude", "codex"), default=None)
+    return row.get("family", ONE), row.get(ONE), getattr(row, "family", "openai"), row.get("x", "google")
+
+
+def branch(name: str | None, both: bool) -> object:
+    return name or ONE, name and ONE, ONE if both else "google", [ONE] if both else name
+
+
+def of_a_provider_module() -> object:
+    return {"family": "openai"}, reading(family=ONE)
+"""
+    assert python(tmp_path, code) == [
+        "Body | value | claude",
+        "Body | value | openai",
+        "options | value | claude",
+        "options | value | codex",
+        "options | value | openai",
+        "options | value | claude",
+        "options | value | claude",
+        "options | value | openai",
+        "branch | value | claude",
+        "branch | value | claude",
+    ]
+
+
 def test_a_module_without_a_word_of_the_topic_is_not_parsed(tmp_path: Path) -> None:
     """The scan stays fast because it parses only what can hold a finding, also through a constant of another module."""
     names = 'WHICH = "claude_subscription"\n'
@@ -350,6 +393,47 @@ export const text = { key: 'second_program_full', de: 'Das zweite Agentenprogram
             "text | alias | MINE",
         ]
     )
+
+
+def test_a_provider_as_a_key_a_type_a_field_or_a_default_of_a_script_is_found(tmp_path: Path) -> None:
+    code = """import { FIRST, SOME } from './names';
+const WHOLE = { claude: { name: 'Claude' }, openai: { name: 'OpenAI' } };
+const PART = { claude: 1, google: 2, ...WHOLE };
+const THEME = { claude: '#d77757', text: '#ffffff' };
+export type Both = 'claude' | 'openai';
+export type Some = 'openai' | 'google';
+export type Mixed = 'openai' | string;
+type Only = 'claude';
+export interface Target { readonly program: 'openai'; }
+export const row = (item: Row) => ({ provider: item.provider ?? FIRST, id: item.id || 'codex' });
+export const pick = (both: boolean, picked: string) => (both ? picked : 'claude');
+export const names = (family: string, look: Look = 'claude', other = 'codex') => SOME.includes(family) ? FIRST : 'x';
+export const none = (a?: Row) => (a ? FIRST.length : FIRST[0]);
+const node = <Card look="claude" />;
+"""
+    names = "export const FIRST = 'claude';\nexport const SOME = ['claude', 'google'];\n"
+    assert sorted(script(tmp_path, code, names=names)) == sorted(
+        [
+            "PART | provider | claude",
+            "Some | value | openai",
+            "Mixed | value | openai",
+            "Only | value | claude",
+            "Target | value | openai",
+            "row | value | claude",
+            "row | value | codex",
+            "pick | value | claude",
+            "names | value | claude",
+            "names | value | codex",
+            "names | provider | claude",
+            "names | value | claude",
+        ]
+    )
+    # a table that is complete for two kinds is a finding as soon as there is a third
+    tree(tmp_path, {}, FIRST, SECOND, THIRD)
+    assert "web/src/rule.ts: WHOLE | provider | claude,openai" in found(tmp_path)
+    # an open brace and a file that ends early are read as well
+    assert script(tmp_path, "} const x = { claude: 1") == []
+    assert script(tmp_path, "type X = 'claude' |") == []
 
 
 def test_a_relative_import_is_resolved_like_the_compiler(tmp_path: Path) -> None:
@@ -415,7 +499,7 @@ HALF = CODE.replace('"claude_subscription")', "kind)")
 
 
 def entry(root: Path, **found: int) -> Path:
-    path = root / TOOL.ALLOW_LIST / "part-a" / str(TOOL.entry_name(RULE))
+    path = root / str(TOOL.ALLOW_LIST) / "part-a" / str(TOOL.entry_name(RULE))
     TOOL.write_entry(path, {"source": RULE, "why": "still there", "found": found})
     return path
 
@@ -543,12 +627,26 @@ def use(kind: str, family: str) -> bool:
             assert [entry.kind for entry in reader.load()] == list(kinds)
 
 
+def test_an_expected_failure_is_the_one_outcome_the_test_names() -> None:
+    kind_cases.outcome(200, 200, apart=400)
+    with pytest.raises(kind_cases.StillApartError, match="400 and not 200"):
+        kind_cases.outcome(400, 200, apart=400)
+    # any other outcome is an ordinary failure, which the expected failure does not cover
+    with pytest.raises(AssertionError):
+        kind_cases.outcome(500, 200, apart=400)
+    assert not issubclass(kind_cases.StillApartError, AssertionError)
+
+
 def test_an_exception_of_a_parametrised_test_names_who_repairs_it(tmp_path: Path) -> None:
     mark = kind_cases.each_kind(works=FIRST["kind"], because="part B: one login only").mark
     argument, cases = mark.args
     assert (mark.name, argument) == ("parametrize", "subscription_kind")
     [xfail] = cases[1].marks
-    assert xfail.kwargs == {"strict": True, "reason": "part B: one login only"}
+    assert xfail.kwargs == {
+        "strict": True,
+        "raises": kind_cases.StillApartError,
+        "reason": "part B: one login only",
+    }
     assert [case.id for case in kind_cases.each_kind().mark.args[1]] == list(kind_cases.KINDS)
     for works, because in ((None, "part A: x"), (FIRST["kind"], ""), (FIRST["kind"], "later")):
         with pytest.raises(ValueError, match="who repairs it"):
