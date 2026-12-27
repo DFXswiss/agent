@@ -7,6 +7,7 @@ r"""`agent-runner workvm install|status` and `workvm firewall render|check` (doc
 | `workvm unquota [--run \| --rollback]` | the homes from a volume with a quota to one without (`unquota`, root) |
 | `workvm firewall render [--egress utunN] [--bandwidth-mbit M]` | print the anchor text for the slot accounts |
 | `workvm firewall check` | compare the live filter with the rendered anchor; exit 1 on a problem |
+| `workvm prove` | the running daemon proves its boundary and starts a real work VM (`proof`, runner account) |
 | `workvm status` | slots, self mode and the boundary as in `check` (read-only) |
 | `workvm image build [--name NAME]` | build and register the work image (`image.Builder`, runner account) |
 | `workvm image list` | one fact per row of `runner.workvm_image` |
@@ -205,6 +206,8 @@ def register(subparsers: Any) -> None:
     unq.set_defaults(handler=cmd_unquota)
     status = actions.add_parser("status", help="slots, self mode and the boundary (read-only)")
     status.set_defaults(handler=cmd_status)
+    prove = actions.add_parser("prove", help="let the running daemon check the boundary and start a real work VM")
+    prove.set_defaults(handler=cmd_prove)
     fw = actions.add_parser("firewall", help="render or check the pf anchor com.apple/000.agent.workvm")
     fw_actions = fw.add_subparsers(dest="workvm_firewall_command", metavar="ACTION", required=True)
     render = fw_actions.add_parser("render", help="print the anchor text for the slot accounts")
@@ -863,6 +866,21 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
     if with_volume and volume.without_entry(_fstab(machine)) != _fstab(machine):
         left.append("fstab")
     return left
+
+
+def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
+    """`runner.workvm.proof state=proven|failed cause=<proof.CAUSES|-> seconds=<n>`; exit 1 unless proven."""
+    from agent_runner.operations.cli import connect  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+    from agent_runner.workvm import proof  # noqa: PLC0415 - as above
+
+    config: Config = ctx.config(require=frozenset())
+    started = time.monotonic()
+    with vm_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
+        cause = proof.ask(conn, time.monotonic, time.sleep)
+    fact = {"state": "failed" if cause else "proven", "cause": cause or "-", "seconds": int(time.monotonic() - started)}
+    ctx.out.fact("workvm.proof", fact)
+    return EXIT_FAILURE if cause else EXIT_OK
 
 
 def _image_log(config: Config) -> Callable[[str], None]:
