@@ -7,7 +7,6 @@ In section 4 step 2 the queue and its required check are a ruleset of their own,
 In sections 4 and 5 the queue takes one entry at a time without batching, with a check timeout of 15 minutes.
 The workflow side - the trigger `merge_group` of `platform-pr-check`, the light jobs' condition and first step, and the canceller that leaves the queue's branches alone - is ADR-1458's, which reached `develop` first; sections 1 and 2 only restate it.
 Section 5 is withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"): the merge queue ruleset of `develop` is not applied, since it would also block a person's direct merge into `develop`, and no ruleset of `develop` requires a status check.
-Changed by the amendment of 2026-12-27 of ADR-1921 for the light checks alone: a ruleset of `develop` requires them, and the merge queue stays withdrawn.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
@@ -82,7 +81,6 @@ Since the owner's order of 2026-12-21 (ADR-1921 correction) no merge queue of `d
 
 Withdrawn by the owner's order of 2026-12-21 ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), "Correction of 2026-12-21 (owner order)"), in the owner's words: „das will ich nicht, ich habe diese pflicht prüfungen nie entschieden und nie gewollt, sofort entfernen“.
 Nobody creates the ruleset `develop merge queue` or any other ruleset of `develop` that requires a merge queue or a status check: a required merge queue makes GitHub refuse a direct merge into `develop`, also a person's merge by hand.
-Changed by the amendment of 2026-12-27 of ADR-1921: an administrator applies `runbooks/ci-rules/develop.json`, which requires the light checks; nobody creates a ruleset with a merge queue.
 The command and the web steps that created it are removed from this ADR; the git history of this file keeps them.
 The queue's settings were one entry at a time without batching (`max_entries_to_build`, `min_entries_to_merge` and `max_entries_to_merge` of 1) and a check timeout of 15 minutes.
 
@@ -113,4 +111,3 @@ Withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no merge que
 - **`static` as a second required check**: the gate starts it only for its paths, so a pull request without them could never enter the queue.
   Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): the gate now starts `static` for every pull request and the hub's merges require it, and `platform-static.yml` names `merge_group`.
   Since the correction of ADR-1921 of 2026-12-21 no branch rule of `develop` requires a check and the queue is not applied.
-  Changed by its amendment of 2026-12-27: the ruleset of `develop` requires both light checks once an administrator applied it, still without the queue.

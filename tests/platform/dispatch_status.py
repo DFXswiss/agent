@@ -329,6 +329,10 @@ LISTS_STEP = "The two lists of the release gate"
 commit statuses of their own, on a push to develop as well: a verdict, not the result of a run, so it is none of
 `STEPS`; tests/platform/test_list_checks.py runs its script."""
 
+LISTS_CONDITION = "${{ !cancelled() && steps.static.outcome == 'success' }}"
+"""Its condition: also after a failed consistency test, and never unless the static checks passed, which run only after
+the fail-closed head check (ADR-902)."""
+
 LISTS_CONTEXTS = ("heavy results check", "response times check")
 """The contexts it posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
 

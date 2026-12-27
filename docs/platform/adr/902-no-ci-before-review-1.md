@@ -13,7 +13,7 @@ the runs it reads, one canceller run per push).
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` names the same `merge_group` trigger, and the gate dispatches it for every pull request.
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so the `merge_group` trigger stays dormant.
-By the [ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) the ruleset of `develop` requires the commit statuses of the dispatched light runs once an administrator applied it.
+By the [ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) the light checks of a pull request no task leads start without a Review 1, and no ruleset of `develop` requires a check.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and the merge of the release pull request `staging` -> `main` has
 conditions of its own.
@@ -26,6 +26,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
+Amended by [ADR-2559, amendment "both lists are judged early"](2559-releases-need-fresh-results-of-the-heavy-tests.md): the step of the two lists in `platform tests` runs after a failed consistency test too, only when the static checks passed, which never run after a failed head check.
 Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
@@ -441,7 +442,7 @@ open pull request by head repository, branch and SHA) and change only their two 
   `static` keep working (the dispatched run's check runs land on the head commit); a rule that requires a check of
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
   Corrected later: GitHub does not count the check runs of a dispatched run for a required check ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)), so a rule that names `check` or `static` blocks every pull request.
-  The rule of `develop` requires the commit statuses of the dispatched runs instead ([ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
+  No ruleset of `develop` requires a check, so the commit statuses of the dispatched runs only show the result there ([ADR-1921, amendment on the merges into develop](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
 

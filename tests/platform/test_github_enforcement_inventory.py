@@ -249,8 +249,8 @@ def test_without_the_hub_app_and_the_outage_team_the_plan_is_blocked() -> None:
     assert {"hub_app_missing", "outage_team_missing"} <= codes(snapshot_of({}), target)
     assert m.plan(["agent"], None, TEAM)[-1].startswith("# BLOCKED")
     planned = "\n".join(m.plan(["agent"], HUB_APP, TEAM))
-    assert "# agent: no merge queue and no required check on develop (ADR-1921 correction of 2026-12-21)" in planned
-    assert "merge_queue" not in planned  # the owner's order of 2026-12-21: nothing plans a queue or a required check
+    assert "# agent: no merge queue and no required check on develop or staging" in planned
+    assert "merge_queue" not in planned
     assert "required_status_checks" not in planned
 
 

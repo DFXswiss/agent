@@ -1499,9 +1499,25 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     for index, step in enumerate(steps[1:], start=1):
         if index == len(steps) - 1 and final is not None and step == final:
             continue
+        if _lists_step(where, steps, index):
+            continue
         if "if" in step and runs_after_failure(step["if"]):
             found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
+
+
+def _lists_step(where: str, steps: list[dict[str, Any]], index: int) -> bool:
+    """Whether this is the step of the two lists (ADR-2559, amendment of 2026-12-27) in its one place, with exactly its
+    condition. That condition needs the static checks to have passed, and they have no condition of their own, so none
+    of this runs after a failed head check."""
+    step, static = steps[index], [step for step in steps[:index] if step.get("id") == "static"]
+    return (
+        where == "platform-pr-check.yml/platform"
+        and index == len(steps) - 3
+        and step.get("name") == dispatch_status.LISTS_STEP
+        and step.get("if") == dispatch_status.LISTS_CONDITION
+        and [set(checks) for checks in static] == [{"name", "id", "run"}]
+    )
 
 
 def _light_final(where: str) -> dict[str, Any] | None:
@@ -1523,6 +1539,33 @@ FINAL_STEP_EDITS: tuple[tuple[str, Any], ...] = (
 )
 """Changes of the one step a light job may run after a failure (ADR-2111): each is a breach, since the step is allowed
 only exactly as pinned and only as the last step."""
+
+
+def _of(steps: list[dict[str, Any]], key: str, value: str) -> dict[str, Any]:
+    [found] = [step for step in steps if step.get(key) == value]
+    return found
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda steps: steps[-3].update({"if": "${{ !cancelled() }}"}),
+        lambda steps: steps[-3].update({"name": "other"}),
+        lambda steps: steps.insert(1, steps.pop(-3)),
+        lambda steps: _of(steps, "id", "static").update({"if": "always()"}),
+        lambda steps: _of(steps, "id", "static").update({"continue-on-error": True}),
+        lambda steps: steps.insert(1, {"id": "static", "run": "true"}),
+    ],
+    ids=["any-failure", "other-step", "before-the-checks", "static-always", "static-may-fail", "two-static"],
+)
+def test_the_step_of_the_two_lists_runs_after_a_failed_test_only_exactly_as_pinned(edit: Any) -> None:
+    workflows = committed()
+    where = "platform-pr-check.yml/platform"
+    job = workflows["platform-pr-check.yml"]["jobs"]["platform"]
+    assert job["steps"][-3]["name"] == dispatch_status.LISTS_STEP
+    assert _light_job_breaches(where, job, light_condition(where)) == []
+    edit(job["steps"])
+    assert any("runs after a failure" in line for line in _light_job_breaches(where, job, light_condition(where)))
 
 
 @pytest.mark.parametrize(("name", "job"), sorted(LIGHT_JOBS & set(dispatch_status.LIGHT_CONTEXTS)))

@@ -1,7 +1,7 @@
 {
-  "name": "develop light checks on the current head",
+  "name": "develop: withdrawn, GitHub never holds the owner's merge by hand (ADR-1921)",
   "target": "branch",
-  "enforcement": "active",
+  "enforcement": "disabled",
   "conditions": {
     "ref_name": {
       "include": [
@@ -10,23 +10,5 @@
       "exclude": []
     }
   },
-  "rules": [
-    {
-      "type": "required_status_checks",
-      "parameters": {
-        "strict_required_status_checks_policy": false,
-        "do_not_enforce_on_create": false,
-        "required_status_checks": [
-          {
-            "context": "platform-pr-check / check (workflow_dispatch)",
-            "integration_id": 15368
-          },
-          {
-            "context": "platform-static / static (workflow_dispatch)",
-            "integration_id": 15368
-          }
-        ]
-      }
-    }
-  ]
+  "rules": []
 }
