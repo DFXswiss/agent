@@ -4917,23 +4917,40 @@ class WorkVms:
         stays stopped with its disk (`_cut`) and starts again on the next call once the boundary holds
         (`_boundary_back`); a pool entry, a VM of `OWNED_SCOPES`, a new VM that never ran, and a VM of a slot this
         daemon cannot act as (`_beyond`) are deleted. The time a stopped VM is kept (`idle_pass`) does not run
-        meanwhile, since no session can use it: `stopped_at` moves along. Returns the IDs of the VMs it ended."""
+        meanwhile, since no session can use it: `stopped_at` moves along. Returns the IDs of the VMs it ended. Once
+        begun, the ending goes on to its end also when the guard is cancelled (`_to_the_end`, the daemon stops): no VM
+        is left running without the boundary."""
         if self.deps.settings.slots == 0 or await self._boundary_holds():
             return []
         stopped: list[str] = []
         removed: list[str] = []
-        await asyncio.gather(
-            *(
-                self._step("guard_pass", f"workvm_id={vm.id}", self._guard_one(vm, stopped, removed))
-                for vm in await records.live(self.deps.db, "starting", "running", "stopping")
-            ),
-            *(self._step("guard_pass", "pool_entry", self._drop(entry)) for entry in await records.pool(self.deps.db)),
-        )
+        await _to_the_end(self._guard_all(stopped, removed))
         if stopped or removed:
             self.deps.log(f"runner.workvm boundary_failed stopped={len(stopped)} deleted={len(removed)}")
         for vm in await records.live(self.deps.db, "stopped"):
             await records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now())
         return stopped + removed
+
+    async def _guard_all(self, stopped: list[str], removed: list[str]) -> None:
+        """The ending of `guard_pass`, side by side. The pool entries are taken out before the live rows are read: an
+        assignment turns an entry into a row in one transaction, so a VM assigned meanwhile is in one of the two."""
+        taken: list[Pooled] = []
+        for entry in await records.pool(self.deps.db):
+            await self._step("guard_pass", "pool_entry", self._take_out(entry, taken))
+        await asyncio.gather(
+            *(
+                self._step("guard_pass", f"workvm_id={vm.id}", self._guard_one(vm, stopped, removed))
+                for vm in await records.live(self.deps.db, "starting", "running", "stopping")
+            ),
+            *(self._step("guard_pass", "pool_entry", self._delete_instance(entry)) for entry in taken),
+        )
+        if taken:
+            self._wake()
+
+    async def _take_out(self, entry: Pooled, taken: list[Pooled]) -> None:
+        """Remove the entry; only the caller whose removal took the row deletes its instance (`_drop`)."""
+        if await records.pool_remove(self.deps.db, entry.lima_name):
+            taken.append(entry)
 
     async def _guard_one(self, vm: WorkVm, stopped: list[str], removed: list[str]) -> None:
         """End one VM for the guard; counted only when it was really stopped or deleted (review of HOT-59)."""

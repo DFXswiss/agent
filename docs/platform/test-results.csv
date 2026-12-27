@@ -371,13 +371,13 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T04:23:43Z,107.246,2,pass,
+runner/workvm,2026-12-27T04:56:08Z,107.883,2,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T04:24:51Z,75.378,2,pass,
+runner/workvm: manager and remote shell,2026-12-27T04:55:11Z,74.758,2,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-27T04:25:48Z,80.275,2,pass,
+"runner/workvm: slots, sizing and start",2026-12-27T04:57:16Z,80.703,2,pass,
 
 runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
 

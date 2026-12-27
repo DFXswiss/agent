@@ -299,6 +299,67 @@ def test_a_stopped_vm_whose_instance_runs_is_seen_by_the_guard(world: World) -> 
     assert rows(world)[0]["state"] == "stopped"
 
 
+def test_a_vm_assigned_from_the_pool_while_the_guard_begins_ends_too(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3112: the guard read the rows before the pool, so an entry that became a work VM between the two
+    reads was in neither and ran on without the boundary."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    listed = records.pool
+
+    async def body(vms: WorkVms) -> tuple[list[str], str, list[str]]:
+        assert await vms.pool_pass() == 1
+        assigned: list[str] = []
+
+        async def assigned_meanwhile(db: Any) -> Any:
+            entries = await listed(db)
+            if entries and not world.boundary:
+                world.boundary = True
+                assigned.append((await vms.obtain(session(), scope="run", cpus=4)).id)
+                world.boundary = False
+            return entries
+
+        monkeypatch.setattr(records, "pool", assigned_meanwhile)
+        world.boundary = False
+        ended = await vms.guard_pass()
+        return ended, rows(world)[0]["state"], assigned
+
+    ended, state, assigned = world.run(body)
+    assert any("pooled=1" in line for line in world.logs)
+    assert (ended, state) == (assigned, "deleted")
+    assert "Running" not in world.instances.values()
+
+
+def test_a_guard_cancelled_while_it_ends_the_vms_ends_them_all(world: World) -> None:
+    """Review 2 of #3112: the daemon stops while the guard waits for a VM's `sync`; the VMs end all the same, those the
+    guard only began with too."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.request(session(), {"cpus": 4})
+        await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        reached, go = asyncio.Event(), asyncio.Event()
+
+        async def flushing(argv: Any, **_named: Any) -> ShellResult:
+            assert list(argv) == ["sudo", "-n", "sync"]
+            reached.set()
+            await go.wait()
+            return ShellResult(0, b"", False)
+
+        vms.deps.shell_for = lambda _vm: flushing
+        world.boundary = False
+        guard = asyncio.create_task(vms.guard_pass())
+        await reached.wait()
+        guard.cancel()
+        await asyncio.sleep(0)
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await guard
+        return sorted(world.instances.values())
+
+    assert world.run(body) == ["Stopped", "Stopped"]
+    assert [row["state"] for row in rows(world)] == ["stopped", "stopped"]
+
+
 def test_a_failed_start_keeps_the_mark_of_a_vm_without_unsaved_files(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
