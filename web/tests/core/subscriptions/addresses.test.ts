@@ -654,6 +654,16 @@ describe('the address of a subscription sealed in its record', () => {
       [programId]: 'written',
     });
     expect(hub.puts.map((put) => put.id)).toEqual([programId]);
+    // nor is a row whose record does not verify or did not open, also when the load names a version for it
+    for (const refused of [{ status: 'unverifiable' }, { code: 'decrypt_failed' }] as const) {
+      hub.puts.length = 0;
+      const unread = [{ ...rows[0]!, ...refused }];
+      expect(statuses(await syncOwnAddresses(t.context, list, unread, opened, () => true))).toEqual({
+        [PERSON_REC]: 'unreadable',
+        [programId]: 'written',
+      });
+      expect(hub.puts.map((put) => put.id)).toEqual([programId]);
+    }
     // a list without entries writes nothing and reads no record
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
     const reads = t.client.of('GET /v1/me/credentials/openai_subscription').length;
