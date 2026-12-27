@@ -19,7 +19,7 @@ from agent_hub.operations import children, placement
 from agent_hub.operations.register import CHILD_MODEL_REFUSAL
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions.taskstate import TaskRow, lock_task
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -167,6 +167,7 @@ def test_a_child_without_the_subagent_setting_resolves_as_before(keys: Keys) -> 
         "seq": 1,
         "kind": "subscription",
         "source": "own",
+        "subscription_id": own_record(keys, keys.bill.scene.writer.id),
         "wait": None,
         "cause": {"trigger": "child", "reason": None},
     }

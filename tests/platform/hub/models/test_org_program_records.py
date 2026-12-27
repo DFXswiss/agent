@@ -23,7 +23,7 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, PROGRAM
 from agent_hub.models import access, limits
 from agent_hub.scheduler import load, settings
 from agent_hub.sessions import child_retry
-from agent_hub.subscriptions import shared, summary, verdict
+from agent_hub.subscriptions import ownuse, shared, summary, verdict
 from agent_hub.usage import binding
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _current, _decide, _log, _refused
@@ -259,8 +259,8 @@ def test_every_record_needing_a_login_falls_back_with_credential(keys: Keys, mon
 
 
 def test_the_reviewer_needs_the_feature_only_for_a_further_record(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`Combination.needs`: nothing while the primary record serves, the feature once only a further one does - also
-    without a clock, when no limit is judged and the organization holds no primary one."""
+    """`Combination.needs`: nothing while the record every runner opens serves, the feature once only another one
+    does - never without a clock, when no limit is judged, and never for the only record of the organization."""
     session, _ops, primary, _further_id = _reviewers(keys, monkeypatch)
     [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
 
@@ -286,7 +286,7 @@ def test_the_reviewer_needs_the_feature_only_for_a_further_record(keys: Keys, mo
     _mark(keys, primary)
     assert (needs(now), needs(None)) == (PROGRAM_RECORDS, None)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
-    assert (needs(now), needs(None)) == (PROGRAM_RECORDS, PROGRAM_RECORDS)
+    assert (needs(now), needs(None)) == (None, None)  # the one left is the one every runner opens
 
 
 # --- the device feature ---
@@ -383,7 +383,6 @@ def test_the_next_attempt_of_a_refused_reviewer_needs_the_feature_for_a_further_
     ("why", "reason"),
     [
         ("no device opens the free further record", review2_fallback.QUOTA),
-        ("no primary record and no device opens the further one", review2_fallback.CREDENTIAL),
         ("every record is used up", review2_fallback.QUOTA),
         ("every record needs a login", review2_fallback.CREDENTIAL),
     ],
@@ -400,9 +399,7 @@ def test_the_next_attempt_without_a_usable_record_falls_back_with_the_reason_of_
     session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
     opened = why.startswith("every")
     _task, child = _assigned_reviewer(keys, ops, session, parent=opened, other=opened)
-    if why.startswith("no primary"):
-        keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
-    elif why.endswith("login"):
+    if why.endswith("login"):
         _needs_login(keys, primary)
         _needs_login(keys, further)
     else:
@@ -630,14 +627,6 @@ def test_the_log_tells_a_record_that_refuses_the_model_from_a_used_up_one(keys: 
     assert [item["reason"] for item in _log(keys, session)[-1][8]] == [access.USED_UP, access.USED_UP]
 
 
-def test_the_marks_of_the_familys_key_count_for_the_primary_record_alone(keys: Keys) -> None:
-    """The measuring device reads the primary record under the family's key of the organization (`limits.own_key`)."""
-    session, _primary, further = _sessions(keys)
-    _mark(keys, limits.own_key(_desk(keys).org, "openai"))
-    _again(keys, session)
-    assert _order(keys, session)[:3] == ("subscription", "shared", further)
-
-
 def test_no_record_serves_a_device_without_the_organizations_key(keys: Keys) -> None:
     session, _primary, _further_id = _sessions(keys)
     _record(keys, keys.bill.scene.writer.id, KIND)
@@ -686,13 +675,13 @@ def test_a_list_shows_a_record_no_device_opens_as_not_usable(keys: Keys, monkeyp
     assert states() == (None, {**closed, "usable": True}, None, "usable")
 
 
-def test_a_task_with_a_further_record_alone_starts_the_preferred_model_only_once_a_device_opens_it(
+def test_a_task_whose_organization_holds_one_record_starts_the_preferred_model(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """What the hub names before a reviewer is asked for (`review2_fallback`: the device state, the tasks and the pull
-    requests) is what the request then decides, with and without a device that opens the record."""
-    session, ops, primary, _further_id = _reviewers(keys, monkeypatch, announced=False)
-    keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    requests) is what the request then decides: the only record left serves on every device, whichever it was before,
+    and without a record the task cannot start the preferred model."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
     [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
     repo = _linked(keys, task)
 
@@ -704,19 +693,22 @@ def test_a_task_with_a_further_record_alone_starts_the_preferred_model_only_once
                 review2_fallback.unstartable_pulls(connection, [(repo, 7)]),
             )
 
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", primary)
+    assert named() == ({}, {}, {})
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", further)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", further)
     assert named() == ({task: {ASTRA: FABLE}}, {task: {ASTRA: FABLE}}, {(repo, 7): FABLE})
     assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
     assert _reasons(keys) == [review2_fallback.CREDENTIAL]
-    _announce(keys, keys.issuer)
-    assert named() == ({}, {}, {})
-    assert _model(keys, _child(keys, ops, session)) == (CODEX, ASTRA)
 
 
-def test_the_model_picker_offers_a_further_record_once_a_device_opens_it(keys: Keys) -> None:
+def test_the_model_picker_offers_the_programs_models_for_any_record(keys: Keys) -> None:
+    """Without a device that opens every record by its ID: the one record there is serves on every device."""
     org = _desk(keys).org
-    _further(keys)
     assert not _program_offered(keys, org)
-    _announce(keys, keys.device)
+    _further(keys)
     assert _program_offered(keys, org)
 
 
@@ -753,7 +745,7 @@ def _mark_at(keys: Keys, record: str) -> None:
 
 
 def test_a_pass_reads_the_records_of_an_admins_organization_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two sessions of the private organization in one pass of `decide_again`: the further records are read once and the
+    """Two sessions of the private organization in one pass of `decide_again`: the records are read once and the
     two locks taken once, and the second session counts the first one's placement."""
     private, primary, first = _program_scene(keys)
     further = _further(keys, keys.org)
@@ -761,24 +753,19 @@ def test_a_pass_reads_the_records_of_an_admins_organization_once(keys: Keys, mon
     _announce(keys, keys.device)
     second = _pinned_session(keys, org_id=private)
     read: list[str] = []
-    real_admin, real_org = shared.admin_further, shared.org_further
+    real = shared.admin_records
 
-    def admin_further(*args: Any) -> Any:
+    def admin_records(*args: Any) -> Any:
         read.append("admin")
-        return real_admin(*args)
+        return real(*args)
 
-    def org_further(*args: Any) -> Any:
-        read.append("org")
-        return real_org(*args)
-
-    monkeypatch.setattr(shared, "admin_further", admin_further)
-    monkeypatch.setattr(shared, "org_further", org_further)
+    monkeypatch.setattr(shared, "admin_records", admin_records)
     _pass(keys, [first, second])
-    assert sorted(read) == ["admin", "org"]
+    assert read == ["admin"]
     assert {_current(keys, session)[3] for session in (first, second)} == {primary, further}
 
 
-def test_the_further_records_count_toward_the_volume_bound(keys: Keys) -> None:
+def test_every_record_counts_toward_the_volume_bound(keys: Keys) -> None:
     """ADR-1907 section 7a: 180 candidates with the further record serve the private organization, one more withholds
     every record of the organization, its further ones too."""
     private, _primary, session = _program_scene(keys)
@@ -794,9 +781,9 @@ def test_the_further_records_count_toward_the_volume_bound(keys: Keys) -> None:
     order = _decide(keys, session, T0 + timedelta(seconds=1))
     assert not (order is not None and order.source == access.SHARED), order
     with keys.hub.pool.connection() as connection:
-        assert shared.admin_further(connection, private, [keys.org], KIND) == {}
-        assert shared.admin_further(connection, private, [], KIND) == {}
-        assert UUID(further) in shared.org_further(connection, keys.org, KIND)
+        assert shared.admin_records(connection, private, [keys.org], KIND) == {}
+        assert shared.admin_records(connection, private, [], KIND) == {}
+        assert UUID(further) in ownuse.own_records(connection, UUID(keys.org), KIND)
 
 
 def test_the_steps_without_a_decision_place_nothing(keys: Keys) -> None:

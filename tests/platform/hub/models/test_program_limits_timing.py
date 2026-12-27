@@ -45,7 +45,7 @@ from agent_hub.subscriptions import accounts
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contract_checks import contracts_after
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import (
     FAMILY,
@@ -257,9 +257,9 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-def _own(writer: str) -> tuple[str, str]:
-    """The keys the writer's pinned session runs under: the family's own keys."""
-    return limits.own_key(writer, FAMILY), limits.own_api_key(writer, FAMILY)
+def _own(keys: Keys, writer: str) -> tuple[str, str]:
+    """The keys the writer's pinned session runs under: its record of the family and the family's API key."""
+    return own_record(keys, writer, FAMILY), limits.own_api_key(writer, FAMILY)
 
 
 def place(hub: Any, scene: Any, pinned: str | None) -> str:
@@ -328,7 +328,10 @@ def _estate(keys: Keys, owner: psycopg.Connection[Any], session: str) -> None:
     """The volume around the writer's pinned session `session` (`volume`) and the stored records of other owners."""
     writer = keys.bill.scene.writer.id
     # the history under the writer's keys of both programs: the same on the base, whose own keys name no family
-    volume(keys.hub, owner, session, sorted({*_own(writer), limits.own_key(writer), limits.own_api_key(writer)}))
+    own = "SELECT credential_id::text FROM hub.subscription_own_use WHERE owner_id = %s"
+    held = [str(row[0]) for row in keys.rows(own, writer)]
+    api_keys = [limits.own_api_key(writer, FAMILY), limits.own_api_key(writer)]
+    volume(keys.hub, owner, session, sorted([*held, *api_keys]))
     [(record,)] = keys.rows("SELECT id FROM hub.credential WHERE owner_id = %s LIMIT 1", writer)
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "credential", record, CREDENTIALS, _RECORD)
@@ -436,12 +439,12 @@ session gets in its life (an order changes only with its access or its wait)."""
 
 def _first_placement(keys: Keys) -> dict[str, list[float]]:
     """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest of `STAYED` orders
-    of a session that all named the same access (`limits.ordered_before`: its `EXISTS` finds no other access, so it
+    of a session that all named the same access (`limits.ordered`: its `EXISTS` finds no other access, so it
     reads every earlier order of the session - the worst case), and a `401` of a first placement within the grace
     pushed through the outbox - it now blocks the own subscription, and the hub decides again for the sessions on it.
     Before each push the session of the push before stops, the limits of the own subscription end and a new session
     is placed on it, so every push finds the same sessions on the record."""
-    own = limits.own_key(keys.bill.scene.writer.id)
+    own = own_record(keys, keys.bill.scene.writer.id)
     figures: dict[str, list[float]] = {}
     keys.execute(
         "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND ended_at IS NULL", _now(keys), own
@@ -459,12 +462,12 @@ def _first_placement(keys: Keys) -> dict[str, list[float]]:
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
         before: list[Any] = []
-        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
-            lambda: before.append(limits.ordered_before(connection, UUID(stayed), STAYED))
+        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered)"] = _slowest(
+            lambda: before.append(limits.ordered(connection, UUID(stayed), STAYED))
         )
         found = before[0]
         assert found is not None
-        assert found[2] is False
+        assert found.before is False
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", stayed)
     placed: list[str] = []
 
@@ -491,8 +494,8 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
 
     # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
     # `PUT /v1/device/credentials/{owner}/{kind}`) leave the decision for right after their answer; the worker's first
-    # transaction of it (`occasions.credential_sessions`, `agent_hub.models.pending`) ends the blocks of the family's
-    # key (`limits.renewed`): each call finds one to end
+    # transaction of it (`occasions.credential_sessions`, `agent_hub.models.pending`) ends the blocks of the
+    # record (`limits.renewed`): each call finds one to end
     def stored() -> None:
         with keys.hub.pool.connection() as connection, connection.transaction():
             occasions.credential_sessions(
@@ -508,18 +511,28 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
         lambda: _block(keys, own, codex, now), stored
     )
     assert _blocks(keys, own) == 0
-    # a reading of the owners' own subscriptions (`occasions.unserved`), also under `own:<family>:<owner>`: it finds
+    # a reading of the owners' own subscriptions (`occasions.unserved`) by their records: it finds
     # the live sessions whose order names no access - about every tenth live one - by their owners
     keys.execute(_WITHOUT, codex)
     found = keys.rows(_LIVE_WITHOUT)
     without = sorted(UUID(str(row[0])) for row in found)
     assert len(without) > LIVE // 20, len(without)
     owners = sorted({str(row[1]) for row in found})
-    read = [limits.own_key(found, FAMILY) for found in owners] + [limits.own_key(found) for found in owners]
+    # every owner of such a session gets a subscription of either program, which a reading names by its ID
+    keys.execute(
+        "INSERT INTO hub.credential SELECT (jsonb_populate_record(c, jsonb_build_object('id', gen_random_uuid(),"
+        " 'owner_id', o, 'kind', k, 'is_primary', true))).* FROM (SELECT * FROM hub.credential WHERE id = %s) c,"
+        " unnest(%s::uuid[]) o, unnest(ARRAY['claude_subscription', 'openai_subscription']) k"
+        " WHERE NOT EXISTS (SELECT 1 FROM hub.subscription_own_use u WHERE u.owner_id = o AND u.kind = k)",
+        own,
+        owners,
+    )
+    used = "SELECT credential_id::text FROM hub.subscription_own_use WHERE owner_id = ANY(%s::uuid[])"
+    read = [str(row[0]) for row in keys.rows(used, owners)]
     with keys.hub.pool.connection() as connection:
         # timed from the first call on, its result checked after
         unserved: list[Any] = []
-        figures["occasions.unserved (own:<family>:<owner>)"] = _slowest(
+        figures["occasions.unserved (records of both programs)"] = _slowest(
             lambda: unserved.append(occasions.unserved(connection, read, keys.hub.config))
         )
         assert unserved[0] == without
@@ -560,7 +573,7 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
     one mark to end. The whole routes are measured in
     `tests/platform/hub/credentials/test_own_login_store_timing.py`."""
     writer = keys.bill.scene.writer.id
-    own = limits.own_key(writer)
+    own = own_record(keys, writer)
     figures: dict[str, list[float]] = {}
     with keys.hub.pool.connection() as connection:
         figures["SAME (accounts.same)"] = _slowest(lambda: accounts.same(connection, UUID(writer), "a" * 64))
@@ -615,7 +628,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
 ) -> None:
     codex = pinned_estate
     writer = keys.bill.scene.writer.id
-    own, api = _own(writer)
+    own, api = _own(keys, writer)
     session = UUID(codex)
     now = _now(keys)
     with keys.hub.pool.connection() as connection:

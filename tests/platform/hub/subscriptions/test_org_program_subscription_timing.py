@@ -158,22 +158,22 @@ def _slowest_run(call: Callable[[], object]) -> float:
 
 
 def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
-    """The statements the access decision of a session pinned to the second program adds (`access.org_record` over
-    `ORG_RECORD`, the release by the one rule `access.org_released`, module docstring) and the whole decision of check
-    H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the organization's
-    record first, then the owner's own)."""
+    """The statements the access decision of a session pinned to the second program adds (`access.own_records`, the
+    release by the one rule `access.org_released`, module docstring) and the whole decision of check H4b for a reviewer
+    of the preferred model (`review_child.decide` with the task's organization: the organization's record first, then
+    the owner's own)."""
     _accepted(monkeypatch, accepted=True)
     org, device, owner = UUID(studio.org), UUID(executor.id), UUID(studio.scene.writer.id)
     features = studio.hub.config.features
     root = studio.hub.config.platform_root_key
     found: dict[str, float] = {}
     with studio.hub.pool.connection() as connection:
-        assert access.org_record(connection, org, KIND) is not None
+        assert access.own_records(connection, org, KIND)
         found["GET /v1/orgs/{org}/subscriptions: orgowned.org_records"] = _slowest_run(
             lambda: orgowned.org_records(connection, org)
         )
-        found["access decision: ORG_RECORD (access.org_record)"] = _slowest_run(
-            lambda: access.org_record(connection, org, KIND)
+        found["access decision: the organization's records (access.own_records)"] = _slowest_run(
+            lambda: access.own_records(connection, org, KIND)
         )
         holder = UUID(studio.scene.device.id)
         assert access.released_owners(connection, holder, [org]) == {org}

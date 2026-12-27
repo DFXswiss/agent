@@ -1132,9 +1132,10 @@ def test_the_list_names_every_record_with_its_reading_state_need_and_address(des
         primary: KIND,
         further: KIND,
     }
-    # a refusal of the provider is kept under the record's ID, a mark of the primary's reading under the family's key
+    # a refusal of the provider is kept under the record's ID; one kept before under the family's key stays its history
     _limit(studio, primary, limits.BLOCKED, minutes=3)
-    _limit(studio, limits.own_key(studio.org, "openai"), limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
+    former = limits.former_own_key(UUID(studio.org), "openai")
+    _limit(studio, former, limits.EXHAUSTED, minutes=2, until=timedelta(hours=1))
     [shown, other] = _list(studio)["program_records"]
     assert shown["need"]["cause"] == "provider_refused"
     assert shown["state"]["usable"] is False
@@ -1166,7 +1167,7 @@ def test_the_history_of_the_primary_record_pages_over_both_keys(desk: Any, monke
     monkeypatch.setattr(refusals, "PAGE", 2)
     studio = _studio(desk)
     primary = _primary(studio)
-    family = limits.own_key(studio.org, "openai")
+    family = limits.former_own_key(UUID(studio.org), "openai")
     made = [
         _limit(studio, primary if minutes % 2 else family, limits.EXHAUSTED, minutes=minutes, until=timedelta(hours=1))
         for minutes in range(1, 6)

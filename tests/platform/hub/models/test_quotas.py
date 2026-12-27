@@ -10,7 +10,7 @@ from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.models import quotas
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit, own_reading
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import window
@@ -238,23 +238,13 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     now = keys.hub.clock()
     soon, later = now + timedelta(hours=1), now + timedelta(hours=3)
     writer = keys.bill.scene.writer
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, 'critical', %s, %s), (%s, 'weekly:opus', 100, %s, NULL, %s, %s),"
-        " (%s, 'seven_day', 100, %s, NULL, %s, %s)",
-        writer.id,
-        later,
-        now,
-        keys.device.id,
-        writer.id,
-        later + timedelta(hours=1),
-        now,
-        keys.device.id,
-        writer.id,
-        now - timedelta(hours=1),  # reset already
-        now,
-        keys.device.id,
-    )
+    keys.bill.meter.subscribe(writer)
+    windows = [
+        {**window("five_hour", 100, format_time(later)), "severity": "critical"},
+        window("weekly:opus", 100, format_time(later + timedelta(hours=1))),
+        window("seven_day", 100, format_time(now - timedelta(hours=1))),  # reset already
+    ]
+    own_reading(keys, writer.id, windows, now)
     keys.bill.platform(keys.issuer)
     keys.bill.meter.desk.online(keys.issuer, seen=now - timedelta(minutes=5))
     snapshot = [
@@ -407,25 +397,15 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
 def test_the_own_limit_and_the_unreadable_mark_are_shown(keys: Keys) -> None:
     now = keys.hub.clock()
     writer = keys.bill.scene.writer
-    keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, false, %s, %s)",
-        writer.id,
-        now,
-        keys.device.id,
-        now,
-    )
+    keys.bill.meter.subscribe(writer)
+    own_limit(keys, writer.id, now, readable=False)
     found = _quotas(keys)
     assert found["own"]["limited"] == {"at": format_time(now), "until": None, "readable": False}
-    keys.execute("UPDATE hub.quota_limit SET until = %s", now - timedelta(seconds=1))
+    keys.execute("UPDATE hub.subscription_limit SET until = %s", now - timedelta(seconds=1))
     assert _quotas(keys)["own"]["limited"]["until"] == format_time(now - timedelta(seconds=1))
-    keys.execute("DELETE FROM hub.quota_limit")
-    keys.execute(
-        "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) VALUES (%s, %s, %s)",
-        writer.id,
-        now,
-        keys.device.id,
-    )
+    keys.execute("DELETE FROM hub.subscription_limit")
+    own_reading(keys, writer.id, [], now)
+    keys.execute("UPDATE hub.subscription_quota SET unreadable = true, windows = NULL")
     found = _quotas(keys)
     assert found["own"]["unreadable"] == {"since": format_time(now)}
     assert found["own"]["limited"] is None

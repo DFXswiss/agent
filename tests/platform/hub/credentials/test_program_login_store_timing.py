@@ -13,7 +13,6 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.models import limits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import (
     BOUND,
@@ -29,7 +28,6 @@ from tests.platform.hub.credentials.login_timing import (
 )
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, _device_put, _request, program_device
-from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_limits_timing import AFTER_ONLY
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
@@ -60,7 +58,7 @@ def test_the_routes_that_store_the_second_programs_subscription_answer_within_10
     writer, device = desk.scene.writer, desk.scene.device
     program_device(desk, device)
     request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
-    key, client = limits.own_key(writer.id, FAMILY), desk.client(device)
+    key, client = first["header"]["id"], desk.client(device)
     stored = [1]  # the version of the record the hub holds
 
     def next_version(author: Actor) -> Json:

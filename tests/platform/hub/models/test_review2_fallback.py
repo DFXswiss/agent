@@ -23,14 +23,13 @@ from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
-from agent_hub.models import limits
 from agent_hub.operations import placement
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import store as pulls_store
 from agent_hub.scheduler import jobs
 from agent_hub.usage import binding
 from agent_runner.github import review_rule
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_pinned import _desk, _obeying, _order, _record
 from tests.platform.hub.models.test_review_child import (
     ASTRA,
@@ -70,7 +69,7 @@ def _used_up(keys: Keys) -> None:
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
         " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
-        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
+        new_id(), own_record(keys, keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
         now + timedelta(days=3), desk.org, new_id(), desk.scene.device.id, now,
     )  # fmt: skip
 

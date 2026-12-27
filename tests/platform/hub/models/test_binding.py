@@ -9,6 +9,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, moves
 from agent_hub.models.access import MISSING, OPERATOR, SHARED, USED_UP, Order, Settings, Step
 from agent_hub.scheduler import settings as scheduler_settings
@@ -16,7 +17,7 @@ from agent_hub.scheduler.core import Placement
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, lock_task
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_reading
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -34,6 +35,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.usage.support import window
 
 CLAUDE, OPENROUTER = "claude", "openrouter"
 PRO = "deepseek/deepseek-v4-pro"
@@ -150,14 +152,7 @@ def test_a_bound_family_that_is_used_up_waits_instead_of_crossing_over(keys: Key
     _settings(keys, "auto", own_to_dfx=True)
     _task(keys, session, model_consent=True)
     _record(keys, writer, "claude_subscription")
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
-        writer,
-        LATER + timedelta(hours=1),
-        T0,
-        keys.device.id,
-    )
+    own_reading(keys, writer, [window("five_hour", 100, format_time(LATER + timedelta(hours=1)))], T0)
     assert _decide(keys, session, T0, applied=True) == Order("subscription", SHARED, used, LATER, False)
     # a child session of the family does not wait: it fails with the quota reason, as every child
     child = _child(keys, session)
@@ -170,14 +165,7 @@ def test_a_bound_family_that_is_used_up_waits_instead_of_crossing_over(keys: Key
 def _own_used_up(keys: Keys, owner: str) -> None:
     """The owner's own subscription, used up until `LATER`."""
     _record(keys, owner, "claude_subscription")
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
-        owner,
-        LATER,
-        T0,
-        keys.device.id,
-    )
+    own_reading(keys, owner, [window("five_hour", 100, format_time(LATER))], T0)
 
 
 def test_a_first_order_that_waits_offers_no_dfx_access_of_the_other_family(keys: Keys) -> None:
@@ -186,10 +174,10 @@ def test_a_first_order_that_waits_offers_no_dfx_access_of_the_other_family(keys:
     writer = keys.bill.scene.writer.id
     _own_used_up(keys, writer)
     _dfx(keys)
-    wait = Order("subscription", "own", None, LATER, False)
+    wait = own_order(keys, LATER)
     # only DFX platform access would serve. A runner that chooses itself is not bound by the order: the choice stands
     loose = _session(keys)
-    assert _decide(keys, loose, T0, applied=False) == Order("subscription", "own", None, LATER, True)
+    assert _decide(keys, loose, T0, applied=False) == own_order(keys, LATER, True)
     assert _bound(keys, loose) == (None, None)
     # a runner that obeys: the order binds the session to the Claude family, where no DFX access serves - no choice
     first = _session(keys)
@@ -207,7 +195,7 @@ def test_a_first_order_that_waits_offers_no_dfx_access_of_the_other_family(keys:
     # a subscription of the organization would serve - the same family: the choice is offered and can be honoured
     pooled = _further(keys, writer, 20)
     second = _session(keys)
-    assert _decide(keys, second, T0, applied=True) == Order("subscription", "own", None, LATER, True)
+    assert _decide(keys, second, T0, applied=True) == own_order(keys, LATER, True)
     assert _bound(keys, second) == (CLAUDE, None)
     _task(keys, second, model_consent=True)
     assert _decide(keys, second, T0 + timedelta(seconds=1), again=True, trigger=access.CONSENT) == Order(

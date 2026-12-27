@@ -1,11 +1,11 @@
 """U-HUB-models (ADR-818 section 6, amendment 2026-12-17): a new login of an owner's own subscription ends its used-up
-mark. The limits of an own subscription are kept per owner, not per record version: a new version ended only its
-block, so an `exhausted` mark - from a provider's `retry_after` of up to 8 days, or from a streak - kept every session
-of the owner waiting until the former login's release, also after the owner stored a login of another account with
-free quota; a setup token's quota is never read, so no reading ended it either. Now a new version ends the marks
-(`limits.renewed_marks` in the record's write, `ended_by` `version`) unless the hub can tell it is a login of the
-same account, the waiting sessions are decided again at once and run on the new login, and a late `429` of the former
-login marks nothing."""
+mark. The limits of an own subscription are kept by its record, an `exhausted` mark without its version: a new version
+ended only its block, so an `exhausted` mark - from a provider's `retry_after` of up to 8 days, or from a streak -
+kept every session of the owner waiting until the former login's release, also after the owner stored a login of
+another account with free quota; a setup token's quota is never read, so no reading ended it either. Now a new version
+ends the marks (`limits.renewed_marks` in the record's write, `ended_by` `version`) unless the hub can tell it is a
+login of the same account, the waiting sessions are decided again at once and run on the new login, and a late `429` of
+the former login marks nothing."""
 
 from __future__ import annotations
 
@@ -20,19 +20,17 @@ import pytest
 from agent_hub.credentials.records import load_identity
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits, occasions, pending
-from agent_hub.models.access import Order
 from agent_hub.notifications.rules import Notification
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import refusals
+from agent_hub.subscriptions import ownuse, refusals
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import left
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.usage.support import window
 
-OWN = limits.own_key
 SUBSCRIPTION = "claude_subscription"
 DAYS = 3 * 24 * 3600
 """A provider's `Retry-After` of a used-up week: far longer than the streak window."""
@@ -60,7 +58,7 @@ def _placed(keys: Keys) -> str:
     """A session of the writer on the scene's device, placed now on the own subscription by an order its runner
     carries out."""
     session = _session(keys)
-    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", "own")
+    assert _decide(keys, session, _now(keys), applied=True) == own_order(keys)
     return session
 
 
@@ -89,14 +87,12 @@ def _again(keys: Keys, session: str) -> None:
 
 
 def _new_version(keys: Keys, owner: str, kind: str = SUBSCRIPTION) -> datetime:
-    """The owner stores a new version of the primary record of `kind` now (as `records.put_record` writes it)."""
+    """The owner stores a new version of the own record of `kind` now (as `records.put_record` writes it)."""
     now = _now(keys)
     keys.execute(
-        "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND kind = %s"
-        " AND is_primary",
+        "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE id = %s",
         now,
-        owner,
-        kind,
+        own_record(keys, owner, kind.removesuffix("_subscription")),
     )
     return now
 
@@ -112,7 +108,8 @@ def _stored(
         with keys.hub.pool.connection() as connection, connection.transaction():
             # the helper `_new_version` wrote the version already: the write expected the version it replaced, and
             # the stored one stands for it here
-            row = connection.execute(occasions._STORED_VERSION, (owner, kind)).fetchone()
+            record = ownuse.unnamed(connection, owner, kind)
+            row = connection.execute(occasions._STORED_VERSION, (record, owner, kind)).fetchone()
             expected = 0 if row is None else int(row[0])
             occasions.new_version(
                 connection, UUID(owner), kind, _now(keys), expected_version=expected, same_account=same_account
@@ -147,22 +144,20 @@ def test_a_new_login_ends_a_provider_wait_and_the_waiting_session_runs_on_it_at_
     _wait(keys, 120)
     assert _observe(keys, session, "429", retry_after=DAYS) == "counted"
     _again(keys, session)
-    assert _marks(keys, OWN(writer)) == [("exhausted", limits.RETRY_AFTER, None, None)]
-    assert _current(keys, session)[1:4] == ("subscription", "own", None)
+    assert _marks(keys, own_record(keys, writer)) == [("exhausted", limits.RETRY_AFTER, None, None)]
+    assert _current(keys, session)[1:4] == ("subscription", "own", own_record(keys, writer))
     assert _waits(keys, session)
     sent = _now(keys)  # a request of the former login, sent before the new version
     # the owner stores a setup token of another account
     stored = _new_version(keys, writer)
     assert session in _stored(keys, writer)
-    assert _current(keys, session)[1:5] == ("subscription", "own", None, None)
+    assert _current(keys, session)[1:5] == ("subscription", "own", own_record(keys, writer), None)
     # the mark is ended, not deleted (E-66), and says why
-    assert _marks(keys, OWN(writer)) == [("exhausted", limits.RETRY_AFTER, stored, limits.ENDED_BY_VERSION)]
+    own = own_record(keys, writer)
+    assert _marks(keys, own) == [("exhausted", limits.RETRY_AFTER, stored, limits.ENDED_BY_VERSION)]
     # the history of the record's limits names the new version as the end
     with keys.hub.pool.connection() as connection:
-        [(record,)] = connection.execute(
-            "SELECT id FROM hub.credential WHERE owner_id = %s AND is_primary", (writer,)
-        ).fetchall()
-        identity = load_identity(connection, record, SUBSCRIPTION)
+        identity = load_identity(connection, UUID(own_record(keys, writer)), SUBSCRIPTION)
         assert identity is not None
         answer = refusals.answer(connection, identity, UUID(writer), None, _now(keys))
     assert [item["end"] for item in answer["limits"]] == [{"cause": "version", "at": format_time(stored)}]
@@ -171,38 +166,38 @@ def test_a_new_login_ends_a_provider_wait_and_the_waiting_session_runs_on_it_at_
     assert _observe(keys, session, "429", seq=1, at=sent, retry_after=DAYS) == "none"
     assert _observe(keys, session, "429", seq=1, retry_after=DAYS) == "none"
     with keys.hub.pool.connection() as connection:
-        assert limits.of(connection, OWN(writer), _now(keys)) is None
+        assert limits.of(connection, own_record(keys, writer), _now(keys)) is None
     # the new login used up as well: the provider's next `429` marks it again by the existing rules
     _wait(keys, 60)
     assert _observe(keys, session, "429", retry_after=DAYS) == "counted"
     with keys.hub.pool.connection() as connection:
-        held = limits.of(connection, OWN(writer), _now(keys))
+        held = limits.of(connection, own_record(keys, writer), _now(keys))
     assert held is not None
     assert held.kind == "exhausted"
 
 
 def test_a_late_429_judged_while_the_new_version_is_written_waits_for_the_write(keys: Keys) -> None:
     """Two transactions: the write of a new version has ended the marks and not yet committed when the push of a late
-    `429` of the former login is judged. The judgement waits for the write's lock of the record (`limits._RENEWED`),
+    `429` of the former login is judged. The judgement waits for the write's lock of the owner (`limits._OWNER_SHARED`),
     reads the new write time and marks nothing; without the lock it read the former time and left a mark the new
     version never ended."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
+    record = own_record(keys, writer)
     session = _placed(keys)
     _wait(keys, 120)
     sent = _now(keys)
     effects: list[str] = []
     late = threading.Thread(target=lambda: effects.append(_observe(keys, session, "429", at=sent, retry_after=DAYS)))
     with keys.hub.pool.connection() as connection, connection.transaction():
-        row = connection.execute(occasions._STORED_VERSION, (writer, SUBSCRIPTION)).fetchone()
+        row = connection.execute(occasions._STORED_VERSION, (record, writer, SUBSCRIPTION)).fetchone()
         assert row is not None
         occasions.new_version(
             connection, UUID(writer), SUBSCRIPTION, sent, expected_version=int(row[0]), same_account=False
         )
         connection.execute(
-            "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND kind = %s"
-            " AND is_primary",
-            (sent, writer, SUBSCRIPTION),
+            "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE id = %s",
+            (sent, record),
         )
         late.start()
         # released as soon as the judgement waits for the record's row, not after a fixed hold (`lock_waits`)
@@ -211,7 +206,7 @@ def test_a_late_429_judged_while_the_new_version_is_written_waits_for_the_write(
     late.join(30)
     assert effects == ["none"]
     with keys.hub.pool.connection() as connection:
-        assert limits.of(connection, OWN(writer), _now(keys)) is None
+        assert limits.of(connection, own_record(keys, writer), _now(keys)) is None
 
 
 def test_the_counted_429_of_the_former_login_make_no_streak_of_the_new_one(keys: Keys) -> None:
@@ -221,7 +216,7 @@ def test_the_counted_429_of_the_former_login_make_no_streak_of_the_new_one(keys:
     _record(keys, writer, SUBSCRIPTION)
     session = _placed(keys)
     _wait(keys, 120)
-    _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
+    _limit(keys, own_record(keys, writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
     assert [_observe(keys, session, "429"), _observe(keys, session, "429")] == ["counted", "counted"]
     _new_version(keys, writer)
     _stored(keys, writer)
@@ -229,39 +224,43 @@ def test_the_counted_429_of_the_former_login_make_no_streak_of_the_new_one(keys:
     _wait(keys, 61)
     assert _observe(keys, session, "429") == "counted"
     with keys.hub.pool.connection() as connection:
-        assert limits.of(connection, OWN(writer), _now(keys)) is None
+        assert limits.of(connection, own_record(keys, writer), _now(keys)) is None
 
 
 def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Keys) -> None:
     """Both kinds of mark end; the sessions `renewed` returns are still only those whose refusal made a block; a mark
-    whose time passed already, another program's key and an organization's record are left alone."""
+    whose time passed already, the other program's record and an organization's record are left alone."""
     writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    _record(keys, writer, "openai_subscription")
+    own, program = own_record(keys, writer), own_record(keys, writer, "openai")
     session, blocker, other = _session(keys), _session(keys), _session(keys)
     now = _now(keys)
     soon = now + limits.PROBE
-    _limit(keys, OWN(writer), "exhausted", session, at=now - timedelta(seconds=10), until=soon)
-    _limit(keys, OWN(writer), "exhausted", session, at=now - timedelta(hours=2), until=now - timedelta(hours=1))
-    _limit(keys, OWN(writer), "blocked", blocker, at=now - timedelta(seconds=5))
-    _limit(keys, OWN(writer, "openai"), "exhausted", other, at=now - timedelta(seconds=10), until=soon)
+    _limit(keys, own_record(keys, writer), "exhausted", session, at=now - timedelta(seconds=10), until=soon)
+    own, hour = own_record(keys, writer), timedelta(hours=1)
+    _limit(keys, own, "exhausted", session, at=now - 2 * hour, until=now - hour)
+    _limit(keys, own_record(keys, writer), "blocked", blocker, at=now - timedelta(seconds=5))
+    _limit(keys, own_record(keys, writer, "openai"), "exhausted", other, at=now - timedelta(seconds=10), until=soon)
     record = str(UUID(int=7))
     _limit(keys, record, "exhausted", other, at=now - timedelta(seconds=10), until=soon)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert limits.renewed_marks(connection, writer, now) == 1
-        assert limits.renewed(connection, writer, now) == [UUID(blocker)]
-    assert _marks(keys, OWN(writer)) == [
+        assert limits.renewed_marks(connection, own, now) == 1
+        assert limits.renewed(connection, own, now) == [UUID(blocker)]
+    assert _marks(keys, own_record(keys, writer)) == [
         ("exhausted", None, None, None),  # it ended by its time: nothing to end
         ("exhausted", None, now, limits.ENDED_BY_VERSION),
-        ("blocked", None, now, None),  # a block keeps its end without a cause (`refusals.end_of` names `version`)
+        ("blocked", None, now, limits.ENDED_BY_VERSION),
     ]
-    assert _marks(keys, OWN(writer, "openai")) == [("exhausted", None, None, None)]
+    assert _marks(keys, own_record(keys, writer, "openai")) == [("exhausted", None, None, None)]
     assert _marks(keys, record) == [("exhausted", None, None, None)]
-    # the further program's own login ends its own key's mark only
+    # the second program's login ends the mark of its own record only
     later = _wait(keys, 1)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert limits.renewed_marks(connection, writer, later, "openai") == 1
-        assert limits.renewed(connection, writer, later, "openai") == []
-    assert _marks(keys, OWN(writer, "openai")) == [("exhausted", None, later, limits.ENDED_BY_VERSION)]
-    assert [row[2] for row in _marks(keys, OWN(writer))] == [None, now, now]
+        assert limits.renewed_marks(connection, program, later) == 1
+        assert limits.renewed(connection, program, later) == []
+    assert _marks(keys, own_record(keys, writer, "openai")) == [("exhausted", None, later, limits.ENDED_BY_VERSION)]
+    assert [row[2] for row in _marks(keys, own_record(keys, writer))] == [None, now, now]
 
 
 def test_a_mark_made_while_the_write_waited_never_ends_before_its_own_time(keys: Keys) -> None:
@@ -269,13 +268,14 @@ def test_a_mark_made_while_the_write_waited_never_ends_before_its_own_time(keys:
     the refusal history never shows an end before the begin (the credential routes read their time once they hold the
     owner's principal and never pass such a time)."""
     writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
     session = _session(keys)
     now = _now(keys)
     marked = now + timedelta(seconds=2)
-    _limit(keys, OWN(writer), "exhausted", session, at=marked, until=marked + limits.PROBE)
+    _limit(keys, own_record(keys, writer), "exhausted", session, at=marked, until=marked + limits.PROBE)
     with keys.hub.pool.connection() as connection, connection.transaction():
-        assert limits.renewed_marks(connection, writer, now) == 1
-    assert _marks(keys, OWN(writer)) == [("exhausted", None, marked, limits.ENDED_BY_VERSION)]
+        assert limits.renewed_marks(connection, own_record(keys, writer), now) == 1
+    assert _marks(keys, own_record(keys, writer)) == [("exhausted", None, marked, limits.ENDED_BY_VERSION)]
 
 
 def test_a_login_of_the_same_account_keeps_the_marks(keys: Keys) -> None:
@@ -285,15 +285,16 @@ def test_a_login_of_the_same_account_keeps_the_marks(keys: Keys) -> None:
     _record(keys, writer, SUBSCRIPTION)
     session = _placed(keys)
     blocker = _session(keys)
-    _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
+    _limit(keys, own_record(keys, writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
     _again(keys, session)
     assert _waits(keys, session)
     _wait(keys, 60)
-    _limit(keys, OWN(writer), "blocked", blocker, at=_now(keys))
+    _limit(keys, own_record(keys, writer), "blocked", blocker, at=_now(keys))
     _wait(keys, 60)
     _new_version(keys, writer)
     _stored(keys, writer, same_account=True)
-    assert [(row[0], row[2] is None) for row in _marks(keys, OWN(writer))] == [("exhausted", True), ("blocked", False)]
+    marks = _marks(keys, own_record(keys, writer))
+    assert [(row[0], row[2] is None) for row in marks] == [("exhausted", True), ("blocked", False)]
     assert _waits(keys, session)
     # the next login of another account ends it, and the session runs on it
     _wait(keys, 60)
@@ -303,24 +304,25 @@ def test_a_login_of_the_same_account_keeps_the_marks(keys: Keys) -> None:
 
 
 def test_a_new_login_of_the_further_program_ends_its_own_mark_alone(keys: Keys) -> None:
-    """The second program's own login shares the rule (`occasions.new_version` with its family): its new version ends
-    the marks of its family's key and never the first program's."""
+    """The second program's own login shares the rule (`occasions.new_version`): its new version ends the marks of its
+    record and never those of the first program's."""
     writer = keys.bill.scene.writer.id
     session = _session(keys)
     until = _now(keys) + timedelta(days=2)
     _record(keys, writer, "openai_subscription")
-    _limit(keys, OWN(writer, "openai"), "exhausted", session, at=_now(keys), until=until)
-    _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=until)
+    _record(keys, writer, SUBSCRIPTION)
+    _limit(keys, own_record(keys, writer, "openai"), "exhausted", session, at=_now(keys), until=until)
+    _limit(keys, own_record(keys, writer), "exhausted", session, at=_now(keys), until=until)
     _wait(keys, 60)
     stored = _new_version(keys, writer, "openai_subscription")
     _stored(keys, writer, "openai_subscription")
-    assert _marks(keys, OWN(writer, "openai")) == [("exhausted", None, stored, limits.ENDED_BY_VERSION)]
-    assert _marks(keys, OWN(writer)) == [("exhausted", None, None, None)]
+    assert _marks(keys, own_record(keys, writer, "openai")) == [("exhausted", None, stored, limits.ENDED_BY_VERSION)]
+    assert _marks(keys, own_record(keys, writer)) == [("exhausted", None, None, None)]
     # a removal ends nothing, as before
     _wait(keys, 60)
-    _limit(keys, OWN(writer, "openai"), "exhausted", session, at=_now(keys), until=until)
+    _limit(keys, own_record(keys, writer, "openai"), "exhausted", session, at=_now(keys), until=until)
     _stored(keys, writer, "openai_subscription", removed=True)
-    assert _marks(keys, OWN(writer, "openai"))[-1] == ("exhausted", None, None, None)
+    assert _marks(keys, own_record(keys, writer, "openai"))[-1] == ("exhausted", None, None, None)
 
 
 def test_the_windows_of_the_former_login_stop_holding_with_the_first_reading_the_endpoint_refuses(keys: Keys) -> None:
@@ -346,4 +348,4 @@ def test_the_windows_of_the_former_login_stop_holding_with_the_first_reading_the
     meter.desk.online(meter.low)
     unreadable = {"owner_id": writer.id, "unavailable": True, "fetched_at": format_time(_wait(keys, 1))}
     assert meter.status("quota", unreadable, meter.low) == ("ok", None)
-    assert _current(keys, session)[1:5] == ("subscription", "own", None, None)
+    assert _current(keys, session)[1:5] == ("subscription", "own", own_record(keys, writer.id), None)

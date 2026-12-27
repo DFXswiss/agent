@@ -24,7 +24,7 @@ from agent_hub.subscriptions import history, jobs, stepcourse, summary
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history as kept_history
 from tests.platform.hub.models.steps_support import drained
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -178,15 +178,7 @@ def test_the_primary_record_keeps_its_samples_with_its_limit(keys: Keys) -> None
     primary = _primary(meter, writer)
     clock = meter.hub.clock()
     soon = clock + timedelta(hours=2)
-    meter.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, %s, true, %s, %s)",
-        writer.id,
-        clock - timedelta(hours=1),
-        soon,
-        meter.low.id,
-        clock - timedelta(hours=1),
-    )
+    own_limit(keys, writer.id, clock - timedelta(hours=1), soon)
     first = meter.time(-600)
     windows = (window("five_hour", 40, format_time(soon)), window("weekly:Fable", 60, format_time(soon)))
     body = meter.quota_body(writer.id, *windows, fetched=first)
@@ -300,14 +292,7 @@ def test_a_primary_record_limited_without_an_end_names_no_release(keys: Keys) ->
     writer = meter.scene.writer
     primary = _primary(meter, writer)
     clock = meter.hub.clock()
-    meter.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, true, %s, %s)",
-        writer.id,
-        clock - timedelta(hours=1),
-        meter.low.id,
-        clock - timedelta(hours=1),
-    )
+    own_limit(keys, writer.id, clock - timedelta(hours=1))
     first = meter.time(-600)
     resets = format_time(clock + timedelta(hours=1))
     body = meter.quota_body(writer.id, window("five_hour", 100, resets), fetched=first)

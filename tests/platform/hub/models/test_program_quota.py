@@ -27,7 +27,7 @@ from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from agent_hub.usage import binding, polling
 from tests.platform.hub.conftest import SWITCHED_OFF
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _decide, _limit, _log, _session
 from tests.platform.hub.models.test_program_limits import FAMILY, _now, _pinned, _record
 from tests.platform.hub.orgs.support import Actor
@@ -135,24 +135,22 @@ def test_a_reading_is_kept_with_the_record_and_never_in_the_first_programs_windo
     later = format_time(_now(keys) + timedelta(hours=2))
     assert _reading(keys, _window("five_hour", 42, later), _window("seven_day", 7, None)) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        found = store.family_reading(connection, writer, FAMILY)
+        found = store.reading_of(connection, UUID(own_record(keys, str(writer), FAMILY)))
     assert found is not None
     assert (found["unreadable"], [entry["window"] for entry in found["windows"]]) == (False, ["five_hour", "seven_day"])
     assert _first_windows(keys) == []
     # an older reading changes nothing; an unreadable one replaces it
     assert _reading(keys, _window("five_hour", 99, later), seconds=-60) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        kept = store.family_reading(connection, writer, FAMILY)
+        kept = store.reading_of(connection, UUID(own_record(keys, str(writer), FAMILY)))
     assert kept is not None
     assert [entry["used_percent"] for entry in kept["windows"]] == [42, 7]
     assert _reading(keys, unavailable=True, seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        found = store.family_reading(connection, writer, FAMILY)
+        found = store.reading_of(connection, UUID(own_record(keys, str(writer), FAMILY)))
     assert found is not None
     assert (found["unreadable"], found["windows"]) == (True, [])
     assert _first_windows(keys) == []
-    with keys.hub.pool.connection() as connection:
-        assert store.family_reading(connection, writer, "google") is None
 
 
 def _of_record(keys: Keys, record: str, used: float | None, *, owner: str | None = None, seconds: float = 0) -> Any:
@@ -242,7 +240,7 @@ def test_a_record_of_another_owner_or_program_keeps_no_reading(keys: Keys, org_r
     for record in (others, RECORD):
         assert _of_record(keys, record, 60) == ("ok", None)
         with keys.hub.pool.connection() as connection:
-            assert store.record_keys(connection, UUID(keys.org), FAMILY, UUID(record)) == []
+            assert store.record_keys(connection, UUID(keys.org), f"{FAMILY}_subscription", UUID(record)) == []
     assert _kept(keys, "subscription_quota") == {}
     assert _kept(keys, "subscription_sample") == {}
 
@@ -294,7 +292,7 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
     codex = _pinned(keys, "subscription")
-    key = limits.own_key(writer, FAMILY)
+    key = own_record(keys, str(writer), FAMILY)
     now = _now(keys)
     made = now - timedelta(minutes=1)
     _limit(keys, key, "exhausted", codex, at=made, until=now + timedelta(hours=1))
@@ -333,7 +331,7 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     # switched on: the free reading is kept, ends the `retry_after` mark and decides again for the session on it
     assert _reading(keys, _window("five_hour", 42, None), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        found = store.family_reading(connection, writer, FAMILY)
+        found = store.reading_of(connection, UUID(own_record(keys, str(writer), FAMILY)))
     assert found is not None
     assert [entry["used_percent"] for entry in found["windows"]] == [42]
     assert _open(keys, key) == [("exhausted", None)]
@@ -381,7 +379,7 @@ def test_a_family_reading_from_a_device_that_is_no_central_executor_is_refused_a
     keys.bill.meter.subscribe(keys.bill.scene.writer)
     _record(keys, "subscription")
     codex = _pinned(keys, "subscription")
-    key = limits.own_key(writer, FAMILY)
+    key = own_record(keys, str(writer), FAMILY)
     now = _now(keys)
     _limit(keys, key, "exhausted", codex, at=now - timedelta(minutes=1), until=now + timedelta(hours=1))
     seeded = _open(keys, key)
@@ -443,7 +441,7 @@ def test_a_family_reading_from_a_central_executor_is_kept_and_another_device_is_
     assert meter.status("quota", {**body, "fetched_at": format_time(_now(keys))}, meter.high) == ("ok", None)
     assert len(reads) == 1
     with keys.hub.pool.connection() as connection:
-        found = store.family_reading(connection, writer, FAMILY)
+        found = store.reading_of(connection, UUID(own_record(keys, str(writer), FAMILY)))
     assert found is not None
     assert [entry["used_percent"] for entry in found["windows"]] == [42]
 
@@ -498,7 +496,7 @@ def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) 
         assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=reset)
         # a later end of a limit the hub keeps wins
         latest = now + timedelta(hours=5)
-        _limit(keys, limits.own_key(keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
+        _limit(keys, own_record(keys, keys.bill.scene.writer.id, FAMILY), "exhausted", codex, at=now, until=latest)
         assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=latest)
         # after the reset the window is free again
         found = access.program_step(connection, dataclasses.replace(facts, now=reset + timedelta(seconds=1)))
@@ -529,13 +527,13 @@ def test_a_reading_is_read_under_the_familys_key_only(keys: Keys) -> None:
     now = _now(keys)
     until = now + timedelta(hours=1)
     reset = now + timedelta(hours=2)
-    for key in (limits.own_key(writer), limits.own_key(writer, FAMILY)):
+    for key in (own_record(keys, writer), own_record(keys, writer, FAMILY)):
         _limit(keys, key, "exhausted", codex, at=now - timedelta(minutes=1), until=until)
     assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)
     with keys.hub.pool.connection() as connection:
-        held = limits.active(connection, [limits.own_key(writer), limits.own_key(writer, FAMILY)], now)
-    assert held.get(limits.own_key(writer, FAMILY), []) == []
-    assert [limit.kind for limit in held.get(limits.own_key(writer), [])] == ["exhausted"]
+        held = limits.active(connection, [own_record(keys, writer), own_record(keys, writer, FAMILY)], now)
+    assert held.get(own_record(keys, str(writer), FAMILY), []) == []
+    assert [limit.kind for limit in held.get(own_record(keys, writer), [])] == ["exhausted"]
     # a new pinned session waits on the used-up record until the reading's reset (`test_program_limits`, the end of
     # `test_the_second_programs_own_step_reads_the_limits_of_its_record`, for a streak mark)
     fresh = _session(keys)
@@ -546,4 +544,4 @@ def test_a_reading_is_read_under_the_familys_key_only(keys: Keys) -> None:
         now,
         fresh,
     )
-    assert _decide(keys, fresh, now, applied=True) == Order("subscription", "own", None, reset)
+    assert _decide(keys, fresh, now, applied=True) == Order("subscription", "own", own_record(keys, writer, FAMILY), reset)

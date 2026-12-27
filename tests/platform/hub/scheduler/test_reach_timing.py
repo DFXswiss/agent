@@ -31,6 +31,7 @@ those records are the volume bound together."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -165,12 +166,13 @@ FROM unnest(ARRAY['claude_subscription', 'anthropic_api_key']) k
 OWN_LIMITS = 5_000
 """Refused orders of the writer's own subscription and API key over a week, spread over the devices."""
 _OWN_LIMITS = f"""
-WITH d AS (SELECT array_agg(id) AS a FROM hub.device)
+WITH d AS (SELECT array_agg(id) AS a FROM hub.device),
+  u AS (SELECT hub.subscription_unnamed(%(owner)s, 'claude_subscription')::text AS record)
 INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)
-SELECT {V7}, CASE WHEN i %% 2 = 0 THEN 'own:' ELSE 'apikey:' END || %(owner)s, 'runner_refused', 'unreadable',
+SELECT {V7}, CASE WHEN i %% 2 = 0 THEN u.record ELSE 'apikey:' || %(owner)s END, 'runner_refused', 'unreadable',
   %(now)s - make_interval(secs => i * 120), %(now)s - make_interval(secs => i * 120) + interval '5 minutes', %(org)s,
   {V7}, d.a[1 + i %% cardinality(d.a)], %(now)s
-FROM d, generate_series(1, %(count)s) i
+FROM d, u, generate_series(1, %(count)s) i
 """
 _OWN_AUDIT = """
 WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM (SELECT id FROM hub.device ORDER BY id LIMIT %(devices)s) x)
@@ -414,26 +416,24 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         figures["health.failures (candidates)"] = _slowest(lambda: health.failures(connection, now, devices))
         figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
         found = reach.subscriptions(connection, desk.org, writer, auto=True)
-        records = reach.Subscriptions(
-            tuple(
+        records = replace(
+            found,
+            released=tuple(
                 (str(row[0]), writer)
                 for row in connection.execute(
                     "SELECT id FROM hub.credential WHERE owner_id = %s AND NOT is_primary", (writer,)
                 ).fetchall()
             ),
-            writer,
-            writer,
         )
         assert len(records.released) == RECORDS
-        assert (found.own, found.api_key) == (writer, writer)
-        own = records.own_keys()
+        assert ([access.first for access in found.own], found.owner) == ([True, True], writer)
         mine = {
             "devices": devices,
             "since": now - timedelta(seconds=reach.REJECTED_SECONDS),
             "refusals": list(health.DEVICE_REFUSALS),
-            "owner": writer,
-            "keys": [key for key, _owner, _kind in own],
-            "kinds": [kind for _key, _owner, kind in own],
+            "keys": [access.key for access in records.own],
+            "records": [access.record for access in records.own],
+            "targets": [access.target for access in records.own],
         }
         refusing = {device for device, _key in reach.refusals(connection, reach._OWN_REFUSED, mine)}
         assert len(refusing) > REFUSING  # the refused orders and the burst both count

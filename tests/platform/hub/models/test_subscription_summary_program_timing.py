@@ -48,7 +48,7 @@ from agent_hub.subscriptions import history, store, summary
 from agent_hub.subscriptions import verdict as verdict_rule
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
 from tests.platform.hub.models.test_program_limits_timing import (
     _RECORD,
@@ -140,7 +140,7 @@ def _bulk(keys: Keys, owner: psycopg.Connection[Any], session: str, values: dict
     """The test's own bulk loads of `_estate`: the session volume and the records, readings and samples around it."""
     writer = keys.bill.meter.scene.writer
     # the history under the writer's keys of both programs
-    volume(keys.hub, owner, session, sorted({limits.own_key(writer.id), limits.own_key(writer.id, FAMILY)}))
+    volume(keys.hub, owner, session, sorted({own_record(keys, writer.id), PROGRAM}))
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "credential", PROGRAM, CREDENTIALS, _RECORD)
         connection.execute(_READINGS, values)

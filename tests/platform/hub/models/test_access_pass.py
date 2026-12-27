@@ -19,6 +19,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import OPUS, _decide, _further, _session
 
 SUBSCRIPTION = "claude_subscription"
+API_KEY = "anthropic_api_key"
 
 
 @pytest.fixture(autouse=True)
@@ -80,30 +81,35 @@ def test_the_owners_a_device_may_open_are_those_it_is_eligible_for(keys: Keys) -
 
 
 def test_a_pass_answers_an_owners_record_from_what_it_read(keys: Keys) -> None:
+    """The API key by whether there is one, a subscription by the records that serve the owner's own sessions."""
     owner = UUID(keys.bill.scene.writer.id)
     kept: dict[Any, Any] = {}
     with keys.hub.pool.connection() as connection:
-        first = access.has_record(connection, owner, SUBSCRIPTION, kept)
-        assert kept == {("record", owner, SUBSCRIPTION): first}
+        first = access.has_record(connection, owner, API_KEY, kept)
+        assert kept == {("record", owner, API_KEY): first}
         # the pass reads it no more: what it kept is the answer
-        kept[("record", owner, SUBSCRIPTION)] = not first
-        assert access.has_record(connection, owner, SUBSCRIPTION, kept) is (not first)
-        assert access.has_record(connection, owner, SUBSCRIPTION) is first
+        kept[("record", owner, API_KEY)] = not first
+        assert access.has_record(connection, owner, API_KEY, kept) is (not first)
+        assert access.has_record(connection, owner, API_KEY) is first
+        records = access.own_records(connection, owner, SUBSCRIPTION)
+        assert access.has_record(connection, owner, SUBSCRIPTION, kept) is bool(records)
+        kept[("own_records", owner, SUBSCRIPTION)] = [] if records else [uuid4()]
+        assert access.has_record(connection, owner, SUBSCRIPTION, kept) is (not records)
 
 
-def test_a_pass_answers_an_organizations_record_from_what_it_read(keys: Keys) -> None:
-    """`access.org_record` (ADR-1882 as amended): within a pass the organization's record of a kind is read once and
-    then answered from what the pass kept, also when it has none; without a pass it is read every time."""
+def test_a_pass_answers_an_organizations_records_from_what_it_read(keys: Keys) -> None:
+    """`access.own_records` (ADR-1882 as amended): within a pass the organization's records of a kind are read once and
+    then answered from what the pass kept, also when it has none; without a pass they are read every time."""
     org = UUID(keys.org)
     kind = "openai_subscription"
     kept: dict[Any, Any] = {}
     with keys.hub.pool.connection() as connection:
-        assert access.org_record(connection, org, kind, kept) is None
-        assert kept == {("org_record", org, kind): None}
-        held = uuid4()
-        kept[("org_record", org, kind)] = held  # the pass reads it no more: what it kept is the answer
-        assert access.org_record(connection, org, kind, kept) == held
-        assert access.org_record(connection, org, kind) is None
+        assert access.own_records(connection, org, kind, kept) == []
+        assert kept == {("own_records", org, kind): []}
+        held = [uuid4()]
+        kept[("own_records", org, kind)] = held  # the pass reads it no more: what it kept is the answer
+        assert access.own_records(connection, org, kind, kept) == held
+        assert access.own_records(connection, org, kind) == []
 
 
 def test_a_pass_that_fails_keeps_nothing_it_read(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

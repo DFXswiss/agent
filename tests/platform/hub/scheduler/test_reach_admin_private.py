@@ -298,49 +298,45 @@ def holds_key(desk: Desk, org: str, device: str) -> None:
     )  # fmt: skip
 
 
-def program_record(desk: Desk, owner: str, owner_kind: str, *, primary: bool = True) -> str:
-    """A record of the second program's subscription of `owner` (an organization or a person): its primary one, or a
-    further one (ADR-1882) without `primary`."""
+def program_record(desk: Desk, owner: str, owner_kind: str) -> str:
+    """A record of the second program's subscription of `owner` (an organization or a person), which serves the owner's
+    own sessions; of several the first one stored is the one a form without an ID means."""
     record, now = str(new_id()), desk.hub.clock()
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, %s)",
-        record, owner, PROGRAM_KIND, b"ct", bytes(64), now, owner_kind, now, primary,
+        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s, false)",
+        record, owner, PROGRAM_KIND, b"ct", bytes(64), now, owner_kind, now,
     )  # fmt: skip
     return record
 
 
-def test_further_records_of_the_second_program_count_where_the_runner_opens_them(
+def test_several_records_of_the_second_program_count_where_the_runner_opens_them(
     scene: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #2397 at 008f614: X holds only a further record of the second program (ADR-1882). The decision walks
-    it on a device whose runner opens further records (`model.program_records`, `access._further_steps`), so the
-    placement counts it there too: the device in X, which holds X's key, opens it and the private-only device is left
-    out. Without that feature the decision would not walk it, so nothing is ruled out, as before. The private
-    organization's own further record counts on such a device as well."""
+    """Review 2 of #2397 at 008f614: X holds two records of the second program (ADR-1882). Every runner opens the one a
+    form without an ID means, so the device in X, which holds X's key, counts it and the private-only device is left
+    out; the other one counts where the runner opens every record by its ID (`model.program_records`,
+    `access.org_program_steps`). The same holds for the private organization's own records."""
     assert PROGRAM is not None
     org = admin_org(scene)
-    other = scene.scene.other_device.id
+    device, other = scene.scene.device.id, scene.scene.other_device.id
     holds_key(scene, org, other)
-    record = program_record(scene, org, "org", primary=False)
+    first, second = program_record(scene, org, "org"), program_record(scene, org, "org")
     walk = reach.Walk(PROGRAM.kind, PROGRAM)
     monkeypatch.setattr(reach, "walked", lambda *_args, **_options: walk)
-    devices = [scene.scene.device.id, other]
-    assert reaches(scene) == [True, True]
-    scene.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [PROGRAM_RECORDS], other)
+
+    def counted(record: str) -> tuple[bool, bool]:
+        with scene.hub.pool.connection() as connection:
+            found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, [device, other], walk)
+        assert found is not None
+        return found.counts(device, record), found.counts(other, record)
+
     assert reaches(scene) == [False, True]
-    with scene.hub.pool.connection() as connection:
-        found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, devices, walk)
-    assert found is not None
-    assert found.released == ((record, org),)
-    assert found.counts(other, record)
-    assert not found.counts(scene.scene.device.id, record)
-    own = program_record(scene, scene.org, "org", primary=False)
-    with scene.hub.pool.connection() as connection:
-        found = reach.admin_subscriptions(connection, scene.org, scene.scene.writer.id, devices, walk)
-    assert found is not None
-    assert found.counts(other, own)
-    assert not found.counts(scene.scene.device.id, own)  # its runner opens no further record
+    assert (counted(first), counted(second)) == ((False, True), (False, False))
+    scene.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [PROGRAM_RECORDS], other)
+    assert (counted(first), counted(second)) == ((False, True), (False, True))
+    own, further = program_record(scene, scene.org, "org"), program_record(scene, scene.org, "org")
+    assert (counted(own), counted(further)) == ((True, True), (False, True))
 
 
 def test_the_walks_of_the_placement() -> None:
@@ -382,7 +378,7 @@ def test_a_task_pinned_to_the_second_program_goes_where_its_record_serves(
         )
     assert found is not None
     assert found.released == ((x_record, org),)
-    assert (found.own, found.family, found.own_kind, found.files) == (None, combinations.OPENAI, PROGRAM_KIND, False)
+    assert (found.own, found.owner, found.files) == ((), None, False)
     # the operator's token files of the private-only device do not serve a session of the second program
     scene.execute(
         "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",

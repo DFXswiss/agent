@@ -34,6 +34,7 @@ from tests.platform.hub.credentials.test_device import _device_put as _own_devic
 from tests.platform.hub.credentials.test_device import _request as _own_request
 from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
@@ -130,8 +131,8 @@ def test_only_a_login_of_the_account_the_record_holds_is_the_same_account(
     on a device end them."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer, device = desk.scene.writer, desk.scene.device
-    key = limits.own_key(writer.id)
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
     record_id = first["header"]["id"]
 
     def upload(version: int, ref: str | None) -> bool:
@@ -166,12 +167,12 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     same account: it keeps the used-up marks of the family's key; the login that stored it may be any and ends them."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer, device = desk.scene.writer, desk.scene.device
-    key, first_program = limits.own_key(writer.id, "openai"), limits.own_key(writer.id)
     online(desk, device)
     program_device(desk, device)
+    first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    key, first_program = str(first["header"]["id"]), str(new_id())
     _mark(desk, key)
     _mark(desk, first_program)
-    first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
     request_id = _own_request(desk, writer, device, "program.login", body=LOGIN_BODY)
     assert _own_device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
     assert (_marks_open(desk, key), _marks_open(desk, first_program)) == (0, 1)
@@ -192,9 +193,9 @@ def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
     upload of the same account still keeps the used-up marks."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
-    one = "a" * 64
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
+    one = "a" * 64
     assert writer.browser.put(
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
     ).json() == {"version": 1}
@@ -233,9 +234,9 @@ def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
     that naming, so a later store of B is the same login (the marks stay) and a store of A is another (they end)."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
-    one, other = "a" * 64, "b" * 64
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
+    one, other = "a" * 64, "b" * 64
     record_id = first["header"]["id"]
     assert writer.browser.put(
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
@@ -273,9 +274,9 @@ def test_a_reading_of_the_former_token_ahead_of_the_hubs_clock_never_makes_its_a
     the upload's naming, so the next upload of B keeps them."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
-    one, other = "a" * 64, "b" * 64
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
+    one, other = "a" * 64, "b" * 64
     record_id = first["header"]["id"]
     assert writer.browser.put(
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": other}
@@ -308,9 +309,9 @@ def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_
     kept the marks and overwrote the measurement."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
-    one, other = "a" * 64, "b" * 64
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
+    one, other = "a" * 64, "b" * 64
     assert writer.browser.put(
         f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
     ).json() == {"version": 1}
@@ -340,8 +341,8 @@ def test_the_write_takes_its_time_once_it_holds_the_owner(desk: Desk, monkeypatc
     while the upload waited lies before it. Read before the lock, the end stayed at the mark's own time."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
     assert desk.put(writer, first, 0).status_code == 200
     _mark(desk, key)
     marked = desk.hub.clock()
@@ -428,10 +429,10 @@ def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, c
     the answer (`agent_hub.models.pending`): a decision that fails keeps its open row for the retry, and the new login
     is not left unused until the mark's time meanwhile."""
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
+    first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
     _mark(desk, key)
     fails.append("database")
-    first = desk.record(writer, KIND)
     assert desk.put(writer, first, 0).status_code == 200
     assert calls == []
     assert _open(desk) == 1
@@ -448,9 +449,9 @@ def test_a_repeat_of_the_stored_record_ends_no_mark(desk: Desk, calls: list[Call
     idempotent write that stores no new version (`records.put_record`): it ends no mark, also one the new login's own
     `429` made after the write. Only the write of a new version ends them."""
     writer, device = desk.scene.writer, desk.scene.device
-    key = limits.own_key(writer.id)
-    _mark(desk, key)
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
+    _mark(desk, key)
     assert desk.put(writer, first, 0).json() == {"version": 1}
     assert _marks_open(desk, key) == 0
     # the same upload again: no new version, the mark made since stays
@@ -472,9 +473,9 @@ def test_a_repeat_of_the_stored_upload_names_no_account_again(desk: Desk, monkey
     since the write: the next upload of the first account then is no login of the same account and ends the marks."""
     monkeypatch.setattr(occasions, "credential_sessions", lambda *_args, **_options: [])
     writer = desk.scene.writer
-    key = limits.own_key(writer.id)
-    one, other = "a" * 64, "b" * 64
     first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
+    one, other = "a" * 64, "b" * 64
     upload = {"record": first, "expected_version": 0, "account_ref": one}
     assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=upload).json() == {"version": 1}
     with storing(desk.hub.pool) as connection:
@@ -496,7 +497,8 @@ def test_a_write_aborted_as_a_deadlock_victim_is_run_once_more(
     credential routes run it once more, as the outbox route does. The aborted attempt rolled its end of the mark back;
     the second one ends it once."""
     writer, device = desk.scene.writer, desk.scene.device
-    key = limits.own_key(writer.id)
+    first = desk.record(writer, KIND)
+    key = str(first["header"]["id"])
     stored = records.put_record
     attempts: list[str] = []
 
@@ -508,7 +510,6 @@ def test_a_write_aborted_as_a_deadlock_victim_is_run_once_more(
 
     monkeypatch.setattr(records, "put_record", deadlocked_once)
     _mark(desk, key)
-    first = desk.record(writer, KIND)
     assert desk.put(writer, first, 0).status_code == 200
     assert (_marks_open(desk, key), _by_version(desk, key)) == (0, 1)
     # the device's write the same way

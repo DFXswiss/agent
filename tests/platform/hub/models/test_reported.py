@@ -28,7 +28,7 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_order, own_record
 from tests.platform.hub.models.test_access import LATER, _current, _decide, _file, _further, _log, _session
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
@@ -282,7 +282,7 @@ def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     session, order = _placed(keys)
-    assert order == Order("subscription", "own")
+    assert order == own_order(keys)
     keys.hub.clock.advance(1)
 
     def decide_again(*_args: Any, **_options: Any) -> list[UUID]:
@@ -296,7 +296,7 @@ def test_the_periodic_job_decides_for_a_refused_own_subscription_whose_decision_
     assert failed == [f"access.pending_failed session={session} trigger=refusal error=RuntimeError"]
     # the refusal is kept, the session has the refused order still
     with keys.hub.pool.connection() as connection:
-        assert limits.refused(connection, limits.own_key(writer), UUID(keys.device.id), _now(keys)) is not None
+        assert limits.refused(connection, own_record(keys, writer), UUID(keys.device.id), _now(keys)) is not None
     assert _current(keys, session)[:3] == (1, "subscription", "own")
     published.clear()
     # the next pass of the job decides again: the session leaves the refused access, and its device is told

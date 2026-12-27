@@ -30,7 +30,7 @@ from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit, own_order, own_reading
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import REGISTERED, Actor, new_id
@@ -976,17 +976,10 @@ def test_an_own_subscription_used_up_for_an_unknown_time_is_a_wait(keys: Keys) -
     _settings(keys, "subscription")
     session = _session(keys)
     _obeys(keys, session)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
-    keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, true, %s, %s)",
-        writer,
-        T0,
-        keys.device.id,
-        T0,
-    )
+    assert _decide(keys, session, T0) == own_order(keys)
+    own_limit(keys, writer, T0)
     retry = T0 + limits.PROBE
-    assert _decide(keys, session, T0, again=True) == Order("subscription", "own", None, retry)
+    assert _decide(keys, session, T0, again=True) == own_order(keys, retry)
     former = _current(keys, session)[5]["former"]
     assert (former["why"], former.get("until")) == ("exhausted", None)
     child = _child(keys, session)
@@ -1120,21 +1113,11 @@ def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) ->
     pooled = _further(keys, writer, 20)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
     _record(keys, writer, "claude_subscription")
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     # used up: the session waits on it and is offered DFX access; never silently
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s), (%s, 'weekly:Fable', 100, %s, NULL, %s, %s)",
-        writer,
-        hour,
-        T0,
-        keys.device.id,
-        writer,
-        LATER,
-        T0,
-        keys.device.id,
-    )
-    assert _decide(keys, session, T0) == Order("subscription", "own", None, hour, True)
+    fable = window("weekly:Fable", 100, format_time(LATER))
+    own_reading(keys, writer, [window("five_hour", 100, format_time(hour)), fable], T0)
+    assert _decide(keys, session, T0) == own_order(keys, hour, True)
     # a child session does not wait
     child = _child(keys, session)
     assert _decide(keys, child, T0, trigger=access.CHILD) == Order(
@@ -1153,7 +1136,7 @@ def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) ->
     # no choice while the organization's credit is used up
     keys.bill.add_prices()
     keys.execute("INSERT INTO hub.credit_account (org_id, balance_micro_usd) VALUES (%s, 0)", keys.org)
-    assert _decide(keys, session, T0) == Order("subscription", "own", None, hour, False)
+    assert _decide(keys, session, T0) == own_order(keys, hour)
     keys.execute("UPDATE hub.credit_account SET balance_micro_usd = 5000000 WHERE org_id = %s", keys.org)
     # the task's consent or the owner's setting allows the organization's subscriptions
     _task(keys, session, model_consent=True)
@@ -1163,17 +1146,17 @@ def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) ->
     assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
     _settings(keys)
     # the week of a model's family counts on the own subscription for a required model only (ADR-641 section 6)
-    keys.execute("UPDATE hub.quota_snapshot SET used_percent = 10 WHERE \"window\" = 'five_hour'")
+    own_reading(keys, writer, [window("five_hour", 10, format_time(hour)), fable], T0)
     _settings(keys, "auto", FABLE)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     _task(keys, session, model_id=FABLE)
-    assert _decide(keys, session, T0) == Order("subscription", "own", None, LATER, True)
+    assert _decide(keys, session, T0) == own_order(keys, LATER, True)
     # a required model no subscription runs: the owner still belongs to `own`, DFX access needs the crossing rule
     _task(keys, session, model_id=DEEPSEEK)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
     _task(keys, session, model_id=None)
     _settings(keys)
-    keys.execute("UPDATE hub.quota_snapshot SET used_percent = 100 WHERE \"window\" = 'five_hour'")
+    own_reading(keys, writer, [window("five_hour", 100, format_time(hour)), fable], T0)
     # the own API key follows the used-up own subscription; alone it is the only step of its preference
     _record(keys, writer, "anthropic_api_key")
     assert _decide(keys, session, T0) == Order("api_key", "own")
@@ -1193,7 +1176,7 @@ def test_a_duplicate_own_subscription_serves_from_the_organizations(keys: Keys) 
     pooled = _further(keys, writer, 20)
     _record(keys, writer, "claude_subscription")
     session = _session(keys)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     keys.execute(
         "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
         " SELECT id, owner_id, %s, %s, 'measured' FROM hub.credential WHERE owner_id = %s"
@@ -1265,7 +1248,7 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     session = _session(keys, device, org_id=private)
     _task(keys, session, org_id=private, agent_profile=profile)
     # no organization of the owner has subscriptions for the device: the walk of every session
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     # a further subscription released for an organization of the owner: never the own access
     pooled = _further(keys, writer, 20)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
@@ -1279,7 +1262,7 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     _task(keys, session, model_id=None)
     # the operator's subscriptions by the verified platform log serve it as well
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", pooled)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     _grant_operator_subscriptions(keys)
     _files(keys, device, _file("max-01", 10))
     assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
@@ -1287,19 +1270,19 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     _kind(keys, device, "org")
     foreign = _further(keys, keys.bill.scene.reader.id, 20)
     keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.reader.id)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     assert foreign not in _candidates(keys, session)
     _kind(keys, device, "platform")
     # only the main session of the built-in profile in the private organization of its owner
     child = _child(keys, session, device, org_id=private)
     _task(keys, child, org_id=private, agent_profile=profile)
-    assert _decide(keys, child, T0) == Order("subscription", "own")
+    assert _decide(keys, child, T0) == own_order(keys)
     other = json.dumps({**BUILTIN[ORCHESTRATOR].as_json(), "name": "review"})
     _task(keys, session, agent_profile=other)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     _task(keys, session, agent_profile=profile)
     keys.execute("UPDATE hub.org SET private = false WHERE id = %s", private)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
     keys.execute("UPDATE hub.org SET private = true WHERE id = %s", private)
     assert _decide(keys, session, T0) == Order("subscription", FILE, "operator:max-01")
     # the name decides, with or without the read-only lookups of ADR-912 (the snapshot before its migration)
@@ -1309,7 +1292,7 @@ def test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of
     _task(keys, session, agent_profile=profile)
     # an organization that is gone from the hub is nobody's private organization
     keys.execute("UPDATE hub.session SET org_id = %s WHERE id = %s", new_id(), session)
-    assert _decide(keys, session, T0) == Order("subscription", "own")
+    assert _decide(keys, session, T0) == own_order(keys)
 
 
 def test_the_placement_and_a_child_decide_and_nothing_is_deleted(keys: Keys, caplog: pytest.LogCaptureFixture) -> None:

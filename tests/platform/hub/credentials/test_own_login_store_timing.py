@@ -83,7 +83,7 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
     [(record_id, version)] = desk.world.rows(
         "SELECT id::text, version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", writer.id, KIND
     )
-    key = limits.own_key(writer.id)
+    key = record_id
     stored = [int(version)]
     refs = iter(f"{index:064x}" for index in range(1, 10 * TRIES))
 

@@ -34,7 +34,7 @@ from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.models import access, limits
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_record
 from tests.platform.hub.models.test_access import _current
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _obeying, _put
 from tests.platform.hub.models.test_review_child_org import _holds_key, _org_record
@@ -196,7 +196,7 @@ def _own_used_up(keys: Keys) -> None:
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
         " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
-        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
+        new_id(), own_record(keys, keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
         now + timedelta(days=4), _desk(keys).org, new_id(), keys.device.id, now,
     )  # fmt: skip
 

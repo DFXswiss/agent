@@ -1192,19 +1192,19 @@ def test_with_the_switch_off_the_second_programs_decision_reads_nothing_more(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The switched-off path runs exactly the former statements: no organization is served (`admin_served` makes no
-    statement), and the steps of the organizations served for read nothing (`admin_program_steps` with none)."""
+    statement), and the steps of the organizations served for read nothing (`org_program_steps` with none)."""
     _private, record, session = _program_scene(keys)
     asked: list[tuple[UUID, ...]] = []
-    steps = access.admin_program_steps
+    steps = access.org_program_steps
 
-    def spy(connection: Any, facts: Any, admin: Any) -> Any:
+    def spy(connection: Any, facts: Any, admin: Any = (), reader: Any = None) -> Any:
         asked.append(tuple(admin))
-        return steps(connection, facts, admin)
+        return steps(connection, facts, admin, reader)
 
     def never(*_args: Any) -> Any:
         raise AssertionError("no release of an organization served for is read")
 
-    monkeypatch.setattr(access, "admin_program_steps", spy)
+    monkeypatch.setattr(access, "org_program_steps", spy)
     monkeypatch.setattr(access, "_admin_released", never)
     monkeypatch.setattr(shared, "ADMIN_RECORDS", "SELECT 1 / 0")  # no record of an organization served for is read
     settings.bind(replace(keys.hub.config, features=WITHOUT))

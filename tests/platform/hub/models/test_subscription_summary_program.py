@@ -28,7 +28,6 @@ from agent_hub.attention import routes as attention_routes
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, SUBSCRIPTION
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
-from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import routes as subscription_routes
@@ -203,7 +202,7 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     _scene(keys)
     clock = keys.hub.clock()
     blocked = clock - timedelta(minutes=3)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", blocked)
+    _limit(keys, PROGRAM, "blocked", blocked)
     answer = _answer(writer)
     rows = _rows(answer)
     refused = {"free_percent": 0.0, "usable": False, "at": None}
@@ -217,7 +216,7 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     assert answer["owner_requests"] == {"count": 1, "subscriptions": [PROGRAM]}
     assert _requests(writer) == 1
     # the first program's own key blocked as well: each row by its own key
-    _limit(keys, limits.own_key(writer.id), "blocked", blocked)
+    _limit(keys, PRIMARY, "blocked", blocked)
     answer = _answer(writer)
     assert _line(answer, "claude")["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
     assert _line(answer, FAMILY)["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [PROGRAM]}]
@@ -286,7 +285,7 @@ def test_a_record_of_the_second_program_that_does_not_verify_is_in_no_figure_and
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys, forged=True)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock() - timedelta(minutes=3))
+    _limit(keys, PROGRAM, "blocked", keys.hub.clock() - timedelta(minutes=3))
     answer = _answer(writer)
     for variant in ("general", "fable"):
         program = _rows(answer, variant)[PROGRAM]
@@ -332,7 +331,7 @@ def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, mo
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
-    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", keys.hub.clock())
+    _limit(keys, PROGRAM, "blocked", keys.hub.clock())
     monkeypatch.setattr(subscription_routes, "MULTI_AGENT", OFF)
     monkeypatch.setattr(attention_routes, "MULTI_AGENT", OFF)
     answer = _answer(writer)

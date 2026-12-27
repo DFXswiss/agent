@@ -212,7 +212,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     ]
     values = {
         "now": now, "org": studio.org, "kind": KIND, "kinds": [KIND, FIRST], "device": studio.scene.device.id,
-        "record": primary, "own": limits.own_key(studio.org, "openai"), "windows": Jsonb(windows),
+        "record": primary, "own": limits.former_own_key(UUID(studio.org), "openai"), "windows": Jsonb(windows),
     }  # fmt: skip
     with owner.transaction():
         for statement in (_READINGS, _NEEDS):

@@ -757,7 +757,7 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
     (`PROGRAM_ORGS`): its placement judges both candidates by the
     one rule and reads the records of the organizations served (`shared.admin_records`, bound and fail closed) and the
-    primary records of the private organization and the owner (`reach._PRIMARY`) - `reach._further_admin` once per
+    own records of the private organization and the owner (`reach._OWN`) - `reach._further_admin` once per
     request. Every new main session lands on the scene's device and orders the record of the first free organization
     (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
     scene, record, tasks = program_ended_tasks
@@ -1112,7 +1112,7 @@ def _exhausted(keys: Keys, orgs: list[str], records: list[str]) -> None:
 
 def _read_up(keys: Keys, orgs: list[str], records: list[str]) -> None:
     """Every record of `records` used up by its newest reading only (no limit kept): the week's window at 100 %,
-    resetting long after the test (`hub.subscription_quota`, read by `subscriptions.store.family_reading`)."""
+    resetting long after the test (`hub.subscription_quota`, read by `subscriptions.store.reading_of`)."""
     now = keys.hub.clock()
     windows = json.dumps(
         [{"window": "seven_day", "used_percent": 100.0, "resets_at": format_time(now + timedelta(days=365))}]

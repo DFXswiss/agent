@@ -27,7 +27,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import summary
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import left
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, own_limit, own_reading, own_record
 from tests.platform.hub.models.test_access import (
     FABLE,
     LATER,
@@ -208,14 +208,7 @@ def test_a_wait_that_is_no_outage_of_the_organization_tells_nobody(keys: Keys) -
     # the member's own subscription used up: the session waits on it, the organization's subscription is free
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
-        writer,
-        T0 + timedelta(hours=1),
-        T0,
-        keys.device.id,
-    )
+    own_reading(keys, writer, [window("five_hour", 100, format_time(T0 + timedelta(hours=1)))], T0)
     session = _session(keys, keys.device)
     own = _decide(keys, session, T0 + timedelta(minutes=1))
     assert own is not None
@@ -415,16 +408,9 @@ def test_an_own_subscription_used_up_for_an_unknown_time_and_blocked_is_no_acces
     writer = keys.bill.scene.writer.id
     _record(keys, writer, "claude_subscription")
     _settings(keys, "subscription")
-    keys.execute(
-        "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
-        " VALUES (%s, %s, NULL, true, %s, %s)",
-        writer,
-        T0,
-        keys.device.id,
-        T0,
-    )
+    own_limit(keys, writer, T0)
     parent = _session(keys)
-    _limit(keys, limits.own_key(writer), "blocked", parent)
+    _limit(keys, own_record(keys, writer), "blocked", parent)
     main = _decide(keys, parent, T0)
     assert main == Order(reason=access.UNAVAILABLE)
     child = _child(keys, parent)
@@ -441,14 +427,7 @@ def test_an_organization_without_subscriptions_for_the_session_has_no_outage(key
     writer = keys.bill.scene.writer.id
     _settings(keys, "subscription", own_to_dfx=True)
     _record(keys, writer, "claude_subscription")
-    keys.execute(
-        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
-        writer,
-        T0 + timedelta(hours=1),
-        T0,
-        keys.device.id,
-    )
+    own_reading(keys, writer, [window("five_hour", 100, format_time(T0 + timedelta(hours=1)))], T0)
     session = _session(keys)
     order = _decide(keys, session, T0)
     assert order is not None
