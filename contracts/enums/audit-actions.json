@@ -1650,6 +1650,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.sessions",
+      "group": "read"
+    },
+    {
       "action": "task.due",
       "group": "task"
     },
@@ -1935,6 +1939,10 @@
     },
     {
       "action": "read.me.approval_passkeys",
+      "group": "read"
+    },
+    {
+      "action": "read.me.orchestration",
       "group": "read"
     },
     {
@@ -2564,6 +2572,18 @@
     {
       "action": "read.org.deploy_attention",
       "group": "read"
+    },
+    {
+      "action": "orchestration.claim",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.lead",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.watch",
+      "group": "orchestration"
     }
   ]
 }
