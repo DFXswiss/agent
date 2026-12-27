@@ -60,7 +60,7 @@ from typing import Any
 
 from agent_runner.credentials import cache, program_records
 from agent_runner.loki import claims as log_claims
-from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection
+from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection, served
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
 from agent_runner.model.orders import Order
 from agent_runner.sessions import records as session_records
@@ -509,6 +509,7 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     await access.remember(
         env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program=program
     )
+    await served.keep(env, desired.session_id, desired.owner_id, order, found.stamp, program=program)
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
     return found

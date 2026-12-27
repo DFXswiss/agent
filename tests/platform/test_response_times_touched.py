@@ -210,6 +210,115 @@ def test_the_check_compares_with_the_base_commit(
     assert "- GET /four: measured again, 100.1 ms, over 100 ms" in capsys.readouterr().out
 
 
+def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The base measured the same endpoint later, so its row stays in the merge (ADR-2930)."""
+    root = files(tmp_path)
+    (root / touched.times.ROUTES).mkdir(parents=True)
+    (root / touched.times.ROUTES / "GET_one.md").write_text("", "utf-8")
+    file = root / touched.times.FILE.relative_to(touched.times.ROOT)
+    file.parent.mkdir(parents=True)
+    monkeypatch.setattr(touched, "handlers", lambda: SERVED)
+
+    def enter(at: str, message: str, duration: str = "1.0") -> None:
+        file.write_text(f"{HEADER}GET /one,{duration},{at}\nGET /two,0,0\n", "utf-8")
+        git(root, "add", ".")
+        git(root, "commit", "-q", "--allow-empty", "-m", message)
+
+    def take_in(at: str) -> int:
+        """Merge the base, with the row measured at `at` in the result."""
+        git(root, "merge", "-q", "--no-commit", "-s", "ours", "base")
+        enter(at, "merge")
+        code: int = touched.main(["--base", "base"], root)
+        return code
+
+    mine, later = "2026-12-24T10:00:00.000Z", "2026-12-24T14:00:00.000Z"
+    git(root, "init", "-q", "-b", "base")
+    enter(OLD, "base")
+    git(root, "checkout", "-q", "-b", "own")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    enter(OLD, "the change, not measured yet")
+    git(root, "branch", "unmeasured")
+    enter(mine, "measured")
+    git(root, "branch", "measured")
+    git(root, "checkout", "-q", "base")
+    enter(NEW, "the base measures it later")
+
+    git(root, "checkout", "-q", "own")
+    assert take_in(NEW) == 0
+    assert "- GET /one: measured again\n" in capsys.readouterr().out
+    git(root, "checkout", "-q", "base")
+    enter(later, "and again")
+    git(root, "checkout", "-q", "own")
+    assert take_in(later) == 0  # a second take-in
+
+    git(root, "checkout", "-q", "measured")
+    assert take_in(OLD) == 1  # an older row than the branch's took its place
+    git(root, "checkout", "-q", "-b", "slow", "unmeasured")
+    enter(mine, "measured, over the bound", "150.0")
+    capsys.readouterr()
+    assert take_in(later) == 0
+    assert "- GET /one: measured again, 150.0 ms, over 100 ms\n" in capsys.readouterr().out
+    git(root, "checkout", "-q", "-b", "copied", "unmeasured")
+    enter(NEW, "a row of the base, copied")
+    assert take_in(later) == 1
+    git(root, "checkout", "-q", "unmeasured")
+    assert take_in(later) == 1  # the row of the base alone is no measurement of the branch
+
+
+def test_a_measurement_in_a_folder_of_entries_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A list with a folder beside it (ADR-3245): the branch measured what it added, also when the base measured the
+    same endpoint later and was taken in."""
+    times = touched.times
+    root = files(tmp_path)
+    (root / times.ROUTES).mkdir(parents=True)
+    (root / times.ROUTES / "GET_one.md").write_text("", "utf-8")
+    file = root / times.FILE.relative_to(times.ROOT)
+    times.entries.folder(file).mkdir(parents=True)
+    (times.entries.folder(file) / "README.md").write_text("What these files are.\n", "utf-8")
+    file.write_text(f"{HEADER}GET /one,1.0,{OLD}\nGET /two,0,0\n", "utf-8")
+    monkeypatch.setattr(touched, "handlers", lambda: SERVED)
+
+    def enter(at: str, duration: str) -> None:
+        moment = datetime.fromisoformat(at)
+        rows = times.held_in(file) | {"GET /one": times.Row("GET /one", duration, moment)}
+        times.save(file, list(rows.values()), moment + timedelta(minutes=1))
+
+    def commit() -> None:
+        git(root, "add", ".")
+        git(root, "commit", "-q", "--allow-empty", "-m", "state")
+
+    git(root, "init", "-q", "-b", "base")
+    commit()
+    git(root, "checkout", "-q", "-b", "own")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    commit()
+    git(root, "branch", "unmeasured")
+    assert touched.main(["--base", "base"], root) == 1
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T09:00:00Z"))
+    assert touched.entered(root, "base", ["GET /one"]) == {}  # it repeats the measurement of its row
+    git(root, "clean", "-fdq")
+    enter("2026-12-24T10:00:00.000Z", "150.0")
+    assert touched.entered(root, "base", ["GET /two"]) == {}
+    assert touched.main(["--base", "base"], root) == 0  # not committed yet
+    commit()
+    assert touched.main(["--base", "base"], root) == 0
+    git(root, "checkout", "-q", "base")
+    enter(NEW, "2.0")
+    commit()
+    for branch, code in (("own", 0), ("unmeasured", 1)):
+        git(root, "checkout", "-q", branch)
+        git(root, "merge", "-q", "-m", "take the base in", "base")
+        assert times.held_in(file)["GET /one"].duration_ms == "2.0"
+        capsys.readouterr()
+        assert touched.main(["--base", "base"], root) == code
+        out = capsys.readouterr().out
+        assert ("- GET /one: measured again, 150.0 ms, over 100 ms\n" in out) == (code == 0)
+
+
 def test_an_ignored_row_is_named_and_holds_nothing_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

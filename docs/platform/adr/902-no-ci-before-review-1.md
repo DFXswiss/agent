@@ -25,6 +25,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
+Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -33,7 +34,7 @@ Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate 
   Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   On feature branches `ci-cancel.yml` cancels older checks immediately, while a push to `develop` replaces only the pending light run in each group.
-  Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
+  Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).
   A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches only the missing light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
@@ -59,8 +60,9 @@ A new commit voids it until a Review 1 comment names the new head.
 Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38
 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the
 pull request through the API, check out no code of it and build or test nothing.
-The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
+The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
+Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the head a measuring run wrote is a second exception, on the owner's order of 2026-12-26: it changes values of the two lists alone, no model may take part in it, and the hub dispatches its light checks itself.
 A task in the working mode `coordinator` is no second exception (ADR-1478, amendment "the light checks start only after Review 1").
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks

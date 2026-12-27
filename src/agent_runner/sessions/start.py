@@ -697,7 +697,9 @@ class Starter:
             raise OrderPending from None
         return resolved.choice, resolved.credential
 
-    async def _context(self, desired: Desired) -> str:
+    async def _context(self, desired: Desired, vm_id: str | None) -> str:
+        """The context block for the guest of `vm_id`, the VM the request goes to: short lines for a guest with the
+        change HARNESS-CORE, the former ones for an older guest."""
         env = self.env
         async with env.transaction() as conn:
             names = await self._names(conn, desired)
@@ -720,6 +722,7 @@ class Starter:
             owner_id=desired.owner_id,
             limits=subagent_limits.values(subagent_limits.of(env.desired)),
             github=await harness.github_login(env.context, desired.owner_id),
+            short=await guest_features.current_guest(env.db, vm_id, guest_features.HARNESS_CORE),
         )
 
     async def _wiped_title(self, desired: Desired, names: profiles.Names) -> profiles.Names:
@@ -768,7 +771,7 @@ class Starter:
             "task_id": desired.task_id,
             "parent_session_id": desired.parent_session_id,
             "depth": desired.depth,
-            "harness": {"context_markdown": await self._context(desired)},
+            "harness": {"context_markdown": await self._context(desired, session.vm_id)},
             # the first program's default models the hub decided (decisions/CLI-355.md decision 9)
             "model": await model_body(env, desired, choice, session.vm_id),
             # the hosted orchestrator's main session runs without a lifetime (`lifetime`, ADR-320 section 4); a child's

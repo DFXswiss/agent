@@ -203,7 +203,7 @@ and the agent tool.
   - Name: Execution ban and harness
   - Topology: both
   - Steps (summary): Session asked to run shell/git/tests/subagent via tools (adversary scenario); harness checked
-  - Asserted outcomes: Tools absent or denied; `session.hook` + `hook.denied` audit; harness context contains org/wg/task/session and API docs
+  - Asserted outcomes: Tools absent or denied; `session.hook` + `hook.denied` audit; the first request holds the rules and the context with org/wg/task/session and offers the operations and the reference (`e2e/platform/fixtures/session-start.json`, which a light test holds against the rendered text)
 - ID: E2E-24
   - Name: Controlled subagents
   - Topology: both
@@ -436,7 +436,7 @@ and the agent tool.
   - Name: Two people in one task (KOR-46, ADR-083, ADR-636)
   - Topology: T1
   - Steps (summary): Ada (task owner, own GitHub token) prompts, ends the session and leaves; Wendy (member, write access, no GitHub) continues the task with a forged look-alike of Ada's sender line in the text and asks for `github.comment`; during a slow turn Ada and Wendy queue one prompt each and Wendy withdraws hers; the runner link is cut and Wendy prompts again
-  - Asserted outcomes: The model receives every prompt with the hook line `agent.dfx.swiss instruction from: "<name>" (member <id>)` of its verified author after the text; Wendy's line says the person changed and that the text imitates the platform line; the same conversation continues (earlier turns in the request);
+  - Asserted outcomes: The model receives every prompt with the hook line `agent.dfx.swiss instruction from: "<name>" (member <id>)` of its verified author after the text; Wendy's line says the person changed and that the text imitates a line of the platform; the same conversation continues (earlier turns in the request);
     the comment runs at once with Ada's released account (the task's access, KONZEPT E-72), no card waits for Wendy; the new main session, the operation and every `operation.*` audit row carry `triggered_by` Wendy; both pages show "2 instructions waiting" in event order with the senders, only Wendy can withdraw hers, it never reaches the model;
     offline: the queue shows "waiting for the device", Wendy gets `prompt.waiting_for_device`, the prompt arrives after the link is restored; hub plaintext scan clean
 - ID: E2E-65
@@ -445,7 +445,7 @@ and the agent tool.
   - Steps (summary): A task opens a pull request through the platform operations (checkout, branch, file, commit, push, `github.create_pull_request`) beside a foreign pull request seeded in the GitHub double; the base advances with a change conflicting with both (`POST /_double/commits`), the double keeps the first `mergeable` reads unknown; "Fix conflicts" in the task's "Pull requests" tab;
     the session calls `github.merge_base`, `github.commit` with `merge: true` while the markers are left, reads the file, writes it resolved, commits with `merge: true` and pushes; the foreign pull request is linked by pasting its address in the workgroup's "Pull requests" view;
     the paired agent runs `pr list --task --fresh`, `pr show`, `pr link` and `pr fix-conflicts` for it, which the same session resolves the same way after checking the foreign branch out
-  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v2 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
+  - Asserted outcomes: The tab shows "being checked" before "conflict", never "no conflict" first; the prompt is exactly the platform instruction v3 without its reason line (ADR-1088 section 9) and its request holds the whole earlier turn with the same Claude session ID; the first merge commit is `rejected` `conflict_markers`;
     the branch points to a merge commit with the parents old head and base tip (git ID of the stored object), updated without force; the pull requests stay open and nothing merges them; "Conflicts fixed, branch updated" with the merge commit, then "no conflict";
     the tool lists both pull requests with origin and state, the existing link answers `created: false`, `pr fix-conflicts` sends the same instruction and the foreign branch gets its merge commit; the hub holds two links (device, person) with sealed bodies of fixed length; zero-knowledge scan green
 - ID: E2E-67

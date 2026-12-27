@@ -19,9 +19,11 @@ take needs a new one and is charged one. This module says which VMs can:
   and only its parent's VM.
 
 `read` gives the placement all of them (`agent_hub.scheduler.load.candidates`); `join` names the one VM a session joins
-on the device chosen for it. Its caller holds the placement lock and writes the answer beside the device
-(`hub.session.join_vm_id`), so the next placement counts the session on that VM, and no booking of the device charges
-it a VM. NULL: the session needs a new or a restarted VM.
+on the device chosen for it. Its caller holds the global audit lock, as every writer of a session's device does - also
+the registration of a child bound to its parent's device, which takes no placement lock
+(`agent_hub.scheduler.occupancy`, "Lock order") -, and writes the answer beside the device (`hub.session.join_vm_id`),
+so the next one counts the session on that VM, and no booking of the device charges it a VM. NULL: the session needs a
+new or a restarted VM.
 
 A session placed on a device without a named VM is **awaited** there until its VM is ready, for `AWAIT` at most - the
 time the runner lets another start of the workgroup wait for the VM it makes (`agent_runner.vm.lifecycle.JOIN_WAIT_S`):

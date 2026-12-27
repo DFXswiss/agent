@@ -68,7 +68,7 @@ It amends [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (sections 1 
    A device chosen by an operator goes before this point.
    Among the devices that are left the order of ADR-1452 decides.
 8. **The hub names the VM.**
-   Under the placement lock it writes the joined VM with the device into `hub.session.join_vm_id`, so the next placement counts the session on that VM.
+   Under the global audit lock it writes the joined VM with the device into `hub.session.join_vm_id`, so the next placement counts the session on that VM.
    The device state names it as `vm_id_pref` of the session, where no operator chose a VM.
    The field is a preference: the runner measures the VM and takes it when it has room, else it goes on in its own order.
 9. **The bookings.**

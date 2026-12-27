@@ -1,19 +1,22 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within 100 ms with
 500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a period
 far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a session,
-and the counts of the whole period. Every request is timed around the client's call, which includes the hub's whole
-answer."""
+and the counts of the whole period. A pass of the job counts the rows before, each step within the same bound. Every
+request is timed around the client's call, which includes the hub's whole answer. The counts of the whole period also
+touch few pages, so they stay fast with empty caches."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
 from agent_hub.audit import counts
 from agent_hub.audit.query import encode_before
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -25,6 +28,11 @@ OF_TASK = 50
 """Every `OF_TASK`th row is of the one task and session: 10,000 rows."""
 CALLS = 20
 BOUND_MS = 100.0
+PAGES = 500
+"""At most this many pages the counts of 92 days visit: with empty caches most of them are a read of the disk
+(ADR-1191). With the counts of each day alone they were about 1,400, with those of seven days in one table with the open
+ones 600 to 700."""
+COUNTS = ("hub.audit_count_open", "hub.audit_count_closed", "hub.audit_prefix_count", "hub.audit_count_cursor")
 _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
 SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',
@@ -39,7 +47,7 @@ FROM (SELECT max(seq) AS seq FROM hub.audit) h CROSS JOIN generate_series(1, %(r
 
 @pytest.mark.timing
 def test_every_audit_request_stays_within_100_ms_at_volume(
-    world: World, fleet: Fleet, migrated_db: HubDatabase
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reads = Reads.build(world, fleet)
     task = reads.task(reads.ago(days=92))
@@ -50,20 +58,32 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
     with migrated_db.admin() as admin:
         admin.execute(_SEED, {**seed, "org": reads.scene.org, "wg": reads.wg})
     quiet(migrated_db, "hub.audit")
-    steps = []
-    with reads.hub.pool.connection() as connection:
-        while True:
+    steps: list[float] = []
+
+    def timed(step: Callable[..., int]) -> Callable[..., int]:
+        def run(connection: Any) -> int:
             started = time.perf_counter()
-            taken = counts.fold(connection)
+            taken = step(connection)
             steps.append((time.perf_counter() - started) * 1000)
-            if taken < counts.FOLD_ROWS:
-                break
+            return taken
+
+        return run
+
+    monkeypatch.setattr(counts, "fold", timed(counts.fold))  # each step, also the last ones, which no pause follows
+    monkeypatch.setattr(counts, "close", timed(counts.close))
+    assert counts.run_fold(reads.hub.app.state.hub) > ROWS
     print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
-    quiet(migrated_db, "hub.audit", "hub.audit_count", "hub.audit_prefix_count", "hub.audit_count_cursor")
+    quiet(migrated_db, "hub.audit", *COUNTS)
     with migrated_db.admin() as admin:
         actions = admin.execute("SELECT count(DISTINCT action) FROM hub.audit_count").fetchone()
     assert actions is not None
     assert actions[0] > 400
+    assert max(steps) <= BOUND_MS
+    with reads.hub.pool.connection() as connection:
+        period = (reads.scene.org, reads.wg, reads.ago(days=92), reads.now())
+        touched = pages_read(connection, lambda at: counts.grouped(at, *period, action=None, limit=201))
+    print(f"\ncounts of 92 days: {touched} pages")
+    assert touched <= PAGES
     since = format_time(reads.ago(days=92))
     far = {"since": since, "until": format_time(reads.ago(days=60))}
     calls: dict[str, dict[str, str]] = {

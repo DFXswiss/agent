@@ -225,16 +225,16 @@ def _sums(alias: str) -> str:
 
 
 RESERVED_SQL = (
-    # the workgroups and programs with sessions placed on a device within `PENDING` that need a new VM not known yet,
-    # and how many of them are children, whose RAM the bookings hold: joined and grouped once for all devices. The
-    # sessions come per device by `session_device_awaited` (`OFFSET 0`: over many devices the planner walked every live
-    # session instead)
-    "WITH waiting AS MATERIALIZED (SELECT s.device_id, s.wg_id, count(*) AS waiting,"
-    " count(*) FILTER (WHERE s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked"
-    " FROM unnest(%(ids)s::uuid[]) i (id) CROSS JOIN LATERAL (SELECT s.id, s.device_id, s.wg_id, s.task_id, s.state,"
-    " s.parent_session_id FROM hub.session s"
+    # the sessions placed on a device within `PENDING` that need a new VM not known yet, per device by the index
+    # `session_vm_awaited` alone (`OFFSET 0`: over many devices the planner walked every live session instead)
+    "WITH awaited AS MATERIALIZED (SELECT s.* FROM unnest(%(ids)s::uuid[]) i (id) CROSS JOIN LATERAL (SELECT s.id,"
+    " s.device_id, s.wg_id, s.task_id, s.state, s.parent_session_id FROM hub.session s"
     f" WHERE s.device_id = i.id AND s.vm_id IS NULL AND s.state IN ({_PENDING})"
-    " AND coalesce(s.placed_at, s.created_at) > %(pending)s AND s.join_vm_id IS NULL OFFSET 0) s"
+    " AND coalesce(s.placed_at, s.created_at) > %(pending)s AND s.join_vm_id IS NULL OFFSET 0) s),"
+    # their workgroups and programs, and how many of them are children, whose RAM the bookings hold: joined and grouped
+    # once for all devices
+    " waiting AS MATERIALIZED (SELECT s.device_id, s.wg_id, count(*) AS waiting,"
+    " count(*) FILTER (WHERE s.parent_session_id IS NOT NULL AND s.state <> 'stopping') AS booked FROM awaited s"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
     " LEFT JOIN hub.task_combination tc ON tc.task_id = s.task_id"
     f" GROUP BY s.device_id, s.wg_id, coalesce(sc.agent_program, tc.agent_program, '{CLAUDE_CODE}')),"
@@ -280,7 +280,7 @@ time less `SKEW`; one that does not, what came before the hub received its capac
 moves with every changed capacity, `agent_hub.stream.presence.heartbeat`): a heartbeat measured before a grant but
 received after it never ends that grant's reservation. A VM is counted here until the first measurement that holds it,
 and for at most `SKEW` beside it - on the safe side. Besides, every workgroup with sessions of a program placed on the
-device that need a new VM not known yet (`vm_id` and `join_vm_id` NULL, index `session_device_awaited`) reserves the
+device that need a new VM not known yet (`vm_id` and `join_vm_id` NULL, index `session_vm_awaited`) reserves the
 session VMs of its size on the device's class that hold them, and every stopped VM a session just placed or resumed
 names reserves its restart - each for at most `PENDING`: a session that hangs without a VM longer holds no room
 (ADR-2928), and the hub places it elsewhere. A grant whose start never cloned counts until that next change - on the
@@ -373,12 +373,14 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
     if not ids:
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "pending": now - PENDING, "skew": SKEW.total_seconds()}
-    rows = connection.execute(RESERVED_SQL, params).fetchall()
+    # both go out before the first answer is read: in a pipeline (`agent_hub.operations.register`) one wait for the two
+    reserved = connection.execute(RESERVED_SQL, params)
     images: dict[str, tuple[int, tuple[tuple[str, int], ...], int, int]] = {}
     none = (0, (), 0, 0)
     if occupancy.counting_images():  # the live image builds' disk, RAM and CPU, only switched on
         found = connection.execute(IMAGE_RESERVED_SQL, params).fetchall()
         images = {str(row[0]): (int(row[1]), stamp(row[2] or {}), int(row[3]), int(row[4])) for row in found}
+    rows = reserved.fetchall()
     return {
         str(row[0]): Reserved(
             work_mib=int(row[1]) + images.get(str(row[0]), none)[0],

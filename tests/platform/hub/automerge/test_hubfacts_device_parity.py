@@ -30,6 +30,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.github.quota import ResponseCache
 from agent_runner.operations.settings import WorkgroupSettings
 from tests.platform.hub.automerge.rules import device_original as automerge
+from tests.platform.runner.github.run10_kit import NoGit
 
 REPO = "DFXswiss/app"
 NUMBER = 5
@@ -105,7 +106,7 @@ class Answer:
     headers: dict[str, str] = field(default_factory=dict)
 
 
-class DeviceClient:
+class DeviceClient(NoGit):
     """The device's GitHub client on the world (`GitHubClient`'s `request`, `items` and the guard's attributes)."""
 
     api_url = "https://api.github.com"
@@ -311,9 +312,9 @@ def same(found: World) -> None:
     # ADR-1939), which the device judged in its own Ready rule, never in its facts of auto-merge, the details of the
     # checks the tree of the merge conditions shows, and what the lifecycle still waits for by name and GitHub's
     # two answers on the merge, for the release page alone (ADR-1821 section 12), and the earlier pull requests the text
-    # names (ADR-695, addendum of 2026-12-25), and whether the text has both summary blocks, which Ready alone asks
-    # (ADR-702, amendment of 2026-12-26)
-    own = {hubfacts.SUMMARY_BOTH}
+    # names (ADR-695, addendum of 2026-12-25), and whether the text has both summary blocks, which Ready alone asks,
+    # with the version of the text check, which the pull request watch alone asks (ADR-702, amendment of 2026-12-26)
+    own = {hubfacts.SUMMARY_BOTH, hubfacts.TEXT_CHECK}
     own |= {"class_check", hubfacts.FORK_APPROVAL, hubfacts.READY_HOLD, hubfacts.REVIEW2_MODEL_READ, check_details.KEY}
     own |= {hubfacts.LIGHT_UNREAD, hubfacts.MIGRATIONS_UNREAD}
     own |= {checks.LIFECYCLE_OPEN, checks.IGNORED, hubfacts.GITHUB_MERGE, holds.AFTER_PULLS}

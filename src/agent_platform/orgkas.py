@@ -80,8 +80,8 @@ from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import orgsubs, relay, subscriptions, trust, vnc
-from agent_platform.account import Account, unverified
+from agent_platform import orgsubs, relay, subscriptions, trust
+from agent_platform.account import Account, unverified, user_identity_only
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import uuid_argument
@@ -485,7 +485,7 @@ def show(account: Account, args: Any) -> dict[str, Any]:
 
 def reveal(account: Account, args: Any) -> dict[str, Any]:
     """`credentials reveal-kas` (module docstring): the password, after the hub recorded the reveal."""
-    vnc.human_only(account, reason="owner_only")
+    user_identity_only(account)
     named = named_org(args)
     with scope(named):
         require_on(account)

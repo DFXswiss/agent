@@ -43,7 +43,17 @@
     },
     "truncated": {
       "type": "boolean",
-      "description": "more than 1000 releases exist; the newest 1000 are listed"
+      "description": "more releases follow the last one of the answer (without before and limit: more than 1000 exist)"
+    },
+    "total": {
+      "description": "only in the answer to before or limit: the active releases, the same on every page; counted up to 10001: 10001 means more than 10000",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "only in the answer to before or limit: the cursor of the next page, null at the end"
     }
   },
   "required": [

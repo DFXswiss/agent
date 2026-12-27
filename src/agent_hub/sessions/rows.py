@@ -10,7 +10,9 @@ conversation, null while nothing was reported; ADR-072 section 7). `github_ident
 for the session (ADR-078 section 3, null without a choice); a task row's `model_id` the model chosen for the task
 (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on and
 `binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
-its first transition that reported a model access); `combination_detail`, only while its reason is
+its first transition that reported a model access; `openrouter` for a session bound to DFX access, else the family of
+the session's own combination, else of its task's, ADR-1027: `bound_family` tells only DFX access from the others);
+`combination_detail`, only while its reason is
 `combination_unavailable`, names the missing part of its task's combination (ADR-1027 section 6, `SESSION_COLUMNS`);
 `triggered_by` who triggered it (the author of the prompt
 a main session was created for, the triggering person of a child session's `subagent.request`, null when unknown;
@@ -162,8 +164,8 @@ MONITOR_STATE = (
 it (ADR-940 section 8): the record's state while the mode `monitor` is on and the task open (`running` while no record
 is written yet, the defaults of `agent_hub.monitor.store.virtual`); `off` for a monitor whose mode is off or whose task
 is closed (closing the task ends the monitor, ADR-940 sections 1 and 6); NULL for a task that never had the mode. The
-rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`) and of
-the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
+rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`);
+the list `GET /v1/monitors` reads the same states in its own way (`agent_hub.monitor.routes.ON_SQL`)."""
 MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
 """SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
 read per row)."""
@@ -316,8 +318,11 @@ SESSION_COLUMNS = (
     " recovery_of,"
     " recovery_cause, recovery_attempt,"
     " CASE WHEN recovery_of IS NOT NULL AND device_id IS NULL AND state = 'requested' THEN not_before END,"
-    " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"
-    " END,"
+    " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', CASE WHEN bound_family = 'openrouter'"
+    " THEN bound_family ELSE COALESCE((SELECT c.provider_family"
+    " FROM hub.session_combination c WHERE c.session_id = hub.session.id), (SELECT c.provider_family"
+    " FROM hub.task_combination c WHERE c.task_id = hub.session.task_id), bound_family) END,"
+    " 'model_id', bound_model_id) END,"
     " CASE WHEN state_reason = 'combination_unavailable' THEN COALESCE((SELECT a.cause ->> 'detail'"
     " FROM hub.session_access a WHERE a.session_id = hub.session.id), 'device_runtime') END"
 )

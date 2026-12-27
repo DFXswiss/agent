@@ -1,0 +1,6 @@
+{
+  "event": "sent",
+  "action": "start",
+  "reason": null,
+  "workflow": "platform-web.yml"
+}

@@ -453,7 +453,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: –
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
-  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports),
+  nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
+  `agent-runner-vm-start-failed` reports the failed starts),
   and sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they ever worked
   whose access decision on the device excluded a subscription as `runner_refused` for a reason of the device (`missing`, `unreadable`, `record_invalid`) and held none eligible
   (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -462,7 +463,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Labels: `device`
 - Metric: `agent_hub_device_prompts_waiting` (prompts that wait longer than 10 seconds for their delivery to a session on the device that could take them now) / `agent_hub_device_prompt_wait_seconds` (how long the oldest of them waits);
   the hub measures both from its own rows every 15 seconds and the device reports nothing for them; the series name the worst of the last 4 minutes, so a delay between two writes of the textfile is not lost; a device without such a prompt has no line;
-  with three or more at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
+  both also count a prompt that was delivered later than that between two measurements;
+  with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
@@ -778,6 +780,26 @@ available bytes, the larger pressure, and the offset and CPU time of the first o
 points stay right up to the exit point; a pair is missed only when both points were missed, and a pair with one missed
 point keeps the measured values; the step doubles), so it still covers the whole runtime and keeps the high-water marks
 of a busy VM.
+
+Beside the timeline the helper reads `/proc/diskstats` ten times a second (JOB-DISK, helper version 11), from right before the command starts to its end, and keeps what the virtual disks of the VM did during the job (`disk`):
+
+- `flushes` and `writes`: how many ended, the time they took together, and the slowest reading with its moment.
+  A reading's value is the mean of what ended in it on one disk, rounded down, so the slowest single one took at least that long.
+- `slow_seconds`: the seconds with a reading whose mean reached 100 ms, the bound of one database statement.
+- `stall_ms` and `stall_at_ms`: the longest time in which requests waited at one disk and none ended, and when it began.
+  It is seen between readings, so a stall may be up to two readings (200 ms) longer, and one shorter than that may not show.
+
+The disks of a work VM take no flush requests (ADR-059 addendum 6): `flushes` stays near 0 there, and `writes` and the stall are the figures to read.
+The figures are of the disk the host serves, not of a volume above it.
+The kernel counts a request from the moment the VM queues it, so many writes of the job itself also make the mean longer.
+A stall is the stronger sign: the disk had work and finished nothing.
+Neither proves the cause.
+The record is whole or absent: a missing reading, a thread that could not start, a disk that came or went and a counter that fell leave none.
+A failure of the record never ends or changes the job.
+Nothing is written during the job, and nothing runs on the host for it.
+
+The runner asks for the record on its own (`workvm-job disk <id>`), only while the device state carries `report_job_disk`; a job without one keeps its timeline.
+A test run asks for it while its result files are collected, and only as long as the time before its VM goes allows (`no_time` else).
 
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,

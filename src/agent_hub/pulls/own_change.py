@@ -1,0 +1,538 @@
+"""Whether the own change of a pull request is the same at two of its heads (ADR-2930): the comparison behind the
+carry-over of a review to a head that only takes the base branch in.
+
+The own change of a head is its diff against its merge base with the base branch. This module compares two of them file
+by file and reads nothing itself: the hub hands it GitHub's comparisons (`agent_hub.pulls.review_carry`), a check by
+hand hands it the diffs of a clone (`scripts/review_carry_proof.py`), so both give the same answer. It imports only the
+standard library, so the script runs without an installed hub.
+
+- **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
+  line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
+  (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake
+  (`placed`): its lines of the base stand exactly once in the file at the old and at the new merge base, the base
+  branch left the lines around them alone up to a line that stands only once in both texts, and every shortest line
+  diff of the two texts, of at most `MAX_EDITS` lines, leaves them where they are. A merge that put the same lines
+  beside another occurrence of their context has the same patch, so the patch alone does not say where they stand; and
+  where the base branch changed the reviewed place, an equal one elsewhere may be another one, left over or new.
+- **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
+  (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
+  one whose content did not, so a missing patch alone never says that nothing changed.
+- **Every file**: the same mode at both heads and at both merge bases (`same_modes`), also of a list only one of the two
+  changes names (`common`); no patch names a mode. What is no regular file, such as a symbolic link, is the same only by
+  its content (`regular`): the text GitHub answers for a link is that of the file it names.
+- **A file both sides changed near each other**, so that its patch or the place of a hunk is no longer the same: it is
+  the same change while the new head holds exactly the automatic merge of the reviewed file and the base branch's
+  (`automatic`). A conflict has no such merge, so a resolution by hand is another change, and so is a line added to a
+  clean one.
+- **A CSV file** (`is_list`, any path in every repository): judged row by row over the four contents (`rows_kept`), so a
+  conflict only in it keeps the review. A row the pull request did not change is the base's, and one only the pull
+  request changed is its own. Of one both changed a list of results (a header with one of `TIME_COLUMNS`) holds what the
+  script of the list makes of the conflict (`--resolve` of `scripts/last_test_results.py` and
+  `scripts/response_times.py`): the newer run, and `ignored_until` follows the row (`_until`). Where no script decides,
+  in every other CSV file as well, the row of either side stands there. A row of neither side is another change. No
+  list is named here: the kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone,
+  and a test holds this module to what it writes.
+- **An entry of a list** (`is_entry`, ADR-3245) that the reviewed change removed and the later one does not name: it is
+  absent at the new merge base and at the new head, or stands at both. The first is no change, because the base branch
+  removed it as well; the second one brought it back and is another change. The caller reads which (`removed`).
+- Everything else, a resolved conflict in any other file included, is another change.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from itertools import zip_longest
+
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+ENTRY = re.compile(r"(?:.*/)?(?:test-results|response-times)/\d{8}T\d{6}Z-[0-9a-f]{8}\.csv", re.ASCII)
+"""The path of an entry of a list: its folder is named after the list (ADR-3245)."""
+TIME_COLUMNS = ("last_run", "measured_at")
+"""The column of a list that names the time of a row's run or measurement."""
+UNTIL = "ignored_until"
+"""The last column of the lists that have one; a row may leave it out."""
+FAST = 100.0
+"""A measurement in ms up to this one is a good result (`BOUND_MS` of `scripts/response_times.py`)."""
+NEVER = datetime.min.replace(tzinfo=UTC)
+MAX_EDITS = 500
+"""The lines the base branch may have removed and added in one file for the place of a change in it to be judged; the
+time of the comparison grows with the square of them."""
+
+Row = tuple[str, ...]
+Entry = tuple[str, str]
+"""The mode and the blob ID of a file at a commit."""
+Entries = tuple[Entry | None, Entry | None, Entry | None, Entry | None]
+"""A file at the old merge base, the reviewed head, the new merge base and the new head; None where it is absent."""
+
+
+@dataclass(frozen=True)
+class File:
+    """One changed file of an own change, as a comparison names it; `patch` None when it names none."""
+
+    name: str
+    status: str
+    previous: str | None = None
+    patch: str | None = None
+
+    @property
+    def base_name(self) -> str:
+        """The name of the file at the merge base."""
+        return self.name if self.previous is None else self.previous
+
+
+@dataclass(frozen=True)
+class Difference:
+    """What two own changes leave open (`difference`): the files that changed, the CSV files still to be judged by
+    their rows (`rows_kept`), the files with the same patch whose place is still to be judged (`placed`, else
+    `automatic`), those with another patch, which may still be an automatic merge (`automatic`), and the entries of a
+    list only the reviewed change removed, which have to be absent at the new merge base."""
+
+    changed: tuple[str, ...]
+    lists: tuple[str, ...]
+    moved: tuple[File, ...]
+    merged: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
+
+
+def hunks(patch: str) -> tuple[str, ...]:
+    """The lines of a patch, each hunk's header without its line numbers and heading."""
+    return tuple("@@" if HUNK.match(line) else line for line in patch.split("\n"))
+
+
+def placed(file: File, old_base: str, new_base: str) -> bool:
+    """Whether each hunk of the file's patch has the same place in the file's texts at the two merge bases: its
+    unchanged and removed lines, together, stand exactly once in both, among lines the base branch left alone
+    (`_stays`)."""
+    parts: list[list[str]] = []
+    for line in (file.patch or "").split("\n"):
+        if HUNK.match(line):
+            parts.append([])
+        elif parts and line[:1] in (" ", "-"):
+            parts[-1].append(line[1:])
+    old, new = old_base.split("\n"), new_base.split("\n")
+    edits = _edits(old, new, MAX_EDITS)
+    return bool(parts) and edits is not None and all(_stays(old, new, part, edits) for part in parts)
+
+
+def _stays(old: list[str], new: list[str], part: list[str], edits: int) -> bool:
+    """Whether the lines `part` stand once in both texts, at the same place. Two things have to hold, because the base
+    branch may have changed the reviewed place while the same lines stand elsewhere:
+
+    - the base branch left the lines around them alone, on each side up to a line that stands only once in both texts
+      or to the end of the file (`_untouched`);
+    - every shortest line diff of the two texts, of `edits` lines, leaves them where they are: a diff that matches none
+      of them with itself is longer."""
+    first, second = _places(old, part), _places(new, part)
+    if len(first) != 1 or len(second) != 1:
+        return False
+    counts, counts_now = Counter(old), Counter(new)
+    single = {line for line, count in counts.items() if count == counts_now[line] == 1}
+    at, now, size = first[0], second[0], len(part)
+    return (
+        _untouched(old[:at][::-1], new[:now][::-1], single)
+        and _untouched(old[at + size :], new[now + size :], single)
+        and _edits(old, new, edits, (at, now, size)) is None
+    )
+
+
+def _edits(old: list[str], new: list[str], most: int, apart: tuple[int, int, int] = (0, 0, 0)) -> int | None:
+    """The lines a shortest diff of two texts removes and adds (Myers' greedy algorithm), None for more than `most`.
+    With `apart`, a place in each text and its number of lines, no line there is matched with itself."""
+    place, place_now, size = apart
+    furthest = {1: 0}
+    for edits in range(most + 1):
+        for diagonal in range(-edits, edits + 1, 2):
+            if diagonal == -edits or (diagonal != edits and furthest[diagonal - 1] < furthest[diagonal + 1]):
+                line = furthest[diagonal + 1]
+            else:
+                line = furthest[diagonal - 1] + 1
+            kept = range(place, place + size) if diagonal == place - place_now else range(0)
+            while (
+                line < len(old)
+                and line - diagonal < len(new)
+                and old[line] == new[line - diagonal]
+                and line not in kept
+            ):
+                line += 1
+            if line >= len(old) and line - diagonal >= len(new):
+                return edits
+            furthest[diagonal] = line
+    return None
+
+
+def automatic(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
+    """Whether a file at the new head is the automatic merge of its four contents: of what the reviewed head and the new
+    merge base each changed since the old merge base, line by line. As in Git a line both sides left alone has to stand
+    between two changes; here it has to be a line nobody can mistake, one that is not blank and stands only once in all
+    three texts. Lines that repeat can be matched in more than one way, so the merge has to come out the same with every
+    pair of the first and the last shortest diff of each side. False for a conflict, for a side with more than
+    `MAX_EDITS` changed lines and for a file that is empty anywhere."""
+    if not (old_base and reviewed and new_base and head):
+        return False
+    old, own, new = _lines(old_base), _lines(reviewed), _lines(new_base)
+    mine, theirs = _matches(old, own), _matches(old, new)
+    if not mine or not theirs:
+        return False
+    single = [Counter(text) for text in (old, own, new)]
+    sure = {line for line in single[0] if line.strip() and all(count[line] == 1 for count in single)}
+    found = _lines(head)
+    return all(_merge(old, (own, new), (one, two), sure) == found for one in mine for two in theirs)
+
+
+def _lines(text: str) -> list[str]:
+    """The lines of a text with their line feeds, so a last line without one is another line."""
+    *lines, last = text.split("\n")
+    return [f"{line}\n" for line in lines] + ([last] if last else [])
+
+
+def _matches(old: list[str], new: list[str]) -> list[list[int]]:
+    """For each line of `old` its place in `new`, -1 for none, by a shortest diff read from the start and by one read
+    from the end; none for more than `MAX_EDITS` lines."""
+    first, last = _matched(old, new), _matched(old[::-1], new[::-1])
+    if first is None or last is None:
+        return []
+    return [first, [-1 if at < 0 else len(new) - 1 - at for at in reversed(last)]]
+
+
+def _matched(old: list[str], new: list[str]) -> list[int] | None:
+    """The places of the lines of `old` in `new` by Myers' greedy algorithm, None for more than `MAX_EDITS` lines."""
+    furthest = {1: 0}
+    steps: list[dict[int, int]] = []
+    for edits in range(MAX_EDITS + 1):
+        steps.append(dict(furthest))
+        for diagonal in range(-edits, edits + 1, 2):
+            line = _start(furthest, edits, diagonal)
+            while line < len(old) and line - diagonal < len(new) and old[line] == new[line - diagonal]:
+                line += 1
+            furthest[diagonal] = line
+            if line >= len(old) and line - diagonal >= len(new):
+                return _back(steps, len(old), len(new))
+    return None
+
+
+def _start(furthest: Mapping[int, int], edits: int, diagonal: int) -> int:
+    """Where a step of Myers' algorithm enters a diagonal: after an added line or after a removed one."""
+    if diagonal == -edits or (diagonal != edits and furthest[diagonal - 1] < furthest[diagonal + 1]):
+        return furthest[diagonal + 1]
+    return furthest[diagonal - 1] + 1
+
+
+def _back(steps: Sequence[Mapping[int, int]], size: int, size_now: int) -> list[int]:
+    """The matched lines of the path that ended at the end of both texts, read back through its steps."""
+    found = [-1] * size
+    line, line_now = size, size_now
+    for edits in range(len(steps) - 1, -1, -1):
+        furthest, diagonal = steps[edits], line - line_now
+        start = _start(furthest, edits, diagonal) if edits else 0
+        while line > start:
+            line, line_now = line - 1, line_now - 1
+            found[line] = line_now
+        # before the matched lines of the step came one added line or one removed line
+        if start == furthest.get(diagonal + 1) and (diagonal == -edits or start != furthest.get(diagonal - 1, -2) + 1):
+            line_now -= 1
+        else:
+            line -= 1
+    return found
+
+
+def _merge(
+    old: list[str], sides: tuple[list[str], list[str]], places: tuple[list[int], list[int]], sure: set[str]
+) -> list[str] | None:
+    """The merge of two sides by the places of the lines of `old` in them, None for a conflict (`automatic`)."""
+    (own, new), (mine, theirs) = sides, places
+    out: list[str] = []
+    at = at_own = at_new = 0
+    for start, end in [*_common(old, mine, theirs, sure), (len(old), len(old))]:
+        stop_own, stop_new = (mine[start], theirs[start]) if start < len(old) else (len(own), len(new))
+        before, one, two = old[at:start], own[at_own:stop_own], new[at_new:stop_new]
+        if two in (one, before):
+            out += one
+        elif one == before:
+            out += two
+        else:
+            return None
+        out += old[start:end]
+        at, at_own, at_new = end, stop_own + end - start, stop_new + end - start
+    return out
+
+
+def _common(old: list[str], mine: list[int], theirs: list[int], sure: set[str]) -> list[tuple[int, int]]:
+    """The runs of lines both sides left alone, together, that hold a line of `sure`."""
+    runs: list[tuple[int, int]] = []
+    start = 0
+    for at in range(1, len(old) + 1):
+        if at < len(old) and all(0 <= places[at - 1] == places[at] - 1 for places in (mine, theirs)):
+            continue
+        if mine[start] >= 0 and theirs[start] >= 0 and any(line in sure for line in old[start:at]):
+            runs.append((start, at))
+        start = at
+    return runs
+
+
+def _untouched(old: list[str], new: list[str], single: set[str]) -> bool:
+    """Whether two texts, read away from a place, are the same up to a line of `single` or to the end of both."""
+    for line, line_now in zip_longest(old, new):
+        if line != line_now:
+            return False
+        if line in single:
+            return True
+    return True
+
+
+def _places(text: list[str], part: list[str]) -> list[int]:
+    """Where the lines `part` stand together in `text`; none for no lines."""
+    if not part:
+        return []
+    starts = range(len(text) - len(part) + 1)
+    return [at for at in starts if text[at] == part[0] and text[at : at + len(part)] == part]
+
+
+def is_list(file: File) -> bool:
+    """Whether a file is judged by its rows: a CSV file that kept its name."""
+    return file.previous is None and file.name.lower().endswith(".csv")
+
+
+def is_entry(name: str) -> bool:
+    """Whether a path is an entry of a list, by its folder and the name every entry has
+    (`agent_hub.pulls.list_entries`)."""
+    return ENTRY.fullmatch(name) is not None
+
+
+def _alike(before: File, after: File) -> bool:
+    return (before.status, before.previous) == (after.status, after.previous)
+
+
+def same_patch(before: File, after: File) -> bool:
+    """The same change with the same context (module docstring, "Any file"); False without both patches."""
+    if not _alike(before, after) or before.patch is None or after.patch is None:
+        return False
+    return hunks(before.patch) == hunks(after.patch)
+
+
+def common(before: Sequence[File], after: Sequence[File]) -> tuple[File, ...]:
+    """The files whose `Entries` the caller reads for `difference`: those both own changes have with the same status and
+    earlier name, as the later one names them, and a CSV file only one of them modified, because the base branch may
+    have brought all its rows. A file of an added or removed status is absent at the merge bases or at the heads."""
+    first, second = {file.name: file for file in before}, {file.name: file for file in after}
+    both = [file for file in after if file.name in first and _alike(first[file.name], file)]
+    lone = [file for file in (*before, *after) if (file.name in first) != (file.name in second)]
+    return (*both, *(file for file in lone if is_list(file) and file.status == "modified"))
+
+
+def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[str, Entries]) -> Difference:
+    """What two own changes leave open, with the `entries` of the files they have in `common`; with nothing in
+    `changed`, `lists`, `moved`, `merged` and `removed` the own change is the same."""
+    first = {file.name: file for file in before}
+    second = {file.name: file for file in after}
+    shared = {file.name for file in common(before, after)} & entries.keys()
+    changed: list[str] = []
+    rows: list[str] = []
+    moved: list[File] = []
+    merged: list[str] = []
+    removed: list[str] = []
+    for name in sorted(first.keys() | second.keys()):
+        if name not in second and first[name].status == "removed" and is_entry(name):
+            removed.append(name)
+            continue
+        if name not in shared or not same_modes(entries[name]):
+            changed.append(name)
+            continue
+        found = entries[name]
+        if name not in first or name not in second:
+            (rows if regular(found) else changed).append(name)
+            continue
+        old, new = first[name], second[name]
+        if same_contents(found) and (same_patch(old, new) or (old.patch is None and new.patch is None)):
+            continue
+        elif not regular(found):
+            changed.append(name)
+        elif is_list(new):
+            rows.append(name)
+        elif same_patch(old, new):
+            moved.append(new)
+        elif new.status == "modified" and None not in (old.patch, new.patch):
+            merged.append(name)
+        else:
+            changed.append(name)
+    return Difference(tuple(changed), tuple(rows), tuple(moved), tuple(merged), tuple(removed))
+
+
+def same_modes(found: Entries) -> bool:
+    """Whether a file has the same mode at both heads and at both merge bases."""
+    old_base, reviewed, new_base, head = (None if entry is None else entry[0] for entry in found)
+    return reviewed == head and old_base == new_base
+
+
+def regular(found: Entries) -> bool:
+    """Whether a file is a regular one wherever it is there: no symbolic link (`120000`) and no submodule (`160000`)."""
+    return all(entry is None or entry[0].startswith("100") for entry in found)
+
+
+def same_contents(found: Entries) -> bool:
+    """Whether a file has the same content at both heads and at both merge bases, by its blob IDs."""
+    old_base, reviewed, new_base, head = (None if entry is None else entry[1] for entry in found)
+    return reviewed == head and old_base == new_base
+
+
+def _table(text: str) -> list[Row] | None:
+    """The rows of a CSV file, its header first; None for one that does not read."""
+    try:
+        return [tuple(row) for row in csv.reader(io.StringIO(text, newline=""), strict=True) if row]
+    except csv.Error:
+        return None
+
+
+def _name(tables: Sequence[Sequence[Row]]) -> int | None:
+    """How many columns name a row: the fewest first ones that stand only once in each table, None for a row twice."""
+    for width in range(1, max((len(row) for table in tables for row in table), default=0) + 1):
+        if all(len({row[:width] for row in table}) == len(table) for table in tables):
+            return width
+    return None
+
+
+def _time(row: Row, column: int) -> datetime | None:
+    """The time of a row, `NEVER` for a run that never was, None for one that does not read."""
+    text = row[column] if column < len(row) else ""
+    if text in ("", "0"):
+        return NEVER
+    try:
+        found = datetime.fromisoformat(text)
+        return None if found.tzinfo is None else found.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _merged_row(old: Row | None, own: Row | None, new: Row | None, header: Row) -> tuple[Row | None, ...]:
+    """The row that stands at the new head for one name (a tuple of it; None in it: no row), an empty tuple where nobody
+    can tell: `old` the row of the old merge base, `own` of the reviewed head, `new` of the new merge base."""
+    if own is None or new is None:
+        if own == old:
+            return (new,)
+        # one side removed the row: it is gone while the other one left it as it was
+        return (own,) if new == old else ()
+    mine, theirs, before = own[:-1], new[:-1], None if old is None else old[:-1]
+    ahead, ahead_now = _ahead(own, header), _ahead(new, header)
+    won: Row | None
+    if ahead != ahead_now:  # a wrong clock gives way to a real run
+        won = new if ahead else own
+    elif theirs in (mine, before):
+        won = own
+    else:
+        won = new if mine == before else _newer(own, new, header)
+    return () if won is None else ((*won[:-1], _until(old, own, new, won, header)),)
+
+
+def _newer(own: Row, new: Row, header: Row) -> Row | None:
+    """The newer of two rows, None for a time or value that does not read; of one time the failed run, the slower
+    measurement or the higher count, else the own row."""
+    column = next(header.index(name) for name in TIME_COLUMNS if name in header)
+    mine, theirs = _time(own, column), _time(new, column)
+    if mine is None or theirs is None:
+        return None
+    if mine != theirs:
+        return own if mine > theirs else new
+    if "result" in header:
+        at = header.index("result")
+        return new if new[at] == "fail" != own[at] else own
+    worst = [header.index(name) for name in ("duration_ms", "over_100_ms", "requests") if name in header]
+    try:
+        return new if [float(new[at]) for at in worst] > [float(own[at]) for at in worst] else own
+    except ValueError:
+        return None
+
+
+def _ahead(row: Row, header: Row) -> bool:
+    """Whether a test run that did not fail has a time in the future."""
+    if "result" not in header or row[header.index("result")] == "fail":
+        return False
+    at = _time(row, next(header.index(name) for name in TIME_COLUMNS if name in header))
+    return at is not None and at > datetime.now(UTC)
+
+
+def _until(old: Row | None, own: Row, new: Row, won: Row, header: Row) -> str:
+    """The `ignored_until` of the row (`kept_until` in `scripts/response_times.py`): a good result that replaces another
+    one brings its own, else the side that changed the time decides, and the later time when both did."""
+    if _good(won, header) and own[:-1] != new[:-1]:
+        return won[-1]
+    before = "" if old is None else old[-1]
+    if own[-1] == before:
+        return new[-1]
+    return own[-1] if new[-1] == before else max(own[-1], new[-1])
+
+
+def _good(row: Row, header: Row) -> bool:
+    if "result" in header:
+        return row[header.index("result")] == "pass"
+    try:
+        return "duration_ms" in header and float(row[header.index("duration_ms")]) <= FAST
+    except ValueError:
+        return False
+
+
+def _full(rows: Mapping[str, Row], header: Row) -> dict[str, Row] | None:
+    """The rows with a last value for `ignored_until`, also where the list or a row leaves it out; None for a row of
+    another width."""
+    width = len(header) - (header[-1] == UNTIL)
+    if any(len(row) not in (width, len(header)) for row in rows.values()):
+        return None
+    return {name: (*row[:width], row[width] if len(row) > width else "") for name, row in rows.items()}
+
+
+def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
+    """Whether a CSV file at the new head holds both sides (module docstring, "A CSV file"), from its four contents. One
+    that does not read holds them only as the automatic merge of its lines."""
+    tables = [_table(text) for text in (old_base, reviewed, new_base, head)]
+    found = [table for table in tables if table is not None]
+    kept = len(found) == len(tables) and _holds(found[0], found[1], found[2], found[3])
+    return kept or automatic(old_base, reviewed, new_base, head)
+
+
+def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bool:
+    width = _name((old, own, new, now))
+    if width is None:
+        return _counted(old, own, new, now)
+    old_rows, own_rows, new_rows, found = ({row[:width]: row for row in table} for table in (old, own, new, now))
+    results = _results(old, own, new, now) if width == 1 else None
+    if results is not None:
+        header, (old_rows, own_rows, new_rows, found) = old[0], results
+    for name in old_rows.keys() | own_rows.keys() | new_rows.keys() | found.keys():
+        before, mine, theirs = old_rows.get(name), own_rows.get(name), new_rows.get(name)
+        rows = _merged_row(before, mine, theirs, header) if results is not None else _one_side(before, mine, theirs)
+        if found.get(name) not in (rows or (mine, theirs)):
+            return False
+    return True
+
+
+def _results(*tables: list[Row]) -> list[dict[Row, Row]] | None:
+    """The rows of a list of results by their name, None for another file: all four have the same header with one of
+    `TIME_COLUMNS` and rows of its width."""
+    header = tables[0][0] if tables[0] else ()
+    if any(table[:1] != [header] for table in tables) or not any(name in header for name in TIME_COLUMNS):
+        return None
+    full = [_full({row[0]: row for row in table}, header) for table in tables]
+    return [{(name,): row for name, row in rows.items()} for rows in full if rows is not None] if all(full) else None
+
+
+def _one_side(old: Row | None, own: Row | None, new: Row | None) -> tuple[Row | None, ...]:
+    """The row only one side changed (a tuple of it), an empty tuple where both did."""
+    if own in (old, new):
+        return (new,)
+    return (own,) if new == old else ()
+
+
+def _counted(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bool:
+    """`_holds` for a file with a row twice: how often each row stands there is the count of the side that changed
+    it."""
+    before, mine, theirs, found = (Counter(table) for table in (old, own, new, now))
+    for row in before.keys() | mine.keys() | theirs.keys() | found.keys():
+        kept = {theirs[row]} if mine[row] == before[row] else {mine[row]}
+        if mine[row] != before[row] != theirs[row]:
+            kept = {mine[row], theirs[row]}
+        if found[row] not in kept:
+            return False
+    return True

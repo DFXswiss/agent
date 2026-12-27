@@ -118,6 +118,7 @@ from agent_hub import vm_size
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept as kept_reads
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
@@ -849,12 +850,16 @@ def for_model(connection: Connection, found: Inputs, model: bool) -> Inputs:
     return replace(found, candidates=with_model(connection, found.candidates, model))
 
 
+TASK_MODEL_SQL = "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s"
+"""The statement of `task_model`: a probe of the task's primary key."""
+
+
 def task_model(connection: Connection, task_id: UUID | str) -> bool:
     """The task's model is chosen (`hub.task.model_id`, ADR-641 section 1) by a person; False for an unknown task and
     for a role model the hub stored (`model_by_role`, ADR-1012 section 4): a preference, which any device may serve."""
-    row = connection.execute(
-        "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s", (task_id,)
-    ).fetchone()
+    row = kept_reads.once_registered(  # the registration of a `subagent.request` holds the task's row
+        connection, (TASK_MODEL_SQL, str(task_id)), lambda: connection.execute(TASK_MODEL_SQL, (task_id,)).fetchone()
+    )
     return row is not None and bool(row[0])
 
 

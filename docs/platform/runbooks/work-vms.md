@@ -82,7 +82,7 @@ Hardware validation before the release (a test device outside the fleet, with th
 - The hub is updated before the runner.
   An older hub refuses a work VM metrics sample, and with it the whole
   `metrics` item.
-- A golden image with the work VM tools (`workvm_*`) and the harness section "Your work VM".
+- A golden image with the work VM tools (`workvm_*`) and the topic `work-vm` of the session rules.
   Existing workgroup VMs
   keep their golden until they are replaced.
 - The Cloudflare One client is installed and enrolled by the operator on the runner device, and

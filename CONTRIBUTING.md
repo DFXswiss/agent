@@ -51,6 +51,8 @@ The review does not change files.
   Today's runner with its PostgreSQL on macOS is the state [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes, never the target.
   Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own.
   Never tie work to a device: sessions, tests, CI checks and image builds run on any of them.
+  Every runner device announces the same features: `tests/platform/test_runner_features.py` fails on every feature the runner announces only under a condition of its device and `tests/platform/runner_features/device_local.json` does not name, and that list only shrinks (`tests/platform/test_runner_features_ceiling.py`).
+  The hub compares what the devices announce and names a device that differs in the platform overview (`feature_difference`, `agent_hub.device.parity`).
   Every VM is interchangeable ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): it must not matter at all on which device a VM runs, and no start of a session, work, test, CI or browser VM or child session is bound to the device its session already runs on.
   Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized?
   If not, the rule is broken.
@@ -175,7 +177,8 @@ The review does not change files.
   `.github/workflows/auto-release-pr.yaml` runs after every push to `develop` or `staging` (and by hand) and opens the release pull requests `develop` -> `staging` and `staging` -> `main` whenever the head has commits the base lacks and no such pull request is open; nobody opens a release pull request by hand.
   The check `release source branch` (`.github/workflows/platform-release-source.yml`) fails a pull request into `staging` whose head is not this repository's `develop`, one into `main` whose head is not this repository's `staging`, and one the release automation did not open.
   The release automation starts that check itself right after it opened a release pull request, so its result stands on the head before a person marks the draft ready for review, which starts no further run.
-  Release pull requests are merged with a merge commit, and only a person merges them.
+  Release pull requests are merged with a merge commit.
+  An agent merges the finished one into `staging` and only a person the one into `main`; the way to do it is in [docs/a38.md](docs/a38.md#ready-and-who-merges).
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
   Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
   An admin of the organization may give that approval although checks did not pass that GitHub itself does not require on `main`, with a logged exception that names each of them (ADR-1821 section 12).
@@ -220,12 +223,15 @@ The review does not change files.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
-  One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
-  The scripts keep these lines.
-  `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+  The scripts write a renewed row as a new file into the folder of the list, `docs/platform/test-results/` or `docs/platform/measurements/response-times/`, and never into the CSV file, so two branches do not conflict there, but for a rare chance its point 4 names ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  Commit that file, and the removal of older ones the script made, with your change; `--show` of either script prints the whole list.
+  The list is the CSV file with these entries, and the newest run of a row counts.
+  A branch from before that rule may still conflict in a CSV file.
+  `github.merge_base` merges such a file by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
   A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  There the script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
   Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
+  A row the branch renewed before it took the base in stays renewed when the newer row of the base replaced it (ADR-2930), so taking `develop` in needs no new run and no new measurement.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
@@ -250,8 +256,9 @@ The review does not change files.
   older comments name `Review session <ID>`), the reviewer's name in a local review run, every first-run comment the A38 guard counts and in its JSON `"head"` equal to the pull request's current head and `"defects":0` (the platform uses the A38 guard's stricter count of the author's first run);
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
+  A record the hub carried over to a new head names that head, so nothing asks for a new Review 1 there.
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
-  The commit status `agent/light-checks` shows their state on the page of every such pull request: why they wait, the run while it goes and how it ended; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The commit status `agent/light-checks` shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
@@ -307,7 +314,8 @@ The review does not change files.
   A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped):
   in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
   Such markers must not be used on a branch of this repository.
-  The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
+  The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
+  The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) points 16 and 17).
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
@@ -353,7 +361,8 @@ The review does not change files.
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
-  The exception is a pull request into `develop` of this repository, which does not wait for Review 2, but which a merge blocker any review recorded at the head holds: [ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
+  The exception is a pull request whose Review 2 follows the merge by the organization's setting per repository and target branch ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)): it does not wait for Review 2, but a merge blocker any review recorded at the head holds it.
+  For `develop` of this repository the setting names every pull request; [the amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
   A heavy suite that did not run is no missing check: it runs only by hand.
   A release needs no heavy run on its head either, but the one into `main` needs fresh results of the heavy tests ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
@@ -376,19 +385,24 @@ The review does not change files.
   Whoever merges re-runs its newest run once both reviews are recorded and the light checks ended, and again before a merge long after that: the 72 hours are judged at the moment of the run, and nothing ends a green status.
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
+- **A rule about a repository, branch or person is a setting** ([ADR-1153, amendment of 2026-12-26](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
+  A rule of the organization that names a repository, a branch or a person is kept in the hub's database, changed by an admin on the web page or with `agent-platform`, audited, and never a constant in the code.
+  A pull request that adds such a rule as a constant, or widens one, has a merge blocker ([REVIEW.md](REVIEW.md#three-classes-of-finding)).
 - **No required checks on `develop`** (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   No ruleset or branch rule of `develop` requires a status check or a merge queue, and no session or person applies one: a person can always merge a pull request into `develop` by hand, and GitHub does not block that merge on a check.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
-  For a pull request into `develop` of this repository, Review 2 and its fixes may follow the merge (the exception of **Merge** above); the conditions on Review 2 below hold for every other merge.
+  Where the organization's setting says so, Review 2 and its fixes may follow the merge (the exception of **Merge** above); the conditions on Review 2 below hold for every other merge.
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
-  The one exception is the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
+  The two exceptions are the reviews the hub carried over to a head that only takes the base branch in, also after a conflict in nothing but CSV files (ADR-2930, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
-  The one carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
+  In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
+  Such a record counts as the review of that head for Ready and the merge, and only the light checks have to pass there.
+  The one other carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
@@ -418,7 +432,7 @@ The review does not change files.
   While the hub's switch `hub_self_merge` is on, a pull request into `develop` that a task of an admin of the organization created is taken out of draft and merged by the hub at once when its conditions hold at its head, and nobody asks it to.
   Every other pull request waits `not_admin`: a person merges it, or an admin's merge order covers it.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
-  Into `develop` of this repository the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
+  Where the organization's setting names Review 1, as for `develop` of this repository, the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).
   The hub does so also while a session of the task still works, and for a later head of the pull request as well.
   A merge blocker any review has recorded at the head holds every merge of the hub (ADR-1153, amendment of 2026-12-27).
   The session runs Review 2 of the same head all the same and repairs what it finds after the merge in one follow-up pull request.
@@ -460,7 +474,7 @@ The review does not change files.
   the agent hub does the merge, and a merge a session has to do is a bug.
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
   Finished means, on exactly the current head: a Review 1 and a Review 2 comment of exactly that head without any defect (the same Review 2 as **Merge** above), every check ran and passed with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
-  The comments of a head the visual baseline carry keeps for the current head count as comments of that head (ADR-1525, **A merge never waives Review 2 or any fix** above).
+  The comments of a head the visual baseline carry keeps for the current head count as comments of that head (ADR-1525, **A merge never waives Review 2 or any fix** above), and so do the review records the hub carried over to it (ADR-2930, there).
   Every check run and status of the head and of GitHub's merge commit must have run and concluded success: a skipped, neutral or cancelled check fails.
   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
   A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
@@ -469,7 +483,8 @@ The review does not change files.
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
   The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
-  A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  A person still merges the release pull request into `main`, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  The hub merges no release pull request by itself; who merges the one into `staging` says [docs/a38.md](docs/a38.md#ready-and-who-merges).
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never writes a merge itself and never switches auto-merge on, and it may switch it off.
   An authorized agent asks the hub's executor for one merge as its person (ADR-1905, above); that is no auto-merge setting.
   The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
@@ -570,7 +585,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
   - The exception to the rule's sentence that in a conflict of the list of test runs the side that changed a row stays, and the newer run when both did: the list documents production, so a value measured there goes before one of a test VM.
     A test value is entered only where the row holds no production value or, with `--keep-production` below, where it is slower than a production value over 100 ms.
-    In a conflict the production value stays although the test value is newer.
+    Nothing asks again after that: of two entries the newer one counts, and only in a conflict of an older branch does the production value stay.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
     Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
@@ -666,7 +681,7 @@ A person runs the test, with `make platform-volume` or this workflow, before a m
 
 ## Heavy test suites (manual start only)
 
-Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
+Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`, except where the review records decide), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 `platform-pr-check` and `platform-static` also name the event of the merge queue of `develop` ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md), [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)), which is not applied (the correction of ADR-1921), so no such run starts.
 Both light jobs, `check` and `static`, are required before every merge the platform makes into `develop`, as the release gate requires them before the merge into `main` ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)); no ruleset of `develop` requires them, so GitHub does not block a person's merge by hand on them.
@@ -721,6 +736,8 @@ Staging is no exception: no push and no release gate starts a heavy suite there,
 A person's run on a newer staging head replaces a run of an older staging head in the suite's group.
 Each run posts its commit statuses `... (workflow_dispatch)` on the commit it tests, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)); `platform-hub-volume` posts none.
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
+A user's standing order to their own orchestrators (a local agent or the hosted orchestrator) is such an order: they have the hub start a missing suite on develop, staging or main with `agent-platform workflow-run start`, one heavy run at a time per branch ([WORKFLOW-RUNS](contracts/changes/WORKFLOW-RUNS.md)).
+The session of a task never does; the hub's list of what may start is `src/agent_hub/workflowruns/catalog.py`, and a new suite of `tests/platform/heavy-suites.json` belongs on it.
 A heavy start without a pull request, for example on `develop`, takes at most one GitHub runner or test VM at a time.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
@@ -861,6 +878,18 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 
 ## Changes of the session harness
 
+Where a new text of the session rules goes ([ADR-3248](docs/platform/adr/3248-session-rule-entries-say-what-no-mechanism-says.md)):
+
+- New text goes into a topic (`images/harness/topics/<topic>.md`) or into the entry of an operation type (`images/harness/operations/<type>.md`), which a session reads when it needs it.
+- The core (`images/harness/RULES.md`) has a fixed budget for every role: at most 200 lines, 24 000 bytes and 120 characters a line, held by `tests/platform/images/test_harness_reference.py`.
+  A change of the core stays inside it; once a role has used it up, a sentence that comes in takes another one's place.
+- An entry says when to use its type, shows one valid example and holds the rules no mechanism states.
+  It repeats neither the schema, which `get_reference` lists beside it, nor a refusal that explains itself, and what several types share is one topic.
+- A rule stands once.
+  A statement that leaves its place gets a row in [session-rules-mapping.md](docs/platform/session-rules-mapping.md) with its new place, or the reason and what enforces it.
+- Rules on secrets, production, destructive or outward-facing actions and a person's confirmation stay in words, also where a mechanism enforces them.
+- Core and topics are examined again with each new model generation: what does the model do right without the sentence ([runbook](docs/platform/runbooks/claude-code-upgrade-gate.md), section 2a).
+
 A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
 It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
 The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
@@ -875,8 +904,8 @@ The set, what it measures and how to run it: [evals/harness/README.md](evals/har
 
 Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
-[docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
-report for the current head and a review record as separate comments.
+[docs/a38-guard.md](docs/a38-guard.md).
+In this repository, a coordinated core repository, the reviews are records of the platform and no comments ([docs/a38.md](docs/a38.md#review-records)).
 The
 approval gate of agent.dfx.swiss judges these rules itself: this repository
 runs no A38 guard workflow any more, and its check run `agent/approval` turns
@@ -885,7 +914,7 @@ green only when every A38 rule holds on the current head
 section 7, phase 3).
 Until the gate has posted `agent/approval` on this
 repository's pull requests into `develop` (not yet on 2026-12-12), nothing
-judges these rules there: the person who merges checks the review comments
+judges these rules there: the person who merges checks the review records
 valid for the head and its light checks by hand (ADR-871, phase-3 addendum).
 Draft and Ready are the author's: no guard leaves draft here.
 The
@@ -931,6 +960,7 @@ Ready for review requires all of:
 1. Signed commits on a branch in this repository or a fork of it, based on `develop`.
 2. The first review run is required.
    A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+   It also keeps both review runs when it only takes the base branch in and the hub proved that the pull request's own change is as it was reviewed ([ADR-2930](docs/platform/adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
    It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
    Quality/conformance reads this file and `REVIEW.md` first.
    The session that authored the diff does not sit those reviews.
@@ -959,12 +989,13 @@ Ready for review requires all of:
 6. CI green on **this** head.
    This public repository uses GitHub Actions.
    `skipped` and `cancelled` are not green unless the workflow documents that skip.
-   The light checks (`platform-static`, `platform-pr-check`) of an ordinary pull request run only once a Review 1 comment names its current head ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md)): before that the head has no run of them, which is not green, and a head pushed after Review 1 needs a new Review 1 comment.
+   The light checks (`platform-static`, `platform-pr-check`) of an ordinary pull request run only once a Review 1 comment names its current head ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md)): before that the head has no run of them, which is not green, and a head pushed after Review 1 needs a new Review 1 comment, or a Review 1 record the hub carried over to it (ADR-2930, point 2).
    A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run.
    No workflow of this repository moves a pull request between Draft and Ready any more (ADR-871 phase 3): a pull request marked Ready without a green run of its light checks on its head must not be merged.
    The hub's Ready step of auto-merge is the one exception ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md)): it marks a draft ready whose Review 1 and Review 2 are clean on its head and on which no check is red, so that its light checks can run, and it merges only once they passed.
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
+   The pull request of a measuring run takes them from the hub's own dispatch, without Review 1 as well ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
    The heavy suites run only by hand and are no check of the pull request.
    The release into `main` needs their fresh results in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
@@ -982,7 +1013,7 @@ Ready for review requires all of:
    That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
    The platform never takes that step without both reviews ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless a valid Review 1 and a clean Review 2 comment of exactly the current head exist.
-   A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head count as such (ADR-1525, point 2).
+   A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head, or that the hub carried over to it, count as such (ADR-1525 and ADR-2930, point 2).
    For Ready through the platform `one_review_authors` waives no Review 2 either.
    Who marks ready is no condition ([ADR-1905](docs/platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)): the authoring task's session takes the finished draft out of draft itself, also where the trusted .github/pr-guard.json sets `lifecycle.auto_ready` (as here); no person's click is needed.
    The pull requests of a task are always opened as drafts (`new_pull_not_draft`); only the release pull requests of the CI controller are not (ADR-1298 decision 6).

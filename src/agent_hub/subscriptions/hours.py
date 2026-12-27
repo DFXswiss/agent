@@ -29,7 +29,9 @@ The span: `since` (required) and `until` (default now), at most 92 days (`agent_
 exactly one hour, so the figures are exact; the last hour counts only the slots before `until`.
 
 The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of the
-five-minute rows at every moment.
+five-minute rows at every moment. With `partial` (`true`, SUB-HOURS-PREPARED) the hub reads a bounded number of rows
+whatever it has still to sum, and the answer says with `prepared` whether it holds every hour: false means that tokens
+may be missing. Without `partial` the answer has no `prepared` and misses nothing.
 
 Numbers only: no person, no session, no subscription.
 """
@@ -51,7 +53,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import usable_by
-from agent_hub.subscriptions.store import owner_records
+from agent_hub.subscriptions.store import family_records, owner_records
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
@@ -83,8 +85,7 @@ def _single(rows: str, tokens: str, within: str) -> str:
     )
 
 
-HOURS = (
-    f"WITH {usagedays.RANGES.format(source=usagedays.SUBSCRIPTION_USAGE.name)},"
+_DAYS = (
     " seen AS MATERIALIZED (SELECT p.id, p.org FROM unnest(%(seen_ids)s::uuid[], %(seen_orgs)s::uuid[]) AS p(id, org))"
     " SELECT CASE WHEN d.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END,"
     f" {usagedays.DAY_AT}, {usagedays.DAY_SUMS} FROM hub.subscription_usage_org_day d"
@@ -101,6 +102,17 @@ HOURS = (
     " UNION ALL "
     + _single("r JOIN hub.subscription_usage u ON u.slot >= r.lo AND u.slot < r.hi", usagedays.TOKENS, "true")
     + " UNION ALL "
+)
+_FIRST = (
+    "(SELECT min(s.slot) FROM (SELECT o.slot FROM unnest(%(listed)s::uuid[]) AS c(id) CROSS JOIN LATERAL"
+    " (SELECT u.slot FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(since)s"
+    " ORDER BY u.slot LIMIT 1) o UNION ALL (SELECT u.slot FROM hub.subscription_usage u WHERE u.user_id = %(caller)s"
+    " AND u.slot >= %(since)s ORDER BY u.slot LIMIT 1)) s)"
+)
+_SOURCE = usagedays.SUBSCRIPTION_USAGE.name
+HOURS = (
+    f"WITH {usagedays.RANGES.format(source=_SOURCE)},"
+    + _DAYS
     + _single("hub.subscription_usage_late u", "u.tokens", usagedays.LATE_IN)
 )
 """The tokens of the rows the module docstring counts over the span, in one statement and so at one moment
@@ -109,15 +121,26 @@ their workspace organizations (`seen`: one pair of record and organization each)
 use of the workspace's records beyond these and of every other record by the rows per person. Then the slots that are
 not summed and the late rows, by their record or person and slot. Each row: line, the place of its first hour in the
 span, the tokens of its hours."""
+BOUNDED_HOURS = (
+    f"WITH {usagedays.BOUNDED.format(source=_SOURCE)},"
+    + _DAYS
+    + _single("l u", "u.tokens", usagedays.LATE_IN)
+    + f" UNION ALL SELECT NULL, NULL, {usagedays.WHOLE.format(source=_SOURCE, first=_FIRST)}"
+)
+"""`HOURS` for a request that takes a partial answer (`usagedays.BOUNDED`); one row more, without a line, holds whether
+nothing is missing (`usagedays.WHOLE`)."""
 
 
 @dataclass(frozen=True)
 class Query:
-    """The checked span of a request: the start of its first hour, its end and the minute its hours begin at."""
+    """The checked span of a request: the start of its first hour, its end, the minute its hours begin at, the time of
+    the request (`usagedays.Span.now`) and whether it takes a partial answer."""
 
     since: datetime
     until: datetime
     minute: int
+    now: datetime | None = None
+    partial: bool = False
 
 
 def hour_of(at: datetime, minute: int) -> datetime:
@@ -137,13 +160,17 @@ def starts(query: Query, count: int) -> list[str]:
     return found[first : first + count]
 
 
-def checked(since: str | None, until: str | None, minute: str | None, now: datetime) -> Query:
+def checked(
+    since: str | None, until: str | None, minute: str | None, now: datetime, partial: str | None = None
+) -> Query:
     """The span of a request (`400 request_invalid` with the pointer of a malformed value)."""
     found = period({"since": since, "until": until}, now, since_required=True)
     if minute is not None and minute not in MINUTES:
         raise HubError("request_invalid", detail={"pointers": ["/minute"]})
+    if partial not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/partial"]})
     shift = 0 if minute is None else int(minute)
-    return Query(hour_of(found.since, shift), found.until, shift)
+    return Query(hour_of(found.since, shift), found.until, shift, now, partial is not None)
 
 
 @dataclass(frozen=True)
@@ -172,6 +199,8 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         else VIEW
         for identity in stored
     }
+    # the caller's own subscription of a further agent program serves the caller's sessions without a release
+    own.update((record.identity.id, WORKSPACE) for record in family_records(connection, caller))
     shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
     return Listed(own, shared)
 
@@ -181,7 +210,7 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
     operator's pool counts for the caller's workspace only with it)."""
     found = listed(connection, caller, platform)
     pairs = [(record, org) for record, orgs in found.shared.items() for org in orgs]
-    span = usagedays.span_of(query.since, query.until, query.minute)
+    span = usagedays.span_of(query.since, query.until, query.minute, query.now)
     params = {
         "caller": caller,
         "own": list(found.own),
@@ -193,8 +222,12 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
         **span.params,
     }
     used: dict[str, list[int]] = defaultdict(span.line)
+    prepared = True
     connection.execute(usagedays.NO_JIT)
-    for line, at, figures in connection.execute(HOURS, params).fetchall():
+    for line, at, figures in connection.execute(BOUNDED_HOURS if query.partial else HOURS, params).fetchall():
+        if line is None:
+            prepared = figures == [1]
+            continue
         span.put(used[line], at, figures)
     categories = found.categories() + ([OTHER] if any(used[OTHER]) else [])
     return {
@@ -206,4 +239,5 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
             for start, *values in zip(starts(query, span.count), *used.values(), strict=True)
         ],
         "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
+        **({"prepared": prepared} if query.partial else {}),
     }

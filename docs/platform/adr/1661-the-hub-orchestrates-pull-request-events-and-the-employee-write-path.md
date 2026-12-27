@@ -212,6 +212,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Step 3 was planned as an adapter of `agent_hub.mergepolicy.assess`; as built in pull request #1674 it is the assessor of the hub's own facts (`facts.FactsAssessor`, the addendum below), and the decision engine keeps its own shadow comparison until it shows parity.
 - Step 4, now that #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `agent_hub.merging.requests.enqueue_automatic` (origin `coordinator`, the intent's key as the idempotency key), only after the parity of section 6 step 3, and still in the shadow while the executor's switch `merge_executor` is off.
 - The queue takes a workgroup, which a core pull request has only through its linked task: an unlinked pull request is never enqueued automatically and stays with a person's request.
+  Since 2026-12-27 a pull request whose linked tasks are all closed counts as unlinked as well.
 - The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
 - The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
@@ -226,6 +227,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`); otherwise there is no assessment and the job plans only what needs none.
 - The merge is allowed when `first_missing` names nothing under the link's default conditions, with the switch and the merge account taken as given; a head in no class stays a person's request through the Agent.
 - A person's merge order, the link's own conditions, the workgroup's switch and the merge account are not read by the assessor: the executor of ADR-1660 revalidates every request against them before it merges.
+  Since 2026-12-27 it does so for the link's own conditions and the merge account as well, and for a closed task (`link_conditions`, `no_merge_account`, `task_closed`; ADR-1660 section 4); a pull request whose link has conditions of its own stays with auto-merge.
 - `light` follows the facts the CI gate of ADR-902 decides by (`red_checks`, `light_missing`, `checks`), and only a person's hold (`draft_hold` `held`) is a hold; an unread timeline never sends a pull request back to draft.
 - The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
 - Its delivery back to the hub moves no `hub.core_pull.changed_at`, so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
@@ -248,6 +250,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A pass reads the pending writes in pages of 100 after the last one it read, the next page while a page was full and fewer than 100 writes got an outcome, at most ten pages, so deferred writes never starve newer ones.
 - A `live` Ready or draft hold holds as the head's last transition once it was claimed, whatever GitHub answered, so a refused or failed write is not retried on every pass; it also holds while it can still run.
 - Only one that never reached GitHub - recorded `stale`, or never run before its hour was over - releases the transition, so the planner records the next attempt under a new key.
+  Since #3056 one that failed for a reason that passes by itself releases it as well, a few times in a row ([below](#addendum-an-unknown-state-and-a-failure-that-passes-step-5-pull-request-3056)).
 - A stale write is recorded at once; any other is claimed (`claimed`) and that transaction commits before the GitHub call.
 - The GitHub call runs outside every database transaction, and a second transaction records its outcome (`done`, `refused:<code>`, `failed`).
 - A write with a claim is never run again, also when the hub stopped after the call or the second transaction failed: a write happens at most once.
@@ -309,10 +312,10 @@ The second review of this ADR's first pull request found seven defects, and the 
   The light workflows are those of the trusted `lifecycle.light_workflows` the hub keeps, else those of `coordinator.light.LIGHT`; without either the write is held without a record, counted as `held:no_light_workflows`.
   - A cancellation takes only runs of the pull request's own branch and head repository; a heavy suite, a visual update or another run a person started keeps going.
     While another open pull request has that branch or is at the same commit, nothing is cancelled (`refused:head_shared`), since the runs are its checks as well.
-    The mirror does not keep who started a run, so a run of the event `workflow_dispatch` is cancelled only when the hub's own records prove that the hub started it.
-    That proof is a `ci_dispatch` or `ci_recover` of the head with the outcome `done`, and exactly one run of that workflow made between its claim and its outcome (5 seconds before to 60 seconds after).
-    Without it the run is left running (`refused:run_starter`), as is one whose event the mirror does not know (`refused:run_unread`).
-  - A re-run takes only runs whose newest attempt in the mirror is the first and red, read in the claim right before the call, so one red attempt is started again at most once, also beside the coordinator's job `rerun`.
+    The mirror does not keep who started a run, and GitHub names no run when it accepts a dispatch, so nothing kept proves who started a run of the event `workflow_dispatch`.
+    Since #3056 every such run is therefore left running (`refused:run_starter`), also one the hub started itself, as is one whose event the mirror does not know (`refused:run_unread`).
+    Before, the hub cancelled the only run made within seconds of its own start, which a person's run in the same window could be.
+  - A re-run takes only runs whose newest attempt in the mirror is the first and red, read in the claim right before the call, so one red attempt is started again at most once; since #3056 the hub and the coordinator never both order it (addendum below).
 - An approval fails closed: a held run is approved only when the kept data proves every condition of the addendum above.
   Otherwise the outcome names the reason: `no_head_repo`, `head_shared`, `run_unread`, `run_event`, `run_branch`, `run_fork`, `run_attempt`, `run_before_pull`, `run_link`, `run_other_pull`, `run_before_cycle` or `base_history`; a head or base that differs between the mirror and the reader defers the write.
   `hub.core_branch.linear_since` (hub migration `20261226095417_core_branch_linear`) is since when every delivered push to the base followed the one before it without force; it is empty until the first push delivered after the migration, so an older unlinked run is refused `base_history`.
@@ -341,7 +344,7 @@ The second review of this ADR's first pull request found seven defects, and the 
   - `prflow.dispatch` alone carries out a start marked `records`; `prflow.live` leaves it out.
   - An unmarked start waits 120 seconds (`live.GATE_SECONDS`) for the CI gate of ADR-902 and is written only while the light checks are still missing.
   - A draft hold of a pull request that is a draft already is `stale`, whoever converted it.
-  - A re-run names only first attempts, so it never follows the re-run of a session, a person or the CI.
+  - A re-run names only first attempts, so it never follows the re-run of a session, a person or the CI, and only one of the hub and the coordinator orders it (addendum of #3056).
   - GitHub releases a held run once, so the guard, the approval gate and the hub cannot approve the same run twice.
   - `records.outside_write` and `records.outside_light` take only pull requests outside the core list, and `prflow.live` only listed ones.
 - A writer that is registered but not ready loses no write: the shadow job leaves its new writes unrecorded, but a cancellation, and plans them again in every pass; the live job leaves a recorded one unclaimed.
@@ -357,16 +360,16 @@ The second review of this ADR's first pull request found seven defects, and the 
   - A status is posted only while it is the newest planned one of its head; an older one is `stale`.
   - While the provider waits out a rate limit, the writes of the organization stay unclaimed and wait for a later pass.
     A rate limit, or a failure before anything was sent, ends the pass, and the job sends nothing for 60 seconds.
-    The one write GitHub itself answered with the limit is spent, because a claimed write is never sent again.
+    The one write GitHub itself answered with the limit is never sent again under its key; since #3056 the planner records it anew, at most three times in a row.
 - A write that provably never left the hub is not lost: the rate guard held it, its token could not be had, or no connection was made.
   Its outcome is `refused:unsent_<code>`; the rows of `hub.core_pull_intent_run` are append-only (E-66), so its claim stays and the planner records the next attempt under a new key.
-  A timeout of the write itself, or a write of which one request was sent, is spent.
+  A timeout of the write itself, or a write of which one request was sent, is no such write (amended by #3056, before: it was spent).
   - Such an attempt uses up none of the attempts below, so an outage loses no write however long it lasts.
     The next one of the same kind and head waits instead (`plan.unsent_wait`): 1, 2, 4, 8 and 16 minutes, then 30 each time, about 48 rows a day of one kind of a head.
   - The planner reads the newest 500 intents of a head (`store.KEYS_LIMIT`), so the attempts of one kind end after about ten days without any connection, sooner with several kinds.
   - A start of the light checks marked `records` is no write of this job: `prflow.dispatch` keeps its one key, recovers it once and then asks a person, as before.
 - The planner also records a next attempt of a live write that expired without a run or was `stale`, while it still wants it: at most 24 such attempts (`plan.TRIES`); a status and a draft hold have their own bounds.
-  A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run that was sent is never planned again.
+  A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run GitHub took is never planned again.
   The live job claims nothing in the last minute of an intent's hour, so an attempt and its successor never both run.
 - The switch turned on: a `shadow` record never stands for a live write, since the live writes have keys of their own (`plan.standing_key`); the planner's shadow `ready` counts as before.
   - In the first hour every open pull request gets its status once, and a hold, a cancellation or an approval that is due now is planned anew.
@@ -378,6 +381,46 @@ The second review of this ADR's first pull request found seven defects, and the 
   A `live` intent that did not run expires after an hour and is never written when the switch stays off for that hour.
   When it goes on again earlier, the intent is judged like any other: a status is written only when no newer one was planned for its head, in whatever mode, and every other write only while the assessment still allows it.
   The writer is chosen at the hub's start, so a start with the switch off registers the Ready-only writer again, which refuses every other kind.
+
+## Addendum: an unknown state and a failure that passes (step 5, pull request #3056)
+
+- **A draft hold waits when the hub's own records know more than the timeline.**
+  GitHub's timeline can miss both a newer draft and the person's Ready after it; the newest event it names is then an older Ready of a bot, an app or the hub, for which a hold would send the pull request back.
+  The hub therefore compares that Ready with its own kept changes (`hub.core_pull_change`, `facts.DRAFT_CHANGES`).
+  They may hold one change since then, that Ready itself, recorded within 10 minutes (`facts.SHOWN_WITHIN`).
+  With a change to draft, a second change or a later one the answer is unknown (`Assessment.send_back` None): no hold is planned, and a recorded one waits.
+  - Limit: when the hub's reader missed the draft and the Ready as well, because both lie between two of its reads and no delivery came, nothing kept names them.
+- **A write that may have reached GitHub is repeated a few times.**
+  It failed for a reason that passes by itself (`live.WriteRefused.passes`): a server error, no answer in time, GitHub's own rate limit, or a write of several requests sent in part.
+  Its outcome is `refused:again_<code>`, and the planner records at most 3 further attempts in a row (`plan.AGAIN_TRIES`), each under a new key and after the waits of a write that never left the hub.
+  The one after them is spent; a missing permission, a request out of form and a hub that stopped between the claim and the outcome are spent at once, as before.
+- Each kind is repeated only where that can do no harm, and every attempt passes the whole revalidation again:
+  - `status`: the same text on the same commit, and only the newest planned one of the head.
+    While the newest one is repeated, the head may show it or the one before (`plan.Done.status_unknown`), so an earlier text that is wanted again is written again, after the same waits and within the same 3 attempts.
+  - `draft_hold`: a pull request that is a draft again makes it `stale`; one out of draft goes back only while the facts say so, as above.
+  - `ci_cancel`, `ci_rerun` and `ci_approve` pick their runs anew from the mirror, no earlier than 120 seconds after the attempt before (`runs.closed`), so a write sent in part goes on with the runs it did not reach.
+    A re-run still names only first attempts, a cancellation only runs that go, and an approval proves every condition again.
+  - `ci_dispatch` and `ci_recover` wait as long and leave out every workflow of which the mirror shows a dispatched run of the head since the first of those attempts (`runs.begun`).
+    A recovery counts the attempts of the dispatch as its own, within the same head and open cycle (`live.START_KINDS`).
+    With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
+    One planned in an earlier open cycle is `stale` before its claim, also when marked `records`, since the reopened pull request gets a dispatch of its own (`live.CYCLE_KINDS`).
+- A start marked `records` keeps its one key and its own recovery (`prflow.dispatch`), as before.
+- **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.
+- **A re-run and an approval are judged again right before the write** (`live.RECHECK`), on the hub's newest facts of the head, by what the planner asked of them.
+  - A re-run needs failed light checks that may be re-run, a clean Review 1 and no hold; an approval needs `fork_approval_allowed`, no hold and the open cycle it was planned in.
+    What no longer holds makes the write `stale`, and nothing is sent; without facts of exactly the head it waits.
+  - A start or recovery of the light checks asks for a clean Review 1 and missing light checks as before, not for the hold: a hold set within the seconds between plan and start does not stop it.
+  - The pull request with the results of a measuring run needs no Review 1 for its start, recovery or re-run here either ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17); every other condition stays.
+- **A held run of an earlier open cycle is never approved**, also when it names the pull request, its head and its base (`refused:run_before_cycle`).
+  A link says nothing of the cycle: a pull request reopened at the same commit keeps all three, so the time of the run decides, as it did for a run without a link.
+- **Exactly one path re-runs a red head.**
+  While both switches are on and the organization has a registered writer (`live.reruns`), it is the hub's writer: the coordinator orders no job `rerun` for a pull request of the repository itself after a clean Review 1.
+  - The coordinator waits for that re-run as long as for its job, `RERUN_WAIT` (15 minutes) after the red runs were first seen or the hub claimed the re-run, and then orders `fix_checks`; a re-run that failed again gives `fix_checks` at once.
+    So a re-run the hub could not send costs a bounded wait and never the fix.
+  - With `hub_pr_live` off, for a fork's pull request and without a writer the job `rerun` stays as it was.
+    When the switch goes off before the hub claimed the re-run, the coordinator orders the job; after the claim it does not, since the head had its re-run (`live.reran_at`).
+  - When a session already got the job for the head, the hub's recorded re-run is `stale` (`coordinator.machine.ordered_rerun`).
+  - A decision of the coordinator locks the driver state of its task, and the claim of a re-run holds the same rows, so of the two one is always first and the other one reads it; a claim that finds a row locked waits for the next pass.
 
 ## Consequences
 

@@ -284,14 +284,14 @@ def test_the_pending_count_of_the_candidates_names_the_states_of_its_index() -> 
 
 def test_the_awaited_sessions_of_the_reservations_name_the_states_of_their_index() -> None:
     """The reservations of every placement (`diskroom.RESERVED_SQL`) read a device's sessions without a VM by the states
-    and the time of the partial index `session_device_awaited`: a drift would drop the index silently and bring back the
-    walk of every pending session of every candidate (ADR-2928). The program and `join_vm_id` (ADR-3028) come from the
-    rows it finds."""
+    and the time of the partial index `session_vm_awaited`: a drift would drop the index silently and bring back the
+    walk of every pending session of every candidate (ADR-2928). It holds what the program and the joined VM are read by
+    (ADR-3028), so no page of the table is read for them."""
     migrations = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
-    (path,) = migrations.glob("*_session_device_awaited.sql")
-    index = path.read_text().split("CREATE INDEX CONCURRENTLY session_device_awaited", 1)[1].split(";", 1)[0]
+    (path,) = migrations.glob("*_session_vm_indexes.sql")
+    index = path.read_text().split("CREATE INDEX CONCURRENTLY session_vm_awaited", 1)[1].split(";", 1)[0]
     assert "(device_id, (coalesce(placed_at, created_at)))" in index
-    assert "INCLUDE (wg_id, parent_session_id, state, placed_at, created_at)" in index
+    assert "INCLUDE (wg_id, parent_session_id, state, placed_at, created_at, id, task_id, join_vm_id)" in index
     assert "vm_id IS NULL" in index
     named = index.split("state IN (", 1)[1].rsplit(")", 1)[0]
     assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)

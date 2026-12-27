@@ -39,7 +39,8 @@ parent's and the child's device locally before:
   main session. A grandchild
   on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but
   its jobs do not: its device reports `jobs` only for a child placed for a parent on another device
-  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child.
+  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child. A child there that worked and has
+  not ended keeps the task as well while it rests: `remote_child_busy` counts it, not `busy` (05-runner.md section 6.7).
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
 """
@@ -271,6 +272,11 @@ it was taken in another transaction, possibly by another hub process, and an att
 learn that no attempt follows."""
 
 
+def refused_read(device_id: UUID) -> Read:
+    """The read of `refused`."""
+    return Read(REFUSED_SQL, (device_id,))
+
+
 def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     """`refused_children` of the device state, for a device that announced `subagent.retry`: every child of its
     sessions that have not ended that a device refused with `capacity_exhausted` before it ever worked, with the hub's
@@ -278,7 +284,7 @@ def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     in the refusal's transaction). Listed as long as the parent has not ended, whenever the device reads its state
     (no window: a device that reads it only hours later still learns the decision). The parent's device waits for
     nothing of its own: a refused child it does not find here yet is one the hub has not received."""
-    rows = connection.execute(REFUSED_SQL, (device_id,)).fetchall()
+    rows = kept.rows(connection, refused_read(device_id))
     return [
         {"session_id": child} if attempt is None else {"session_id": child, "attempt_id": attempt}
         for child, attempt in rows

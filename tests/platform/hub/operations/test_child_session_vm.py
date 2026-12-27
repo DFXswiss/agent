@@ -12,6 +12,7 @@ from agent_hub.operations import placement
 from agent_hub.scheduler import jobs
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_child_retry import SUBAGENT, _announce, _attempts, _refuse, _room
+from tests.platform.hub.operations.test_remote_children import _strained
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_sessionvms import MIB, measure, sample
 
@@ -68,6 +69,22 @@ def test_children_join_their_parents_vm_on_a_device_with_4_gib_free(ops: Ops) ->
         assert "child_elsewhere" not in answer
         assert _row(ops, answer["child_session_id"]) == (ops.device.id, vm, vm)
     assert _booked(ops, ops.device) == 0
+
+
+@pytest.mark.usefixtures("either")
+def test_a_strained_parent_device_keeps_the_child_that_joins_a_vm_there(ops: Ops) -> None:
+    """Work VMs wait in the queue of the parent's device, the other one is idle with room for a new VM. The child joins
+    the parent's VM all the same; once that VM is full the strain sends it away as before."""
+    parent, vm = _parent(ops)
+    _strained(ops, ops.device, queued=2)
+    _room(ops, ops.scene.other_device, 5)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _row(ops, answer["child_session_id"]) == (ops.device.id, vm, vm)
+    measure(ops.desk, ops.device, vm, 2000)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert answer.get("child_elsewhere") is True
+    assert _row(ops, answer["child_session_id"]) == (ops.scene.other_device.id, None, None)
 
 
 @pytest.mark.usefixtures("either")

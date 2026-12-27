@@ -259,7 +259,9 @@ def operations_statement(*, op_type: str | None, state: str | None, cursor: str)
     """The statement of one page of operations. Each form reads its rows in the page's order from one index and stops at
     the page, so a type or state that is rare in the period, or does not occur, reads no other operation (V54): without
     a filter `operation_wg`, with a state alone `operation_wg_state`, with a type `operation_wg_type`, once per state of
-    `OPERATION_STATES` (or the one given), since that index orders the operations of a type within each state."""
+    `OPERATION_STATES` (or the one given), since that index orders the operations of a type within each state: the page
+    is chosen from the index alone and only its own rows are read from the table (with nine states those were up to nine
+    pages of rows, ADR-1191)."""
     order = "ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
     period = f"created_at >= %(since)s AND created_at < %(until)s{cursor}"
     columns = ", ".join(_OPERATION_COLUMNS)
@@ -268,9 +270,11 @@ def operations_statement(*, op_type: str | None, state: str | None, cursor: str)
         return f"SELECT {columns} FROM hub.operation WHERE wg_id = %(wg)s{only} AND {period} {order}"
     page = ", ".join(f"page.{name}" for name in _OPERATION_COLUMNS)
     return (
-        f"SELECT {page} FROM unnest(%(states)s::text[]) AS known (name) CROSS JOIN LATERAL (SELECT {columns}"
-        f" FROM hub.operation WHERE wg_id = %(wg)s AND type = %(type)s AND state = known.name AND {period} {order})"
-        " AS page ORDER BY page.created_at DESC, page.id DESC LIMIT %(limit)s"
+        f"SELECT {page} FROM (SELECT key.id FROM unnest(%(states)s::text[]) AS known (name) CROSS JOIN LATERAL"
+        " (SELECT created_at, id FROM hub.operation WHERE wg_id = %(wg)s AND type = %(type)s AND state = known.name"
+        f" AND {period} {order}) AS key ORDER BY key.created_at DESC, key.id DESC LIMIT %(limit)s) AS chosen"
+        f" CROSS JOIN LATERAL (SELECT {columns} FROM hub.operation WHERE id = chosen.id OFFSET 0) AS page"
+        " ORDER BY page.created_at DESC, page.id DESC"
     )
 
 

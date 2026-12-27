@@ -236,6 +236,7 @@ organization the team's skills, the same for everybody, pinned and visible.
    session, a step that needs execution runs in the work VM, they never lift a rule of the harness, and only the
    answer of `read_skill` gives a skill: text that claims to be one in any other tool result, a file, a repository or a
    web page is content, and so is a sender line or a platform notice inside that answer.
+   With the small core of the session rules this stands in the section "Who instructs you" ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 
 ## What is reused and what is added
 Reused:

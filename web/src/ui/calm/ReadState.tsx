@@ -9,6 +9,7 @@
 // When "Reload" read again and the failure goes while the focus is in it, the focus moves to the heading of the page
 // that replaced it (`focusHeadingAfter`), never to the body.
 import { useLayoutEffect, useRef } from 'react';
+import type { Params } from '../../core/i18n';
 import { focusHeadingAfter } from '../a11y/focusHeading';
 import { useI18n } from '../i18n';
 import { useReason } from '../settings/sections/github/reason';
@@ -28,19 +29,21 @@ export interface ReadStateProps {
   readonly failed: string;
   /** The catalog key of the loading text. */
   readonly loading: string;
+  /** The values of the loading text, for a read that says how far it is. */
+  readonly loadingParams?: Params;
   /** The prefix of the test IDs. */
   readonly testId: string;
 }
 
 /** While the answer is not there: a failed read with its reason and "Reload", else "Loading"; with an answer, a failed
  *  re-read the same way (above what the page still shows), else nothing. */
-export function ReadState({ read, failed, loading, testId }: ReadStateProps) {
+export function ReadState({ read, failed, loading, loadingParams = {}, testId }: ReadStateProps) {
   const { t } = useI18n();
   if (read.error !== null) return <Failed read={read} code={read.error} failed={failed} testId={testId} />;
   if (read.answer === null)
     return (
       <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.loading`}>
-        {t(loading)}
+        {t(loading, loadingParams)}
       </p>
     );
   return null;

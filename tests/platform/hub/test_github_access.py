@@ -30,7 +30,7 @@ from agent_hub.centralbuilds import jobs as centraljobs
 from agent_hub.centralbuilds import store as centralstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool
-from agent_hub.features import Switches
+from agent_hub.features import FEATURES, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging import grants
 from agent_hub.merging.github_writer import AppWriter, WriterError
@@ -45,6 +45,7 @@ from agent_hub.pulls.github_app import (
     RateGuard,
     RestAnswer,
 )
+from agent_hub.records import outside_merge
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub import installation
 from tests.platform.hub.conftest import FixedClock, HubDatabase
@@ -240,7 +241,7 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     now = [1000.0]
     scope = github_access.Scope(ORG_A, source, clock=lambda: now[0])
     scope.refresh_installed()
-    assert len(scope._installed) == github_access.MAX_INSTALLED  # 10 pages, the rest in no scope
+    assert len(scope.installed) == github_access.MAX_INSTALLED  # 10 pages, the rest in no scope
     assert calls.count("/installation/repositories") == 10
     before = len(calls)
     now[0] += 10
@@ -249,7 +250,7 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     failing[0] = True
     now[0] += github_access.INSTALLED_SECONDS
     scope.refresh_installed()
-    assert len(scope._installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
+    assert len(scope.installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
     source.close()
 
 
@@ -418,7 +419,7 @@ def test_the_installation_s_repositories_are_read_only_with_exactly_a_metadata_t
     scope.refresh_installed()
     if case == "exact":
         assert scope.known
-        assert scope._installed == frozenset({"synthetic-org/alpha"})
+        assert scope.installed == frozenset({"synthetic-org/alpha"})
         assert calls[-1] == "/installation/repositories"
     else:
         assert scope.known is False
@@ -536,7 +537,7 @@ def test_the_merge_writer_acts_only_for_the_organization_and_its_scope(
     with pool.connection() as connection:
         assert scope.refresh(connection) == frozenset({"synthetic-org/alpha"})
     tokens = Tokens()
-    merger = AppWriter(tokens, access=scope.permits, transport=httpx.MockTransport(github), api_url=API)
+    merger = AppWriter(tokens, access=scope.permission, transport=httpx.MockTransport(github), api_url=API)
     assert merger.merge(_pinned(ORG_A, "synthetic-org/alpha"), "squash").outcome == "merged"
     assert (set(tokens.asked), seen) == ({"synthetic-org/alpha"}, [(HOST, "/repos/synthetic-org/alpha/pulls/5/merge")])
     asked = len(tokens.asked)
@@ -558,6 +559,57 @@ def test_the_merge_writer_acts_only_for_the_organization_and_its_scope(
     assert refusals == {("refused", "not_found"), ("read", "not_found"), ("dequeue", "not_found")}
     assert len(tokens.asked) == asked  # no token was asked for a refused request
     assert len(seen) == 1
+
+
+# --- one answer of GitHub per decision (ADR-2842) ---------------------------------------------------------------------
+
+OWN, GIFT = "synthetic-org/alpha", "gift-org/shop"
+
+
+@pytest.mark.parametrize("older", [(frozenset({OWN}), True), None], ids=["incomplete", "failed"])
+def test_the_result_of_an_ask_that_a_later_one_overtook_changes_nothing(
+    older: tuple[frozenset[str], bool] | None,
+) -> None:
+    """Two jobs ask at once and the one that began later ends first, with the complete answer. Before, the older result
+    replaced it, and the further account's repositories were out of reach or undecided again."""
+    asks: list[int] = []
+
+    def reach() -> tuple[frozenset[str], bool] | None:
+        asks.append(len(asks))
+        if len(asks) > 1:
+            return frozenset({OWN, GIFT}), False
+        scope.refresh_installed()  # another job, while GitHub answers this one
+        return older
+
+    scope = github_access.Scope(ORG_A, reach=reach, clock=lambda: 0.0)
+    scope.refresh_installed()
+    assert len(asks) == 2
+    assert (scope.installed, scope.decides(GIFT)) == (frozenset({OWN, GIFT}), True)
+    assert (scope.answers, scope.failures, scope.failed_on) == (1, 0, None)
+
+
+class Moving(github_access.Scope):
+    """A scope for which another job's complete answer arrives right after each look at it."""
+
+    def seen(self) -> github_access.Seen:
+        found = super().seen()
+        self.set_installed(frozenset({OWN, GIFT}))
+        return found
+
+
+@pytest.mark.parametrize("outside", [False, True], ids=["listed-only", "outside"])
+def test_a_decision_of_the_merge_writer_is_one_look_at_the_scope(*, outside: bool) -> None:
+    """The answer that may lack the further account is followed by the complete one between two questions: a merge there
+    is put back, never refused for good on halves of two answers; the next look decides."""
+    scope = Moving(ORG_A, reach=lambda: (frozenset({OWN}), True))
+    switches = Switches("local", frozenset(FEATURES) if outside else frozenset())
+    access = outside_merge.access(scope, switches)
+    scope.refresh_installed()
+    merger = AppWriter(Tokens(), access=access, transport=httpx.MockTransport(lambda _request: httpx.Response(503)))
+    with pytest.raises(WriterError, match="scope_unknown"):
+        merger.merge(_pinned(ORG_A, GIFT), "squash")
+    # reached now, but not listed: only the hub's acting outside the list admits it
+    assert access(ORG_A, GIFT) is outside
 
 
 # --- scenario 4: a workgroup restriction and a user without the right ------------------------------------------------
@@ -766,7 +818,8 @@ class HeadApp:
 
     def __init__(self) -> None:
         self.paths: list[str] = []
-        self.guard = RateGuard(remaining=4999, reset_at=1797440400.0, limit=5000)
+        self.guard = RateGuard()
+        self.guard.observe(4999, 1797440400.0, now=1797440000.0, limit=5000)
 
     async def rest(self, path: str) -> RestAnswer:
         self.paths.append(path)

@@ -1,6 +1,6 @@
 # ADR-2944: The rules of a session are a core per role, and the rest is read on demand
 
-Status: Accepted (2026-12-26).
+Status: Accepted (2026-12-26); point 2 amended by [ADR-3248](3248-session-rule-entries-say-what-no-mechanism-says.md) (the bans of the core stand in no entry).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -69,9 +69,9 @@ Status: Accepted (2026-12-26).
    Only the session's copy says more; the runner and the hub receive the plain error as before.
 9. **The version covers everything.**
    `harness_version` is the SHA-256 over the rules and every file of the reference, and an image without one of the directories starts no session.
-10. **The size only goes down.**
-    `tests/platform/images/test_harness_reference.py` renders every role with every built-in rights profile in every combination of the switches and holds the most lines and bytes of each role: rules, context, tool list and brief.
-    Text above it belongs into a topic or an entry, and a number follows a text that shrank by more than 1500 bytes.
+10. **The size has a fixed bound.**
+    `tests/platform/images/test_harness_reference.py` renders every role with every built-in rights profile in every combination of the switches and holds each of them to 200 lines and 24 000 bytes: rules with operation types and index, and context.
+    Text above it belongs into a topic or an entry.
     The personal rules and the organization's skills are not counted: they are not the platform's text.
 
 The sizes of the first step, the most of any combination of the switches, in lines / bytes:
@@ -106,6 +106,32 @@ The sizes with this step, with the index and without the briefs, both columns wi
 | `analysis` | 1299 / 101305 | 944 / 76761 |
 | `hosted` | 1403 / 112779 | 968 / 78604 |
 | `orchestrator` | 1306 / 103132 | 967 / 78679 |
+
+## Addendum: the small core
+
+- `RULES.md` is the core of point 1: the first section says how a session works its task through, what it decides itself and the five reasons a person is needed for.
+  The sections after it say who instructs a session, where work happens, what holds for secrets and production, what holds for a change of a repository and its tests and what ends a turn.
+  What a session can break without reading a topic stays, for every role it holds for; [session-rules-mapping.md](../session-rules-mapping.md), "Step 4", names where every other statement went.
+- After the rules `agent_guest.harness.rules_text` writes `## Operations`, the types the session may request, from the files of the reference, and `## Topics`.
+  The types stand grouped by their area, and topics that one moment calls for share one line of the index.
+  The list of the platform tools is gone: every tool carries its description and its schema.
+  A resumed conversation is handed the same text (ADR-3132); it is at most 12 900 bytes, within the 24 000 bytes that notice hands over.
+- The lines the runner adds are short for a guest with the contract change `HARNESS-CORE` (`contracts/changes/HARNESS-CORE.md`); an older guest gets the former ones, whose words its rules refer to.
+- The bound of point 1 replaces the sizes of point 10: 200 lines, 24 000 bytes and 120 characters in a line, the same for every role, profile and combination of the switches, also for a session that was restarted or starts without its saved state.
+  The test takes the lines of the runner from the runner's own functions, and its message sends new text into a topic.
+
+The sizes with this step, both columns with the lines of the runner, in lines / bytes:
+
+| Role | Before | After |
+| --- | --- | --- |
+| `main` | 473 / 37169 | 183 / 13828 |
+| `subagent` | 458 / 36021 | 156 / 11422 |
+| `analysis` | 409 / 31574 | 154 / 10705 |
+| `hosted` | 427 / 32962 | 160 / 11099 |
+| `orchestrator` | 439 / 33840 | 173 / 12467 |
+
+A restarted session reads one line and 121 bytes more.
+One that starts without its earlier conversation or saved state reads at most three lines and 349 bytes more; the runner says there what happened and where to go on, in half the lines it took before.
 
 ## Consequences
 
