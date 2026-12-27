@@ -31,7 +31,7 @@ hub/audit,2026-12-26T20:41:39Z,130.500,4,pass,
 
 hub/auth,2026-12-26T22:29:36Z,212.075,4,pass,
 
-hub/autofix,2026-12-26T21:25:01Z,115.988,2,pass,
+hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T23:39:27Z,104.265,2,pass,
+hub/contexts,2026-12-27T00:25:18Z,147.688,4,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -149,7 +149,7 @@ hub/models: reviews,2026-12-26T20:15:28Z,574.451,4,fail,2027-01-24T00:00:00Z
 
 hub/models: subscriptions,2026-12-27T00:44:21Z,608.099,4,fail,2027-01-24T00:00:00Z
 
-hub/monitor operations,2026-12-25T04:52:06Z,205.222,4,pass,
+hub/monitor operations,2026-12-26T23:42:56Z,277.463,4,pass,
 
 hub/monitoring,2026-12-26T18:03:06Z,267.214,4,pass,
 
