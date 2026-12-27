@@ -191,7 +191,10 @@ def test_a_malformed_or_limited_answer_holds_the_head(answers: dict[str, Any]) -
     assert _state(_declaring(answers=answers)) == "missing"
 
 
-@pytest.mark.parametrize("change", [{"type": None}, {"type": "file"}, {"mode": None}, {"path": None}])
+@pytest.mark.parametrize(
+    "change",
+    [{"type": None}, {"type": "file"}, {"mode": None}, {"path": None}, {"type": ""}, {"mode": ""}, {"path": ""}],
+)
 def test_an_entry_of_the_base_that_misses_a_part_holds_the_head(change: dict[str, Any]) -> None:
     """Review 2 of #2914: a tree entry without its type was left out, so an edit of that migration passed."""
     tree = _tree("0001_a.sql")
@@ -206,6 +209,27 @@ def test_a_directory_entry_that_misses_a_part_holds_the_head(missing: str) -> No
     parent, _, name = HUB_DIR.rpartition("/")
     entry = {key: value for key, value in (("name", name), ("type", "dir"), ("sha", TREE)) if key != missing}
     assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": [entry]}), "success") == "missing"
+    entry[missing] = ""
+    assert _state(_declaring(answers={f"/repos/o/r/contents/{parent}": [entry]}), "success") == "missing"
+
+
+def test_a_directory_entry_of_an_unknown_type_holds_the_head() -> None:
+    """Review 2 of #3027: a series whose entry had another type than a directory counted as one without files."""
+    parent, _, name = HUB_DIR.rpartition("/")
+    path = f"/repos/o/r/contents/{parent}"
+    for kind, expected in (("directory", "missing"), ("file", "success"), ("symlink", "success"), ("dir", "success")):
+        entry = {"name": name, "type": kind, "sha": TREE}
+        assert _state(_declaring(answers={path: [entry]}), "success") == expected, kind
+        beside = [{"name": name, "type": "dir", "sha": TREE}, {**entry, "name": "other"}]
+        assert _state(_declaring(answers={path: beside}), "success") == expected, kind
+
+
+def test_a_directory_that_does_not_read_holds_the_head() -> None:
+    """Only `not_found` says that a series has no directory; every other failure says nothing about its files."""
+    path = f"/repos/o/r/contents/{HUB_DIR.rpartition('/')[0]}"
+    assert _state(_declaring(answers={path: GitHubError("unreachable")}), "success") == "missing"
+    with pytest.raises(GitHubAppError):
+        _state(_declaring(answers={path: GitHubError("rate_limited")}))
 
 
 def _shared(client: FakeGitHub) -> hubfacts.AppRead:
@@ -261,7 +285,13 @@ def test_a_record_of_a_file_that_misses_a_part_holds_the_head() -> None:
     assert _state(_declaring(), "success", files=[*ADDED, edited]) == "missing"
     assert _state(_declaring(), "success", files=[*ADDED, {**edited, "status": "moved"}]) == "missing"
     assert _state(_declaring(), "success", files=[*ADDED, {"status": "modified"}]) == "missing"
-    assert _state(_declaring(), "success", files=[{**ADDED[0], "sha": None}]) == "missing"
+    for sha in (None, ""):
+        assert _state(_declaring(), "success", files=[{**ADDED[0], "sha": sha}]) == "missing"
+    unnamed = {**edited, "status": "modified", "filename": ""}
+    assert _state(_declaring(), "success", files=[*ADDED, unnamed]) == "missing"
+    moved = {**edited, "status": "renamed", "filename": "notes/a.sql"}
+    for part in ({}, {"previous_filename": None}, {"previous_filename": ""}):
+        assert _state(_declaring(), "success", files=[*ADDED, {**moved, **part}]) == "missing"
     assert _state(_declaring(), files=[*ADDED, {"filename": "README.md"}]) == "success"  # no migration
 
 

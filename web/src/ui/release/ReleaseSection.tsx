@@ -767,11 +767,11 @@ function Ready({
   const reason = ended && named !== merge.reason ? null : named;
   const offered = state === 'open' && wanted && lock === null;
   // the merge was refused for a cause a person can fix: the same request takes one more approval, with a key not passed
-  // over yet, else the one passed over longest ago
+  // over yet, else the one passed over longest ago (a view that is ready has `REQUIRED_KEYS` keys at least)
   const byPassed = (list: readonly ApprovalKey[]) =>
     [...list].sort((a, b) => passed.indexOf(a.credentialId) - passed.indexOf(b.credentialId));
   const fresh = keys.filter((key) => !passed.includes(key.credentialId));
-  const again = renews && lock === null ? (againKey(fresh, approval!, chosen) ?? byPassed(keys)[0] ?? null) : null;
+  const again = renews && lock === null ? (againKey(fresh, approval!, chosen) ?? byPassed(keys)[0]!) : null;
   // the key to approve with: one not passed over yet, else the one passed over longest ago (an operator may have
   // allowlisted a refused one since)
   const usable = byPassed(unusedKeys(keys, approval));
