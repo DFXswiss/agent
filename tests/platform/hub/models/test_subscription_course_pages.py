@@ -1,6 +1,6 @@
 """U-HUB-subscriptions (the course of the summary read in pages, ADR-2469, ADR-2721 point 10;
-`agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span reads the prepared rows of at most
-`PAGE` subscriptions per statement and answers the course of all of them. Whatever the size of a page, the course is the
+`agent_hub.subscriptions.coursepages`): `GET /v1/me/subscriptions/summary` with a span reads the prepared rows of at
+most `PAGE` subscriptions per statement and answers the course of all of them. Whatever the size of a page, the course is the
 one function computed from every sample (`_reference` of `test_subscription_step_course.py`), and every subscription is
 read in exactly one page."""
 
@@ -125,7 +125,8 @@ def test_the_answer_says_whether_the_backfill_is_done_and_has_no_page_without_a_
     params = _params(scene)
     total = len(_countable(scene))
     assert _get(scene.writer, params)["history_page"] == _whole(total, prepared=False)
-    read, turns = stepcourse.read, []
+    read = stepcourse.read
+    turns: list[int] = []
 
     def filled_after_the_first(*args: Any, **kwargs: Any) -> stepcourse.Read:
         found = read(*args, **kwargs)

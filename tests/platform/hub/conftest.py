@@ -919,7 +919,8 @@ SUMMARY_WAIT_SECONDS = 60.0
 class SignedClient:
     """Requests of one key (or anonymous) through the hub's test client. A read of `SUMMARY_PATH` follows its order as
     the clients do and returns the answer with the figures (or the refusal); with `one_answer` in the request's
-    `extensions` it returns the first answer."""
+    `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
+    than the slowest of them."""
 
     def __init__(self, base: TestClient, auth: RequestSigner | None) -> None:
         self.base = base

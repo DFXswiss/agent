@@ -494,8 +494,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
     ),
     ("hub_refused", "summary_waiting"): (
-        "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command again "
-        "shortly."
+        "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
+        "again shortly."
     ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "

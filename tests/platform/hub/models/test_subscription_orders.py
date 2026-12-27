@@ -65,7 +65,7 @@ def held() -> Iterator[_Held]:
 
 
 def _place(context: Any, asked: str, user: UUID = USER, work: Callable[[], bytes] | None = None) -> orders.Order:
-    return orders.place(context, user, asked, work or (lambda: asked.encode()))
+    return orders.place(context, user, asked, work or asked.encode)
 
 
 # --- the orders themselves ---

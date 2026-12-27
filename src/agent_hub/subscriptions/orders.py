@@ -5,8 +5,8 @@ here (`place`) and answers at once with its ID and its state; one thread of this
 (`WORKERS`), and the client fetches it with a request that names the order (`find`).
 
 - **No figure is older than its request.** An order never takes the answer of one that was already being made when the
-  request came: the work reads the database after the request placed its order. Requests of one user for the same figures
-  share an order that has not begun, so the same work never runs twice for requests that wait together.
+  request came: the work reads the database after the request placed its order. Requests of one user for the same
+  figures share an order that has not begun, so the same work never runs twice for requests that wait together.
 - **An order belongs to its user** and to the hub that took it: named by anybody else it is as unknown as one that does
   not exist, and the request then leaves an order of its own.
 - **The order of arrival.** Every order is worked off in it; none is refused and none has a time limit. A user with more

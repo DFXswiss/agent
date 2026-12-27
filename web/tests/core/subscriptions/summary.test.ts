@@ -492,7 +492,8 @@ describe('the answer', () => {
     const dir = join(import.meta.dirname, '../../../../contracts/fixtures/api/subscriptions-summary.response');
     const read = (path: string): unknown => JSON.parse(readFileSync(join(dir, path), 'utf8'));
     for (const name of readdirSync(join(dir, 'valid'))) {
-      const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } };
+      const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } | null };
+      if (body.general === null) continue; // an answer that only names its order (SUB-SUMMARY-ORDER) holds no figures
       // nothing of a valid answer is left out
       expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }

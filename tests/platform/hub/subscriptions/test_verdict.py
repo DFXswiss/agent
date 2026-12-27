@@ -288,7 +288,7 @@ def _counted_reads(monkeypatch: Any) -> list[list[UUID]]:
 
 
 def test_of_records_reads_whole_only_what_it_keeps_no_check_of(desk: Desk, monkeypatch: Any) -> None:
-    """ADR-2721 point 10: a record whose check is kept is found by the digest the database keeps of its stored bytes,
+    """ADR-2721 point 11: a record whose check is kept is found by the digest the database keeps of its stored bytes,
     and its bytes are not read. Other bytes, another key of the author and another owner of the row make it read and
     judged whole; an epoch that no longer counts makes it unverifiable from the kept check."""
     writer, reader = desk.scene.writer, desk.scene.reader

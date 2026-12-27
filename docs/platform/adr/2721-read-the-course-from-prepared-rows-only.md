@@ -144,6 +144,7 @@ Rejected:
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
   That was measured before decision 10, with the work of the summary inside its requests.
+  With decision 10 none of 223 requests of the summary went over with six at once right after such a restart, at most 59.5 ms, and none of 5,275 without a restart with up to ten at once, at most 91.5 ms ([F-PR3134](../hub-call-inventory/F-PR3134.md)).
 - A push waits at most 4.0 ms for the device's row a step of the backfill holds ([F-PR2958](../hub-call-inventory/F-PR2958.md)).
 - A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
   The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.

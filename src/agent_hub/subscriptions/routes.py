@@ -320,7 +320,7 @@ async def get_subscriptions_summary(
     order: str | None = None,
 ) -> Response:
     # `skip`, `unloaded` and `cursor` of older clients stay declared - the pipeline refuses an undeclared parameter -
-    # but are never read (owner rule 2026-12-10: no client verdict changes a figure; every answer holds the whole course)
+    # but are never read (owner rule 2026-12-10: no client verdict changes a figure; an answer holds the whole course)
     del skip, unloaded, cursor
     user, now = user_id(principal), context.clock()
     found = orders.find(context, user, order)

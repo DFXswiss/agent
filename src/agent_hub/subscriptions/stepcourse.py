@@ -35,8 +35,8 @@ and the job `subscriptions.fill_gaps` writes the rest within seconds (`steps.fil
 Until then such a step has no step row and no figure, and after a late sample a step beyond the ones near it keeps the
 row of the older sample; the read does not wait for the job, and the course is complete again once its pass is done.
 
-The reads (`read`, in the transaction of the answer): one statement per table for the rows of every subscription of one page
-of the course (`agent_hub.subscriptions.coursepages`, ADR-2469) - the step rows an index-only scan of the covering
+The reads (`read`, in the transaction of the answer): one statement per table for the rows of every subscription of one
+page of the course (`agent_hub.subscriptions.coursepages`, ADR-2469) - the step rows an index-only scan of the covering
 primary key per subscription, the newest rows a lookup by the primary key. The rows come as arrays per subscription, so
 the computation outside the transaction (`Sums`) takes per line and step the mean of the figures in the order of the
 rows. While the backfill of the samples kept before the tables runs, a step may still miss its row: `Read.prepared` is

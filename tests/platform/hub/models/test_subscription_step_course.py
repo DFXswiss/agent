@@ -127,7 +127,7 @@ def _answer(actor: Any, params: dict[str, str]) -> dict[str, Any]:
 
 
 def test_an_answer_reads_the_limits_of_its_rows_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-2721 point 10: the records of an answer - the caller's own and those of other owners - share one read of the
+    """ADR-2721 point 11: the records of an answer - the caller's own and those of other owners - share one read of the
     limits, also with a course; the token files, whose names their own read finds, are the only other one."""
     scene = _Scene(keys, 7)
     asked: list[list[str]] = []

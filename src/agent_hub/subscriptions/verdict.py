@@ -36,7 +36,7 @@ readers of the owner's `CK` once (the verified logs are cached by their head, so
 every other author once. The result of the signature check of step 3 is kept by a digest of the exact stored bytes
 and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 
-`of_records` does not read those bytes again for a record whose check is kept (ADR-2721 point 10): it reads the
+`of_records` does not read those bytes again for a record whose check is kept (ADR-2721 point 11): it reads the
 digest the database keeps of them in the record's row (`record_digest`, computed by the trigger of migration
 `20261222135549_credential_digest` at every write whatever the writer sends, ADR-1963 section 3) and finds by it what
 this process read itself from the same bytes - the author the header names (`_NAMED`) and the check (`_SIGNED`). A

@@ -71,8 +71,8 @@ milestones keep the 7 days.
 line was measured in the step or at most `STALE_MS` before its end and for a step that starts after now. Every value is
 read from the rows prepared with the samples, never from a sample (`agent_hub.subscriptions.stepcourse`, ADR-2721), for
 the span the prepared rows hold (`stepcourse.held`; `history` names it). The course is read in pages of subscriptions
-(`agent_hub.subscriptions.coursepages`, ADR-2469) and answered whole; `history_page` names how many it counts and whether
-the prepared rows are complete. The answer is made outside the request (`agent_hub.subscriptions.orders`): read in one
+(`agent_hub.subscriptions.coursepages`, ADR-2469) and answered whole; `history_page` names how many it counts and
+whether the prepared rows are complete. The answer is made outside the request (`agent_hub.subscriptions.orders`): read in one
 transaction (`read`), computed afterwards (`compute`).
 
 **Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
@@ -115,7 +115,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, is_fable, operator_subscriptions, unopened
 from agent_hub.orgs.logs import member_orgs
-from agent_hub.subscriptions import coursepages, history, orgowned, stepcourse
+from agent_hub.subscriptions import coursepages, history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
@@ -1417,7 +1417,7 @@ def read(
     answer, nothing computed yet (`compute` runs outside the transaction). `programs`: the switch `multi_agent` is on,
     so the caller's own subscription logins of the second agent program are rows too (`program_rows`); off, they are
     read not at all. The limits of all records are one read: the answer is made beside the requests in the hub's one
-    process, so every statement less counts for each of them (ADR-2721 point 10)."""
+    process, so every statement less counts for each of them (ADR-2721 point 11)."""
     connection.execute(NO_JIT)
     orgs = _granted(connection, user, platform)
     usable = usable_by(connection, user, platform, jit_off=True)
