@@ -344,6 +344,7 @@ def person_text(method: str, path: str, text: str, query: str = "") -> bool:
     if method.upper() not in WRITES:
         return False
     paths = readings(path)[0]
-    if any(GRAPHQL.search(reading) for reading in paths):
-        return _person_graphql(text, query)
+    # a REST path may name GraphQL as well, in the name of its owner or repository: then both readings count
+    if any(GRAPHQL.search(reading) for reading in paths) and _person_graphql(text, query):
+        return True
     return any(_TARGETS.search(reading) for reading in paths) and (_person_pairs(query) or _person_body(text))
