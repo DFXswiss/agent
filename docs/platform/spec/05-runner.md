@@ -4065,7 +4065,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
   The address is the one the record names, for the second program the one of its access token first; a record of the first program without one is asked for at the provider's profile endpoint, at most once per version and 24 h.
-  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and its owner logs it in again.
+  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), a record the hub marks `owner_due` is reported with the need `address_unknown` (§10.6a), and its owner logs it in again.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.
   An epoch the device does not hold is left for the next round; the address, the token and the keys are never logged.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
@@ -4172,6 +4172,8 @@ from the usage endpoint's answer (`quota/need.py`):
   was refused - `relogin`, no token any more - or the renewed login is still refused).
   A full login with a refresh
   token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
+  `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
+  It has no blocker, yields to every cause of the token, and starts neither a login of the platform nor an alert.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
   its owner logs it in).
@@ -4190,6 +4192,8 @@ again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`40
 last try the record waits for its round.
 A failed reading reports nothing, so it never reports the withdrawn need
 again.
+The need `address_unknown` goes only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a record of the first program until an address is stored, for a record without a token as `unavailable`.
+For a record of the second program the renewing device reports it by the record's ID, when it changes and for each new version (`quota/program_renewal.py`), as its readings with `family` carry no need.
 The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`).
 The device
@@ -5182,6 +5186,7 @@ The writers of a login (`credentials/subscriptions.py` `store_login`, `credentia
   When the hub refuses another one of `addresses`, the login goes once more with the owning one alone, and the measuring round writes the rest (§10.6).
 - **No address.**
   Nothing is stored, and the login ends with `token_invalid` when the account names none, `upstream_unreachable` when the provider gave no answer, or `credential_missing` when the device lacks the key of the owning organization.
+  The hub's own refusal (`400 request_invalid`, `detail.reason` `address_required`) ends the login the same way: `token_invalid` at `/address`, `credential_missing` at `/addresses`; the log line `store_failed` carries `code=address_required`.
 - **Pool secrets.**
   A secret `operator_subscription` with a token names its account in `email`; one without it is not imported (log `pool_import_refused id=… reason=no_address`).
 - **Renewals and re-seals** change no account and send neither field.
