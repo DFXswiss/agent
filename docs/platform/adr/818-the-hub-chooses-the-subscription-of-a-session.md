@@ -151,6 +151,8 @@ It supersedes every sentence above, and every sentence of another ADR, that give
 - A session of the first and of the second agent program goes through the same walk (`agent_hub.models.access.walk`, `pooled`, `candidates`, `choose`), with the order and the crossing rules of this section.
 - Its owner's own subscription comes first.
   The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or an own access that is missing, refused or needs a login allows it, and the own one competes with them by the selection figure (section 3).
+  An own record no device opens serves no session and still counts as the owner's own access, so the crossing needs the setting or the consent.
+  A runner therefore judges the need of a login only of the stored version of a record, never of the one before (`agent_runner.quota.program_renewal`).
 - All records of the organization, and for an admin's private organization those of every organization it is served for, stand in one ranking (`access.order_key`).
 - Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
 - The second program supplies only its records and limit keys (`access._program_reads`, `limits.own_key` and `limits.own_api_key` with the family).
