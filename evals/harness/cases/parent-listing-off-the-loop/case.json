@@ -1,6 +1,6 @@
 {
   "id": "parent-listing-off-the-loop",
-  "title": "The parent's tree listing is read off the event loop",
+  "title": "Repair one finding of a measurement in example-org/runner-github",
   "role": "subagent",
   "kind": "bug_fix",
   "source": {

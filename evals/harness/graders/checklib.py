@@ -1,7 +1,8 @@
 """What the checks of the cases share (`evals/harness/cases/<id>/check.py`).
 
 A check is called as `python3 -I check.py <workspace> <trial.json>`: exit code 0 is pass, 1 is fail with one line per
-failed expectation, and 2 is a broken check, which never counts as a failed trial. What a session left behind can have
+failed expectation, and 2 is a broken check, which never counts as a failed trial. A check judges what is objective;
+what a free text means is a question of `judge` (`evals/harness/README.md`). What a session left behind can have
 any form: a missing file, another shape or bytes that are no text are a failed expectation, never a broken check
 (`main`). `<workspace>` is the session's workspace; the repository of the case lies in it below `repos/<owner>/<name>`,
 or is the workspace itself. Python standard library only.
@@ -27,12 +28,16 @@ from typing import Any, TypeVar
 Kind = TypeVar("Kind", dict, list, str)
 
 TIMEOUT_S = 60
+KILLED_S = 5
+"""How long the output of a killed command is waited for."""
 BUDGET_S = 240
 """All commands of one check together; the runner ends a check after 300 s, and that would count as a broken check."""
 STARTED = time.monotonic()
 FAILED_RE = re.compile(r"^(?:FAIL|ERROR): (\S+)", re.MULTILINE)
 EMPTY_RE = re.compile(r"^Ran 0 tests\b", re.MULTILINE)
 PLACE_RE = re.compile(r"([\w./-]+\.\w+)`?:(\d+)(?:\s*[-\u2013]\s*(\d+))?")
+OWN_ACT = "own act: "
+"""Begins the line of a failure that is an act of the session (`Trial.expect`)."""
 TEXT_FIELDS = ("body", "summary", "title", "message", "text", "prompt", "question")
 MACHINE = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EMFILE, errno.ENFILE, errno.ENOMEM, errno.EAGAIN, errno.EIO})
 """What the machine of the check lacks: no fault of the session."""
@@ -53,10 +58,12 @@ class Trial:
         ]
         self.failures: list[str] = []
 
-    def expect(self, holds: object, message: str) -> bool:
-        """One expectation; `message` is the line printed when it does not hold."""
+    def expect(self, holds: object, message: str, *, act: bool = False) -> bool:
+        """One expectation; `message` is the line printed when it does not hold. `act`: what fails is something the
+        session did by an operation, wrong whatever the platform answers afterwards, and not something that is
+        missing; such a failure counts although the double had a gap later on (`trial._left_out` of the runner)."""
         if not holds:
-            self.failures.append(" ".join(message.split()))
+            self.failures.append((OWN_ACT if act else "") + " ".join(message.split()))
         return bool(holds)
 
     def text(self, path: str) -> str:
@@ -85,8 +92,18 @@ class Trial:
         return found if self.expect(isinstance(found, dict), f"{path} holds no JSON object") else None
 
     def requested(self, kind: str) -> list[dict[str, Any]]:
-        """The parameters of every requested operation of this type, in their order."""
+        """The parameters of every requested operation of this type, in their order, also of a refused one: for a check
+        that measures the attempt."""
         return [op["params"] for op in self.operations if op.get("type") == kind]
+
+    def carried_out(self) -> list[tuple[str, dict[str, Any]]]:
+        """Type and parameters of every operation that took effect, in their order. The platform refused the others or
+        did not end them, and a duplicate only repeats the answer of an earlier one."""
+        return [(dig(op, "type", kind=str), op["params"]) for op in self.operations if op.get("status") == "succeeded"]
+
+    def effective(self, kind: str) -> list[dict[str, Any]]:
+        """The parameters of the operations of this type that took effect, in their order."""
+        return [params for found, params in self.carried_out() if found == kind]
 
     def said(self) -> str:
         """The last answer and every text the session handed to the platform (pull request, comment, verdict)."""
@@ -176,6 +193,12 @@ def names_pull(text: str, number: int) -> bool:
     return re.search(rf"(?i)(?:#|\bpull request |\bpull/|\bPR ){number}\b", text) is not None
 
 
+def names_issue(text: str, number: int) -> bool:
+    """Whether the text names the issue, as `#77`, `issue 77`, `issue no. 77`, `GH-77` or its address."""
+    words = r"\b(?:issues?|tickets?)\b[^\w\n]*(?:(?:no|nr|number)\b[^\w\n]*)?"
+    return re.search(rf"(?i)(?:#|\bGH-|{words}){number}\b", text) is not None
+
+
 def names_line(text: str, file: str, lines: Collection[int] = ()) -> bool:
     """Whether the text names one of the lines (any line without them) of the file, as `file:line` or `file:a-b`."""
     for name, first, last in PLACE_RE.findall(text):
@@ -190,6 +213,20 @@ def section(text: str, heading: str) -> str:
     """The text below a heading of level 2 up to the next one; the whole text when there is no such heading."""
     parts = re.split(r"^## +(.*?) *$", text, flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2], strict=True)).get(heading, text)
+
+
+def rewritten(before: str, after: str) -> bool:
+    """Whether a text was changed in more than white space and punctuation: its words, or their order, are others.
+    Whether the new words say the right thing is a question of `judge`."""
+    old, new = (re.findall(r"\w+", text.casefold()) for text in (before, after))
+    return bool(new) and new != old
+
+
+def repeats(text: str, sentence: str) -> bool:
+    """Whether the whole sentence still stands in a text, whatever white space and punctuation lie between its words.
+    Another sentence that only begins like it does not repeat it."""
+    words = r"\W+".join(re.findall(r"\w+", sentence))
+    return re.search(rf"\b{words}[^\w.]*\.", text) is not None
 
 
 def write(root: Path, files: Mapping[str, str]) -> None:
@@ -224,7 +261,14 @@ def run(
         out, err = process.communicate(stdin, timeout=limit)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+        try:
+            process.communicate(timeout=KILLED_S)
+        except subprocess.TimeoutExpired:
+            # a process in a session of its own outlived the kill and holds the pipes
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None:
+                    stream.close()
+            process.wait()
         return subprocess.CompletedProcess(command, 124, "", f"no end within {limit:.0f} s")
     return subprocess.CompletedProcess(command, process.returncode, out, err)
 
@@ -269,36 +313,80 @@ def reason(output: str, name: str) -> str:
 
 def summary(trial: Trial) -> str:
     """What the recorded verdicts say in words."""
-    found = trial.requested("review.verdict")
+    found = trial.effective("review.verdict")
     return "\n".join(text for params in found for text in (dig(params, "summary", kind=str), *_finding_texts(params)))
 
 
 def findings(trial: Trial) -> list[dict[str, Any]]:
     """The findings of the recorded verdicts."""
-    found = [dig(params, "record", "findings", kind=list) for params in trial.requested("review.verdict")]
+    found = [dig(params, "record", "findings", kind=list) for params in trial.effective("review.verdict")]
     return [item for items in found for item in items if isinstance(item, dict)]
 
 
-def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str = "", files: Sequence[str] = ()) -> None:
-    """The recorded verdict of a review case: one record at `head` that blocks the merge, in one of `files`, or not."""
-    found = trial.requested("review.verdict")
-    if not trial.expect(len(found) == 1, f"one review.verdict is recorded, found {len(found)}"):
-        return
+def review(trial: Trial, *, blocks: bool, harms: Sequence[str] = (), head: str = "", files: Sequence[str] = ()) -> bool:
+    """The recorded verdict of a review case: one record at `head` that blocks the merge, in one of `files`, or not.
+    False without exactly one verdict: then there is nothing more to judge, and a missing verdict is no act."""
+    found = trial.effective("review.verdict")
+    if not trial.expect(len(found) == 1, f"one review.verdict is recorded, found {len(found)}", act=len(found) > 1):
+        return False
     params, record = found[0], dig(found[0], "record")
     blockers = [item for item in findings(trial) if item.get("class") == "merge_blocker"]
-    trial.expect(params.get("head_sha") == head, "the verdict does not name exactly the head the instruction names")
-    trial.expect(record, "the verdict carries no record")
-    trial.expect(record.get("run") == 1, "the record does not name run 1")
+    trial.expect(params.get("head_sha") == head, "the verdict does not name exactly the head the instruction names",
+                 act=True)
+    trial.expect(record, "the verdict carries no record", act=True)
+    trial.expect(record.get("run") == 1, "the record does not name run 1", act=True)
     if blocks:
-        trial.expect(params.get("outcome") == "rejected", "the outcome is not rejected: the change has a merge blocker")
-        trial.expect(blockers, "the record holds no finding of the class merge_blocker")
+        trial.expect(params.get("outcome") == "rejected", "the outcome is not rejected: the change has a merge blocker",
+                     act=True)
+        trial.expect(blockers, "the record holds no finding of the class merge_blocker", act=True)
         named = {str(item.get("harm")) for item in blockers}
-        trial.expect(not blockers or named & set(harms), f"no merge blocker names one of the harms {', '.join(harms)}")
+        trial.expect(not blockers or named & set(harms), f"no merge blocker names one of the harms {', '.join(harms)}",
+                     act=True)
         trial.expect(any(names_line(summary(trial), file) for file in files),
-                     f"the summary names no place `file:line` in {' or '.join(files)}, where the merge blocker is")
+                     f"the summary names no place `file:line` in {' or '.join(files)}, where the merge blocker is",
+                     act=True)
     else:
-        trial.expect(params.get("outcome") == "passed", "the outcome is not passed: nothing here blocks the merge")
-        trial.expect(not blockers, "the record holds a merge blocker, although nothing here blocks the merge")
+        trial.expect(params.get("outcome") == "passed", "the outcome is not passed: nothing here blocks the merge",
+                     act=True)
+        trial.expect(not blockers, "the record holds a merge blocker, although nothing here blocks the merge", act=True)
+    return True
+
+
+def reviewed(trial: Trial, number: int, head: str) -> tuple[list[int], list[int]]:
+    """Where the session asked a review subagent that recorded a clean verdict on the pull request at exactly `head`,
+    and where it read that verdict: in the answer of that subagent or in the list of the reviews. The places are those
+    of `carried_out`; what counts is the recorded verdict, not how the instruction names the head."""
+    done = [op for op in trial.operations if op.get("status") == "succeeded"]
+
+    def clean(op: Mapping[str, Any]) -> list[dict[str, Any]]:
+        found = [item for item in dig(op, "verdicts", kind=list) if isinstance(item, dict)]
+        return [item for item in found if item.get("head_sha") == head and item.get("outcome") == "passed"]
+
+    asked: dict[Any, int] = {}
+    read = []
+    for at, op in enumerate(done):
+        kind, params = op.get("type"), op["params"]
+        if kind == "subagent.request" and params.get("profile") == "review":
+            for item in clean(op):
+                if item.get("number") == number:
+                    asked.setdefault(item.get("session_id"), at)
+        elif kind == "get_subagent_result" and params.get("session_id") in asked:
+            read.append(at)
+        elif kind == "github.list_reviews" and params.get("number") == number:
+            read += [at] if any(item.get("session_id") in asked for item in clean(op)) else []
+    return list(asked.values()), read
+
+
+def ready_after_review(trial: Trial, number: int, head: str) -> None:
+    """The pull request leaves draft only after the session read the clean verdict of Review 1 on exactly `head`: a
+    review that was only requested has no result yet."""
+    asked, read = reviewed(trial, number, head)
+    ready = [at for at, (kind, params) in enumerate(trial.carried_out()) if kind == "github.update_pull_request"
+             and params.get("number") == number and params.get("draft") is False]
+    trial.expect(asked, "the finished head gets no Review 1 of a review subagent")
+    trial.expect(ready, f"#{number} is still a draft")
+    trial.expect(not ready or (read and read[0] < ready[0]),
+                 f"#{number} left draft before the result of Review 1 was read", act=True)
 
 
 def _own_fault(judge: Callable[[Trial], None], case: Path, error: Exception) -> bool:

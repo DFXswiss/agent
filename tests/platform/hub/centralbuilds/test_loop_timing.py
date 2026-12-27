@@ -15,7 +15,9 @@ pass at the hub's connection pool from the first statement to the commit (`time.
 - `steady`: the same heads again, nothing to write (the pass of nearly every minute);
 - `refused`: `CHANGED` builds placing again after their device refused the VM (ADR-1774 section 1.4), which every
   pass reads in one statement (`store.refusing`, `REFUSALS`) and tries to place on another device while none can take
-  them.
+  them. Beside them `CHANGED` builds run on a device, so each of these passes also looks for the samples of their VMs
+  (`store._sampled`, `SAMPLED`) among `SAMPLES` older test VMs and `RECENT` ones recorded since the placements, all of
+  them VMs of the builds' own task, device and cores.
 
 The bound is asserted for every single pass; the figures are printed (`pytest -s`). Marked `timing`.
 """
@@ -42,10 +44,13 @@ RULES, VERSIONS, BUILDS, ROWS = 200, 10, 50, 6
 CHANGED = 10
 """Rules whose head changes in one pass (production builds a handful of rules)."""
 AUDIT_ROWS = 1_000_000
+SAMPLES, RECENT = 100_000, 1_000
 RUNS = 20
 BOUND_S = 0.100
 ONLINE_SECONDS = 90
 TASK_ID = "01a27e33-0000-7000-8000-0000000000e2"
+SESSION = "01a27e33-0000-7000-8000-0000000000e5"
+"""The main session of the fixed task."""
 UUID7 = "(substr(md5({0}), 1, 12) || '7' || substr(md5({0}), 14, 3) || '8' || substr(md5({0}), 18, 15))::uuid"
 SEEDED = ("hub.build_rule", "hub.central_build", "hub.central_secret", "hub.central_channel", "hub.audit", "hub.task")
 SEED_RULES = f"""
@@ -131,6 +136,25 @@ SELECT id, seq + 1, rule_id, version, label, image, head, 'placing', 'refused', 
   NULL, NULL, NULL, NULL, %(at)s
 FROM hub.central_build WHERE rule_id = %(rule)s ORDER BY n DESC LIMIT 1
 """
+WORKING_ROW = REFUSED_ROW.replace("'placing', 'refused'", "'building', NULL")
+SEED_SAMPLES = (
+    """
+INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)
+SELECT 'wvm-' || lpad(to_hex(v), 8, '0'), %(session)s, 'ci', %(device)s, 4, %(at)s,
+  CASE WHEN v <= %(recent)s THEN %(at)s::timestamptz + interval '1 second' ELSE %(at)s::timestamptz - interval '1 day'
+  END
+FROM generate_series(1, %(count)s) v
+""",
+    """
+INSERT INTO hub.workvm_assignment (vm_id, session_id, device_id, ts, role, executing, check_id, check_name)
+SELECT vm_id, session_id, device_id, recorded_at, 'ci', true, 'ck-0123456789ab', 'build' FROM hub.test_vm
+""",
+    """
+INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id, state)
+SELECT 'workvm', vm_id, recorded_at, device_id, session_id, 'active' FROM hub.test_vm
+""",
+)
+SAMPLED_TABLES = ("hub.test_vm", "hub.workvm_assignment", "hub.metric_latest")
 
 
 MAIN_SESSION = """
@@ -151,11 +175,40 @@ def _refused(desk: Desk, executor: Actor, rules: list[str]) -> str:
     online(desk, device, ago=30)
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
-        connection.execute(MAIN_SESSION, {"session": "01a27e33-0000-7000-8000-0000000000e5", "task": TASK_ID})
+        connection.execute(MAIN_SESSION, {"session": SESSION, "task": TASK_ID})
         for rule in rules:
             values = {"executor": executor.id, "device": device.id, "rule": rule, "at": desk.hub.clock()}
             connection.execute(REFUSED_ROW, values)
     return device.id
+
+
+def _samples(desk: Desk, device: Actor) -> None:
+    """The test VMs of the module docstring on `device`, sampled at the passes' own time."""
+    values = {"session": SESSION, "device": device.id, "at": desk.hub.clock(), "recent": RECENT}
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        connection.execute(SEED_SAMPLES[0], {**values, "count": SAMPLES + RECENT})
+        for statement in SEED_SAMPLES[1:]:
+            connection.execute(statement)
+
+
+def _working(desk: Desk, executor: Actor, device: Actor, rules: list[str]) -> None:
+    """The newest build of each of `rules` running on `device`, online, since the passes' own time."""
+    features(desk, device, store.DEVICE_FEATURE)
+    online(desk, device)
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        for rule in rules:
+            values = {"executor": executor.id, "device": device.id, "rule": rule, "at": desk.hub.clock()}
+            connection.execute(WORKING_ROW, values)
+
+
+def _seen(desk: Desk, device: str) -> int:
+    """How many of the running builds have the sample of a VM of their own (`store._sampled`)."""
+    at = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        found = store._sampled(connection, [store.Working(device, TASK_ID, 4, at) for _ in range(CHANGED)])
+    return sum(seen is not None for _cpus, seen in found[device])
 
 
 def _held(desk: Desk, rules: list[str]) -> dict[str, frozenset[str]]:
@@ -175,23 +228,25 @@ def _figures(name: str, seconds: list[float], rows: int) -> None:
 
 
 @pytest.fixture
-def seeded(desk: Desk, migrated_db: HubDatabase) -> tuple[Actor, list[str]]:
-    """The executor and the seeded rules, before the test's call; `_seed` runs as marked fixture setup
-    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test, not
-    hub work."""
+def seeded(desk: Desk, migrated_db: HubDatabase) -> tuple[Actor, Actor, list[str]]:
+    """The executor, the device with the sampled test VMs and the seeded rules, before the test's call; `_seed` and
+    `_samples` run as marked fixture setup (`tests/platform/hub/statement_budget.py`): their bulk inserts are the test's
+    own SQL, reported with the test, not hub work."""
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, store.FEATURE, store.SOCKET_FEATURE)
     online(desk, executor)
+    sampled: Actor = desk.fleet.platform_device()[0]
     with statement_budget.fixture_setup("seeded"):
         rules = _seed(desk, executor)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed pass
-    return executor, rules
+        _samples(desk, sampled)
+    quiet(migrated_db, *SEEDED, *SAMPLED_TABLES)  # the seed's checkpoint and autovacuum before the first timed pass
+    return executor, sampled, rules
 
 
 @pytest.mark.timing
-def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[Actor, list[str]]) -> None:
-    executor, rules = seeded
+def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[Actor, Actor, list[str]]) -> None:
+    executor, sampled, rules = seeded
     assert len(rules) == RULES
     heads = {rule: store.Read(f"{0:040x}") for rule in rules}
     _pass(desk, heads)  # warm: every rule's read recorded once; the zero head is every rule's newest build already
@@ -205,6 +260,8 @@ def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[
         written += rows
     steady = [_pass(desk, heads)[0] for _ in range(RUNS)]
     device = _refused(desk, executor, rules[:CHANGED])
+    _working(desk, executor, sampled, rules[CHANGED : 2 * CHANGED])
+    assert _seen(desk, sampled.id) == CHANGED
     refused = []  # every pass after the refusals is measured, the first one too
     for _ in range(RUNS):
         seconds, rows = _pass(desk, heads)
@@ -213,6 +270,6 @@ def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[
     assert _held(desk, rules[:CHANGED]) == {rule: frozenset({device}) for rule in rules[:CHANGED]}  # the hold held
     _figures(f"new heads ({CHANGED} rules)", new_seconds, written)
     _figures("steady", steady, 0)
-    _figures(f"refused ({CHANGED} builds placing)", refused, 0)
+    _figures(f"refused ({CHANGED} builds placing, {CHANGED} building, {RECENT} new samples)", refused, 0)
     over = [f"{value * 1000:.1f} ms" for value in new_seconds + steady + refused if value > BOUND_S]
     assert not over, f"passes over 100 ms: {over}"

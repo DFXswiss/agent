@@ -222,6 +222,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const jump = useRef(false);
   /** The keys when "Load more" was used, until its page arrived. */
   const pending = useRef<ReadonlySet<string> | null>(null);
+  /** The same for the end of a `byScroll` list: it stays until its page was shown, also behind the last one, so a
+   *  focus that waits there goes on to the first new row. */
+  const [waiting, setWaiting] = useState(false);
   // the row that holds focus (from focus events of the list)
   const [focused, setFocused] = useState<string | null>(null);
   /** The rows shown by the last commit (the neighbours of a removed focused row). */
@@ -295,6 +298,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
 
   const loadMore = () => {
     pending.current = new Set(keys);
+    setWaiting(byScroll);
     props.onLoadMore!();
   };
 
@@ -359,6 +363,11 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     // a page that arrives into the empty list is the list's first window: the window does not move, and focus goes to
     // its first row; below rows the window moves on to the older end
     if (keys.some((key) => !known.has(key))) move(known.size === 0 ? settled : showOlder(keys, settled, config), known);
+    else if (byScroll && !reads && n > 0 && document.activeElement === olderEnd.current) {
+      // the last page brought no row: the end goes, and the focus that waited there takes the last row
+      focus.current = new Set([keys[range.to - 1]!]);
+    }
+    setWaiting(false);
     // `move` and `settled` belong to this render; the effect runs when the loaded items arrive
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, props.loading, hasMore]);
@@ -388,14 +397,14 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     return () => observer.disconnect();
   }, [olderSteps, newerSteps, keys, range.from, range.to, props.loading]);
 
-  const olderMark = byScroll && (range.older > 0 || reads) && (
+  const olderMark = byScroll && (range.older > 0 || reads || waiting) && (
     <div
       ref={olderEnd}
       className={END}
       // a stop of the Tab key (module comment); after a failed read "Try again" is the stop
-      tabIndex={failed ? -1 : 0}
+      tabIndex={failed && range.older === 0 ? -1 : 0}
       role="group"
-      aria-label={t(failed ? 'lists.failed' : 'lists.loading')}
+      aria-label={t(failed && range.older === 0 ? 'lists.failed' : 'lists.loading')}
       onFocus={(event) => {
         if (event.target === event.currentTarget) step('older');
       }}

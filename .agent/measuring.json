@@ -1,0 +1,20 @@
+{
+  "setup": "bash scripts/measuring_setup.sh",
+  "lists": {
+    "test-results": {
+      "file": "docs/platform/test-results.csv",
+      "run": ". /opt/measuring/env && runuser -u measuring -- python3 scripts/due_tests.py run \"$ENTRY\"",
+      "line": "\\{\"schema\": \"heavy-run/",
+      "fail": "\"result\": \"fail\"",
+      "enter": ". /opt/measuring/env && python3 scripts/due_tests.py enter"
+    },
+    "response-times": {
+      "file": "docs/platform/measurements/response-times.csv",
+      "run": ". /opt/measuring/env && python3 scripts/measure_response_time.py \"$ENTRY\"",
+      "line": "\\S+ hub\\.request ",
+      "milliseconds": " ms=([0-9.]+) ",
+      "over": 100,
+      "enter": ". /opt/measuring/env && python3 scripts/response_times.py --keep-production"
+    }
+  }
+}

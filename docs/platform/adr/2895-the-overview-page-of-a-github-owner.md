@@ -32,6 +32,7 @@ Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
 7. The figures of a repository are those of `develop`.
    What holds a release into `main` is judged on `staging`, as its gate does.
 8. What holds a release is a list of typed reasons: a conflict, an unread merge state, a draft, red or running checks, a list that is not current, its red, due or wrongly ignored rows, and the items of the release gate the hub does not name itself.
+   A list that is not current holds a release as that alone: its last figures are of an older file, so the gate's own item is named beside it.
    An item without a text of its own keeps its name and its state, so none is dropped.
    A gate that did not pass and names no item stands for itself with its state, beside every other reason: only the gate knows all it waits for.
    The gate and its items are commit statuses; the check run of the gate's own job is none of them and is not named.
@@ -43,8 +44,12 @@ Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
 11. The page writes the date an ignored row expires itself, beside the time left, on the overview and in the lists.
     The overview shows the eight ignored rows that expire first, two fewer than the answer holds, so that it keeps the height of a landing page (criterion C2 of 06-web.md section 12.3c).
     Each count of a repository's card links to exactly the rows of this repository and this list it counts, the ignored ones as every other.
+    The counts of its pull requests link to the page of the repository with `counted_as` of `GET /v1/orgs/{org}/pulls`, which the hub answers by the same statement text as the count, so list and count never differ by their rule.
+    The page counts for every member alike, so these lists also hold the pull requests the reader ignores.
 12. The page shows seven figures and one card per maintained repository, as the owner approved the design on 2026-12-25; this is an exception to the six figures and, with several repositories, to the height of a landing page (criteria C14 and C2).
 13. The lists behind the figures bring their next rows while scrolling, without a control, as every new list page does.
+    They have no search and no order to choose, an exception to criterion C4: the approved design names the filters by repository and state, and the hub orders the rows, the worst first and the ignored ones by their expiry.
+14. A read that fails, or frames in quick succession, never take away what the page shows: the last figures and rows stay, with the reason and "Read again" beside them.
 
 ## Consequences
 

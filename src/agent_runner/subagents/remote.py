@@ -17,7 +17,8 @@ never stop, suspend, read or report it.
   device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
   child's device refuses it (step `refused` with its code, listed in `remote_children[].refused`), the operation fails
   with that code and the text of a refusal of a local child (`REFUSED` of `texts`, shared with `turns`); a child that
-  ended meanwhile fails it `not_found`.
+  ended meanwhile fails it `not_found`. After a restart of the daemon it goes on in the same way (`resumed`), once the
+  first device state arrived.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
@@ -141,6 +142,10 @@ END_REASON = "instruction_ended"
 order, written where the child's device ends the turn (`instructions.turn_ended`): never for a turn a retryable model
 error ended while the platform continues it (`model.retry`). `turn_ceiling` is the transcript turn of a prompt the
 child accepted during the instruction's turn (`instructions.ceiling`): no part of the instruction's result."""
+NO_ANSWER = 1
+"""The `turn_ceiling` of an instruction the agent did not take (`session_state`): transcript turns count from 1, so no
+message is its result, neither one of the turn before nor of one typed into the pane later. When the agent takes it
+after all, a second start mark follows, and the newest start mark of an instruction counts."""
 MARK_REASONS = frozenset({MARK_REASON, END_REASON})
 EVENT_KINDS = frozenset({"session.output", MARK})
 ENDING = FINAL | {"stopping"}
@@ -488,8 +493,9 @@ async def turn_message(
     conn: AsyncConnection[Any], storage_key: bytes, child: RemoteChild, instruction_id: str
 ) -> tuple[bool, str | None]:
     """`(marked, message)`: whether a mark names the instruction (`mark_accepted`), and the `message_id` of the last
-    message of the turn it began, by the child's own order (`scope_seq`): its outputs above the mark and below the next
-    start mark - those before the end mark of the instruction (`mark_ended`, `turn_end_of`), then the records right
+    message of the turn it began, by the child's own order (`scope_seq`): its outputs above its newest mark (a second
+    one follows an instruction not taken at first, `NO_ANSWER`) and below the next start
+    mark - those before the end mark of the instruction (`mark_ended`, `turn_end_of`), then the records right
     after it that continue the transcript turn of the last of them (the outputs of a turn's last message may follow its
     end). The first output after the end of another transcript turn - a turn a person typed into the pane - ends it; a
     turn whose outputs all follow its end takes the transcript turn of the first of them. An output of a transcript turn
@@ -502,7 +508,7 @@ async def turn_message(
         (child.session_id,),
     )
     rows = await cursor.fetchall()
-    mark = next((row[1] for row in rows if row[3] == instruction_id and row[2] is None), None)
+    mark = max((row[1] for row in rows if row[3] == instruction_id and row[2] is None), default=None)
     if mark is None:
         return False, None
     after = [row for row in rows if row[1] > mark]
@@ -544,7 +550,7 @@ async def _ceiling(
 
 async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id: str) -> datetime | None:
     """When the end of the turn the child began with `instruction_id` arrived, None while it has not: the end mark
-    naming the instruction (`mark_ended`) whose `scope_seq` lies above its start mark (`mark_accepted`). Only the
+    naming the instruction (`mark_ended`) whose `scope_seq` lies above its newest start mark (`mark_accepted`). Only the
     child's device ends a turn: a `Stop` or `StopFailure` of the child ends nothing here, so a turn a retryable model
     error ended runs on while the platform continues it on the child's device (`model.retry`), as for a local child.
     The child's own event order decides, never the times its events arrived here."""
@@ -552,8 +558,10 @@ async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id:
         "SELECT e.received_at FROM runner.remote_child_event m JOIN runner.remote_child_event e"
         " ON e.session_id = m.session_id AND e.instruction_id = m.instruction_id AND e.turn_end IS NOT NULL"
         " AND e.scope_seq > m.scope_seq"
-        " WHERE m.session_id = %s AND m.instruction_id = %s AND m.turn_end IS NULL ORDER BY m.scope_seq, e.scope_seq"
-        " LIMIT 1",
+        " WHERE m.session_id = %s AND m.instruction_id = %s AND m.turn_end IS NULL AND NOT EXISTS"
+        " (SELECT 1 FROM runner.remote_child_event n WHERE n.session_id = m.session_id"
+        " AND n.instruction_id = m.instruction_id AND n.turn_end IS NULL AND n.scope_seq > m.scope_seq)"
+        " ORDER BY e.scope_seq LIMIT 1",
         (child_id, instruction_id),
     )
     row = await cursor.fetchone()
@@ -618,8 +626,11 @@ class Remote:
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
 
-    def _require_move(self) -> None:
-        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`."""
+    async def _require_move(self) -> None:
+        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`. A
+        daemon that just started has no device state yet and cannot tell: it waits for the first one (PR 3021)."""
+        while self.env.desired is None:
+            await self.c.sleep(self.wait_s)
         if not moving(self.env.desired):
             raise OperationFailed("upstream_error", message=NO_MOVE)
 
@@ -685,10 +696,19 @@ class Remote:
         return found
 
     async def instruct(self, ctx: OperationContext, child: RemoteChild, prompt: str) -> dict[str, Any]:
-        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params."""
+        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params. One
+        recorded before a restart of the daemon (`resumed`) passed the check of its child then: the hub's listing
+        answers it, also for a child that ended since, and the hub keeps a repeated step `routed` once (PR 3021)."""
         op = ctx.operation
-        self._own(child, ctx.session)
-        self._require_move()
+        recorded = None
+        if ctx.resumed:
+            async with store_session(self.env.db) as conn:
+                recorded = await instructions.get(conn, op.id)
+        if recorded is not None and recorded.delivered_at is not None:
+            return {"session_id": child.session_id, "instruction_id": op.id}
+        if recorded is None:
+            self._own(child, ctx.session)
+        await self._require_move()
         async with self.env.transaction() as conn:
             await instructions.add(
                 conn,
@@ -721,7 +741,7 @@ class Remote:
             return {"session_id": child.session_id, "state": child.state}
         if child.parent_id != ctx.session.id or child.task_id != ctx.session.task_id:
             raise OperationFailed("not_found", message=NOT_CHILD)
-        self._require_move()
+        await self._require_move()
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
             await self.c.sleep(self.wait_s)
@@ -809,7 +829,11 @@ class Remote:
             assert found.delivered_at is not None
             async with self.env.transaction() as conn:
                 ended = await turn_end_of(conn, child.session_id, found.operation_id)
-                if ended is None or not self._settled(key, child.wg_id):
+                if ended is None:
+                    # also after a newer start mark: the end seen before is none, and the real one settles by itself
+                    self.ends.pop(key, None)
+                    continue
+                if not self._settled(key, child.wg_id):
                     continue
                 await instructions.accepted(conn, child.session_id, found.operation_id, found.delivered_at)
                 await instructions.turn_ended(conn, child.session_id, ended)

@@ -26,7 +26,7 @@ import { sendPrompt } from '../../../core/chat/actions';
 import { allowDfxAlways, allowDfxForTask } from '../../../core/credentials/model';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import { retryPrompt, sendable, sendErrorCode } from '../../../core/tasks/send';
+import { isReviewRunning, retryPrompt, sendable, sendErrorCode } from '../../../core/tasks/send';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { LinkedText } from '../../task-tabs/chat/LinkedText';
@@ -38,7 +38,9 @@ const PRIMARY = `${BUTTON} bg-blue-700 text-white`;
 const SECONDARY = `${BUTTON} border border-gray-300`;
 const LINK = 'flex min-h-11 items-center rounded border border-gray-300 px-4';
 
-type Status = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'error'; code: string };
+/** `review`: the task is a running review of a release, which takes no message. */
+type Status =
+  { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'error'; code: string; review: boolean };
 
 /** The agent's question of a `question` / `approval` record, opened in the browser (also for readers of the task
  *  page, who get no answer field below its head: `ui/screens/task/glance/TaskGlance.tsx`). */
@@ -61,6 +63,16 @@ export function Question({ task, row }: { readonly task: TaskRow; readonly row: 
         <p className="mt-1 text-xs text-gray-700" data-testid="attention.question.reason">
           {t(questionReasonKey(question.reason))}
         </p>
+      )}
+      {question.status === 'verified' && question.reason === 'sign_in' && task.main_session_id !== null && (
+        // a sign-in mostly waits in the session's platform browser: its page has the button that takes the screen over
+        <Link
+          className="inline-flex min-h-11 items-center text-blue-800 underline"
+          to={`/o/${encodeURIComponent(task.org_id)}/s/${encodeURIComponent(task.main_session_id)}?tab=browser`}
+          data-testid="attention.question.browser"
+        >
+          {t('attention.question.browser')}
+        </Link>
       )}
       {question.status === 'missing' && <span className="text-gray-600">{t('attention.question.loading')}</span>}
       {question.status === 'unverifiable' && (
@@ -101,7 +113,7 @@ export function Actions({
       setText('');
       setStatus({ kind: 'sent' });
     } catch (failure) {
-      setStatus({ kind: 'error', code: sendErrorCode(failure) });
+      setStatus({ kind: 'error', code: sendErrorCode(failure), review: isReviewRunning(failure) });
     }
   };
   const prompt = (value: string) => run(() => sendPrompt(app.tasks, task, value));
@@ -273,7 +285,7 @@ export function Actions({
       )}
       {status.kind === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="attention.error" data-code={status.code}>
-          {error(status.code).title}
+          {status.review ? t('task.review_running') : error(status.code).title}
         </p>
       )}
     </div>

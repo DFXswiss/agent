@@ -25,7 +25,7 @@ from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import POOL_PROBE_ID, RUN_OUTPUT_LIMIT, CallFailed, WorkVms
+from agent_runner.workvm.manager import POOL_PROBE_ID, START_KEPT, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, FakeLima, World, session
@@ -64,7 +64,7 @@ def rows(world: World) -> list[dict[str, Any]]:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 # -- paused sessions -------------------------------------------------------------------------------------------------
@@ -158,7 +158,8 @@ def test_resume_waits_for_its_slot_and_memory_and_a_failing_start_gives_a_new_vm
         assert kept is not None
         world.free_mib = 1_000_000
         world.fail.add("start")
-        gone = await vms._resume(vm)  # the start fails: deleted, the caller gets a new VM
+        vms.nothing_unsaved.add(vm.id)
+        gone = await vms._resume(vm)  # the start fails, nothing in it is unsaved: deleted, the caller gets a new VM
         world.fail.discard("start")
         second = await vms.request(session(), {"cpus": 4})
         current = await records.get(vms.deps.db, second["workvm_id"])
@@ -200,9 +201,262 @@ def test_a_resume_without_room_on_a_runner_with_a_hub_answers_a_retryable_timeou
     assert (failure.code, failure.retryable, state) == ("timeout", True, "stopped")
 
 
-def test_a_failing_stop_deletes_the_vm(world: World) -> None:
+def unsaved_of(vms: WorkVms, monkeypatch: pytest.MonkeyPatch, cause: str | None) -> None:
+    """The look before a stop finds `cause` (None: nothing unsaved)."""
+
+    async def looked(_vm: Any) -> str | None:
+        return cause
+
+    monkeypatch.setattr(vms, "_unsaved", looked)
+
+
+def test_a_stopped_vm_that_does_not_start_keeps_its_unsaved_files(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stopped VM whose start failed for no transient reason was deleted with its disk, and the session silently got
+    an empty one. One that may hold unsaved work stays, and the session learns why."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        unsaved_of(vms, monkeypatch, "changed_files")
+        await vms.stop(vm, reason="session_paused")
+        world.fail.add("start")
+        with pytest.raises(OperationFailed) as refused:
+            await vms.request(session(), {"cpus": 4})
+        state = rows(world)[0]["state"]
+        world.fail.discard("start")
+        again = await vms.request(session(), {"cpus": 4})
+        return created, refused.value, state, again
+
+    created, refused, state, again = world.run(body)
+    assert (refused.code, refused.message, state) == ("workvm_unavailable", START_KEPT, "stopped")
+    assert (again["workvm_id"], again["created"]) == (created["workvm_id"], False)
+    assert any("resume_kept" in line and "cause=unsaved" in line for line in world.logs)
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_a_failing_stop_never_deletes_unsaved_files(world: World, monkeypatch: pytest.MonkeyPatch, ends: bool) -> None:
+    """Lima refuses to stop a VM that may hold unsaved work: it is ended by force and keeps its disk; one that still
+    runs goes on."""
+
+    world.scripts["sleep 600"] = (b"", "running", None)
+
+    async def body(vms: WorkVms) -> tuple[bool, int, int]:
+        created = await vms.request(session(), {"cpus": 4})
+        await vms.call(None, session(), "workvm_exec", {"command": "sleep 600", "sync": "none", "wait_seconds": 0})
+        unsaved_of(vms, monkeypatch, "changed_files")
+        world.fail |= {"stop"} if ends else {"stop", "halt"}
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        return await vms.stop(vm, reason="session_paused"), len(vms.runs), len(vms.lost_jobs)
+
+    assert world.run(body) == ((True, 0, 1) if ends else (False, 1, 0))  # the job of one that goes on goes on
+    assert rows(world)[0]["state"] == ("stopped" if ends else "running")
+    assert not any(operation == "delete" for operation, _ in world.calls)
+
+
+def test_a_failed_start_that_cannot_be_ended_is_never_called_stopped(world: World) -> None:
+    """Neither the stop nor the end by force is confirmed after a failed start: a `stopped` row would hide a VM that
+    may run from the boundary guard. It is `stopping`, and the guard ends it once the boundary fails."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        await vms.stop(vm, reason="session_paused")
+
+        async def unready(_vm: Any) -> None:
+            raise WorkVmError("workvm_not_ready")
+
+        vms._wait_ready = unready  # type: ignore[method-assign,assignment]
+        world.fail = {"stop", "halt"}
+        with pytest.raises(OperationFailed) as refused:
+            await vms._resume(vm)
+        state = rows(world)[0]["state"], world.instances[vm.lima_name]
+        world.boundary, world.fail = False, set()
+        return refused.value.message, state, await vms.guard_pass() == [vm.id], rows(world)[0]["state"]
+
+    assert world.run(body) == (START_KEPT, ("stopping", "Running"), True, "stopped")
+
+
+def test_a_stopped_vm_whose_instance_runs_is_seen_by_the_guard(world: World) -> None:
+    """A failed start whose instance Lima did not name (the volume was away) leaves the row `stopped`. When the VM runs
+    after all, the slot pass takes it as `stopping`, and the guard ends it while the boundary does not hold."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        await vms.stop(vm, reason="session_paused")
+        world.instances[vm.lima_name] = "Running"
+        world.boundary = False
+        settled = await vms.slot_pass(), rows(world)[0]["state"]
+        return settled == ([vm.id], "stopping"), await vms.guard_pass() == [vm.id], world.instances[vm.lima_name]
+
+    assert world.run(body) == (True, True, "Stopped")
+    assert rows(world)[0]["state"] == "stopped"
+
+
+def test_a_vm_assigned_from_the_pool_while_the_guard_begins_ends_too(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3112: the guard read the rows before the pool, so an entry that became a work VM between the two
+    reads was in neither and ran on without the boundary."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+    listed = records.pool
+
+    async def body(vms: WorkVms) -> tuple[list[str], str, list[str]]:
+        assert await vms.pool_pass() == 1
+        assigned: list[str] = []
+
+        async def assigned_meanwhile(db: Any) -> Any:
+            entries = await listed(db)
+            if entries and not world.boundary:
+                world.boundary = True
+                assigned.append((await vms.obtain(session(), scope="run", cpus=4)).id)
+                world.boundary = False
+            return entries
+
+        monkeypatch.setattr(records, "pool", assigned_meanwhile)
+        world.boundary = False
+        ended = await vms.guard_pass()
+        return ended, rows(world)[0]["state"], assigned
+
+    ended, state, assigned = world.run(body)
+    assert any("pooled=1" in line for line in world.logs)
+    assert (ended, state) == (assigned, "deleted")
+    assert "Running" not in world.instances.values()
+
+
+def test_a_guard_cancelled_while_it_ends_the_vms_ends_them_all(world: World) -> None:
+    """Review 2 of #3112: the daemon stops while the guard waits for a VM's `sync`; the VMs end all the same, those the
+    guard only began with too."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.request(session(), {"cpus": 4})
+        await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        reached, go = asyncio.Event(), asyncio.Event()
+
+        async def flushing(argv: Any, **_named: Any) -> ShellResult:
+            assert list(argv) == ["sudo", "-n", "sync"]
+            reached.set()
+            await go.wait()
+            return ShellResult(0, b"", False)
+
+        vms.deps.shell_for = lambda _vm: flushing
+        world.boundary = False
+        guard = asyncio.create_task(vms.guard_pass())
+        await reached.wait()
+        guard.cancel()
+        await asyncio.sleep(0)
+        go.set()
+        with pytest.raises(asyncio.CancelledError):
+            await guard
+        return sorted(world.instances.values())
+
+    assert world.run(body) == ["Stopped", "Stopped"]
+    assert [row["state"] for row in rows(world)] == ["stopped", "stopped"]
+
+
+def test_a_failed_start_keeps_the_mark_of_a_vm_without_unsaved_files(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mark went when the resume began: after one start that failed, a VM with nothing unsaved counted as one
+    with. It goes only once the VM runs."""
+
+    async def body(vms: WorkVms) -> list[bool]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        unsaved_of(vms, monkeypatch, None)
+        await vms.stop(vm, reason="session_paused")
+        world.fail.add("start")
+        world.lima_stderr = 'level=fatal msg="hostagent (\\"/var/lima/wvm/ha.pid\\") did not start up in 5s"'
+        with pytest.raises(OperationFailed):
+            await vms._resume(vm)
+        kept = vm.id in vms.nothing_unsaved
+        world.fail.discard("start")
+        await vms._resume(vm)
+        return [kept, vm.id in vms.nothing_unsaved]
+
+    assert world.run(body) == [True, False]
+
+
+def test_a_vm_the_guard_ended_before_its_start_does_not_start(world: World) -> None:
+    """The guard ends the VM between the queue and the lock, and the boundary holds again by then: the slot was free
+    meanwhile, so the start is refused."""
+
+    async def body(vms: WorkVms) -> tuple[str, int]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        await vms.stop(vm, reason="session_paused")
+        begin = vms._start_stopped
+
+        async def after_a_cut(starting: Any, **named: Any) -> Any:
+            world.boundary = False
+            assert await vms.guard_pass() == [vm.id]
+            world.boundary = True
+            return await begin(starting, **named)
+
+        vms._start_stopped = after_a_cut  # type: ignore[method-assign,assignment]
+        before = sum(name == "start" for name, _ in world.calls)
+        with pytest.raises(OperationFailed) as refused:
+            await vms._resume(vm)
+        return refused.value.code, sum(name == "start" for name, _ in world.calls) - before
+
+    assert world.run(body) == ("workvm_unavailable", 0)
+    assert [row["state"] for row in rows(world)] == ["stopped"]
+
+
+def test_a_cut_start_of_a_stopped_vm_keeps_its_disk(world: World) -> None:
+    """A stopped VM whose start a crash cut off was deleted with its disk, by the slot pass and at the next start of the
+    runner. Now it is stopped again, or goes on when its instance runs."""
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        created = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+
+        async def cut_off(status: str) -> None:
+            world.instances[vm.lima_name] = status
+            await records.update(vms.deps.db, vm.id, state="starting", stopped_at=world.now)
+
+        await cut_off("Running")
+        await vms.slot_pass()
+        settled = rows(world)[0]["state"], world.instances[vm.lima_name]
+        found = [settled]
+        for status in ("Running", "Stopped"):
+            await cut_off(status)
+            await WorkVms(vms.deps).reconcile()
+            found.append((rows(world)[0]["state"], world.instances[vm.lima_name]))
+        return tuple(found)
+
+    assert world.run(body) == (("stopped", "Stopped"), ("running", "Running"), ("stopped", "Stopped"))
+    assert not any(operation == "delete" for operation, _ in world.calls)
+
+
+def test_a_short_disk_takes_the_stopped_vm_without_unsaved_files_first(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[str, str]:
+        older = await vms.request(session(), {"cpus": 4})
+        world.now += timedelta(seconds=1)
+        newer = await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        for vm in await records.live(vms.deps.db, "running"):
+            await vms.stop(vm, reason="session_paused")
+        vms.nothing_unsaved = {newer["workvm_id"]}
+        assert await vms._drop_one_stopped() is True
+        return older["workvm_id"], (await records.live(vms.deps.db, "stopped"))[0].id
+
+    older, left = world.run(body)
+    assert left == older
+
+
+def test_a_failing_stop_deletes_a_vm_without_unsaved_files(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(vms: WorkVms) -> bool:
         created = await vms.request(session(), {"cpus": 4})
+        unsaved_of(vms, monkeypatch, None)
         world.fail.add("stop")
         return await vms.stop(await records.get(vms.deps.db, created["workvm_id"]), reason="session_paused")  # type: ignore[arg-type]
 
@@ -250,7 +504,7 @@ def test_closing_a_task_deletes_every_vm_of_it(world: World) -> None:
     removed = world.run(body)
     assert len(removed) == 2
     assert Counter(row["delete_reason"] for row in rows(world)) == {"task_closed": 2, None: 2}
-    assert states(world).count(("deleted", "task_closed")) == 1  # the run VM writes no work VM event
+    assert states(world).count(("deleted", "task_closed")) == 1  # the run VM is no work VM
 
 
 def test_run_vms_skip_the_idle_pass(world: World) -> None:
@@ -607,30 +861,7 @@ def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: p
 
 def test_an_implicit_start_announces_itself_first(world: World) -> None:
     world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}))
-    assert [state for state, _reason in states(world)] == ["starting", "created"]
-
-
-def test_a_long_job_names_its_log_on_the_machine_and_uploads_nothing(world: World) -> None:
-    """The final event of a job with more output than it keeps names the size and that the complete output stays in
-    the work VM (`workvm_output` with an offset reads it while the VM lives); no log object is written - the hub stores
-    no full log (ADR-080, addendum of 2026-12-12). A job within the limit names no log."""
-    world.scripts["noisy"] = (b"x" * (RUN_OUTPUT_LIMIT + 10), "exited", 0)
-    world.scripts["quiet"] = (b"short", "exited", 0)
-
-    async def body(vms: WorkVms) -> None:
-        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "noisy", "sync": "none"})
-        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "quiet", "sync": "none"})
-        vm = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
-        assert vm is not None
-        await vms.delete(vm, reason="released")
-
-    world.run(body)
-    finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert finals[0]["log"] == {"bytes": RUN_OUTPUT_LIMIT + 10, "kept": "machine"}
-    # owner decision of 2026-12-12: the event keeps no output at all, only its size (the log stays on the machine)
-    assert all("output" not in final for final in finals)
-    assert finals[0]["output_bytes"] == RUN_OUTPUT_LIMIT + 10
-    assert "log" not in finals[1]
+    assert [state for state, _reason in states(world)] == ["created"]
 
 
 def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_run(
@@ -685,17 +916,21 @@ def test_the_default_credit_check_never_refuses() -> None:
     assert manager._never(ORG) is False
 
 
-def test_a_failed_implicit_start_ends_its_countdown(world: World) -> None:
+def test_a_failed_implicit_start_leaves_nothing(world: World) -> None:
     world.free_mib = 1024  # no VM fits: the queue times out
 
     with pytest.raises(CallFailed):
         world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}))
-    assert states(world) == [("starting", None), ("deleted", "failed")]
+    assert rows(world) == []
+    assert any("runner.workvm implicit_start_failed" in line for line in world.logs)
 
 
-def test_a_failing_stop_whose_deletion_fails_too_writes_no_deleted_event(world: World) -> None:
+def test_a_failing_stop_whose_deletion_fails_too_leaves_it_deleting(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(vms: WorkVms) -> bool:
         created = await vms.request(session(), {"cpus": 4})
+        unsaved_of(vms, monkeypatch, None)
         world.fail.update({"stop", "delete"})
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None

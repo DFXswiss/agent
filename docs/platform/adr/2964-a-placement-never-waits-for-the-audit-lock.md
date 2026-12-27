@@ -49,6 +49,9 @@ At most one transaction of the first kind can wait for the placement lock at a t
 For a first child the placement holds the row of its `subagent.request` in share mode to its commit (`reschedule._request_held`).
 Every writer of an operation's state locks that row for its change, so either the placement finds it held and gives way, or the writer waits and then sees the child on its device.
 
+The attention row a placement writes may also record an event of a watched task (`agent_hub.orchestration.events.record`).
+A pass of an orchestrator therefore takes only the very events it read, so one a placement records in between stays open for the next pass.
+
 ### 4. Endings stay under the audit lock
 
 A first child whose request ended, or that waited too long, is ended with audit rows.

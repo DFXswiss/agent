@@ -146,6 +146,17 @@ describe('a sprint and its health', () => {
     expect(healthOf({ ...health, days: null })?.days).toBeNull();
     expect(healthOf({ ...health, unit: 'hours' })).toBeNull();
     expect(healthOf({ ...health, tasks: { total: 1 } })).toBeNull();
+    for (const bad of [
+      null,
+      { ...health, sprint_id: 7 },
+      { ...health, state: 'running' },
+      { ...health, unit: null },
+      { ...health, estimate: null },
+      { ...health, days: 14 },
+      { ...health, days: { total: 14, elapsed: 3 } },
+    ]) {
+      expect([bad, healthOf(bad)]).toEqual([bad, null]);
+    }
   });
 
   it("is the board's: the view answers the health of the sprint shown, null without one, and no view in another form", () => {

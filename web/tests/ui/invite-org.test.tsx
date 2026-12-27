@@ -258,6 +258,8 @@ describe('OrgInvite: new user', () => {
     expect(screen.getByTestId('invite.expires')).toHaveTextContent('The invitation is valid until');
     expect(screen.queryByTestId('invite.message')).toBeNull();
     expect(window.location.hash).toBe('');
+    // who sees the name is said in the open, at the field
+    expect(screen.getByTestId('invite.display-name')).toHaveAccessibleDescription('Shown to the people you work with.');
     fireEvent.click(screen.getByTestId('invite.create-passkey'));
     expect(screen.getByTestId('invite.display-name.invalid')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('invite.display-name'), { target: { value: 'Erin' } });

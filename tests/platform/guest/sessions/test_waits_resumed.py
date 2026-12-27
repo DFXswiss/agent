@@ -128,6 +128,50 @@ def test_the_mark_survives_a_restart_of_the_control_process_and_a_broken_meta_is
     assert not again.waits_resumed(SESSION)  # an unknown program is no runtime of this guest
 
 
+def fresh_start(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """A start without a resume and without a prompt: a moved hosted orchestrator, its prompt held."""
+    body = request()
+    body.pop("initial_prompt")
+    manager.create(body)
+    assert manager.start(SESSION)
+    ready(context)
+
+
+def test_only_a_new_conversation_without_a_prompt_waits_fresh(
+    manager: sessions.SessionManager, context: ControlContext, session_paths: sessions.Paths
+) -> None:
+    assert not manager.waits_fresh(SESSION)  # unknown
+    fresh_start(manager, context)
+    assert manager.waits_fresh(SESSION)
+    assert not manager.waits_resumed(SESSION)
+    for other in ("idle", "working", "agent_starting", "suspended", "stopped"):
+        set_session(context, state=other)
+        assert not manager.waits_fresh(SESSION), other
+    set_session(context, state="prompt_delivering")
+    run = {"resumed": False, "deferred_prompt_id": None}
+    for broken in ("broken", {}, {**run, "resumed": True}, {**run, "deferred_prompt_id": PROMPT_ID}):
+        value = meta(session_paths)
+        value["run"] = broken
+        Path(session_paths.meta_dir, f"{SESSION}.json").write_text(json.dumps(value))
+        assert not manager.waits_fresh(SESSION)
+    value = {**meta(session_paths), "run": run, "program": "no-such-program"}
+    Path(session_paths.meta_dir, f"{SESSION}.json").write_text(json.dumps(value))
+    assert not manager.waits_fresh(SESSION)
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_a_session_with_a_prompt_of_its_own_never_waits_fresh(
+    manager: sessions.SessionManager, context: ControlContext, resume: bool
+) -> None:
+    if resume:
+        resumed_start(manager, context)
+    else:
+        manager.create(request())
+        assert manager.start(SESSION)
+        ready(context)
+    assert not manager.waits_fresh(SESSION)
+
+
 # -- the reload -----------------------------------------------------------------------------------------------------
 
 
@@ -162,6 +206,24 @@ def test_reload_never_takes_a_true_start_waiting_for_its_first_prompt(
     set_session(context, claude_session_id=RESUME)
     assert not manager.reload(SESSION, (CONFIG,), orchestrator.SENTENCE)
     assert tmux_runner.subcommands().count("new-session") == 1
+
+
+def test_reload_runs_a_new_conversation_without_a_prompt_again_as_it_started(
+    manager: sessions.SessionManager, context: ControlContext, tmux_runner: TmuxRunner
+) -> None:
+    fresh_start(manager, context)
+    first = context.state.session(SESSION)
+    assert manager.reload(SESSION, (CONFIG,), orchestrator.SENTENCE)
+    second = context.state.session(SESSION)
+    assert first is not None
+    assert second is not None
+    assert second.state == "prompt_delivering"
+    assert second.token_sha256 != first.token_sha256
+    assert tmux_runner.subcommands().count("new-session") == 2
+    run = manager._running[SESSION].start
+    assert run is not None
+    assert (run.resume, run.mcp_configs) == (None, (CONFIG,))  # nothing to resume
+    assert manager.waits_fresh(SESSION)
 
 
 # -- integration: a wake without input after a move, then the first Telegram text ------------------------------------
@@ -225,3 +287,25 @@ def test_a_wake_after_a_move_restores_the_orchestrator_and_takes_the_first_teleg
     assert orch.mcp_socket(SESSION) == str(context.config.orch_mcp_socket)
     set_session(context, state="idle")
     assert orch.record() == record
+
+
+def test_a_move_without_a_checkpoint_types_the_first_prompt_only_with_the_tools(
+    manager: sessions.SessionManager, context: ControlContext, tmux_runner: TmuxRunner, orch: Orchestrator
+) -> None:
+    """The production case of 2026-12-26 with the real session manager: a new conversation waits on the new VM, the
+    import is taken, the agent runs again with the second server, and the first prompt waits for that run's listing."""
+    fresh_start(manager, context)
+    before = context.state.session(SESSION)
+    orch.import_state(SESSION, STATE)
+    assert tmux_runner.subcommands().count("new-session") == 2
+    run = manager._running[SESSION].start
+    assert run is not None
+    assert run.mcp_configs == (CONFIG,)
+    current = context.state.session(SESSION)
+    assert before is not None
+    assert current is not None
+    orch.tools_listed(SESSION, before.token_sha256)
+    assert orch.awaits_tools(SESSION)
+    orch.tools_listed(SESSION, current.token_sha256)
+    assert not orch.awaits_tools(SESSION)
+    assert orch.mcp_socket(SESSION) == str(context.config.orch_mcp_socket)

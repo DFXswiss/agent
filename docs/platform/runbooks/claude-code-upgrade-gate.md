@@ -56,7 +56,7 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
   - Pass: every run and p95 < 10 s (07 §5.3); compare with the previous version's numbers
 - Step: Eval set of the session harness (`evals/harness/README.md`, [ADR-2946](../adr/2946-an-eval-set-measures-the-session-harness.md)); it runs in test VMs, not on the runner device
   - Command: the run of the README on the change's head with the new version, compared with the baseline of `develop`
-  - Pass: the difference is not **worse**; the report is named in the acceptance file
+  - Pass: the difference is not **worse**; the report is named in the acceptance file; when no report can be made or compared yet, the exception of `CONTRIBUTING.md`, section "Changes of the session harness", holds here as well
 - Step: Live mini turn (optional, owner decision)
   - Command: LIVE-03 with a subscription access token, read-only (07 §2.4)
   - Pass: answer received
@@ -70,7 +70,7 @@ Record the results (versions, run IDs, pass counts, PERF numbers) in the change'
 ### 2a. A new model generation
 
 A new model generation changes no pin, but it changes what the harness is needed for.
-Before it becomes a default of the platform:
+Before it becomes a default of the platform, do these steps; the exception of `CONTRIBUTING.md`, section "Changes of the session harness", for a report that cannot be made or compared yet holds for them as well:
 
 1. Run the eval set with the present default model and with the new one, on the same commit of `develop` and with 3 runs per case each, and compare the two reports with `compare <new model's report> --two-models --baseline <present model's report>`.
    The judge is a third model in both runs.

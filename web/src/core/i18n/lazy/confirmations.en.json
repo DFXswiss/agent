@@ -1,6 +1,6 @@
 {
   "title": "Confirmations",
-  "explain": "Your agents - on your computers and your hosted orchestrator - take a step of the account's security or of your approvals only after you confirm exactly that request here with your passkey.",
+  "explain": "Your agents, on your computers and your hosted orchestrator, take a step of the account's security or of your approvals only after you confirm exactly that request here with your passkey.",
   "none": "No agent waits for a confirmation.",
   "agent": "Asked by {agent}",
   "expires": "Expires at {time}",

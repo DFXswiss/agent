@@ -106,11 +106,17 @@ def test_a_finished_draft_is_wanted_ready() -> None:
         {"base_listed": False},
         {"changes_requested": True},
         {"wording": False},
+        {"summary_both": False},
         {"merge_methods": ["rebase"]},
     ):
         held = replace(draft, **changes)
         assert ready_wanted(held, NONE, NOW, missing(held)) is False, changes
     assert ready_wanted(broken(draft=True, open=False), NONE, NOW, "closed") is False
+
+
+def test_a_missing_summary_block_holds_no_merge() -> None:
+    """ADR-702, amendment of 2026-12-26: only Ready asks `summary_both`; a ready pull request merges without it."""
+    assert missing(broken(summary_both=False)) is None
 
 
 def test_every_condition_met_orders_the_merge() -> None:
@@ -302,6 +308,28 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(broken(named_checks="unknown"), Conditions(checks=("e2e",))) == "named_checks"
     assert missing(enabled=None) == "workgroup_off"  # type: ignore[arg-type]
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("review2", "after", "holds"),
+    [
+        ("clean", False, False),
+        ("missing", False, True),
+        ("missing", True, False),
+        ("waived", True, False),
+        ("defects", False, True),
+        ("defects", True, True),
+        ("skipped", True, True),
+        (None, True, True),
+    ],
+)
+def test_a_review_2_that_follows_the_merge_holds_it_unless_it_is_not_there_yet(
+    review2: str | None, after: bool, holds: bool
+) -> None:
+    """ADR-1153, amendment of 2026-12-27; red before for `defects`, `skipped` and None with `after`: Review 2 was thrown
+    away there whatever it said."""
+    found = missing(broken(review2=review2), Conditions(review2_after=after))
+    assert found == ("review2" if holds else None)
 
 
 def test_only_an_admins_merge_order_lifts_the_author() -> None:
