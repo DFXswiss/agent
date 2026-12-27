@@ -13,6 +13,7 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -365,8 +366,9 @@ def _answer_of_a_held_ticket(scene: Moves, session: str, columns: str) -> dict[s
     [
         # another request of the same ticket judged it meanwhile and granted it: the poll renews that grant
         ("target = %(device)s, granted_at = %(now)s, expires_at = %(now)s + interval '30 seconds'", "grant"),
-        # another request of the same ticket judged it meanwhile and set its next retry time: the poll waits
-        ("retry_at = %(now)s + interval '3 seconds'", "waiting"),
+        # another request of the same ticket judged it meanwhile and set its next retry time: the poll waits. Not
+        # `starts.RETRY`, so a second judgement would show in the row
+        ("retry_at = %(now)s + interval '5 seconds'", "waiting"),
     ],
 )
 def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves, change: str, answer: str) -> None:
@@ -394,3 +396,6 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
         writer.execute(judged, {**values, "session": session})
     later.wait()
     assert _post(scene, request(session, 2)).json() == {"state": answer}
+    if answer == "waiting":
+        kept = scene.desk.rows("SELECT retry_at FROM hub.work_start WHERE session_id = %s", session)
+        assert kept == [(values["now"] + timedelta(seconds=5),)]

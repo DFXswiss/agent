@@ -5831,6 +5831,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
     A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
+    While another transaction holds the row of such a closed ticket, its `poll` on this path answers `waiting` with `poll_after_ms` 250 and names no placement, and the hub's worker or the next poll settles the placement.
     That answer names the placement's state and reason as they are: `running` while it lives, else its end (`ended`, `lost` with `device_lost` once its target's lease ran out, or `cancelled` with the reason of whoever ended it).
     A closed ticket whose VM never started on a placement answers `closed`.
     While the switch is off the job `workplace.switched_off` ends every placement still running, `cancelled` with the reason `switched_off`; one that ended before keeps its state and reason.

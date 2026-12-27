@@ -598,13 +598,12 @@ def test_a_close_with_another_operation_leaves_a_run_ticket_open(scene: Moves) -
 def test_a_poll_of_an_ended_session_never_waits_for_its_held_ticket(scene: Moves, kind: str) -> None:
     """It would close the ticket (`starts.over`): the worker does so once the row is free."""
     found = start(scene, kind)
-    with held(scene) as writer:
+    with ThreadPoolExecutor(max_workers=1) as asks, held(scene) as writer:
         with scene.desk.hub.pool.connection() as db, db.transaction():
             opens(scene, db, found)
         scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", found.session)
         writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (found.session,))
-        with ThreadPoolExecutor(max_workers=1) as asks:
-            assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+        assert asks.submit(found.post).result(timeout=3).json() == left(kind)
     later.wait()
     assert found.row("target, closed_at") == (None, scene.now())
 
@@ -911,7 +910,7 @@ def test_a_held_closed_ticket_of_a_started_vm_waits_until_its_placement_is_settl
     assert found.post().json() == {**placed, "placement_state": "running"}
     scene.desk.execute("UPDATE hub.work_placement SET expires_at = created_at")
     monkeypatch.setattr("agent_hub.workplace.store.lapsed", lambda expires, now: expires <= now)
-    with row_held(scene, found), ThreadPoolExecutor(max_workers=1) as asks:
+    with ThreadPoolExecutor(max_workers=1) as asks, row_held(scene, found):
         assert asks.submit(found.post).result(timeout=3).json() == LEFT
         assert scene.desk.rows("SELECT state FROM hub.work_placement") == [("running",)]
     later.wait()
