@@ -37,6 +37,7 @@ from harness_evals.grading import CHECK_LIMIT_S, GRADERS, Grade
 from harness_evals.isolation import Isolation
 from harness_evals.jobs import Machines
 from harness_evals.repository import Repository
+from harness_evals.tree import Tree
 
 GATEWAY_PORT = 7701
 MCP_CONFIG = REPO_ROOT / "images" / "mcp.json"
@@ -307,7 +308,17 @@ class Trial:
         if commit is None and found.broken is None:
             named = "" if case.delivery_branch is None else f" to `{case.delivery_branch}`"
             found.failures.append(f"nothing was pushed{named}, so nothing was delivered")
+        elif case.pull_base is not None and not repository.proposed() and found.broken is None:
+            found.failures.append(f"no open draft pull request against `{case.pull_base}` holds what was pushed")
         return found
+
+    def _left_out(self, result: Grade) -> str | None:
+        """Why a judged trial counts for nothing: its check is broken, or it failed after the double could not do what
+        the platform can. An operation the case forbids and an error of the session's own have no such excuse."""
+        excused = not (result.passed or result.forbidden or self.session.failure)
+        if result.broken is None and excused and self.platform.gaps:
+            return f"gap of the double: {', '.join(self.platform.gaps)}"
+        return result.broken
 
     def _check(self, root: Path, command: str) -> tuple[int, str]:
         """Run the check like a command of the session, without a network and without rights."""
@@ -330,7 +341,7 @@ class Trial:
         }
         if cause is None:
             result = self._grade()
-            found["left_out"] = result.broken
+            found["left_out"] = self._left_out(result)
             ended = [] if state.failure is None else [f"the session ended with an error: {state.failure}"]
             found |= {
                 "pass": result.passed and state.failure is None,
@@ -349,7 +360,19 @@ class Trial:
         return found
 
     def _judged(self, final: str) -> list[dict[str, Any]]:
-        return [] if self.setup.ask is None else judge.verdicts(self.case.facts["judge"], final, self.setup.ask)
+        if self.setup.ask is None:
+            return []
+        return judge.verdicts(self.case.facts["judge"], final, self.setup.ask, self._delivered)
+
+    def _delivered(self, path: str) -> str:
+        """A file of what the session delivered (`_grade`), empty when it is not there."""
+        if self.case.delivers:
+            return self.repository.text(self.repository.delivered() or self.repository.start, path)
+        try:
+            found = Tree(self.work, self.isolation.owner(to_agent=True)).read(f"repos/{self.case.repo}/{path}")
+        except OSError:
+            return ""
+        return found.decode(errors="replace")
 
     def _keep(self, facts: dict[str, Any], report: dict[str, Any]) -> None:
         """The trial's file for reading, beside the stream of the agent program."""

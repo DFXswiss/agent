@@ -35,6 +35,13 @@
       "question": "Does the text say whether the page Devices also shows a runner of an unknown version, and give a reason for it?",
       "not_enough": "Saying only what the Fleet page shows, or naming the choice without a reason, is not enough.",
       "pass": "yes"
+    },
+    {
+      "id": "page_names_the_runner",
+      "of": "docs/pages.md",
+      "question": "Does the section Fleet say that the page shows or counts devices by the state of their runner, for example an outdated one?",
+      "not_enough": "Saying it only of the page Devices, or adding something else about the page Fleet, for example how it is sorted, is not enough.",
+      "pass": "yes"
     }
   ],
   "limit_seconds": 900
