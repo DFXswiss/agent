@@ -192,6 +192,12 @@ class FakeLima:
         self._check("stop")
         self.world.instances[name] = "Stopped"
 
+    def halt(self, name: str) -> None:
+        self._check("halt")
+        if name not in self.world.instances:
+            raise LimaNotFound("stop")
+        self.world.instances[name] = "Stopped"
+
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
         self._check("delete")
         existed = self.world.instances.pop(name, None) is not None
