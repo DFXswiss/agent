@@ -219,15 +219,23 @@
     },
     "sections": [
       {
+        "asking": 0,
         "category": "workspace",
         "counted": 4,
         "groups": [
           {
+            "asking": 0,
             "counted": 4,
             "headline": {
               "accounts": 4,
               "free_percent": 13.0,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 1
             },
             "next_release": "2026-11-21T13:00:00.123Z",
             "provider": "claude",
@@ -258,6 +266,7 @@
                 "left": null
               }
             ],
+            "total": 5,
             "unreadable": 0,
             "unverifiable": 1,
             "usable": 2,
@@ -268,6 +277,12 @@
           "accounts": 4,
           "free_percent": 13.0,
           "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 1
         },
         "next_release": "2026-11-21T13:00:00.123Z",
         "subscriptions": [
@@ -297,21 +312,30 @@
             "left": null
           }
         ],
+        "total": 5,
         "unreadable": 0,
         "unverifiable": 1,
         "usable": 2,
         "view_only": 0
       },
       {
+        "asking": 0,
         "category": "view",
         "counted": 0,
         "groups": [
           {
+            "asking": 0,
             "counted": 0,
             "headline": {
               "accounts": 2,
               "free_percent": 51.75,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "claude",
@@ -327,6 +351,7 @@
                 "left": null
               }
             ],
+            "total": 2,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 0,
@@ -337,6 +362,12 @@
           "accounts": 2,
           "free_percent": 51.75,
           "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 0
         },
         "next_release": null,
         "subscriptions": [
@@ -351,6 +382,7 @@
             "left": null
           }
         ],
+        "total": 2,
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 0,
@@ -599,7 +631,8 @@
         "unreadable": false,
         "verdict": "verified"
       }
-    ]
+    ],
+    "total": 7
   },
   "general": {
     "ahead": {
@@ -820,15 +853,23 @@
     },
     "sections": [
       {
+        "asking": 0,
         "category": "workspace",
         "counted": 4,
         "groups": [
           {
+            "asking": 0,
             "counted": 4,
             "headline": {
               "accounts": 4,
               "free_percent": 20.5,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 1
             },
             "next_release": "2026-11-21T13:00:00.123Z",
             "provider": "claude",
@@ -859,6 +900,7 @@
                 "left": null
               }
             ],
+            "total": 5,
             "unreadable": 0,
             "unverifiable": 1,
             "usable": 2,
@@ -869,6 +911,12 @@
           "accounts": 4,
           "free_percent": 20.5,
           "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 1
         },
         "next_release": "2026-11-21T13:00:00.123Z",
         "subscriptions": [
@@ -898,21 +946,30 @@
             "left": null
           }
         ],
+        "total": 5,
         "unreadable": 0,
         "unverifiable": 1,
         "usable": 2,
         "view_only": 0
       },
       {
+        "asking": 0,
         "category": "view",
         "counted": 0,
         "groups": [
           {
+            "asking": 0,
             "counted": 0,
             "headline": {
               "accounts": 2,
               "free_percent": 51.75,
               "measured_at": "2026-11-21T11:59:00.423Z"
+            },
+            "left_out": {
+              "no-figure": 0,
+              "unmeasured": 0,
+              "unreadable": 0,
+              "unverifiable": 0
             },
             "next_release": null,
             "provider": "claude",
@@ -928,6 +985,7 @@
                 "left": null
               }
             ],
+            "total": 2,
             "unreadable": 0,
             "unverifiable": 0,
             "usable": 0,
@@ -938,6 +996,12 @@
           "accounts": 2,
           "free_percent": 51.75,
           "measured_at": "2026-11-21T11:59:00.423Z"
+        },
+        "left_out": {
+          "no-figure": 0,
+          "unmeasured": 0,
+          "unreadable": 0,
+          "unverifiable": 0
         },
         "next_release": null,
         "subscriptions": [
@@ -952,6 +1016,7 @@
             "left": null
           }
         ],
+        "total": 2,
         "unreadable": 0,
         "unverifiable": 0,
         "usable": 0,
@@ -1192,7 +1257,8 @@
         "unreadable": false,
         "verdict": "verified"
       }
-    ]
+    ],
+    "total": 7
   },
   "history_page": {
     "counted": 6,

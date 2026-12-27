@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner import taskkeys, taskseal
 from agent_runner.crypto.ids import uuid7
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.inbox.dispatch import VerifiedEvent
 from agent_runner.inbox.pull import inbox_for
 from agent_runner.model import orders, retry
@@ -1421,6 +1423,41 @@ def test_a_hand_over_is_retried_only_when_it_may_succeed_and_refused_for_good_ot
         assert answered[1:] == [(op, "refused", "not_found"), (later, "refused", "not_found")]
         for item in await routed(found):
             assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_an_instruction_routed_here_is_handed_over_after_a_restart(rig: Rig, known: bool) -> None:
+    """The daemon stopped between the mark of the hand-over (written ahead) and the guest's answer: the instruction is
+    registered again, and a guest that has it already (`known`) says so. Red before: it was answered `accepted` although
+    the child never got it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        op, now = uuid7(), datetime.now(UTC)
+        event = await events.params(
+            op, "subagent.instruct", {"session_id": child, "prompt": "Go on."}, parent=ELSEWHERE_PARENT
+        )
+        async with env.pool.connection() as conn:
+            await instructions.add(
+                conn, operation_id=op, child_id=child, parent_id=ELSEWHERE_PARENT, actor_id=OWNER, created_at=now
+            )
+            await instructions.delivered(conn, op, now)
+        if known:
+            guest(found).prompt_errors.append(GuestRefused("register_prompt", 409, "state_conflict"))
+        prompts = [{"operation_id": op, "params_event_id": event, "triggered_by": OWNER}]
+        await found.controller.reconcile(placed_state(found, child, prompts, "idle"), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert [entry[1] for entry in guest(found).registered()] == [op]
+        assert guest(found).prompt_errors == []
+        steps = [(item["operation_id"], item["step"]) for item in await routed(found)]
+        assert steps == [(request, "accepted"), (op, "accepted")]
 
     run(rig, body)
 

@@ -1,7 +1,7 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/usage` answers every request within 100 ms with
 40,000 sessions of 20,000 tasks and 300,000 operations of one workgroup over the longest period of 92 days: the first
 page with the total, a later page, per task and per session. Every request, the first one after the seed as well, is
-timed around the client's call, which includes the hub's whole answer.
+timed at the hub, from the request to the last byte of its answer (`Reads.timed`).
 
 The kept figures (`agent_hub.analysis.figures`) are measured with it, each single statement within the same bound: every
 step of the job's fold, and the writes that change a figure: an update of a counter or of an operation's state and
@@ -143,7 +143,7 @@ class _Writer(threading.Thread):
 
 @pytest.mark.timing
 def test_every_usage_request_stays_within_100_ms_at_volume(
-    world: World, fleet: Fleet, migrated_db: HubDatabase
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reads = Reads.build(world, fleet)
     params = {
@@ -168,8 +168,8 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
     slowest["a step of the job"] = max(steps)
     quiet(migrated_db, "hub.task", "hub.session", "hub.session_figure", "hub.session_figure_delta")
     since = format_time(reads.ago(days=92))
-    first: dict[str, Any] = {}
-    slowest["the first request"] = _ms(lambda: first.update(reads.ok("usage", since=since)))
+    timed = reads.timed(monkeypatch)
+    slowest["the first request"], first = timed("usage", since=since)
     assert (first["total"]["sessions"], first["total"]["tasks"]) == (SESSIONS, TASKS)
     assert (first["total"]["requests"], first["total"]["runtime_ms"]) == (3 * SESSIONS, SESSIONS * 1_200_000)
     assert (first["total"]["operations"], first["total"]["failed_operations"]) == (OPERATIONS, OPERATIONS // 10)
@@ -185,9 +185,7 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
 
     def ask(note: str = "") -> None:
         for label, query in calls.items():
-            slowest[label + note] = max(
-                _ms(partial(reads.ok, "usage", **{"since": since, **query})) for _ in range(CALLS)
-            )
+            slowest[label + note] = max(timed("usage", **{"since": since, **query})[0] for _ in range(CALLS))
 
     ask()
     _beside_writers(reads, migrated_db, slowest, ask)

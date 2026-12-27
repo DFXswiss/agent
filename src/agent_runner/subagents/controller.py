@@ -146,7 +146,7 @@ from agent_runner.subagents.extensions import (
 from agent_runner.subagents.guest_features import HARNESS_CORE, current_guest
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.subagents.rules import child_limits, harness_line, initial_prompt
-from agent_runner.subagents.turns import Turns, passed_on
+from agent_runner.subagents.turns import WAIT_S, Turns, passed_on
 from agent_runner.terminal import attached
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
@@ -207,6 +207,11 @@ NO_LOCAL = frozenset({"requested", "stopped", "failed"})
 NOT_CHILD = "Only child sessions of this session can be read."
 CUT_OFF = "A restart of the runner cut off the start of the subagent; the platform starts it again by itself."
 """The sentence of an attempt that could not take the start up again yet (`Subagents._take_up`)."""
+NOT_TAKEN_UP = (
+    "A restart of the runner cut off the start of the subagent, and the platform could not take it up again: request"
+    " the subagent again."
+)
+"""The same after the operation's last attempt: nothing starts it again by itself any more."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -419,7 +424,7 @@ class Subagents:
         if ctx.resumed and order is None and decided is None:
             # the daemon restarted before the start: what the registration answer named is gone with its memory, and
             # the child's entry of the device state names it (`_named_again`)
-            desired = self._named_again(child, desired)
+            desired = await self._named_again(ctx, child, desired)
         if await self._in_task_vm(parent):
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)
@@ -456,17 +461,26 @@ class Subagents:
             await self._take_up(ctx, known)
         return {"session_id": known.id}
 
-    def _named_again(self, child: str, desired: Desired) -> Desired:
+    @staticmethod
+    def _cut_off(ctx: OperationContext) -> OperationFailed:
+        """The failure of an attempt that could not take the start up: tried again, with the true sentence at last."""
+        return OperationFailed("upstream_error", retryable=True, message=NOT_TAKEN_UP if ctx.last else CUT_OFF)
+
+    async def _named_again(self, ctx: OperationContext, child: str, desired: Desired) -> Desired:
         """The child's start as the device state names it, for a start whose registration answer went with the memory
-        of the daemon before this one: with the access order of its entry. Not listed yet (the first device state after
-        the restart is still on its way): retryable, never a start without the hub's decision."""
+        of the daemon before this one: with the access order of its entry. The first device state after the restart is
+        waited for, however long the hub is away: before it nothing says whether the child is listed, and the few
+        attempts of the operation would be used up. A device state without the child is retryable, never a start
+        without the hub's decision."""
+        while self.env.desired is None:
+            await self.sleep(WAIT_S)
         entry = listed(self.env, child)
         if entry is not None:
             with contextlib.suppress(ValueError):
                 for found in desired_sessions({"sessions": [entry]}):
                     if (found.task_id, found.org_id, found.wg_id) == (desired.task_id, desired.org_id, desired.wg_id):
                         return found
-        raise OperationFailed("upstream_error", retryable=True, message=CUT_OFF)
+        raise self._cut_off(ctx)
 
     async def _take_up(self, ctx: OperationContext, known: LocalSession) -> None:
         """Go on with the child's start a restart of the daemon cut off (`Starter.take_up`, PR 3021): with the same
@@ -474,14 +488,14 @@ class Subagents:
         child = known.id
         desired = desired_of(self.env, known)
         if orders.remembered(self.env.context, child) is None:
-            desired = self._named_again(child, desired)
+            desired = await self._named_again(ctx, child, desired)
         desired = await child_model(self.env, desired)
         if await self._in_task_vm(ctx.session):
             desired = replace(desired, vm_dedicated=True)
         self.specs[child] = _spec(ctx)
         try:
             if not self.service.schedule(child, self.service.starter.take_up(known, desired)):
-                raise OperationFailed("upstream_error", retryable=True, message=CUT_OFF)
+                raise self._cut_off(ctx)
             with contextlib.suppress(Exception):
                 await asyncio.shield(self.service.tasks[child])
         finally:
