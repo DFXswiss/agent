@@ -125,7 +125,7 @@ that waits since its registration, whose task and session rows its pass only tri
 
 ORDER = (
     " ORDER BY CASE t.urgency"
-    + "".join(f" WHEN '{name}' THEN {place}" for place, name in enumerate(reversed(URGENCIES)))
+    + "".join(f" WHEN '{name}' THEN {rank}" for rank, name in enumerate(reversed(URGENCIES)))
     + " END, s.created_at, s.id"
 )
 """The order in which `reschedule` places the waiting sessions (ADR-2928): the most urgent task first
