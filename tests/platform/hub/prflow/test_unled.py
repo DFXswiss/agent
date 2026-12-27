@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.coordinator import light
 from agent_hub.prflow import dispatch, jobs, live, start, store, unled
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.plan import Assessment
@@ -65,7 +66,8 @@ def test_every_other_pull_request_waits_for_its_review(
 ) -> None:
     now = datetime.now(UTC)
     scene = _scene(writer, owner, AGENT)
-    _facts(owner, scene, **{"fork": {"fork": True}, "held": {"draft_hold": "held"}}.get(case, {}))
+    kept: dict[str, dict[str, Any]] = {"fork": {"fork": True}, "held": {"draft_hold": "held"}}
+    _facts(owner, scene, **kept.get(case, {}))
     if case == "led":
         lead(owner, scene)
     elif case == "just opened":
@@ -164,5 +166,5 @@ def test_the_platform_s_own_light_checks_wait_for_the_record(
     pull = store.read_pull(owner, scene.repo, NUMBER)
     assert pull is not None
     assert FactsAssessor(records=True).assess(owner, pull) is not None
-    monkeypatch.setattr(unled.light, "platform_runs", lambda _repo: True)
+    monkeypatch.setattr(light, "platform_runs", lambda _repo: True)
     assert not unled.waives(pull.view, UNREVIEWED)
