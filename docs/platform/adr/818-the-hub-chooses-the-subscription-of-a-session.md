@@ -76,6 +76,9 @@ decides
 - whenever the access of a live session must change (section 6) - of a running session and of a suspended one
   alike: every session that is not stopped or failed.
 
+*Amended 2026-12-27 by #3318: the second point holds for a child on its parent's device.
+For a child its registration places on another device the hub decides right after the answer, and for one that waits without a device in the transaction that places it (section 5).*
+
 **A resume and a continuation make no decision of their own.**
 The runner provisions the order that is current when
 the session resumes or continues (section 14, steps 3 to 5); the hub is not asked at that moment.
@@ -304,6 +307,13 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   setting is denied with `model_not_allowed`, and a child placed on another device goes only to a device that
   announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
   would start the child on another model.*
+
+  *Amended 2026-12-27 by #3318 (ADR-1191 section 4): a child the hub places on another device than its parent's starts
+  from that device's state, never from the registration's answer.
+  The hub therefore decides its access right after the answer, on the notification worker
+  (`agent_hub.models.pending`, `agent_hub.sessions.child_retry.begin`).
+  For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
+  The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
 
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of

@@ -85,7 +85,7 @@ describe('the field "Model" of a new task', () => {
       'no_access',
       'not_offered',
     ]);
-    expect(screen.getByTestId('composer.model.withheld')).toHaveAttribute('label', 'Not offered by the provider');
+    expect(within(select).getByRole('group', { name: 'Not offered by the provider' })).toBeInTheDocument();
     expect(screen.getAllByTestId('composer.model.withheld.option').map((item) => item.dataset.state)).toEqual([
       'verified_organizations_only',
       'retired',
@@ -233,7 +233,7 @@ describe('the field "Model" of a new task', () => {
     await composer(() => ({ ...MODELS, withheld: [] }), 'de');
     const select = await screen.findByTestId('composer.model');
     expect(screen.getByLabelText('Modell')).toBe(select);
-    expect(screen.queryByTestId('composer.model.withheld')).toBeNull();
+    expect(within(select).queryByRole('group')).toBeNull();
     expect(options(select).map((item) => item.textContent)).toEqual([
       'Standard (Einstellungen)',
       'Opus 5.5',

@@ -97,7 +97,8 @@ class RouteSpec:
     """The query parameters of a polled feed that name the reader's position in it (`after`, `cursor`): the read log
     leaves them out of the read key (`agent_hub.http.readlog.query_key`, ADR-063 section 3, addendum of 2026-12-14), so
     the polls of one feed by one reader are one row and a count per window, not a row per position. Every other
-    parameter (a filter, a page size, `before`, which pages back through history) stays part of the key."""
+    parameter (a filter, a page size, `before`, which pages back through history) stays part of the key. The
+    reads of the GitHub mirror name `right_age` here, the age of the device's proof (addendum of 2026-12-27)."""
     query_features: Mapping[str, str] = MappingProxyType({})
     """Query parameters of the route that belong to a feature: parameter name -> feature. While the feature is off
     in the hub's environment the parameter is none of the route (`off_parameters`): the pipeline refuses it before the

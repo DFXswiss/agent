@@ -10,11 +10,12 @@ read."""
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import psycopg
 
+from agent_hub.http import timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN, _request
@@ -28,6 +29,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
     volume,
 )
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_records as further
 
 BOUND = 0.1
@@ -77,7 +79,7 @@ _OPEN = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 
 def estate(desk: Desk, owner: psycopg.Connection[Any], template: str) -> None:
     """Other users' requests, records and notices at production's size; `template` names a stored request."""
     [(record,)] = desk.world.rows("SELECT id FROM hub.credential ORDER BY created_at LIMIT 1")
-    with deferred_indexes(owner, DEFERRED), desk.hub.pool.connection() as connection, connection.transaction():
+    with deferred_indexes(owner, DEFERRED), storing(desk.hub.pool) as connection:
         clone(connection, "device_request", template, REQUESTS, _REQUEST)
         clone(connection, "credential", record, RECORDS, _RECORD)
         connection.execute(_NOTICES, {"count": NOTICES})
@@ -120,14 +122,42 @@ def slowest(call: Callable[[], object]) -> float:
 
 
 def slowest_sent(prepare: Callable[[], Any], call: Callable[[Any], object]) -> float:
-    """`slowest` of calls that each get what `prepare` made for them outside the measure (a sealed envelope)."""
-    found = 0.0
-    for _ in range(TRIES):
-        prepared = prepare()
-        started = time.perf_counter()
-        call(prepared)
-        found = max(found, time.perf_counter() - started)
+    """`slowest` of calls that each get what `prepare` made for them outside the measure (a sealed envelope). A call of
+    `BOUND` or longer prints its split (`split`), so a run that fails names what the call waited for."""
+    found, noted, done = 0.0, [], timing.statement_done
+
+    def note(query: Any, seconds: float, *, command: bool = False, fixed: timing.Shape | None = None) -> None:
+        shape = fixed or (timing.command_shape(query) if command else timing.shape_of(query))
+        noted.append((seconds, shape.text))
+        done(query, seconds, command=command, fixed=fixed)
+
+    timing.statement_done = note
+    try:
+        for _ in range(TRIES):
+            prepared = prepare()
+            noted.clear()
+            started = time.perf_counter()
+            call(prepared)
+            taken = time.perf_counter() - started
+            if taken >= BOUND:
+                print(f"\n{split(taken, noted)}\nmachine: {statement_budget.pressure()}")
+            found = max(found, taken)
+    finally:
+        timing.statement_done = done
     return found
+
+
+def split(taken: float, noted: Sequence[tuple[float, str]]) -> str:
+    """What a call of `taken` seconds spent: its statements, its commits among them, the rest, and each statement from
+    the longest on (those of the hub's workers during the call included)."""
+    commits = [seconds for seconds, text in noted if text == "COMMIT"]
+    whole = sum(seconds for seconds, _text in noted)
+    head = (
+        f"over the bound: {taken * 1000:.1f} ms, {len(noted)} statements {whole * 1000:.1f} ms, of them"
+        f" {len(commits)} COMMIT {sum(commits) * 1000:.1f} ms, the rest {(taken - whole) * 1000:.1f} ms"
+    )
+    each = (f"  {seconds * 1000:.1f} ms {text[:120]}" for seconds, text in sorted(noted, reverse=True))
+    return "\n".join([head, *each])
 
 
 def status(response: Any, expected: int) -> None:
@@ -148,5 +178,5 @@ def block(desk: Desk, key: str) -> None:
     """An open block of `key`, the one before it ended by the previous write."""
     assert blocks(desk, key) == 0
     now = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(_BLOCK, (key, now, new_id(), desk.scene.device.id, now))

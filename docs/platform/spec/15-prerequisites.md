@@ -1369,6 +1369,12 @@ packages that add them.
   - Why it is needed: an agent inside a platform session is a session: it switches a mode on only with a quote of the person's instruction, or passes on a mode of its own task (ADR-098 §3)
   - Handling: the step the platform starts (E-05): the agent's session requests `task.mode` with the quote
   - Started by: agent
+- Code: `mode_stays_on`
+  - Where: request (mode off by an agent of a session), operation (`task.mode`, as `rights_denied` with `mode_rule=mode_stays_on`)
+  - Class: `rights`
+  - Why it is needed: the hub runs the process of the task's open pull requests; a session that switches the coordinator off leaves them without anyone who drives them (ADR-1417, addendum "A session leaves the mode on")
+  - Handling: the step the platform starts (E-05): none is missing - the session works on with the mode, and the hub gives the next job; a person still switches the mode off
+  - Started by: agent
 - Code: `workspace_dirty`
   - Where: operation (GitHub)
   - Class: `third_party`
@@ -1441,7 +1447,7 @@ packages that add them.
   - Where: operation (`github.merge`; hub, check H3c)
   - Class: `rights`
   - Why it is needed: the pull request is a release - its base is `staging` or `main`, or its head is the branch `develop`, `staging` or `main` of the same repository - or its base or head could not be read, and a session merges no release (ADR-695 addendum of 2026-12-14); a registration that names no facts `merge_release` is refused with `runner_outdated` instead
-  - Handling: the step the platform starts (E-05): nothing is merged; a locally connected agent merges a release into `staging` under a release grant of its person, and only a person one into `main`
+  - Handling: the step the platform starts (E-05): nothing is merged; a locally connected agent or the hosted orchestrator merges a release into `staging` under a release grant of its person, and only a person one into `main`
   - Started by: person
 - Code: `merge_pending`
   - Where: operation (GitHub)

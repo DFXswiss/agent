@@ -5,9 +5,10 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import { routes } from '../../src/ui/screens/github-owner/routes';
 import { needsUnlock } from '../../src/ui/shell/guard';
-import { counts, entries, entry, file, type Json, NO_FILE, page, repo } from '../core/github/answers';
+import { cell, counts, entries, entry, file, ignoredRow, type Json, NO_FILE, page, repo } from '../core/github/answers';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
@@ -138,21 +139,78 @@ describe('the overview', () => {
     expect(within(card).getByRole('link', { name: /12/ })).toHaveAttribute('href', `${PATH}/ignored?org=${t.org}`);
   });
 
-  it('shows eight ignored entries, and "Show all" as soon as there are more', async () => {
+  it('shows five ignored entries, and "Show all" as soon as there are more', async () => {
     const some = (count: number) =>
       page({
         ignored: Array.from({ length: count }, (_, at) => entry({ entry: `run ${at}`, state: 'ignored' })),
         totals: { repos: 1, pulls: 0, ignored: count, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
       });
-    mount(await world(some(9)), SCREEN, PATH);
+    mount(await world(some(6)), SCREEN, PATH);
     const names = (await screen.findAllByTestId('github-owner.ignored.table.row')).map((row) => row.textContent);
-    expect(names).toHaveLength(8);
+    expect(names).toHaveLength(5);
     for (const [at, name] of names.entries()) expect(name).toContain(`run ${at}`);
-    expect(screen.getByTestId('github-owner.ignored.all.show-all')).toHaveAttribute('data-total', '9');
+    expect(screen.getByTestId('github-owner.ignored.all.show-all')).toHaveAttribute('data-total', '6');
     cleanup();
-    mount(await world(some(8)), SCREEN, PATH);
-    expect(await screen.findAllByTestId('github-owner.ignored.table.row')).toHaveLength(8);
+    mount(await world(some(5)), SCREEN, PATH);
+    expect(await screen.findAllByTestId('github-owner.ignored.table.row')).toHaveLength(5);
     expect(screen.queryByTestId('github-owner.ignored.all.show-all')).toBeNull();
+  });
+
+  it('lists per repository its ignored measurements and tests in the order of the hub, each a link to its entries', async () => {
+    const answer = page({
+      ignored_by_repo: [
+        ignoredRow({ repo: 'invented/two', measurements: cell({ count: 1200 }), tests: cell({ count: 0 }) }),
+        ignoredRow({ measurements: cell({ count: 0 }), tests: cell({ count: 7 }) }),
+      ],
+      repos: [repo(), repo({ repo: 'invented/two' })],
+    });
+    for (const [locale, title, big, name] of [
+      ['en', 'Ignored per repository', '1,200', '7 ignored tests of one'],
+      ['de', 'Ignoriert je Repository', '1.200', '7 ignorierte Tests von one'],
+    ] as const) {
+      const t = await world(answer);
+      mount(t, SCREEN, PATH, locale);
+      const card = await screen.findByTestId('github-owner.by-repo');
+      expect(within(card).getByRole('heading', { name: title })).toBeInTheDocument();
+      const table = within(card).getAllByTestId('github-owner.by-repo.table.row');
+      expect(table).toHaveLength(2);
+      const repos = table.map((row) => within(row).getAllByTestId('github-owner.by-repo.repo')[0]!);
+      expect(repos.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+        ['two', `/o/${t.org}/repos/invented/two`],
+        ['one', `/o/${t.org}/repos/invented/one`],
+      ]);
+      const measured = within(table[0]!).getAllByText(big)[0]!;
+      expect(measured).toHaveAttribute('href', `${PATH}/endpoints?state=ignored&repo=two&org=${t.org}`);
+      expect(within(table[1]!).getAllByRole('link', { name })[0]).toHaveAttribute(
+        'href',
+        `${PATH}/tests?state=skipped&repo=one&org=${t.org}`,
+      );
+      expect(within(card).queryByTestId('github-owner.by-repo.state')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('says why a number of the table is not the newest, and never a zero where nothing is kept or known', async () => {
+    const absent = { count: null, read_at: null };
+    for (const [values, text, code] of [
+      [{ state: 'none', ...absent }, 'none kept here', null],
+      [{ state: 'unread', ...absent }, 'not read yet', 'unread'],
+      [{ state: 'running', count: 3 }, '3being read', 'running'],
+      [{ state: 'waiting', count: 3 }, '3newer state to follow', 'waiting'],
+      [{ state: 'failed', count: 3 }, '3last read failed', 'failed'],
+      [{ state: 'failed', ...absent }, 'last read failed', 'failed'],
+    ] as const) {
+      mount(await world(page({ ignored_by_repo: [ignoredRow({ tests: cell(values) })] })), SCREEN, PATH);
+      const row = await screen.findByTestId('github-owner.by-repo.table.row');
+      expect(row).toHaveTextContent(text);
+      const state = within(row).queryByTestId('github-owner.by-repo.state');
+      if (code === null) expect(state).toBeNull();
+      else expect(state).toHaveAttribute('data-state', code);
+      const [measurements, ...tests] = within(row).getAllByTestId('github-owner.by-repo.count');
+      expect(measurements).toHaveTextContent('0');
+      expect(tests).toHaveLength('count' in values && values.count === null ? 0 : 1);
+      cleanup();
+    }
   });
 
   it('writes the date an ignored entry expires beside the time left, in German and English', async () => {
@@ -589,6 +647,74 @@ describe('the overview', () => {
     await waitFor(() => expect(card).toHaveFocus());
   });
 
+  it('asks nobody while the organizations of the user are unknown, and says so of a user without one', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => page());
+    act(() => t.store.update('me', (me) => ({ ...me, profile: null })));
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('github-owner.loading')).toHaveTextContent('Reading the overview…');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(0);
+    profile(t);
+    expect(await screen.findByTestId('github-owner.repo')).toBeInTheDocument();
+    profile(t, []);
+    expect(await screen.findByTestId('github-owner.none')).toHaveTextContent('You see no maintained repository');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(1);
+  });
+
+  it('names the newest failure although an older read fails after it', async () => {
+    const { mine } = await reads(2);
+    await mine[1]!.give(FAILED);
+    const code = () => screen.getByTestId('github-owner.failed').querySelector('p')!.getAttribute('data-code');
+    await waitFor(() => expect(code()).toBe('unavailable'));
+    await mine[0]!.give({ code: 'forbidden' });
+    expect(code()).toBe('unavailable');
+  });
+
+  it('names an organization that could not be read by its own name, and by its kind while it has none', async () => {
+    const { t, mine } = await reads(1);
+    await mine[0]!.give(FAILED);
+    expect(await screen.findByTestId('github-owner.failed')).toHaveTextContent('“Organization” could not be read:');
+    act(() =>
+      putEvents(t.store, t.org, [
+        {
+          org: t.org,
+          scopeId: t.org,
+          scopeSeq: 1,
+          receivedAt: null,
+          event: {},
+          status: 'verified',
+          code: null,
+          header: { kind: 'org.profile', ref: '', author: 'someone', wg: '', id: 'named' },
+          body: { name: 'Invented Ltd' },
+        },
+      ]),
+    );
+    expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('“Invented Ltd” could not be read:');
+  });
+
+  it('says of a release that nothing the hub knows holds it, and of a repository that GitHub could not be read', async () => {
+    const releases = [{ number: 9, title: 'Release', head: 'staging', base: 'main', holds: [] }];
+    mount(await world(page({ repos: [repo({ releases, problem: 'server_error' })] })), SCREEN, PATH);
+    expect(await screen.findByTestId('github-owner.release.free')).toHaveTextContent('nothing that holds it');
+    expect(screen.queryByTestId('github-owner.hold')).toBeNull();
+    expect(screen.getByTestId('github-owner.problem')).toHaveTextContent('the last read from GitHub failed');
+  });
+
+  it('gives the time of an endpoint the tone the hub judges it with', async () => {
+    const time = (values: Json) => entry({ list: 'response-times', result: null, ...values });
+    const ignored = [
+      time({ entry: 'over', duration: 140, slow: true }),
+      time({ entry: 'within', duration: 40, state: 'fresh' }),
+    ];
+    mount(await world(page({ ignored })), SCREEN, PATH);
+    const card = await screen.findByTestId('github-owner.ignored');
+    for (const [text, tone] of [
+      ['140 ms', 'bad'],
+      ['40 ms', 'good'],
+    ] as const)
+      expect(within(card).getAllByText(text)[0]!.closest('[data-tone]'), text).toHaveAttribute('data-tone', tone);
+  });
+
   it('speaks German', async () => {
     const t = await world(page({ ignored: [entry({ state: 'ignored', target: null })] }));
     mount(t, SCREEN, PATH, 'de');
@@ -620,6 +746,53 @@ describe('the lists', () => {
     expect(screen.queryByTestId('github-owner.entries.total')).toBeNull();
     expect(screen.getByTestId('github-owner.entries.count')).toHaveAttribute('data-count', '2');
     expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('older than 72 hours');
+  });
+
+  it('lists the ignored tests of a repository: the runs with their date, a marker with its file, line and kind', async () => {
+    const until = '2027-01-10T12:00:00.000Z';
+    const mark = (line: number, kind: string) =>
+      entry({
+        entry: 'tests/a.test.ts',
+        state: 'ignored',
+        at: null,
+        result: null,
+        due_at: null,
+        marker: { line, kind },
+      });
+    const t = await world();
+    const facts = { read_at: '2026-12-26T09:59:00.000Z', problem: null };
+    const kept = (name: string, list: Json, markers: Json) => ({
+      ...facts,
+      repo: `invented/${name}`,
+      lists: { 'test-results': list },
+      markers,
+    });
+    t.client.on(rows(t), () =>
+      entries({
+        total: 3,
+        entries: [entry({ entry: 'run', state: 'ignored', ignored_until: until }), mark(3, 'skip'), mark(9, 'failing')],
+        repos: [
+          kept('one', file(), cell({ count: 2 })),
+          kept('bare', NO_FILE, cell({ state: 'none' })),
+          kept('new', NO_FILE, cell({ state: 'unread', count: null, read_at: null })),
+          kept('broken', NO_FILE, cell({ state: 'failed', count: 4 })),
+        ],
+      }),
+    );
+    mount(t, SCREEN, `${PATH}/tests?state=skipped&branch=staging&repo=one`);
+    const [run, first, second] = await screen.findAllByTestId('github-owner.entry');
+    // the hub answers these of develop alone, so the address of another branch asks for none
+    expect(t.client.of(rows(t))[0]!.target).toMatch(/\?list=test-results&state=skipped&repo=one$/);
+    expect(within(run!).getByTestId('github-owner.expiry')).toBeInTheDocument();
+    expect(within(run!).queryByTestId('github-owner.entry.marker')).toBeNull();
+    expect(first).toHaveTextContent('tests/a.test.ts:3');
+    expect(within(first!).getByTestId('github-owner.entry.marker')).toHaveTextContent('skipped in the code');
+    expect(within(first!).queryByTestId('github-owner.target')).toBeNull();
+    expect(second).toHaveTextContent('tests/a.test.ts:9');
+    expect(within(second!).getByTestId('github-owner.entry.marker')).toHaveTextContent('expected to fail in the code');
+    expect(screen.getByTestId('github-owner.entries.none')).toHaveTextContent('Keeps no list: bare');
+    expect(screen.getByTestId('github-owner.entries.unread')).toHaveTextContent('Without data: new');
+    expect(screen.getByTestId('github-owner.entries.stale')).toHaveTextContent('Not up to date: broken');
   });
 
   it('reads no further page of rows a newer read is about to replace', async () => {
@@ -816,6 +989,78 @@ describe('the lists', () => {
     expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('newer');
   });
 
+  it('keeps every row shown when one of their pages cannot be read again, and says so', async () => {
+    const t = await world();
+    let fails = false;
+    t.client.on(rows(t), (_body, target) => {
+      if (!target.includes('after=')) return entries({ total: 2, next: 100, entries: [entry({ entry: 'first' })] });
+      if (fails) throw new HubError('unavailable', 503);
+      return entries({ total: 2, entries: [entry({ entry: 'second' })] });
+    });
+    mount(t, SCREEN, `${PATH}/tests`);
+    await screen.findByTestId('github-owner.entry');
+    toEnd();
+    await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
+    fails = true;
+    frame(t);
+    expect(await screen.findByTestId('github-owner.entries.failed')).toHaveTextContent('it shows the last state');
+    expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2);
+  });
+
+  it.each([
+    ['answers', () => entries({ entries: [entry({ entry: 'late' })] })],
+    ['fails', () => Promise.reject(new HubError('unavailable', 503))],
+  ])('counts nothing of a read of the former filter that %s late', async (_how, late) => {
+    // the first page under way in one round, the page after it in the other
+    for (const further of [false, true]) {
+      const t = await world();
+      const former = held();
+      t.client.on(rows(t), async (_body, target) => {
+        if (target.includes('state=red')) return entries({ entries: [entry({ entry: 'red one', state: 'red' })] });
+        if (further && !target.includes('after='))
+          return entries({ total: 2, next: 100, entries: [entry({ entry: 'former' })] });
+        await former.answer;
+        return late();
+      });
+      mount(t, SCREEN, `${PATH}/tests`);
+      if (further) {
+        await screen.findByText('former');
+        toEnd();
+      }
+      await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(further ? 2 : 1));
+      fireEvent.change(screen.getByLabelText('State'), { target: { value: 'red' } });
+      expect(await screen.findByText('red one')).toBeInTheDocument();
+      await former.give({});
+      expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(1);
+      expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('red one');
+      expect(screen.queryByTestId('github-owner.entries.failed')).toBeNull();
+      expect(screen.queryByTestId('github-owner.entries.rows.retry')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('asks nobody while the organizations of the user are unknown, and says so of a user without one', async () => {
+    const t = await taskWorld();
+    t.client.on(rows(t), () => entries());
+    act(() => t.store.update('me', (me) => ({ ...me, profile: null })));
+    mount(t, SCREEN, `${PATH}/tests`);
+    expect(await screen.findByTestId('github-owner.entries.empty')).toHaveTextContent('Reading the list…');
+    expect(t.client.of(rows(t))).toHaveLength(0);
+    profile(t);
+    expect(await screen.findByTestId('github-owner.entry')).toBeInTheDocument();
+    profile(t, []);
+    expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
+    expect(t.client.of(rows(t))).toHaveLength(1);
+  });
+
+  it('shows a dash for a row without a result', async () => {
+    const t = await world();
+    t.client.on(rows(t), () => entries({ entries: [entry({ state: 'due', reason: 'future', result: null })] }));
+    mount(t, SCREEN, `${PATH}/tests`);
+    expect(await screen.findByTestId('github-owner.entry.result')).toHaveTextContent(/^–$/);
+    expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('time lies in the future');
+  });
+
   it('keeps the filters for a repository the hub does not know, and names the number of filtered rows alone', async () => {
     const t = await world();
     t.client.on(rows(t), (_body, target) => {
@@ -838,6 +1083,7 @@ describe('the lists', () => {
       read_at: null,
       problem: null,
       lists: { 'response-times': file(values) },
+      markers: null,
     });
     t.client.on(rows(t), () =>
       entries({ total: null, entries: [], repos: [facts('bare', { state: 'none', counts: null })] }),
@@ -874,6 +1120,7 @@ describe('the lists', () => {
       read_at: null,
       problem: null,
       lists: { 'test-results': file(values) },
+      markers: null,
     });
     // the hub names every repository of the owner, and no number for one without a list it read
     t.client.on(rows(t), () =>
@@ -904,6 +1151,7 @@ describe('the lists', () => {
       read_at: null,
       problem,
       lists: { 'test-results': file(), 'response-times': file(times) },
+      markers: null,
     });
     t.client.on(rows(t), () =>
       entries({

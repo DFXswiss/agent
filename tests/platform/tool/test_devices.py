@@ -73,7 +73,6 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
             "capacity_reasons": [],
             "memory_use": {"used_mib": 0, "budget_mib": 8192, "share": 0, "short": False, "low_below_mib": 819.2},
             "load": None,
-            "session_limit": None,
             "state": "active",
             "vms": [],
         },
@@ -90,13 +89,13 @@ def test_list_and_rename(tool: Tool, hub: HubFake, account: User) -> None:
 def test_list_prints_the_capacity_figures_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
     """M6 (`contracts/fixtures/api/org-devices.response/valid/capacity-figures.json`, which the hub tests produce and
     the web client renders): for each capacity of the fixture the tool prints exactly the hub's figures - why the
-    capacity is low, the memory use, the session limit per VM - and the device's load (ADR-819: the score, its CPU
-    and RAM use, the time and whether it is fresh, `-` in no form: null without a measurement), and computes none of
-    them. `cpu_use` left the output."""
+    capacity is low, the memory use - and the device's load (ADR-819: the score, its CPU and RAM use, the time and
+    whether it is fresh, `-` in no form: null without a measurement), and computes none of them. `cpu_use` left the
+    output."""
     org = private_org(hub, account)
     wg = hub.orgs[org].log.state.default_wg
     device, _seq = assign(tool, hub, wg)
-    keys = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load", "session_limit")
+    keys = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load")
     rows = json.loads(FIGURES.read_text())["devices"]
     assert {row["load"] is None for row in rows} == {True, False}  # with a measurement and without one
     for row in rows:

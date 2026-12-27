@@ -19,8 +19,8 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model) or its newest
   reading (`quotas.subscription_state`) - and the owner holds no API key of the family;
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
-  (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`), which says nothing about the
-  program or the model;
+  (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
+  (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
 - `no_device`: no other device of the workgroup could ever start the reviewer - no active one the scheduler could take
   announces the program's runtime and takes a remote child (`agent_hub.operations.placement.startable`), decided before
   the registration's checks judge the request; the next attempt of a refused reviewer falls back by the same rule
@@ -113,18 +113,22 @@ class Fallback:
 START_FAILED_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s)"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s"
+    " AND (s.state_reason IS DISTINCT FROM 'stalled' OR EXISTS (SELECT 1 FROM hub.session_transition t"
+    " WHERE t.session_id = s.id AND t.state = 'vm_ready')))"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
 of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
 (only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`). One a device had no
-room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out: full devices never decide the
-model of a review (module docstring)."""
+room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose start the hub
+ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key of
+`hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
+review (module docstring)."""
 
 
 def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
     """Whether a reviewer of `program` for `task` failed before it worked within `start_window`, for another reason
-    than a device without room (`START_FAILED_SQL`)."""
+    than a device without room or without a VM for it (`START_FAILED_SQL`)."""
     row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
     return bool(row is not None and row[0])
 

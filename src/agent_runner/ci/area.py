@@ -136,7 +136,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
 **A device short of room** (ML-20, spec 16 section 18.1a, `agent_runner.ci.placed`): `capacity` answers `fits` when
-the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no free slot, the
+the admission would start a CI VM now, and otherwise what keeps it (`reason`: no ready image, no room, the
 admission's reason or the disk room). While the hub names `ci_place` true in the device state (only while the switch
 `ci_check_anywhere` is on; `ci_placements` alone also comes while it is off and placements here are open) and the
 controller names the owner, a device without room asks the hub whether another device of the owner's workgroup has room

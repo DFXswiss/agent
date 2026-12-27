@@ -33,6 +33,9 @@ the one definition for every repository: no list, file or switch names one.
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
      side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
      those commits would count as reviewed. No stored time tells which base a review read, so any such change ends it.
+     It is read for another own change as well, and the comparison then keeps the tip of the unchanged base it read
+     before that history (`kept_base`): the reduced review of a conflict resolution needs that commit
+     (`agent_hub.coordinator.basehold`, ADR-3099).
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
   pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
@@ -169,9 +172,9 @@ LOCK_OUTSIDE: LiteralString = "SELECT head_sha, '', true FROM hub.pull_record_pu
 open and into the default branch (`Reads.pull`)."""
 INSERT: LiteralString = (
     "INSERT INTO hub.pull_record_comparison (org_id, repo_id, pull_id, number, head_sha, run, reviewed_head, record_id,"
-    " proof, reason, old_base, new_base, at) VALUES (%(org)s, %(repo)s, %(pull)s, %(number)s, %(head)s, %(run)s,"
-    " %(reviewed)s,"
-    " %(record)s, %(proof)s, %(reason)s, %(old_base)s, %(new_base)s, %(at)s) ON CONFLICT DO NOTHING RETURNING run"
+    " proof, reason, old_base, new_base, kept_base, at) VALUES (%(org)s, %(repo)s, %(pull)s, %(number)s, %(head)s,"
+    " %(run)s, %(reviewed)s, %(record)s, %(proof)s, %(reason)s, %(old_base)s, %(new_base)s, %(kept_base)s, %(at)s)"
+    " ON CONFLICT DO NOTHING RETURNING run"
 )
 
 
@@ -206,14 +209,18 @@ class Judged:
     reason: str | None = None
     old_base: str | None = None
     new_base: str | None = None
+    kept_base: str | None = None
+    """The tip of the base branch the comparison read, where GitHub's history of the base, read after it, names no
+    change."""
 
 
 @dataclass(frozen=True)
 class OwnChange:
-    """The own change of a head: its merge base with the base branch and its files."""
+    """The own change of a head: its merge base with the base branch, its files and the tip of that branch."""
 
     base: str
     files: tuple[own_change.File, ...]
+    tip: str | None = None
 
 
 class Unproven(Exception):
@@ -292,7 +299,10 @@ class Reads:
             raise Unproven(UNREADABLE)
         if more or len(files) >= MAX_FILES:
             raise Unproven(TOO_LARGE)
-        return OwnChange(base, tuple(_file(item) for item in files))
+        named = data.get("base_commit")
+        tip = named.get("sha") if isinstance(named, dict) else None
+        known = isinstance(tip, str) and SHA.fullmatch(tip) is not None
+        return OwnChange(base, tuple(_file(item) for item in files), tip if known else None)
 
     async def retargeted(self) -> bool:
         """Whether the base branch of the pull request was ever changed or rewritten (`RETARGETS`)."""
@@ -446,11 +456,11 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
         for name in found.removed if same else ():
             # the head has what its merge base has, since its own change does not name the file
             same = same and await reads.absent(name, after.base)
-        if not same:
-            return Judged(None, OWN_CHANGE, before.base, after.base)
         if await reads.retargeted():
             return Judged(None, RETARGETED, before.base, after.base)
-        return Judged(LISTS if found.lists else PATCH, None, before.base, after.base)
+        if not same:
+            return Judged(None, OWN_CHANGE, before.base, after.base, after.tip)
+        return Judged(LISTS if found.lists else PATCH, None, before.base, after.base, after.tip)
     except Unproven as error:
         return Judged(reason=error.reason)
 
@@ -513,6 +523,7 @@ def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: date
         "reason": judged.reason,
         "old_base": judged.old_base,
         "new_base": judged.new_base,
+        "kept_base": judged.kept_base,
         "at": now,
     }
     if connection.execute(INSERT, values).fetchone() is None or judged.proof is None:

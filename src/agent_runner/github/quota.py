@@ -236,6 +236,8 @@ GRAPH_KEPT = 200_000
 """The most commits of all commit graphs together (`ResponseCache.graph`)."""
 ABSENT_KEPT = 1_000
 """Paths GitHub did not find, kept at most (`ResponseCache.absent`)."""
+RIGHTS_KEPT = 10_000
+"""GitHub's answers to the reads the hub's mirror replaces, kept at most (`ResponseCache.rights`)."""
 EVENT_KEYS = 100_000
 """Repositories and scopes whose event generation the response cache counts (`ResponseCache.touch`)."""
 SESSIONS_KEPT = 2000
@@ -978,6 +980,18 @@ class ResponseCache:
     """The paths GitHub did not find, by token digest, repository, path and ref (`github.absent`), at most
     `ABSENT_KEPT`."""
 
+    rights: OrderedDict[tuple[str, str, str], float] = field(default_factory=OrderedDict)
+    """When GitHub last answered a read of `github.rights.READS`, by token digest, repository and read, at most
+    `RIGHTS_KEPT`."""
+
+    def proved(self, key: tuple[str, str, str], at: float | None) -> None:
+        """GitHub answered the read of `key` at `at`, or refused it (None): its proof of the right ends."""
+        self.rights.pop(key, None)
+        if at is not None:
+            self.rights[key] = at
+        while len(self.rights) > RIGHTS_KEPT:
+            self.rights.popitem(last=False)
+
     def touched(self, repo: str | None, scope: str | None) -> tuple[int, int]:
         """The event generation of an answer of `repo` and `scope`: the events of the whole repository and those of
         the scope; for the repository's own answer (`REPO_SCOPE`) only the events about its settings."""
@@ -1038,6 +1052,7 @@ class ResponseCache:
         self.commits.clear()
         self.graphs.clear()
         self.absent.clear()
+        self.rights.clear()
         self.size = self.objects_size = 0
 
     def saw_absent(self, key: tuple[str, str, str, str | None]) -> None:

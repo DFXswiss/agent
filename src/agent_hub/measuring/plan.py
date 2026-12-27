@@ -161,14 +161,27 @@ def start(
     return Outcome(repo, started)
 
 
+def unread(connection: store.Connection, org_id: UUID, repo_id: UUID, night: date, now: datetime) -> bool:
+    """Keep a night whose run could not start (`NOT_READ`) as a failed run at the last head of develop the hub knows, so
+    that it is seen; False when the hub knows none or the night has its run."""
+    head = connection.execute(
+        "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s AND unlisted_at IS NULL",
+        (repo_id, BRANCH),
+    ).fetchone()
+    if head is None or head[0] is None:
+        return False
+    run = store.start(connection, org_id=org_id, repo_id=repo_id, head=head[0], lists=[], now=now, night=night)
+    return not run.joined and store.unplanned(connection, run.run_id, LISTS_NOT_READ, now)
+
+
 def begin(connection: store.Connection, org_id: UUID, name: str | None, person: UUID, now: datetime) -> list[Outcome]:
     """Start a run of every measured repository of the organization by hand, or of the one named."""
     return [start(connection, org_id, repo, now, person=person) for repo in repositories(connection, org_id, name)]
 
 
-def _cores(cores: int | None) -> int:
-    """The smallest VM with the cores a test run had last, at most the largest one."""
-    wanted = cores or DEFAULT_CORES
+def _cores(cores: int | None, least: int) -> int:
+    """The smallest VM with the cores a test run had last and the fewest of its repository, at most the largest one."""
+    wanted = max(cores or DEFAULT_CORES, least)
     return next((size for size in vm_size.ALL_SIZES if size >= wanted), vm_size.ALL_SIZES[-1])
 
 
@@ -177,7 +190,12 @@ def vms(
 ) -> list[store.Planned]:
     """The VMs of a run from the rows `(list, entry, duration, cores)` of its two lists."""
     tests = [
-        store.Planned(rules.TEST, _cores(cores), UNKNOWN_SECONDS if duration is None else duration, ((TESTS, entry),))
+        store.Planned(
+            rules.TEST,
+            _cores(cores, repository.least_cores),
+            UNKNOWN_SECONDS if duration is None else duration,
+            ((TESTS, entry),),
+        )
         for name, entry, duration, cores in rows
         if name == TESTS
     ]

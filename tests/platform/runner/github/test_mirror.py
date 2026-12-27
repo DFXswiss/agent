@@ -9,18 +9,19 @@ from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import events, merge, mirror
-from agent_runner.github.client import GitHubOptions
+from agent_runner.github.client import GitHubClient, GitHubOptions, settings_for
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..credentials.kit import ALICE, RELEASED_WG, Env
-from .conftest import REPO, GitHub
+from .conftest import REPO, TOKEN, GitHub
 from .run10_kit import PublicHost
 from .test_actions import actions_world, runs_of_feature
 from .test_executors import SCHEMAS, result_ok, with_env
@@ -56,9 +57,15 @@ class Hub:
     def __init__(self, answers: Mapping[str, Any]) -> None:
         self.answers = {target: list(found) if isinstance(found, list) else found for target, found in answers.items()}
         self.calls: list[str] = []
+        self.ages: list[int | None] = []
+        """Of each question, the age of the proof of the account's right it named (`right_age`)."""
 
     async def request(self, method: str, target: str, _body: Any = None) -> Any:
         assert method == "GET"
+        target, _, rest = target.partition("&right_age=")
+        age, _, through = rest.partition("&")
+        self.ages.append(int(age) if age else None)
+        target += f"&{through}" if through else ""
         self.calls.append(target)
         found = self.answers[target.removesuffix("&through=41")]
         answer = found.pop(0) if isinstance(found, list) else found
@@ -72,6 +79,20 @@ def use(monkeypatch: pytest.MonkeyPatch, answers: Mapping[str, Any]) -> Hub:
     monkeypatch.setattr(mirror, "runtime", lambda _context: SimpleNamespace(client=hub))
     monkeypatch.setattr(mirror, "AGAIN", (0.0, 0.0))
     return hub
+
+
+def refuse(monkeypatch: pytest.MonkeyPatch, *endings: str) -> list[str]:
+    """GitHub refuses the token every read whose path ends so (`403`), as one without the permission; the paths."""
+    send, asked = GitHubClient._send, []
+
+    async def sent(client: GitHubClient, request: httpx.Request, limit: int) -> tuple[int, httpx.Headers, bytes]:
+        if request.url.path.endswith(endings):
+            asked.append(request.url.path)
+            return 403, httpx.Headers(), b'{"message": "Resource not accessible by personal access token"}'
+        return await send(client, request, limit)
+
+    monkeypatch.setattr(GitHubClient, "_send", sent)
+    return asked
 
 
 def the_pull(github: GitHub, **change: Any) -> dict[str, Any]:
@@ -184,6 +205,75 @@ def test_a_commit_github_no_longer_names(store_dsn: str, github: GitHub, monkeyp
         with pytest.raises(OperationFailed) as failed:
             await run(env)
         assert (failed.value.code, failed.value.retryable) == ("upstream_error", True)
+
+    with_env(store_dsn, github, body)
+
+
+def test_an_account_without_the_right_to_the_contents_reads_the_files_as_before(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    use(monkeypatch, {PULL: kept(github), COMMENTS + "0": page("comments")})
+
+    async def body(env: Env) -> None:
+        asked = refuse(monkeypatch, compared(the_pull(github)).removeprefix("GET "))
+        assert [entry["path"] for entry in (await run(env))["files"]] == ["src/app.py"]
+        assert (len(asked), github.paths()) == (1, [TODAY[1]])
+        # an App's token names what it was granted: without `contents` the comparison is not asked for at all
+        opened = GitHubClient.__aenter__
+
+        async def of_an_app(client: GitHubClient) -> GitHubClient:
+            client.app_permissions = {"metadata": "read", "pull_requests": "read"}
+            return await opened(client)
+
+        monkeypatch.setattr(GitHubClient, "__aenter__", of_an_app)
+        assert [entry["path"] for entry in (await run(env))["files"]] == ["src/app.py"]
+        assert (len(asked), github.paths()[1:]) == (1, [TODAY[1]])
+
+    with_env(store_dsn, github, body)
+
+
+NO_RIGHT = {"kept": False, "reason": "access"}
+
+
+def test_github_s_own_answer_is_the_proof_of_the_right(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An account that sees the repository may not read its pull requests: the hub is told only what GitHub answered."""
+    hub = use(monkeypatch, {PULL: NO_RIGHT, COMMENTS + "0": page("comments", COMMENT)})
+
+    async def body(env: Env) -> None:
+        await run(env)
+        assert (hub.calls, hub.ages) == ([PULL], [None])
+        assert github.paths() == TODAY  # GitHub answers each of the three itself
+        github.clock.now += 5
+        hub.answers[PULL] = kept(github)
+        assert [entry["body"] for entry in (await run(env))["comments"]] == ["From the hub."]
+        assert (hub.calls[1:], hub.ages[1:]) == ([PULL, COMMENTS + "0"], [5, 5])
+        # GitHub's refusal ends the proof of that read
+        hub.answers[PULL] = NO_RIGHT
+        with monkeypatch.context() as patched:
+            refuse(patched, "/pulls/1")
+            with pytest.raises(OperationFailed):
+                await run(env)
+        hub.answers[PULL] = kept(github)
+        await run(env)
+        assert hub.ages[3:] == [5, None, None]
+
+    with_env(store_dsn, github, body)
+
+
+def test_a_refused_account_gets_no_text_from_the_hub(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(results, "task_verdicts", no_verdicts)
+    hub = use(monkeypatch, {PULL: NO_RIGHT})
+
+    async def body(env: Env) -> None:
+        refuse(monkeypatch, "/pulls/1")
+        for _ in range(2):
+            with pytest.raises(OperationFailed):
+                await run(env, "github.list_reviews")
+        assert (hub.calls, hub.ages) == ([PULL, PULL], [None, None])
 
     with_env(store_dsn, github, body)
 
@@ -498,10 +588,12 @@ def test_without_a_hub_or_a_repository_name_no_hub_is_asked(
     async def body(env: Env) -> None:
         ctx = context_for(env, "github.get_pull_request")
         monkeypatch.setattr(mirror, "runtime", lambda _context: None)
-        assert await mirror.pull(ctx, REPO, 1) is None
-        hub = use(monkeypatch, {})
-        assert await mirror.pull(ctx, "noslash", 1) is None
-        assert await mirror.pull(ctx, "/name", 1) is None
+        async with settings_for(env.context).client(TOKEN) as client:
+            asker = mirror.Asker(ctx, client)
+            assert await mirror.pull(asker, REPO, 1) is None
+            hub = use(monkeypatch, {})
+            assert await mirror.pull(asker, "noslash", 1) is None
+            assert await mirror.pull(asker, "/name", 1) is None
         assert hub.calls == []
 
     with_env(store_dsn, github, body)

@@ -9,9 +9,8 @@ responsible task: a reviewer is not the author.
 
 **The rule** (`step`, one pull request in the caller's transaction): the pull request is left alone when
 
-1. it waits for a named person: one of its labels is `waits-for:<login>` (`LABEL_PREFIX`; the reason is the author's
-   comment on the pull request), set by a person or by the task's session - the record is on the pull request, where
-   every reader sees it;
+1. it waits for a person: the hub keeps that wait as a row of its own (`agent_hub.personwaits`), never as a label on
+   GitHub; a person ends it on agent.dfx.swiss, and no session starts one (ADR-2911);
 2. the task is in the working mode `coordinator` (its hub drives the pull request, ADR-1417) - unless the hub handed
    this pull request back to the task (ADR-1417 addendum "The hand-back", `agent_hub.coordinator.store.handed_back`):
    from then on the task counts as a normal one for it - or its head adds nothing to its base, so the hub gives it no
@@ -20,7 +19,7 @@ responsible task: a reviewer is not the author.
    task's session waits for (`accepted`, `executing`);
 4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
    a moment; HOT-51 and the conflict watch start their own attempts first; a person who just closed the task may
-   still label the pull request).
+   still close the pull request).
 
 Rules 1 to 4 hold for an open and a closed task alike.
 
@@ -41,7 +40,7 @@ Otherwise the hub orders (`hub.core_pull_order`), per pull request, head and ses
 - **start** - the task is closed, or its newest main session ended (`stopped`, `failed`; not `stopping`), or it has
   none: the hub starts a new main session (`prompts.OPEN_PULL_REASON`, reopening a closed task as a person's prompt
   does), and the notice goes to that session once its start ended its turn. A person's stop and the close of the task
-  do not hold it back: a person who wants the pull request to stand still records that on it (rule 1).
+  do not hold it back: a person who no longer wants the pull request closes it.
 - **gave_up** - a session the hub started for this head ended again without a new head: the hub records it once per
   head (audit `pr.unattended` `gave_up`), and the task's attention shows it to its owner as every failed session does.
   A new head starts the rule anew.
@@ -52,7 +51,7 @@ handed and is at least `REPEAT_AFTER` old, and a task whose sessions keep ending
 start of this head is at least `REPEAT_AFTER` old. Rules 1 to 5 still hold first.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
-alone (a person-wait; its reason is the comment on the pull request the notice asks for) gets the order `waits`, and
+alone (a person-wait) gets the order `waits`, and
 one without a responsible task the order `no_task`, once per head, each audited `pr.unattended` with its step - on the
 task, or on the pull request's row when it has none - so the audit counts them (`list_audit` by action).
 
@@ -67,9 +66,9 @@ row of the pull request).
 **Records** (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.records.hub_records`).
 While the switches `pull_records` and `pull_records_notice` are on (`step`'s `records`), each order and each count
 `waits` also writes the hub's `notice` record of the head in its transaction, one statement: code `told`, `started`,
-`gave_up` or `waits_for_person` (with the login of the label when it has a login's form), and `review2_model` for an
+`gave_up` or `waits_for_person` (with the login of the wait when it has a login's form), and `review2_model` for an
 order that names one (`NOTICE_CODES`). A pull request without a responsible task (`no_task`) gets no record, since a
-record belongs to a workgroup. Rule 1 still reads the label, which stays the person-wait's mark on the pull request.
+record belongs to a workgroup. Rule 1 reads the wait, never a record.
 
 **Review 2 of another model** (ADR-1882 decision 8, amendment of 2026-12-21; `review2_due`). A head whose Review 2 was
 run with another model than the one the hub decides for its base now is refused at the merge, but a task that finished
@@ -114,6 +113,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub import personwaits
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
@@ -134,8 +134,6 @@ Connection = psycopg.Connection[Any]
 AUDIT = "pr.unattended"
 GUARD_AFTER = timedelta(minutes=10)
 """How long a main session's turn or the session itself may have ended before the hub acts (rule 4)."""
-LABEL_PREFIX = "waits-for:"
-"""The label that records a person-wait on the pull request: `waits-for:<GitHub login of the person>` (rule 1)."""
 TURN_ENDED = ("idle", "suspended")
 ENDED = ("stopped", "failed")
 PENDING_OPERATIONS = ("accepted", "executing")
@@ -151,8 +149,7 @@ _OPEN_PULL = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
     " AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = %(task)s"
     " AND (ct.source = 'title' OR ct.role = ANY(%(roles)s)) AND p.state = 'open' AND r.unlisted_at IS NULL"
-    " AND r.coordinated AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%'"
-    " AND btrim(substr(l, 11)) <> ''))"
+    " AND r.coordinated AND NOT " + personwaits.WAITS + ")"
 )
 """The task works on an open pull request of a listed, coordinated core repository that waits for no person: a link
 by its title or in a working role (`contexts.watch.WORKING_ROLES`), by the index of `hub.core_pull_task` on the task."""
@@ -173,7 +170,11 @@ _CANDIDATES = (
     " ORDER BY p.repo_id, p.number LIMIT %s"
 )
 _PULL = (
-    "SELECT p.org_id, r.full_name, p.head_sha, p.labels, p.id, p.base FROM hub.core_pull p"
+    "SELECT p.org_id, r.full_name, p.head_sha, "
+    + personwaits.WAITS
+    + ", p.id, p.base, "
+    + personwaits.LOGIN
+    + " FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated"
 )
@@ -211,12 +212,15 @@ class Pull:
     org_id: UUID
     repo: str
     head_sha: str
-    labels: tuple[str, ...]
+    waits: bool
+    """Whether the pull request waits for a person (rule 1)."""
     task_id: UUID | None
     pull_id: UUID
     """The hub's row of the pull request (`hub.core_pull.id`), which the audit names."""
     base: str = ""
     """The base branch, whose Review 2 model the hub decides (module docstring, "Review 2 of another model")."""
+    waits_login: str | None = None
+    """The login the wait names, None where the hub keeps none (`agent_hub.personwaits`)."""
     records: str = kinds.OFF
     """The level of the records (`agent_hub.records.kinds.level`): from `STORE` on, each order and count of the
     pull request writes its notice record (module docstring, "Records")."""
@@ -238,7 +242,7 @@ def _notice_record(
     if pull.records == kinds.OFF or pull.task_id is None or kind not in NOTICE_CODES:
         return
     codes = [NOTICE_CODES[kind], *(["review2_model"] if review2_model is not None else [])]
-    login = person_wait(pull.labels) if kind == WAITS else None
+    login = pull.waits_login if kind == WAITS else None
     valid = login is not None and hub_records.LOGIN_RE.fullmatch(login) is not None
     hub_records.notice(
         connection,
@@ -265,14 +269,6 @@ class Step:
     """The kind of the count this step recorded (`waits`, `no_task`), None when it recorded none."""
 
 
-def person_wait(labels: tuple[str, ...] | list[str]) -> str | None:
-    """The login a label `waits-for:<login>` names (rule 1), None without such a label or with an empty login."""
-    for label in labels:
-        if label.lower().startswith(LABEL_PREFIX) and label[len(LABEL_PREFIX) :].strip():
-            return label[len(LABEL_PREFIX) :].strip()
-    return None
-
-
 def candidates(connection: Connection, limit: int, after: tuple[UUID, int] = FIRST) -> list[tuple[UUID, int]]:
     """At most `limit` open pull requests of listed core repositories after the position `after`, in the order of
     their repository and number (`jobs.sweep` goes on after the last one of the pass before)."""
@@ -288,7 +284,8 @@ def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None
         return None
     found = tasks.responsible(connection, row[0], [(repo_id, number)]).get((repo_id, number))
     task_id = None if found is None else UUID(found["task_id"])
-    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4], str(row[5]))
+    login = None if row[6] is None else str(row[6])
+    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), row[3] is True, task_id, row[4], str(row[5]), login)
 
 
 _REVIEW2 = {
@@ -542,7 +539,7 @@ def _unlocked(connection: Connection, pull: Pull | None, now: datetime) -> Step 
         return Step("left", why="no_task")
     if pull.task_id is None:
         return _record(connection, pull, NO_TASK, now)
-    if person_wait(pull.labels) is not None:
+    if pull.waits:
         return _record(connection, pull, WAITS, now)
     return pull.task_id
 

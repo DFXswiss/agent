@@ -164,6 +164,19 @@ def test_a_run_nobody_can_take_in_time_fails_retryable_and_closes_its_start(tmp_
     assert logs == ["runner.runplace close_failed error=HubTransportError"]
 
 
+def test_a_wait_during_a_rollout_does_not_count_and_a_stop_after_it_closes_the_ticket_once() -> None:
+    """Review 2 of #3315: while the hub answers `rollout`, the run's own bound of a wait counts from that answer, so a
+    rollout longer than the bound ends no run; the usual wait after it goes on until the run is stopped."""
+    rollout = {"state": "unplaced", "reason": "ineligible", "rollout": True}
+    hub = Hub([rollout] * 10 + [{"state": "unplaced", "reason": "busy"}])
+    made, logs = make(hub, queue_seconds=5.0, poll=1.0)
+    ended = go(made, Path("unused"), stopped=lambda: "session_ended" if len(hub.sent) == 13 else None)
+    assert (ended["state"], ended["reason"]) == ("cancelled", "session_ended")
+    assert made.clock() == 13.0  # the bound without the rollout was 5.0, and 14.0 is the one from its last answer
+    assert hub.actions() == [*["poll"] * 13, "close"]
+    assert logs == []
+
+
 def test_a_run_the_hub_judges_right_after_its_answer_is_asked_again_when_the_hub_says() -> None:
     """ML-19: an `unplaced` with `poll_after_ms` is asked again after that time, every other one after `poll`."""
     hub = Hub(

@@ -2075,6 +2075,18 @@
       "action": "Verlange die Arbeitsweise in deiner Anweisung an die Aufgabe."
     }
   },
+  "mode_stays_on": {
+    "en": {
+      "title": "The working mode stays on",
+      "body": "A session cannot switch the coordinator off while its task has an open pull request.",
+      "action": "Let the session work on, or switch the working mode off yourself on the task page."
+    },
+    "de": {
+      "title": "Die Arbeitsweise bleibt an",
+      "body": "Eine Session kann den Koordinator nicht ausschalten, solange ihre Aufgabe einen offenen Pull Request hat.",
+      "action": "Lass die Session weiterarbeiten oder schalte die Arbeitsweise selbst auf der Aufgabenseite aus."
+    }
+  },
   "mode_not_instructed": {
     "en": {
       "title": "Not asked for by a person",
@@ -2127,12 +2139,12 @@
     "en": {
       "title": "A session merges no release",
       "body": "A session merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
-      "action": "A locally connected agent with a release grant merges a release into staging; only a person merges into main."
+      "action": "A locally connected agent or the hosted orchestrator merges a release into staging with a release grant; only a person merges into main."
     },
     "de": {
       "title": "Eine Session merget kein Release",
       "body": "Eine Session merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-      "action": "Ein lokal verbundener Agent mit einer Release-Freigabe merget ein Release nach staging; nach main merget nur eine Person."
+      "action": "Ein lokal verbundener Agent oder der gehostete Orchestrator merget ein Release mit einer Release-Freigabe nach staging; nach main merget nur eine Person."
     }
   },
   "runner_not_updated": {

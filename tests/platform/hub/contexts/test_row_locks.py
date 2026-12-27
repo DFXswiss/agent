@@ -628,6 +628,10 @@ AFTER_AUDIT_LOCK: dict[tuple[str, str], str] = {
         "the record of a registration (`_decide`, `_decide_visual`, `_decide_outside`, by reference): the registration"
         " holds the audit lock from its step 2 (`operations.register`)"
     ),
+    ("scheduler/reschedule.py", "_end_first"): (
+        "the ending of a first child, reached through `Turn` by reference: `_turn` with `audited` took the audit lock"
+        " first (`brief_audit_lock`), and `_waiting` leaves a turn without it before (`need_audit_lock`)"
+    ),
     ("workplan/task_fields.py", "after_update"): (
         "the extension point `tasks.fields.TASK_AFTER`: the fields route runs it after `lock_task` took the audit lock"
     ),

@@ -493,7 +493,8 @@ def account_statement(
     user: UUID, *, cursor: int | None, limit: int, window: Window, counted: bool
 ) -> tuple[str, dict[str, Any]]:
     """The statement that finds a page of the account audit, and its parameters: the `_KEYS` of `limit` + 1 rows, newest
-    first, and, `counted`, the `total` (`tally.joined`). It reads index entries only.
+    first, and, `counted`, the `total` (`tally.joined`). It reads index entries only, but for
+    the one case at the end.
 
     A page is ordered by `seq` and its window bounds `at`. Neither follows from the other: a row that waited for its
     place in the chain keeps its old `at` (`agent_hub.audit.readwait`), however long it waited. So the indexes hold an
@@ -508,9 +509,10 @@ def account_statement(
     - `open`: the other periods with a head from the floor on, for most pages none or one. Only their rows are read.
     - `page`: the newest `limit` + 1 of the rows found.
 
-    Every read, also the one of the total, asks for an order only its index yields, so no plan takes another way. The
-    first and the last day of the window hold rows outside it, and the period of the cursor's row newer ones; the index
-    entries of these are read and left out, never a row of the table and never one of another account."""
+    Every read, also the one of the total, asks for an order its index yields. The first and the last day of the window
+    hold rows outside it, and the period of the cursor's row newer ones; the index entries of these are read and left
+    out, never one of another account. While some pages of the table are not all-visible, PostgreSQL may read the rows
+    of a short window by `audit_actor_at` from the table instead, which is as fast."""
     whole_from, whole_to, days = _periods(window)
     params: dict[str, Any] = {
         "user": user,

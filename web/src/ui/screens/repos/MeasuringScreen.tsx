@@ -18,6 +18,7 @@ import {
   type Start,
   startRuns,
   taskIn,
+  UNDER_WAY,
 } from '../../../core/measuring/runs';
 import { Card } from '../../calm/Card';
 import { Info } from '../../calm/Info';
@@ -26,8 +27,8 @@ import { Page, PageHead } from '../../calm/Page';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON, FIELD, LABEL, PRIMARY } from '../members/ActionDialog';
-import { Code, type DialogProps, Failure, type Item, measuringPath, RunLine, useMeasuring } from './measuringRuns';
-import { repoPath } from './parts';
+import { Code, type DialogProps, Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
+import { measuringPath, repoPath } from './parts';
 
 /** The newest runs the page shows: one of each repository in a night. */
 const RUNS_SHOWN = 5;
@@ -164,14 +165,16 @@ function SettingDialog({ org, setting, onClose, onDone }: DialogProps & { readon
   const [free, setFree] = useState(String(setting?.freePercent ?? FREE_PERCENT));
   const taskId = taskIn(task);
   const freePercent = /^\d{1,2}$/.test(free.trim()) ? Number(free) : null;
-  const ready = taskId !== null && freePercent !== null && freePercent <= FREE_PERCENT_MAX;
+  const chosen =
+    taskId !== null && freePercent !== null && freePercent <= FREE_PERCENT_MAX ? { taskId, freePercent } : null;
   return (
     <ActionDialog
       title={t('measuring.setting.title')}
       testId="measuring.setting.dialog"
       confirmLabel={t('measuring.setting.save')}
-      ready={ready}
-      run={() => (ready ? saveSetting(app.tasks, org, { taskId, freePercent }) : Promise.resolve())}
+      ready={chosen !== null}
+      // the dialog asks only while it is ready
+      run={() => saveSetting(app.tasks, org, chosen!)}
       onDone={onDone}
       onClose={onClose}
       errorText={(code) => (code === 'not_found' ? t('measuring.setting.no-task') : error(code).title)}
@@ -268,6 +271,11 @@ function Measuring({ org }: { readonly org: string }) {
   const { page } = runs;
   const [asked, setAsked] = useState<Asked | null>(null);
   const [starts, setStarts] = useState<readonly Start[]>([]);
+  // that a run began or is under way is said until the runs show its end; why none began stays
+  const ended = new Set(page?.runs.filter((run) => !UNDER_WAY.has(run.state)).map((run) => run.id));
+  const said = starts.filter((start) => start.id === null || !ended.has(start.id));
+  // dropped for good: once newer runs push the ended one out of the page, it would be said again
+  if (said.length < starts.length) setStarts(said);
   const close = () => setAsked(null);
   const done = () => {
     close();
@@ -299,7 +307,7 @@ function Measuring({ org }: { readonly org: string }) {
       )}
       {page !== null && (
         <>
-          <Repositories org={org} page={page} admin={admin} starts={starts} onAsk={setAsked} />
+          <Repositories org={org} page={page} admin={admin} starts={said} onAsk={setAsked} />
           <Newest org={org} items={items} more={items.length > RUNS_SHOWN || page.next !== null} />
         </>
       )}

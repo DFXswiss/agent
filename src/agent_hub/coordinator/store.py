@@ -85,6 +85,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import hubfacts, reads
 from agent_hub.crypto.encoding import parse_time
@@ -214,6 +215,21 @@ def drives_open(task: str, *, changed: bool = False) -> str:
         f" AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = {task} AND {_TASK_LINK}"
         f"{UNHANDED} AND p.state = 'open'{SOLE}{f' AND NOT {UNCHANGED}' if changed else ''})"
     )
+
+
+_OPEN_PULL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    f" WHERE ct.task_id = %s AND {_TASK_LINK} AND p.state = 'open')"
+)
+
+
+def has_open_pull(connection: Connection, task_id: UUID) -> bool:
+    """Whether the task has an open pull request of its own that the hub keeps (a link of `_TASK_LINK`), so no session
+    switches the mode off (ADR-1417 addendum "A session leaves the mode on"). Unlike `drives_open` it also counts one
+    the task handed back, one another task drives and one without a change yet: the order names every open one."""
+    row = connection.execute(_OPEN_PULL, (task_id,)).fetchone()
+    return row is not None and bool(row[0])
 
 
 def normal_turns(task: str) -> str:
@@ -496,8 +512,7 @@ def leads(switches: Switches | None) -> bool:
 
 
 _LEADING = (
-    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} OR EXISTS (SELECT 1"
-    " FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%' AND btrim(substr(l, 11)) <> '')"
+    f"SELECT tm.driver_state, r.full_name, p.number, p.head_sha, {UNCHANGED} OR {personwaits.WAITS}"
     " FROM hub.task_mode tm"
     " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -506,15 +521,15 @@ _LEADING = (
 )
 """The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
 request's name and head, and whether the machine gives it no conflict job now - its head has no change, or it waits for
-a person by its label (`leading`)."""
+a person (`leading`)."""
 
 
 def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
     """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine while the hub leads
     (`_LEADING`, `agent_hub.autofix.store`): the machine orders it for the task, or it was ordered on this head already
-    (`machine.conflict_ordered`) - never a second time, whatever the label or the machine's question say since. A head
-    the machine gives no job - held by its label, without a change, or asked about for a reason a conflict does not end
-    (`machine.asks_on`) - stays auto-fix's."""
+    (`machine.conflict_ordered`) - never a second time, whatever the wait or the machine's question say since. A head
+    the machine gives no job - held by the wait the hub keeps, without a change, or asked about for a reason a conflict
+    does not end (`machine.asks_on`) - stays auto-fix's."""
     row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
     if row is None:
         return False
@@ -821,8 +836,8 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
     while the newest record of either run names a merge blocker or no result: then the review is the full one. A
     Review 2 record counts only as one of the model the approval policy asks for (`carry.record_counts`, ADR-1882);
     one that does not count is no earlier Review 2, so Review 2 is the full one. A head counts only while the base is
-    proved unchanged and not rewritten since it came, and is named with its base commit and the proved tip of the base
-    (`basehold.held`).
+    proved unchanged and not rewritten since it came, and is named with the tip of the base the hub's
+    comparison kept and the proved tip of the base (`basehold.held`).
 
     GitHub's review decision is empty also where the repository asks for no review, so a person's change request is
     read from `kept` as well, the usable facts of the present head: only `changes_requested` false proves that nobody
@@ -848,11 +863,11 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
             str(pull[1]), str(pull[23]), row[5], lambda: review2_fallback.for_pull(connection, pull[10], int(pull[2]))
         )
     }
-    heads = {reviewed[0] for reviewed in found.values()}
-    same = basehold.held(connection, pull[10], int(pull[2]), heads, head=str(pull[4]), base=str(pull[23]))
+    records = {record: head for head, record in found.values()}
+    same = basehold.held(connection, pull[10], int(pull[2]), records, head=str(pull[4]), base=str(pull[23]))
     if kept is None or any(tip is None for _started, tip in same.values()):
         return none, bool(same)
-    named = {run: (head, record, *same[head]) for run, (head, record) in found.items() if head in same}
+    named = {run: (head, record, *same[record]) for run, (head, record) in found.items() if record in same}
     return cast(Named, (named.get(1), named.get(2))), False
 
 
@@ -1074,14 +1089,12 @@ def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | No
     """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the four
     fields after it); `red` the usable facts of a red head, `merge` its merge state (`machine.Facts.mergeable`),
     `work` the task's work on it."""
-    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
-
     conflict = merge == "conflict"
     return {
         "fix_open": merge != "clean" and autofix.repairing(connection, pull[0], str(pull[4]), conflict=conflict),
         "leads": True,
         "operated_at": work.operated_at,
-        "held": openpulls.person_wait(tuple(pull[6])) is not None,
+        "held": personwaits.waits(connection, pull[0]),
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), red),
     }
 
@@ -1139,14 +1152,15 @@ def wait_of(
     """Why the checks of the head are `pending` (`Facts.wait`, item 6b of the second live test): without facts the hub
     may decide on (`kept` None), auto-merge's read reason of the task's pull request with its code and failed read
     (`start_reason_of`, the same reasons, read in the sweep only and only while the checks are pending); else
-    `light_missing` while a light workflow of the lifecycle has no run on the head; else `checks_held` when the checks
+    `fork_head` or `light_missing` while a light workflow of the lifecycle has no run on the head, the first when the
+    branch is in a fork, whose light checks the hub never starts; else `checks_held` when the checks
     of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
     verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
     goes (`going`, ADR-1467); else `checks_pending`."""
     if kept is None:  # the reason of exactly the pull request decided (`pull`), not of the task's newest
         return start_reason_of(connection, task_id, pull)
     if kept.get("light_missing") is not False:
-        return machine.LIGHT_MISSING, None, ()
+        return machine.FORK_HEAD if kept.get("fork") is True else machine.LIGHT_MISSING, None, ()
     judged = kept.get("triage") if triage else None
     if isinstance(judged, dict):
         state, going = judged.get("checks"), judged.get("going") is True

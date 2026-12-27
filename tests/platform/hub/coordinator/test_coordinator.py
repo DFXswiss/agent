@@ -1715,6 +1715,9 @@ def test_the_wait_of_checks_reads_the_triage_where_it_decides() -> None:
     assert store.wait_of(nothing, task, going, triage=True) == (machine.CHECKS_PENDING, None, ())
     assert store.wait_of(nothing, task, held) == (machine.CHECKS_PENDING, None, ())  # without the triage: `checks`
     assert store.wait_of(nothing, task, {**held, "checks": "failure"}) == (machine.CHECKS_HELD, None, ())
+    absent = {**held, "light_missing": True}
+    for fork, reason in ((True, machine.FORK_HEAD), (False, machine.LIGHT_MISSING), (None, machine.LIGHT_MISSING)):
+        assert store.wait_of(nothing, task, {**absent, "fork": fork}) == (reason, None, ())
 
 
 @pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off
