@@ -41,7 +41,7 @@ from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.usage.support import tile, window
+from tests.platform.hub.usage.support import window
 
 PROGRAM = "0193002d-0000-7000-8000-0000000000b1"
 """The writer's own subscription login of the second program."""
@@ -151,7 +151,9 @@ def _need(actor: Actor, row: Json, one: bool) -> Any:
 
 def _requests(actor: Actor) -> int:
     """`subscription_requests` of `GET /v1/me/attention/summary` (the tile "Needs a decision")."""
-    return int(tile(actor)["subscription_requests"])
+    response = actor.browser.get("/v1/me/attention/summary")
+    assert response.status_code == 200, response.text
+    return int(response.json()["subscription_requests"])
 
 
 def _rows(answer: Json, variant: str = "general") -> dict[str, Json]:

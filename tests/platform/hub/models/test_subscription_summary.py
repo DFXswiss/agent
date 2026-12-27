@@ -38,7 +38,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
-from tests.platform.hub.usage.support import Meter, tile, window
+from tests.platform.hub.usage.support import Meter, window
 
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
@@ -353,7 +353,9 @@ def _needs(actor: Actor) -> dict[str, Any]:
 
 def _requests(actor: Actor) -> int:
     """`subscription_requests` of `GET /v1/me/attention/summary` (the tile "Needs a decision")."""
-    return int(tile(actor)["subscription_requests"])
+    response = actor.browser.get("/v1/me/attention/summary")
+    assert response.status_code == 200, response.text
+    return int(response.json()["subscription_requests"])
 
 
 def _held(actor: Actor, query: dict[str, str]) -> list[Json]:
@@ -451,10 +453,11 @@ def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: K
     _scene(keys)
 
     def requests() -> int:
-        found = tile(writer)
+        response = writer.browser.get("/v1/me/attention/summary")
+        assert response.status_code == 200, response.text
         # own ones and token files: none of them is an organization's, whatever the page folds into a record
-        assert found["org_subscription_requests"] == 0
-        return int(found["subscription_requests"])
+        assert response.json()["org_subscription_requests"] == 0
+        return int(response.json()["subscription_requests"])
 
     # the scene's token files can be read, and without the role nobody is shown a token file
     assert requests() == 0

@@ -37,7 +37,6 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.seeding import storing
-from tests.platform.hub.usage.support import tile
 
 KIND = "claude_subscription"
 MAILBOX = {
@@ -697,15 +696,15 @@ def _waiting(studio: Studio, admin: Actor) -> tuple[list[str], int, int]:
     """What waits for an admin: the organization's list (`owner_requests`), the tile's count of the admin and the
     count of the subscription health check of the organization (`scope_waiting`)."""
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
-    counted = tile(admin)
-    waiting = counted["subscription_requests"]
+    counted = admin.browser.get("/v1/me/attention/summary").json()
+    tile = counted["subscription_requests"]
     # the part of the organizations by itself: this admin has no subscription of their own that waits
-    assert counted["org_subscription_requests"] == waiting
+    assert counted["org_subscription_requests"] == tile
     with studio.hub.pool.connection() as connection:
         platform = platform_state(connection, root_public())
         health = len(health_subscriptions.scope_waiting(connection, UUID(studio.org), studio.hub.clock(), platform))
     assert listed["owner_requests"]["count"] == len(listed["owner_requests"]["subscriptions"])
-    return listed["owner_requests"]["subscriptions"], waiting, health
+    return listed["owner_requests"]["subscriptions"], tile, health
 
 
 def test_the_health_check_counts_the_organizations_own_waiting_subscription(
@@ -817,9 +816,9 @@ def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_m
     # 1. the measuring device reports a check for humans: it waits for the admin (the list, the tile, the health check)
     _quota(studio, device, record_id, {"cause": "token_expired", "blocker": "human_check"}, 1)
     _quota(studio, device, without, {"cause": "token_expired", "blocker": "mailbox_missing"}, 2)
-    asking, counted, health = _waiting(studio, admitted)
+    asking, tile, health = _waiting(studio, admitted)
     assert sorted(asking) == sorted([record_id, without])
-    assert (counted, health) == (2, 2)
+    assert (tile, health) == (2, 2)
     rows = {
         row["id"]: row for row in admitted.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["subscriptions"]
     }
@@ -871,8 +870,8 @@ def test_an_admitted_admin_takes_an_organizations_subscription_from_waiting_to_m
     ] == ("fresh-token")
     # the measuring device reads it again: the need clears and every count goes down by one
     _quota(studio, device, record_id, None, 3)
-    asking, counted, health = _waiting(studio, admitted)
-    assert (asking, counted, health) == ([without], 1, 1)
+    asking, tile, health = _waiting(studio, admitted)
+    assert (asking, tile, health) == ([without], 1, 1)
 
     # 6. the admin sets the own mailbox of the other subscription like the owner
     boxed = _org_record(studio, without, 2, admitted, _body())

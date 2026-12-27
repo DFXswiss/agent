@@ -294,16 +294,11 @@ async def get_subscriptions_usage_hours(
     user = user_id(principal)
     query = hours.checked(since, until, minute, context.clock(), partial)
 
-    def work(connection: Any) -> tuple[dict[str, Any], tuple[UUID, ...]]:
+    def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
-        # no signature is checked in the request (ADR-1191): the answer says how many checks are missing
-        found = hours.listed(connection, user, platform, check=False)
-        return hours.answer(connection, user, query, platform, found=found), found.unchecked
+        return hours.answer(connection, user, query, platform)
 
-    body, missing = await _in_transaction(context, work)
-    answer = await _encoded(body)
-    answer.background = BackgroundTask(checks.answered, context, {user: missing})  # runs after the answer's last byte
-    return answer
+    return await _encoded(await _in_transaction(context, work))
 
 
 @router.get(
@@ -787,7 +782,7 @@ async def get_org_subscriptions(
     body = await _in_transaction(context, work)
     answer = await _encoded(body)
     missing = [UUID(record) for record in body["unchecked"]["subscriptions"]]
-    answer.background = BackgroundTask(checks.answered, context, {found: missing})  # runs after the answer's last byte
+    answer.background = BackgroundTask(checks.answered, context, found, missing)  # runs after the answer's last byte
     return answer
 
 

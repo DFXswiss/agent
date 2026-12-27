@@ -116,7 +116,7 @@ def asked_records(connection: Connection, org: UUID, *, programs: bool) -> list[
     """The organization's subscription records that can ask its admins for a login or a check: those of both programs
     (`org_records`) while the switch `multi_agent` is on (`programs`), else the first program's alone - no login of the
     second one can be started then, so nothing of it asks. The one set of the list of the organization
-    (`summary.org_asking`), the tile (`summary.org_requests`) and the health check
+    (`summary.org_owner_keys`), the tile (`summary.org_requests`) and the health check
     (`agent_hub.health.subscriptions.scope_waiting`); one statement."""
     return [identity for identity in org_records(connection, org) if programs or identity.kind == KIND]
 

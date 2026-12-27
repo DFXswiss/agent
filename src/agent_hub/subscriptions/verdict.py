@@ -50,15 +50,12 @@ request and every hour after (`warm`; a failure never stops the start, and a fai
 it). A verdict that meets bytes not checked yet - a changed key, a record beyond `SIGNED_KEPT`, one a failed pass left
 out - checks them itself, as before: no check is ever skipped, and no record counts as verified without one.
 
-Three readers never check in their request (ADR-1882, "Built: a limit per program" point 7, amended by PR-3381): the
-organization's list (`GET /v1/orgs/{org}/subscriptions`), the tile "Needs a decision" (`GET /v1/me/attention/summary`)
-and the use per hour (`GET /v1/me/subscriptions/usage/hours`). One owner can hold 401 records of both programs, and
-the organization's list with 400 checks in it took up to 125.7 ms. They ask with `check` off and get the third answer
-`unchecked` for a record without a kept check: neither verified nor refused, and never counted as verified. Their
-answers say so (`unchecked`), and the hub makes the checks right after the answer (`check`, called by
-`agent_hub.subscriptions.checks`), so the next read finds them kept. The figures of "My subscriptions" (`GET
-/v1/me/subscriptions/summary`) are computed outside every request (`agent_hub.subscriptions.orders`) and check there.
-No decision on a session's access asks with `check` off, so none ever meets `unchecked`.
+One reader never checks in its request: the organization's list (`GET /v1/orgs/{org}/subscriptions`), whose records can
+be 401 with both agent programs full (ADR-1882, "Built: a limit per program" point 7). It asks with `check` off and gets
+the third answer `unchecked` for a record without a kept check: neither verified nor refused, and never counted as
+verified. The list names these records, and the hub makes their checks right after the answer (`check`, called by
+`agent_hub.subscriptions.checks`), so the next read finds them kept. Nobody else asks with `check` off, so no decision
+ever meets `unchecked`.
 """
 
 from __future__ import annotations

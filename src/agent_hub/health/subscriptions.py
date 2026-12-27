@@ -7,7 +7,7 @@ it is not set the job reads nothing and the route answers `404 not_found`. Of it
 organization owns itself (ADR-1892), of both agent programs while the switch `multi_agent` is on
 (`orgowned.asked_records`, ADR-1882 as amended on 2026-12-25), the records the page `/subscriptions/orgs` lists to every
 admin of the organization (`owner_requests` of `GET
-/v1/orgs/{org}/subscriptions`, `summary.org_asking`), so the admins can always clear the count themselves (owner
+/v1/orgs/{org}/subscriptions`, `summary.org_owner_keys`), so the admins can always clear the count themselves (owner
 decision of 2026-12-23).
 
 Never counted: every record of another owner, also one its member owner released to the organization's sessions (a
@@ -124,7 +124,7 @@ def scope_waiting(
     connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, *, programs: bool = False
 ) -> list[Waiting]:
     """Every subscription the organization `org` owns itself that waits for its admins (module docstring): the records
-    of `summary.org_asking` (`orgowned.asked_records`, `programs` the switch `multi_agent`) by the same rows
+    of `summary.org_owner_keys` (`orgowned.asked_records`, `programs` the switch `multi_agent`) by the same rows
     (`store.rows_for`) and the same verdict - nothing else."""
     held = asked_records(connection, org, programs=programs)
     if not held:

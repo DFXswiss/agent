@@ -9,11 +9,11 @@
   An answer with `unchecked` always has `owner_requests` beside it, which the schema requires; that no subscription is in both is a rule the schema cannot state.
   The web client never shows a subscription named in `unchecked` as waiting, and both clients refuse a malformed `unchecked` as they refuse any other malformed answer.
   Malformed is every form the schema refuses, so a hub may send a further field inside `unchecked` only once no client that refuses it is in use.
-- No other field changes, and no other route names `unchecked`; since PR-3381 two routes of a person name it as a number ([PR-3381.md](PR-3381.md)).
+- No other field changes, and no other route names `unchecked`.
 
 Roll-out: the hub first, then the agent tool and the web client, in any order.
 
-- An older web client ignores the field: a waiting subscription whose check is open is missing from its list "Waiting for your login or check" until the next read, while the tile "Needs a decision", which checks itself, counts it already (since PR-3381 the tile leaves it out until its check is made as well).
+- An older web client ignores the field: a waiting subscription whose check is open is missing from its list "Waiting for your login or check" until the next read, while the tile "Needs a decision", which checks itself, counts it already.
 - An older agent tool ignores the field and lists every subscription as before, because it opens and checks each record itself; it does not name the open checks.
 - A newer client with an older hub gets no field and shows no open check: that hub makes every check in the request.
 - The runner does not read this route.
