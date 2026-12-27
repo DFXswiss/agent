@@ -61,7 +61,22 @@ def _failed(desk: Desk) -> tuple[str, str]:
     return task, first
 
 
-@pytest.mark.parametrize("kind", ["claude_subscription", "anthropic_api_key"])
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "claude_subscription",
+        "anthropic_api_key",
+        # owner order of 2026-12-27: both programs' subscriptions act alike and leave the same audit rows
+        pytest.param(
+            "openai_subscription",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason="part B: a stored login of the second program continues no task (`model_retry.MODEL_KINDS`)",
+            ),
+        ),
+    ],
+)
 def test_a_stored_model_credential_continues_the_task(desk: Desk, published: MemoryPublisher, kind: str) -> None:
     task, first = _failed(desk)
     published.clear()
@@ -69,6 +84,11 @@ def test_a_stored_model_credential_continues_the_task(desk: Desk, published: Mem
     found = mains(desk, task)
     assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
     second = found[1][0]
+    assert desk.rows(
+        "SELECT result, target_kind, target_id, detail->>'reason' FROM hub.audit WHERE action = 'session.requested'"
+        " AND session_id = %s",
+        second,
+    ) == [("ok", "session", str(second), REASON)]
     assert pending(desk, task) == {first: [first_prompt(desk, task)], second: [first_prompt(desk, task)]}
     assert hints(published, kind="session.start") == [{"type": "session.start", "session_id": second}]
     assert desk.task(task)["state"] == "starting"
