@@ -724,6 +724,50 @@ def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub:
     assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
 
 
+def _ordered(name: str) -> Json:
+    return {"id": name * 22, "state": "waiting"}
+
+
+def test_the_figures_are_asked_for_again_until_the_hub_has_made_them(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SUB-SUMMARY-ORDER: an answer with an `order` holds no figures yet; the tool asks again with that order and the
+    same query, with the one of the newest answer (the hub started a new one), and prints the figures once they are
+    there."""
+    seed(hub, account)
+    pauses: list[float] = []
+    monkeypatch.setattr(subsummary, "SLEEP", pauses.append)
+    state_of(hub).summary = _page([7.5], None, 4)
+    state_of(hub).summary_orders = [_ordered("a"), _ordered("a"), _ordered("b")]
+    code, found = tool.run("subscriptions", "history")
+    assert code == 0, found
+    assert found["lines"][0]["points"][0]["free_percent"] == 7.5
+    first, *rest = state_of(hub).summary_queries[-4:]
+    assert "order" not in first
+    assert rest == [{**first, "order": name * 22} for name in ("a", "a", "b")]
+    assert pauses == list(subsummary.ORDER_PAUSES[:3])
+
+
+def test_figures_the_hub_does_not_make_in_time_are_reported(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seed(hub, account)
+    monkeypatch.setattr(subsummary, "SLEEP", lambda _seconds: None)
+    monkeypatch.setattr(subsummary, "ORDER_ASKS", 7)
+    state_of(hub).summary_orders = [_ordered("a")] * 8
+    code, found = tool.run("subscriptions", "summary")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "summary_waiting")
+    assert state_of(hub).summary_orders == []
+
+
+@pytest.mark.parametrize("order", ["x", None, {"state": "waiting"}, {"id": 5, "state": "waiting"}])
+def test_a_malformed_order_is_refused(tool: Tool, hub: HubFake, account: User, order: Any) -> None:
+    seed(hub, account)
+    state_of(hub).summary_orders = [order]
+    code, found = tool.run("subscriptions", "summary")
+    assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid")
+
+
 CURSOR = "Qm9vdGgtY3Vyc29yLXRlc3"
 
 
