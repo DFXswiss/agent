@@ -12,7 +12,9 @@
 //   "Show all {n}" - or "Show all to-dos" while the hub has a further page - to the task's full list, the sub-page
 //   `/o/:org/t/:task/todos` (`TodosScreen`, calm pages C4: the shared `FullListPage` with search, orders, the windowed
 //   list and the hub's cursor). The task's list is the canonical view; on the page of a pull request
-//   the same list is presented with the to-dos that pull request left marked. Nothing loads by itself.
+//   the same list is presented with the to-dos that pull request left marked, and it stands folded there below its
+//   count of open to-dos, opened on request (calm pages C2: that page holds the lists of up to ten tasks). Nothing
+//   loads by itself.
 // - The pages and writes are held by `useTodoPages`, which keeps a read that ends after a write from overwriting it.
 // - The cells of a row, the dialogs and the add form are shared with the sub-page (`TodoCells`, `TodoDialogs`,
 //   `AddForm`), so both say a to-do the same way.
@@ -49,6 +51,7 @@ import { leftBy, type TodoState } from '../../core/records/model';
 import { TODO_MAX, todoValid } from '../../core/records/sealed';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, FORM_FIELD, FORM_LABEL } from '../calm/Card';
+import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoField } from '../calm/Info';
 import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
@@ -567,6 +570,36 @@ export function TodoList({
       : [];
   const first = items.slice(0, OVERVIEW_LIMIT);
   const all = todosPath(org, task);
+  const list = load.kind === 'ready' && (
+    <>
+      {/* the compact overview: ten rows at most, the whole list on the sub-page (calm pages C3, C4) */}
+      <Overview
+        total={items.length}
+        {...(load.next === null ? { allTo: all } : { remainder: { label: t('records.todos.show_all'), to: all } })}
+        testId="todos.overview"
+      >
+        {first.length > 0 && (
+          <div className="-mx-4 border-y border-gray-200">
+            <ResponsiveTable<Item>
+              label={t('records.todos.title')}
+              columns={columns}
+              rows={first}
+              getKey={todoKey}
+              rowAttributes={todoAttributes}
+              testId="todos.list"
+            />
+          </div>
+        )}
+      </Overview>
+      {writer ? (
+        <AddForm org={org} wg={wg} task={task} onAdded={added} />
+      ) : (
+        <p className="m-0 text-xs text-gray-500" data-testid="todos.no_write">
+          {t('records.todos.no_write')}
+        </p>
+      )}
+    </>
+  );
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="todos" data-task={task} data-status={load.kind}>
@@ -583,37 +616,21 @@ export function TodoList({
           </button>
         </div>
       )}
-      {load.kind === 'ready' && (
-        <>
-          <TodoSummary loaded={items.length} open={load.open} />
-          {/* the compact overview: ten rows at most, the whole list on the sub-page (calm pages C3, C4) */}
-          <Overview
-            total={items.length}
-            {...(load.next === null ? { allTo: all } : { remainder: { label: t('records.todos.show_all'), to: all } })}
-            testId="todos.overview"
+      {load.kind === 'ready' &&
+        (pull === null ? (
+          <>
+            <TodoSummary loaded={items.length} open={load.open} />
+            {list}
+          </>
+        ) : (
+          <Disclosure
+            summary={t('records.todos.title')}
+            hint={<TodoSummary loaded={items.length} open={load.open} inline />}
+            testId="todos.folded"
           >
-            {first.length > 0 && (
-              <div className="-mx-4 border-y border-gray-200">
-                <ResponsiveTable<Item>
-                  label={t('records.todos.title')}
-                  columns={columns}
-                  rows={first}
-                  getKey={todoKey}
-                  rowAttributes={todoAttributes}
-                  testId="todos.list"
-                />
-              </div>
-            )}
-          </Overview>
-          {writer ? (
-            <AddForm org={org} wg={wg} task={task} onAdded={added} />
-          ) : (
-            <p className="m-0 text-xs text-gray-500" data-testid="todos.no_write">
-              {t('records.todos.no_write')}
-            </p>
-          )}
-        </>
-      )}
+            <div className="flex min-w-0 flex-col gap-3">{list}</div>
+          </Disclosure>
+        ))}
       <TodoDialogs
         org={org}
         task={task}
@@ -628,13 +645,23 @@ export function TodoList({
 
 /** The task's count of open to-dos as the hub keeps it, of every page - never a count of the loaded rows; "no to-dos"
  *  only when nothing is loaded and nothing is open. */
-export function TodoSummary({ loaded, open }: { readonly loaded: number; readonly open: number }) {
+export function TodoSummary({
+  loaded,
+  open,
+  inline = false,
+}: {
+  readonly loaded: number;
+  readonly open: number;
+  /** Part of a line (the button of the folded list) instead of a paragraph of its own. */
+  readonly inline?: boolean;
+}) {
   const { t, locale } = useI18n();
+  const Tag = inline ? 'span' : 'p';
   return (
-    <p className="m-0 text-sm text-gray-700" data-testid="todos.summary" data-open={open}>
+    <Tag className="m-0 text-sm text-gray-700" data-testid="todos.summary" data-open={open}>
       {loaded === 0 && open === 0
         ? t('records.todos.none')
         : t(open === 1 ? 'records.todos.open.one' : 'records.todos.open', { count: formatNumber(open, locale) })}
-    </p>
+    </Tag>
   );
 }

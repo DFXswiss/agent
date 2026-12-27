@@ -75,6 +75,7 @@ from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
+from tests.platform.hub.seeding import storing
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -704,7 +705,7 @@ class KeyRing:
         now = self._clock()
         credential = secrets.token_bytes(16)
         expires = now - timedelta(seconds=1) if expired else now + timedelta(hours=12)
-        with self._pool.connection() as connection, connection.transaction():
+        with storing(self._pool) as connection:
             connection.execute(
                 "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'user', %s) ON CONFLICT DO NOTHING",
                 (user, now),
@@ -736,7 +737,7 @@ class KeyRing:
         private = Ed25519PrivateKey.generate()
         public = raw_public(private)
         now = self._clock()
-        with self._pool.connection() as connection, connection.transaction():
+        with storing(self._pool) as connection:
             connection.execute(
                 "INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (device, now)
             )
