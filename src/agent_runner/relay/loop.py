@@ -26,8 +26,9 @@ One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL`
 
 Between steps 4 and 5 the pass takes the grants of the placed test runs that asked for model access (`runs`, ADR-2970):
 listed, issued, limited and ended on their own, resolved as a session's, and put into the same book beside them. What
-the desired state withdraws from them leaves the book before step 1 (`Relay.withdraw`), so no failure of the pass
-keeps it, and a run listed again after a failed pass does not get it back (`runs.Runs.steady`).
+the desired state withdraws from them leaves the book and then the store before step 1 (`Relay.withdraw`), so no failure
+of the pass keeps it, and a run listed again after a failed pass or a restart does not get it back
+(`runs.Runs.end_withdrawn`).
 
 The loop decides nothing: which access a session runs on is the hub's order, which grant counts is the hub's list.
 """
@@ -159,7 +160,7 @@ class Relay:
             # no list of the hub (no desired state yet, or none for this executor): nothing is ended or issued
             await self.flush()
             return
-        self.withdraw(desired)
+        await self.withdraw(desired)
         listed = books.listed(desired)
         now = self.now()
         async with self.store.transaction() as conn:
@@ -186,14 +187,19 @@ class Relay:
         self.windows = {key: at for key, at in self.windows.items() if self.clock() - at < WINDOW_S}
         await self.flush()
 
-    def withdraw(self, desired: Mapping[str, Any] | None) -> None:
+    async def withdraw(self, desired: Mapping[str, Any] | None) -> None:
         """Take what `desired` withdraws from the placed test runs out of the book at once (`runs.Runs.withdrawn`),
         before a step that can fail or wait - the pass calls it first, and the task before it asks the hub for the
         secrets (`tasks.run`): neither a failure of the sessions nor one of the runs nor a hub that hangs keeps an
-        authorization the hub removed. A desired state without the hub's list withdraws nothing."""
+        authorization the hub removed. Then its grant ends in the store (`runs.Runs.end_withdrawn`); a store that fails
+        keeps it out of the book all the same. A desired state without the hub's list withdraws nothing."""
         if self.runs is not None and desired is not None and books.present(desired):
             self.run_entries = self.runs.withdrawn(desired, self.run_entries)
             self.book.amend(placed.KEY, *self.run_entries)
+            try:
+                await self.runs.end_withdrawn(self.now())
+            except Exception as exc:
+                self.log(f"relay.run_withdrawal_unwritten error={type(exc).__name__}")
 
     async def _run_entries(self, desired: Mapping[str, Any] | None, now: datetime) -> placed.Entries:
         """What the book holds of the placed test runs (`runs`); a failure of theirs never holds the sessions back:

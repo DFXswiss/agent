@@ -17,13 +17,15 @@ grants of the sessions (`grants`, `loop`) and never touches them:
   in the request and in every tool that names one -, no routing field that lets a provider choose another, at most
   `PARALLEL` requests at once, and none once the limit is used up. The limit is judged before a request: the requests
   under way when it is reached are finished, so a run can pass it by what these use. A request that was sent and whose
-  usage is not known - no answer, one that broke off or cannot be read, a successful one that does not name its output
-  tokens at its end - uses up the rest of the limit (`Call.unread`); the route that only counts tokens (`COUNT_ROUTE`)
-  does not.
+  usage is not known - no answer, one that broke off or cannot be read, a successful one that does not name its input
+  tokens, or not its output tokens at its end - uses up the rest of the limit (`Call.unread`); the route that only
+  counts tokens (`COUNT_ROUTE`) does not.
 - **The withdrawal** (`Runs.withdrawn`): a run the hub no longer lists, or lists with another access order, loses what
   the last pass resolved for it before anything of the new pass can fail; `server.Relay` looks at the book again after
-  a request's body and right before it is sent. A run that was out of the list once gets nothing back when it is listed
-  again, also when no pass could end its grant in the store meanwhile (`Runs.steady`).
+  a request's body and right before it is sent. Right after that its grant ends in the store as well
+  (`Runs.end_withdrawn`), before the executor asks the hub for anything, so a restart brings nothing back. While the
+  store takes no write the withdrawal is kept in memory (`Runs.steady`): a run that was out of a list this daemon saw
+  gets nothing back when it is listed again. Only a daemon that ends before the store took it forgets it.
 - **The usage** (`Runs.flush`): every request that was sent becomes part of the outbox item `run_usage`, one per model
   and access, with what its answer said it used.
 - **The restart** (`Runs._reserve`, `Runs.close`): the store holds a run's whole limit as used before its grant is
@@ -288,8 +290,10 @@ class Reading(guest_gateway.UsageMeter):
 
     @property
     def known(self) -> bool:
-        """What the answer used is known to its end."""
-        return self.said and not self.unread and (self.ended or not self.streaming)
+        """What the answer used is known to its end: also its input tokens, wherever it named them. The counters of the
+        cache may be missing or null, which says that there were none."""
+        read = self.said and "input_tokens" in self.tokens and not self.unread
+        return read and (self.ended or not self.streaming)
 
     def _event(self, raw: bytes) -> None:
         if not any(name.encode() in raw for name in METERING):
@@ -423,6 +427,13 @@ INSERT = (
     " VALUES (%s, %s, %s, %s, %s)"
 )
 END = "UPDATE runner.run_grant SET ended_at = %s WHERE grant_id = %s AND ended_at IS NULL"
+WITHDRAW = (
+    "UPDATE runner.run_grant g SET ended_at = %s WHERE g.ended_at IS NULL AND NOT EXISTS ("
+    "SELECT 1 FROM unnest(%s::uuid[], %s::text[]) AS s (placement_id, run_key)"
+    " WHERE s.placement_id = g.placement_id AND s.run_key = g.run_key)"
+    " RETURNING g.grant_id::text, g.placement_id::text"
+)
+"""End every grant but those of the given attempts with their keys (`Runs.end_withdrawn`)."""
 RESERVE = "UPDATE runner.run_grant SET used_tokens = GREATEST(used_tokens, %s) WHERE grant_id = %s"
 """The whole limit counts as used while the grant is served (`Runs._reserve`)."""
 KEEP = "UPDATE runner.run_grant SET used_tokens = %s WHERE placement_id = %s"
@@ -476,9 +487,10 @@ class Runs:
     known: dict[str, Listed] = field(default_factory=dict)
     """The runs as the last whole pass read them, by attempt: what its entries were resolved for (`withdrawn`)."""
     steady: frozenset[tuple[str, str]] | None = None
-    """The attempts, each with its key, that every list since the last settled pass named (`_settle`); None: there was
-    no list since. A stored grant of any other attempt was withdrawn meanwhile and ends, also when the newest list names
-    its attempt again. Kept as what stayed, not as what went, so it also holds for grants stored before a restart."""
+    """The attempts, each with its key, that every list named since the store last took the withdrawals
+    (`end_withdrawn`, `_settle`); None: there was no list since. A stored grant of any other attempt was withdrawn
+    meanwhile and ends, also when the newest list names its attempt again. Kept as what stayed, not as what went, so it
+    also holds for grants stored before a restart."""
 
     def withdrawn(self, desired: Mapping[str, Any], entries: Entries) -> Entries:
         """`entries`, the last pass's, without what `desired` takes away (module docstring): a run it no longer lists,
@@ -486,7 +498,8 @@ class Runs:
         served nothing until its new access is resolved. In memory, so nothing here can fail or wait."""
         now, digests, served = listed(desired), dict(entries[0]), dict(entries[1])
         named = frozenset((placement, run.run_key) for placement, run in now.items())
-        self.steady = named if self.steady is None else self.steady & named
+        self.steady = steady = named if self.steady is None else self.steady & named
+        self.unposted = {key: grant for key, grant in self.unposted.items() if (key, grant.run_key) in steady}
         for digest, (_grant_id, key) in entries[0].items():
             placement = key.removeprefix(KEY)
             run, before = now.get(placement), self.known.get(placement)
@@ -495,6 +508,20 @@ class Runs:
             elif _access_of(run) != _access_of(before):
                 served[key] = replace(served[key], injection=None, secret=None, upstream=None, refusal=books.NO_ACCESS)
         return digests, served
+
+    async def end_withdrawn(self, now: datetime) -> None:
+        """End in the store what the lists withdrew (`steady`), so a restart brings none of it back either. The relay's
+        book lost it before (`withdrawn`), so no request waits for this. When the store takes no write, `steady` stays
+        for the next try."""
+        if self.steady is None:
+            return
+        kept = sorted(self.steady)
+        async with self.store.transaction() as conn:
+            values = (now, [placement for placement, _key in kept], [key for _placement, key in kept])
+            ended = await (await conn.execute(WITHDRAW, values)).fetchall()
+        self.steady = None  # committed
+        for grant_id, placement in ended:
+            self.log(f"relay.run_grant_ended grant_id={grant_id} placement_id={placement}")
 
     async def run_pass(self, desired: Mapping[str, Any], resolve: Resolve, now: datetime) -> Entries:
         """End, issue and post the grants of the runs the hub lists, and what the book serves of them."""
@@ -520,7 +547,7 @@ class Runs:
 
     async def _settle(self, runs: Mapping[str, Listed], now: datetime) -> dict[str, Held]:
         """The grants of the listed runs, ended ones included; every other grant, every one too old and every one that
-        was withdrawn since the last settled pass (`steady`) ends."""
+        was withdrawn and has not ended in the store yet (`steady`) ends."""
         held: dict[str, Held] = {}
         steady = self.steady
         async with self.store.transaction() as conn:

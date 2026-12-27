@@ -219,7 +219,7 @@ def _stops(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_a_hub_that_hangs_delays_no_withdrawal(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The request for the central secrets may wait for the hub for a minute: what the desired state withdraws from a
-    run has left the relay's book before."""
+    run has left the relay's book before, and its grant the store."""
 
     async def body(env: Env) -> None:
         found = relay_ready(env, 2)
@@ -228,10 +228,13 @@ def test_a_hub_that_hangs_delays_no_withdrawal(store_dsn: str, monkeypatch: pyte
             clock=lambda: 0.0,
             outbox=SimpleNamespace(enqueue=None),
         )
-        seen: list[list[str]] = []
+        seen: list[Any] = []
 
         async def refresh(_held: Any, _hub: Any) -> None:
             seen.append(getattr(found, tasks.ATTRIBUTE).book.sessions())
+
+        async def end_withdrawn(self: runs.Runs, _now: Any) -> None:
+            seen.append("stored")
 
         async def run_pass(self: loop.Relay, _desired: Any) -> None:
             entries: Any = ({b"digest": ("grant", "run:1")}, {"run:1": object()})
@@ -239,6 +242,7 @@ def test_a_hub_that_hangs_delays_no_withdrawal(store_dsn: str, monkeypatch: pyte
             self.book.amend(runs.KEY, *entries)
 
         monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
+        monkeypatch.setattr(runs.Runs, "end_withdrawn", end_withdrawn, raising=False)
         monkeypatch.setattr(secrets, "refresh", refresh)
         serving(monkeypatch, service)
         original_sleep = found.host.sleep
@@ -250,7 +254,7 @@ def test_a_hub_that_hangs_delays_no_withdrawal(store_dsn: str, monkeypatch: pyte
 
         found.host.sleep = sleep
         await tasks.run(found)
-        assert seen == [[], []]
+        assert seen == ["stored", [], "stored", []]
 
     in_world(store_dsn, body)
 

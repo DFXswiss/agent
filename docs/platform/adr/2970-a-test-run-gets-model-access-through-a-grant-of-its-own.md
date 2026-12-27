@@ -48,8 +48,9 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
    It serves a run on the wire of the first agent program only, refuses a model that is not listed (400), a used-up limit (403), an ended run (401) and a fifth request at once (429).
    It resolves the credential of the session's current access order as it does for a session: in every pass, so after each desired state and every 30 seconds, never inside a request.
    A pass first withdraws what the hub took away - a run no longer listed, or listed with another access - and a later failure of the pass brings none of it back.
-   It does so before it asks the hub for anything, so a hub that hangs does not delay it.
-   A run that was out of the list once gets no access again, also when no pass could end its grant in the store before it was listed again.
+   It does so for the desired state its round began with, before it asks the hub for anything: a hub that hangs does not delay that withdrawal, but one that arrives while the round waits for the hub is applied with the next round.
+   Right after the withdrawal it ends the grant of a run that is gone or has another key in its store, so neither a failed pass nor a restart brings it back.
+   A run that was missing in a list the executor began a round with gets no access again when it is listed later; a list that a newer one replaced before a round began was never seen.
    A request is checked again after its body arrived and once more right before it is sent, so one that spans a withdrawal is not sent.
    A grant ends when the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 7. **What a run used belongs to its session.**
@@ -65,7 +66,8 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
   Whoever controls the command can use the token also from outside the VM, because the relay checks the token and not where a request comes from.
 - The limits bound the cost of that and do not prevent it: only the listed models, no new request once the limit is reached, at most 4 at once, at most 90 minutes, and an end with the run.
 - The limit is judged before a request, so the requests that run at that moment, at most four, may exceed it.
-  A request that was sent and whose use stays unknown - no answer, one that broke off, a count that cannot be read, or a successful one that does not name its output tokens at its end - counts as the rest of the limit.
+  A request that was sent and whose use stays unknown - no answer, one that broke off, a count that cannot be read, or a successful one that does not name its input tokens, or not its output tokens at its end - counts as the rest of the limit.
+  The counters of the cache may be missing or null.
   Only the route that counts tokens is free, and an error answer uses none.
 - A withdrawal reaches the relay with the next pass, and a request already sent to the provider then is finished.
 - The store of the executor holds a run's whole limit as used before the run is served (`runner.run_grant.used_tokens`).
@@ -83,9 +85,12 @@ The central model relay ([ADR-538](538-a-runner-is-only-hardware.md) section 3a)
 - **The hub places the test runs.**
   It does so where the switch `placed_test_runs` of `src/agent_hub/features.json` is on; ADR-1776 section 9 names what has to be shown before it is switched on.
   This decision adds no switch and changes none.
+- **The streams of the providers end as expected.**
+  An operator checks with real streams of every provider that each names its input tokens and ends with `message_stop` ([central-executor.md section 13.8](../runbooks/central-executor.md)): an answer without them uses up the limit of its run.
 - **Hub, runners and work image are of this release**: the hub first, then every platform device and the central executor, then the work image with helper version 10.
 
-Until all three hold, a run that names `model` fails with a sentence that says which part is missing, and every other run is as before.
+Until the relay is on, the hub places the test runs and the release is everywhere, a run that names `model` fails with a sentence that says which part is missing, and every other run is as before.
+Nothing in the platform checks the streams of the providers: a run then works, but its limit may be used up by its first answer.
 
 ## Differences from the plan of the change
 
@@ -101,6 +106,8 @@ Until all three hold, a run that names `model` fails with a sentence that says w
 - A vault item with a provider's key: the credential would be in the VM, without a limit.
 - The session's own grant: a test could use the session's access without a limit of its own, and the newest key of a session replaces its grant.
 - A record written for each request before it is sent: every request of a run would wait for the executor's store, and a store that is slow would hold up the threads all sessions share.
+- A withdrawal kept in memory until the pass settles its grants: a restart before that forgot it, and the way there may wait for the hub for a minute.
+- A withdrawal written before the relay drops the run: a slow store would delay it.
 - A gateway in the test VM: it would hold the same token under the same root and add a program to every work image.
 - Taking a run over by another executor when the first one goes away: the token would have to be replaced in a running job.
 
@@ -109,6 +116,8 @@ Until all three hold, a run that names `model` fails with a sentence that says w
 - An executor that ends or restarts keeps the grants it posted (it stores their hashes), but a grant whose post got no answer before a restart is lost: that run waits 90 seconds and ends `error`.
 - A target that was silent for longer than its lease and reports again before its source asked keeps its attempt; before the start only while the source's ticket has not run out as well.
   Its grant has ended when the executor saw the list without it meanwhile, and the run then goes on without model access.
+- A withdrawal is forgotten when the executor ends before its store took it - in the moment between the two steps, or while the store takes no write - and the hub lists the attempt with the same key again before the next round.
+  The grant is then served again; after a crash its limit is used up, so its requests are refused, but after a stop in order it has what it had left.
 - After a restart a run goes on with what it had left only if the executor stopped in order and no request of that run was under way.
   Otherwise its limit is used up and its next request is refused (403): after a crash this holds for every run, also for one that had sent nothing.
 - What a run used in the last two seconds before a crash, and what a request used that was under way when the executor stopped, counts against the limit but is not reported to the session's figures.

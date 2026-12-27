@@ -413,6 +413,7 @@ def test_a_run_listed_again_after_a_failed_pass_gets_nothing_back(
         async def broken(*_args: Any) -> Any:
             raise RuntimeError("store")
 
+        monkeypatch.setattr(runs, "WITHDRAW", "UPDATE runner.none SET ended_at = %s, a = %s, b = %s", raising=False)
         if failing == "runs":
             monkeypatch.setattr(found.placed, "_settle", broken)
             await found.relay.run_pass(listing(run_entry(OTHER)))
@@ -420,11 +421,43 @@ def test_a_run_listed_again_after_a_failed_pass_gets_nothing_back(
             monkeypatch.setattr(grants, "load", broken)
             with pytest.raises(RuntimeError):
                 await found.relay.run_pass(listing(run_entry(OTHER)))
+        assert any("run_withdrawal_unwritten" in line for line in found.lines)
         monkeypatch.undo()
         for _ in range(2):
             await found.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
             assert found.relay.book.find(tokens[PLACEMENT]) == books.GRANT_UNKNOWN
             assert isinstance(found.relay.book.find(tokens[OTHER]), books.Served)
+        assert [(row[0], row[2]) for row in await rows(store_dsn)] == [(PLACEMENT, True), (OTHER, False)]
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("again", [run_entry(), run_entry(key=KEY)], ids=["gone", "another-key"])
+def test_a_withdrawal_holds_over_a_restart_before_a_settled_pass(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, again: dict[str, Any]
+) -> None:
+    """The pass that saw the withdrawal failed at its first step and the executor crashed; the next one knows only the
+    store, and the hub lists the run again as it was."""
+    made = scene(store_dsn)
+    rekeyed = again["run_key"] == KEY
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
+        [body] = made.hub.posted
+        tokens = {item["placement_id"]: b64u_decode(token_of(item)) for item in body["items"]}
+
+        async def broken(*_args: Any) -> Any:
+            raise RuntimeError("store")
+
+        monkeypatch.setattr(grants, "load", broken)
+        with pytest.raises(RuntimeError):
+            await made.relay.run_pass(listing(run_entry(OTHER), *([again] if rekeyed else [])))
+        monkeypatch.undo()
+        after = scene(store_dsn)
+        await after.relay.run_pass(listing(run_entry(), run_entry(OTHER)))
+        assert after.relay.book.find(tokens[PLACEMENT]) == books.GRANT_UNKNOWN
+        assert isinstance(after.relay.book.find(tokens[OTHER]), books.Served)
+        assert after.hub.posted == []
         assert [(row[0], row[2]) for row in await rows(store_dsn)] == [(PLACEMENT, True), (OTHER, False)]
 
     asyncio.run(main())
@@ -767,6 +800,11 @@ STOP = b'event: message_stop\ndata: {"type": "message_stop"}\n\n'
 TOO_LARGE = guest_gateway.COUNT_MAX + 1
 
 
+def start(usage_: object) -> bytes:
+    event = {"type": "message_start", "message": {"usage": usage_}}
+    return b"event: message_start\ndata: " + json.dumps(event).encode() + b"\n\n"
+
+
 def delta(usage_: object) -> bytes:
     return b"event: message_delta\ndata: " + json.dumps({"type": "message_delta", "usage": usage_}).encode() + b"\n\n"
 
@@ -796,11 +834,18 @@ NO_TYPE = b'event: message_delta\ndata: {"usage": {"output_tokens": 90}}\n\n'
         (stream_answer([START, FIVE, NO_TYPE, STOP]), 200, 9),
         (stream_answer([START, FIVE]), 200, 9),
         (stream_answer([START, FIVE, FIVE[:-9]]), 200, 9),
+        (json_answer(200, {"usage": {"output_tokens": 5}}), 200, 5),
+        (json_answer(200, {"usage": {"input_tokens": None, "output_tokens": 5}}), 200, 5),
+        (stream_answer([FIVE, STOP]), 200, 5),
+        (stream_answer([start(None), FIVE, STOP]), 200, 5),
+        (stream_answer([start({"input_tokens": None}), FIVE, STOP]), 200, 5),
+        (stream_answer([start("x"), FIVE, STOP]), 200, 5),
     ],
     ids=[
         *("none", "cut", "no-usage", "no-event", "json-without", "bool", "json-input-only", "malformed", "no-object"),
         *("json-too-large", "json-input-too-large", "too-large", "last-without", "last-no-object", "last-malformed"),
-        *("last-without-type", "no-stop", "last-cut"),
+        *("last-without-type", "no-stop", "last-cut", "json-output-only", "json-input-null", "no-start"),
+        *("start-usage-null", "start-input-null", "start-malformed"),
     ],
 )
 def test_a_sent_request_whose_usage_stays_unknown_counts_and_uses_up_the_limit(
@@ -826,6 +871,16 @@ def test_the_last_word_of_a_stream_counts(rig: Rig, provider: tuple[Provider, st
     assert rig.post(MESSAGES, BODY)[0] == 200
     [used] = taken(found).values()
     assert (runs.tokens_of(used), found.used, found.begin(MODEL, NOW)) == (12, 12, None)
+
+
+def test_the_input_tokens_may_come_with_the_last_word(rig: Rig, provider: tuple[Provider, str]) -> None:
+    double, upstream = provider
+    found = meter()
+    place(rig, upstream, found)
+    double.answer = stream_answer([start(None), delta({"input_tokens": 0, "output_tokens": 8}), STOP])
+    assert rig.post(MESSAGES, BODY)[0] == 200
+    [used] = taken(found).values()
+    assert (runs.tokens_of(used), found.used, found.begin(MODEL, NOW)) == (8, 8, None)
 
 
 def test_an_answer_that_breaks_off_in_its_body_uses_up_the_limit(rig: Rig, provider: tuple[Provider, str]) -> None:
@@ -856,7 +911,7 @@ def test_a_failure_after_the_answer_loses_no_usage(
     double, upstream = provider
     found = meter()
     place(rig, upstream, found)
-    double.answer = json_answer(200, {"usage": {"output_tokens": 5}})
+    double.answer = json_answer(200, {"usage": {"input_tokens": 0, "output_tokens": 5}})
 
     def broken(*_args: Any, **_kwargs: Any) -> None:
         raise RuntimeError("observe")
@@ -964,7 +1019,7 @@ def test_a_request_goes_out_with_the_credential_that_holds_when_it_is_sent(
     double, upstream = provider
     found, newer = meter(), runs.Access("subscription", "operator")
     place(rig, upstream, found)
-    double.answer = json_answer(200, {"usage": {"output_tokens": 5}})
+    double.answer = json_answer(200, {"usage": {"input_tokens": 0, "output_tokens": 5}})
     renewed = families.Secret("renewed")
     connecting(monkeypatch, lambda: place(rig, upstream, found, secret=renewed, run_access=newer))
     assert rig.post(MESSAGES, BODY)[0] == 200

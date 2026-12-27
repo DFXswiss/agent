@@ -154,7 +154,7 @@ async def run(context: Any) -> None:
                 try:
                     desired = service.env.desired
                     if desired is not seen or service.env.clock() - since >= loop.PASS_S:
-                        relay.withdraw(desired)  # first: the secrets' request may wait for the hub for a minute
+                        await relay.withdraw(desired)  # first: the secrets' request may wait for the hub for a minute
                         await _secrets(context, sync.client)
                         await relay.run_pass(desired)
                         since, seen = service.env.clock(), desired
