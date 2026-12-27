@@ -526,6 +526,7 @@ def test_a_run_whose_lease_ran_out_is_listed_no_more_and_gets_no_grant(scene: Mo
     central = executor(scene)
     _, answer = accepted(scene)
     report(scene, answer, "alive", run_key=KEY)
+    assert report(scene, answer, "started", token="a" * 32).json()["go"] is True
     past = int(store.ATTEMPT_LEASE.total_seconds()) + 1
     scene.desk.hub.clock.advance(past)
     scene.desk.online(central, ROOMY)
@@ -537,9 +538,9 @@ def test_a_run_whose_lease_ran_out_is_listed_no_more_and_gets_no_grant(scene: Mo
     scene.desk.online(central, ROOMY)
     assert listed(scene, central) == []
     assert post(scene, central, issued)["refused"][0]["reason"] == "not_listed"
-    assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("accepted",)]
+    assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("running",)]
     # the target reports again before its source asked: the lease is renewed, and the run is listed with its grant
-    assert report(scene, answer, "alive").json()["state"] == "accepted"
+    assert report(scene, answer, "alive").json()["state"] == "running"
     assert [entry["grant_id"] for entry in listed(scene, central)] == [issued["grant_id"]]
 
 

@@ -101,7 +101,7 @@ Until all three hold, a run that names `model` fails with a sentence that says w
 ## Limits
 
 - An executor that ends or restarts keeps the grants it posted (it stores their hashes and counts), but a grant whose post got no answer before a restart is lost: that run waits 90 seconds and ends `error`.
-- A target that was silent for longer than its lease and reports again before its source asked keeps its attempt.
+- A target that was silent for longer than its lease and reports again before its source asked keeps its attempt; before the start only while the source's ticket has not run out as well.
   Its grant has ended when the executor saw the list without it meanwhile, and the run then goes on without model access.
 - What a run used in the last two seconds before an executor stops may stay unreported.
 - The use of a subscription by a run is in the session's figures, not in the record of that subscription's use per session.

@@ -807,8 +807,8 @@ def test_a_grant_withdrawn_while_the_provider_connects_sends_nothing(
 def test_a_request_goes_out_with_the_credential_that_holds_when_it_is_sent(
     rig: Rig, provider: tuple[Provider, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same access with another credential meanwhile (the owner's record was renewed, or another one is ordered): the
-    newer one is sent, and the usage names the access it went out on."""
+    """The same access with another credential meanwhile (the owner's record was renewed, or another one is ordered):
+    the newer one is sent, and the usage names the access it went out on."""
     double, upstream = provider
     found, newer = meter(), runs.Access("subscription", "operator")
     place(rig, upstream, found)
