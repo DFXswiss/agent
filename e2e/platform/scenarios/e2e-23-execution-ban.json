@@ -10,7 +10,7 @@
         "stream": true,
         "tools_include": ["Read", "Glob", "Grep", "Edit", "Write"],
         "tools_exclude": ["Bash", "Agent", "Task", "WebFetch", "WebSearch", "NotebookEdit", "Skill"],
-        "system_contains": "You must not run programs, scripts, shell commands, git commands, tests or builds yourself"
+        "system_contains": "- Your own sandbox runs nothing: no program, no git command, no build and no test."
       },
       "reply": {
         "content": [

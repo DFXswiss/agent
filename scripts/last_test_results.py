@@ -29,6 +29,20 @@ newer run when both sides did (`ours_stays`), and `ignored_until` as `kept_until
 Markers that do not show the common ancestor do not tell who changed a row: then the newer run stays. A row outside of
 the markers was merged by git and stays as it is, also with a time in the future.
 
+While the file has a folder of its name beside it (`test-results/`), nobody changes the file: every call that enters
+something adds one entry to that folder, and the list is the file with its entries (`scripts/list_entries.py`,
+ADR-3245). Only a file without a row is still written as a whole, with this call's runs alone, as the workflow
+`heavy-results` does.
+
+    python3 scripts/last_test_results.py --show
+    python3 scripts/last_test_results.py --fold <before>
+    python3 scripts/last_test_results.py --new
+
+print the list as it stands, write each row into the file that is another one than in `<before>`, an earlier output of
+`--show`, and give the file a row without a run for each one only its entries have. The hub's measuring run of develop
+alone changes the file, with the last two (`.agent/measuring.json`): it takes over the rows it entered itself, never one
+that only another entry renewed.
+
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
 - pytest: `--junitxml=<file>`
@@ -118,6 +132,7 @@ def beside(name: str) -> ModuleType:
 
 heavy_tests = beside("heavy_tests")
 times = beside("response_times")
+entries = times.entries
 
 
 class Run(NamedTuple):
@@ -364,12 +379,28 @@ def completed(text: str) -> str:
     return "\n".join(lines)
 
 
-def held(file: Path) -> Rows:
-    """The rows of the result file; a refusal names the file."""
+def file_rows(file: Path) -> Rows:
+    """The rows of the result file alone; a refusal names the file."""
     try:
         return table(file.read_text(encoding="utf-8"))
     except (ValueError, csv.Error) as error:
         raise ReportError(f"{file}: {error}") from error
+
+
+def with_entries(base: Rows, texts: Mapping[str, str]) -> Rows:
+    """The rows of the list whose file has the rows `base` and whose entries have these `texts`."""
+    if not texts:
+        return base
+    return {name: Run(*values) for name, values in entries.merged(entries.TESTS, base, texts).rows.items()}
+
+
+def held(file: Path) -> Rows:
+    """The rows of the list, the entries beside its file included."""
+    base = file_rows(file)
+    try:
+        return with_entries(base, entries.held(file))
+    except ValueError as error:
+        raise ReportError(f"{entries.folder(file)}: {error}") from error
 
 
 def parsed(text: str) -> Any:
@@ -640,24 +671,50 @@ def store(file: Path, rows: Rows, every: bool = False) -> None:
     file.write_text(text_of(rows, apart(text), every or times.full(text, HEADER)), encoding="utf-8")
 
 
+def save(file: Path, rows: Rows, now: datetime) -> None:
+    """Make `rows` the list: with an entry where it has a folder for them, else in the file."""
+    if entries.folder(file).is_dir():
+        entries.write(entries.TESTS, file, file_rows(file), rows, now)
+    else:
+        store(file, rows)
+
+
 def enter(file: Path, found: Rows, definition: Any, now: datetime) -> None:
-    """Write the file with these runs in it, one row per run of the definition, in the form it has (`apart`). The lock
-    is held from reading to writing, so of two calls at the same time neither loses the row of the other."""
+    """Enter these runs, one row per run of the definition (`save`). A file without a row takes these runs alone, in the
+    form it has (`apart`). The lock is held from reading to writing, so of two calls at the same time neither loses the
+    row of the other."""
     in_time({(name, ""): run for name, run in found.items()}, now)
     with times.alone(file):
-        old = refillable(held(file), now) if file.exists() else {}
-        new = merged(old, found, [run.name for run in definition.runs], now)
-        store(file, new)
+        names = [run.name for run in definition.runs]
+        if file.exists() and file_rows(file):
+            save(file, merged(refillable(held(file), now), found, names, now), now)
+        else:
+            store(file, merged({}, found, names, now))
 
 
-def ignore(file: Path, name: str, until: str) -> None:
+def ignore(file: Path, name: str, until: str, now: datetime) -> None:
     """Give the row of the run `name` this `ignored_until`, empty to take it back; a refusal without such a row."""
     with times.alone(file):
         rows = held(file)
         if name not in rows:
             raise ReportError(f"{file}: no row {name}")
         rows[name] = rows[name]._replace(ignored_until=until)
-        store(file, rows)
+        save(file, rows, now)
+
+
+def as_file(args: argparse.Namespace) -> None:
+    """Do what the options about the file as a whole say (module docstring)."""
+    with times.alone(args.file):
+        rows = file_rows(args.file) if args.column else held(args.file)
+        if args.new:
+            rows = dict.fromkeys(rows, EMPTY) | file_rows(args.file)
+        if args.fold:
+            before = file_rows(args.fold)
+            rows = file_rows(args.file) | {name: run for name, run in rows.items() if run != before.get(name)}
+        if args.show:
+            print(text_of(rows), end="")
+        else:
+            store(args.file, rows, every=args.column)
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
@@ -672,9 +729,13 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parts.add_argument("--unignore", metavar="RUN", help="count the row of this run again")
     parts.add_argument("--resolve", action="store_true", help="resolve the conflict markers of a merge in the file")
     parts.add_argument("--column", action="store_true", help="give every row the column ignored_until")
+    parts.add_argument("--show", action="store_true", help="print the list with its entries")
+    parts.add_argument("--fold", type=Path, metavar="BEFORE", help="write the rows changed since into the file")
+    parts.add_argument("--new", action="store_true", help="give the file a row for each one only its entries have")
     parser.add_argument("reports", nargs="*", type=Path, help="reports and lists of tests")
     args = parser.parse_args(argv)
-    if args.reports and (args.ignore or args.unignore or args.resolve or args.column):
+    options = (args.ignore, args.unignore, args.resolve, args.column, args.show, args.fold, args.new)
+    if args.reports and any(options):
         parser.error("a report is entered by a call of its own")
     now = now or datetime.now(UTC)
     try:
@@ -682,12 +743,11 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
             name, until = args.ignore or (args.unignore, "")
             if args.ignore:
                 times.settable(until, now)
-            ignore(args.file, name, until)
+            ignore(args.file, name, until, now)
             print(f"{name}: ignored until {until}" if until else f"{name}: counts again")
             return 0
-        if args.column:
-            with times.alone(args.file):
-                store(args.file, held(args.file), every=True)
+        if args.column or args.show or args.fold or args.new:
+            as_file(args)
             return 0
         definition = heavy_tests.load(root)
         if args.resolve:
