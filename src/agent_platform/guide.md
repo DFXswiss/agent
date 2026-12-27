@@ -2611,6 +2611,7 @@ agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
 agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
+agent-platform subscriptions use --id <subscription_id> --own          # your own sessions may use it (--no-own: not)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>
 agent-platform subscriptions org --org <org_id>                  # an organization's subscriptions (its admins, ADR-1892)
@@ -2747,8 +2748,9 @@ Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
-The primary one (`own sessions`, written by `claude login` and `claude
-connect`) serves your user's own sessions.
+Every subscription is equal: whether one serves your user's own sessions is a use of that subscription (`own_sessions`), and several may.
+`subscriptions use --id <subscription_id> --own` switches it on and `--no-own` off; `subscriptions add --own` adds one with it.
+`claude login` and `claude connect` name no subscription: they renew the one that serves the own sessions longest, or create one with that use.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
@@ -2760,8 +2762,7 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one no status gives a login command as `next`: log it in with `claude login`.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A subscription marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2779,7 +2780,7 @@ login, its renewal, the check for humans and the subscription's own mailbox - an
 makes the checks right after the answer, so list again to see whether one of them waits for a login.
 `login`, `check --org`, `logout`, `rename`, `note`, `use`, `mailbox` and `remove` take such a subscription by its
 `--id` like an own one.
-`subscriptions transfer --org <org> --domain <domain>` moves your own further subscriptions whose address ends in
+`subscriptions transfer --org <org> --domain <domain>` moves your own subscriptions whose address ends in
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).

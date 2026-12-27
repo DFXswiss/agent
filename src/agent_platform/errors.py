@@ -365,9 +365,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
         "out. `--name`, `--note`, `--device` and `--wait` do."
     ),
+    ("invalid_argument", "own_use"): (
+        "Only a person's subscription of the first agent program is switched to that person's own sessions; one of an "
+        "organization serves the organizations of its use (`agent-platform subscriptions use --id <id> --org <org>`)."
+    ),
     ("invalid_argument", "first_program_only"): (
         "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
-        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+        "program and serves its owner's sessions. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -399,11 +403,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
+        "The new owner already holds the most subscriptions of the first agent program; nothing was stored. "
         "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further subscriptions of the second agent program; nothing was "
+        "The organization already holds the most subscriptions of the second agent program; nothing was "
         "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
         "subscriptions remove --id <subscription_id>`), then run the command again."
     ),
@@ -419,7 +423,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
+        "The hub does not take a login for this subscription: it was removed, or another subscription of the second "
         "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),

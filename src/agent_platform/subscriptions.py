@@ -1,10 +1,11 @@
 """Subscriptions logged in centrally (KOR-69, ADR-090; 03-api.md section 4.8, 11-agent-access.md section 8.4;
 rules E-30, E-31, E-04).
 
-Every subscription is a `claude_subscription` record of the user. The primary record serves the user's own sessions
-and keeps the form the web client knows (it is written by `claude login` and `claude connect`); further
-subscriptions are created by a login on a platform device and serve nothing until their use is switched on (default:
-measure only). The token is created on the device and never printed here.
+Every subscription is an equal `claude_subscription` record with its own ID (ADR-1882, owner decision of 2026-12-27).
+Whether it serves the user's own sessions is a use the owner switches per record (`own_sessions`), as the sharing with
+others is; several may. `claude login` and `claude connect` name no ID: they write the record that serves the own
+sessions longest, or create one with that use. A new subscription is created by a login on a platform device and serves
+nothing until a use is switched on (default: measure only). The token is created on the device and never printed here.
 
 - `subscriptions list`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
   /v1/subscriptions/{id}`), checked like every own record (owner, ID and kind of the header, author the user, the
@@ -12,18 +13,17 @@ measure only). The token is created on the device and never printed here.
   epoch, a body of `contracts/credentials/claude_subscription.json`). `providers`: how many of the listed
   `subscriptions` each provider has (`provider_counts`), and the same per group of `shared`; `summary_counts` says what
   the counts of `summary` are instead. Per subscription: `provider` (`claude`, the first agent program's, or `openai`,
-  the second one's, as the hub names it), `name` (the primary one is
-  `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
+  the second one's, as the hub names it), `name` (null without one), `own_sessions` (whether it serves the user's own
+  sessions; several may), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
   `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
   `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
   the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without a
   need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
-  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
-  own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
+  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, the last reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`) and, for a
-  further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
+  subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, per provider when there are several, "usable now: x of y", "net x% free", the next release;
   `agent_platform.subsummary`) - every figure of "how much is left" is in
@@ -72,17 +72,18 @@ measure only). The token is created on the device and never printed here.
   With `--program` it is one of the second agent program (ADR-1882, amendment of 2026-12-25; `--name` and `--note`
   optional): the program's own login (`creds.run_program_login`), followed with `program login --request <id>`.
 - `login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for
-  it what they do for a first-program one, the primary one included; `logout` keeps its name, note and address and says
+  it, or of the user's own one, what they do for a first-program one; `logout` keeps its name, note and address and says
   why there is no login (`relogin` `logged_out`). `use` and `mailbox` are the first program's (`first_program_only`).
 - `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
-  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The primary record is not changed
-  here (`invalid_argument`, `reason: primary`). The provider offers no revocation of a setup token: `logout` answers
-  `revoke_at` (where the user revokes it).
-- `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
-  the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
+  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The provider offers no revocation of
+  a setup token: `logout` answers `revoke_at` (where the user revokes it).
+- `subscriptions use --id [--measure | [--pool] [--org <org_id>]...] [--own | --no-own]`: whether the subscription
+  serves the user's own sessions (`--own`; sealed as `own_sessions`, mirrored as `use.own`; without either option it
+  stays as it is; only a person's subscription of the first program, else `own_use`) and which other sessions may use
+  it (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
   of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed.
@@ -91,7 +92,7 @@ measure only). The token is created on the device and never printed here.
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
   re-signs it (`resign.REPAIR`, the rotation of `CK`); a foreign or revoked author gets no such step. Writes that open
   the current version first (`rename`, `note`, `use`, `logout`, `mailbox`) stay strict.
-- `resign_replaced` (after every rotation of `CK`, `credkey`): every further subscription whose newest version a
+- `resign_replaced` (after every rotation of `CK`, `credkey`): every subscription whose newest version a
   replaced agent of the user wrote is opened with the re-signer's rule (`agent_platform.resign`: an agent replaced by
   its successor in the user's own chain, for what it signed before it was replaced) and sealed again by the actor like
   `rename` (version + 1, the use and its mirror unchanged); one that verifies is not written, one that does not open
@@ -104,8 +105,8 @@ measure only). The token is created on the device and never printed here.
   verified member names of the user's organizations (`PeopleNames`, null when none names them). Own subscriptions
   carry `name` and `email` as `list` shows them; a subscription of the workspace (`workspace`, ADR-896: another
   owner's the user's sessions may use through the user's organizations) lists every person of those organizations'
-  use; any other subscription of another owner lists only the caller's row; a further one is named by its
-  `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
+  use; any other subscription of another owner lists only the caller's row; it is named by its
+  `label` as `shared` of `list` names those, without `owner_id` (ADR-703).
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
   `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
   `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
@@ -119,7 +120,7 @@ measure only). The token is created on the device and never printed here.
   people the filter keeps (a person counts only the subscriptions the person is kept on).
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
-  further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
+  one by its `label`, without `owner_id`, ADR-703),
   `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`; each with its
   `provider` as the hub names it (null from an older hub).
 
@@ -137,7 +138,7 @@ device names its subscription as the plaintext `slot`, so logins of different su
   then every login starts and the tool follows them up to `--wait` seconds, its starts and rounds of reads paced to
   `REQUESTS_PER_MINUTE` (a read the hub refuses for the rate waits and is read again): one result per subscription
   with its step and `next`.
-- `subscriptions mailbox --id (... | --clear | --check)`: set or remove the own mailbox of a further subscription, or
+- `subscriptions mailbox --id (... | --clear | --check)`: set or remove the own mailbox of a subscription, or
   let a device check it (`mailbox.check {subscription_id}`); `list` shows its address (`mailbox`), never the
   password. The new login of a record with its own mailbox goes only to such a device as well.
 - `subscriptions check --request [--out FILE] [--click X,Y | --relay]`: the state of one login; the newest picture of a
@@ -157,6 +158,7 @@ device names its subscription as the plaintext `slot`, so logins of different su
 
 from __future__ import annotations
 
+import argparse
 import base64
 import json
 import re
@@ -199,7 +201,7 @@ from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "claude_subscription"
 PROGRAM_KIND = subaddresses.PROGRAM_KIND
-"""The kind of the second agent program's subscription; an organization holds one primary and further ones, each managed
+"""The kind of the second agent program's subscription; an organization holds several, each managed
 by its ID (ADR-1882, amendments of 2026-12-24 and 2026-12-25)."""
 CONCURRENT = frozenset({"version_conflict", "epoch_stale"})
 KEY_MISSING = "org_key_missing"
@@ -210,8 +212,7 @@ PROGRAM_REVOKE_AT = "https://chatgpt.com/"
 """Where the user ends the logins of a second-program account (its settings, reached from here)."""
 REVOKE_PAGES = {KIND: REVOKE_AT, PROGRAM_KIND: PROGRAM_REVOKE_AT}
 FULL = frozenset({"first_program_full", "second_program_full"})
-"""The hub's reasons for a new further subscription beyond the program's limit (`size_exceeded`)."""
-PRIMARY_NAME = "own sessions"
+"""The hub's reasons for a new subscription beyond the program's limit (`size_exceeded`)."""
 DEFAULT_WAIT_S = 30
 IMAP_PORT = 993
 """The IMAP port of an own mailbox when none is named (IMAP over TLS)."""
@@ -240,7 +241,7 @@ LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN = "subscription_login", "subscription_parall
 `account`, `verify`, `click` and `relay` - and with `vnc` as well)."""
 CONSENTS = ("terms", "age", "marketing")
 DATE_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
-ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account"})
+ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account", "own"})
 ACCOUNT_FIELDS = frozenset({"name", "birth_date", "consents"})
 MAX_MANY = 200
 """At most this many entries of `add-many` (the subscriptions a user may hold, `agent_hub.credentials.records`)."""
@@ -575,19 +576,19 @@ def open_own(
     return checked, body
 
 
-def record_kind(account: Account, answer: dict[str, Any]) -> str:
-    """The program a record of `GET /v1/subscriptions/{id}` is managed as: `PROGRAM_KIND` for an organization's
-    subscription of the second program, else `KIND` - from the header as the hub sent it, which `open_own` then checks
-    against the record's signature."""
+def record_kind(answer: dict[str, Any]) -> str:
+    """The program a record of `GET /v1/subscriptions/{id}` is managed as: `PROGRAM_KIND` for a subscription of the
+    second program, a person's or an organization's, else `KIND` - from the header as the hub sent it, which `open_own`
+    then checks against the record's signature."""
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     named = header.get("kind") if isinstance(header, dict) else None
-    return PROGRAM_KIND if named == PROGRAM_KIND and answer.get("owner_id") != account.user_id else KIND
+    return PROGRAM_KIND if named == PROGRAM_KIND else KIND
 
 
 def explain(error: PlatformError) -> None:
     """Names the reason of a hub refusal about a subscription in the failure, so its `next` says what to do: the limit
-    of a program (`FULL`), a further second-program subscription while the switch is off (`program_exists` for a move,
+    of a program (`FULL`), another second-program subscription while the switch is off (`program_exists` for a move,
     `program_further_off` for a login) and a device whose runner keeps only one of them (`program_device_outdated`). The
     hub's `detail` itself is never printed."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
@@ -649,7 +650,9 @@ def _entry(
         return None
     # an older hub names no provider: its own list holds records of the first program only, as this one's does
     provider = meta.get("provider", FIRST_PROVIDER)
-    entry: dict[str, Any] = {"id": meta["id"], "provider": provider, "primary": meta["primary"], **_reading(meta)}
+    entry: dict[str, Any] = {"id": meta["id"], "provider": provider, **_reading(meta)}
+    # an older hub names no `own_use`: there the record its `primary` marks serves the user's own sessions
+    entry["own_sessions"] = bool(meta.get("own_use", meta["primary"]))
     try:
         header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
@@ -671,20 +674,17 @@ def _entry(
     else:
         status = "login_needed" if unreadable else "logged_in"
     entry.update(
-        name=PRIMARY_NAME if meta["primary"] else body.get("name"),
+        name=body.get("name"),
         note=body.get("note"),
         email=body["email"],
         status=status,
-        use="own_sessions" if meta["primary"] else body.get("use", {"pool": False, "orgs": []}),
+        use=body.get("use", {"pool": False, "orgs": []}),
         login=body["kind"],
         expires_at=body.get("expires_at"),
         plan=_plan(body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
-    if meta["primary"] and isinstance(body.get("name"), str):
-        # the primary record's own name, by which a token file named like it is that subscription (as on the page)
-        entry["record_name"] = body["name"]
-    if status not in ("logged_in", "renewing") and not meta["primary"]:
+    if status not in ("logged_in", "renewing"):
         entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
@@ -937,6 +937,10 @@ def entry_of(raw: object) -> dict[str, Any]:
         raise PlatformError("invalid_argument", reason="use")
     if orgs:
         entry["orgs"] = sorted(set(orgs))
+    if not isinstance(raw.get("own", False), bool):
+        raise PlatformError("invalid_argument", reason="entry")
+    if raw.get("own") is True:
+        entry["own"] = True
     automatic = raw.get("automatic") is True or "mailbox" in entry or "account" in entry
     email = raw.get("email")
     if email is not None:
@@ -944,7 +948,7 @@ def entry_of(raw: object) -> dict[str, Any]:
             raise PlatformError("invalid_argument", reason="email")
         entry["email"] = email
     entry["mode"] = "automatic" if automatic else "manual"
-    entry["extended"] = any(name in entry for name in ("mailbox", "orgs", "account"))
+    entry["extended"] = any(name in entry for name in ("mailbox", "orgs", "account", "own"))
     return entry
 
 
@@ -957,11 +961,12 @@ def _seal_put(
     *,
     org: str | None = None,
     kind: str = KIND,
+    own: bool | None = None,
 ) -> dict[str, Any]:
-    """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
+    """Seal `body` as the next version of the own subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
-    use (the first program's only: a second-program record has none); a new record of the organization names it
-    (`org_id`)."""
+    use (the first program's only: a second-program record has none), with `own` also whether it serves the user's own
+    sessions (left out, the hub keeps that as it is); a new record of the organization names it (`org_id`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -975,7 +980,7 @@ def _seal_put(
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
     put: dict[str, Any] = {"record": record, "expected_version": version}
     if kind == KIND:
-        put["use"] = body.get("use", {"pool": False, "orgs": []})
+        put["use"] = {**body.get("use", {"pool": False, "orgs": []}), **({} if own is None else {"own": own})}
     if org is not None and version == 0:
         put["org_id"] = org
     return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
@@ -1003,10 +1008,12 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
             body[name] = dict(entry[name]) if name == "mailbox" else entry[name]
     if "orgs" in entry:
         body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
+    if entry.get("own") is True:
+        body["own_sessions"] = True
     try:
         keys = account.cred_keys() if org is None else account.org_cred_keys(org)
         try:
-            _seal_put(account, record_id, 0, body, keys, org=org)
+            _seal_put(account, record_id, 0, body, keys, org=org, own=body.get("own_sessions"))
         except PlatformError as error:
             explain(error)
             if may_have_taken_effect(error):
@@ -1151,6 +1158,9 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     _wait_option(args)
     raw["mailbox"] = _mailbox_option(args, context)
     raw["orgs"] = args.org
+    raw["own"] = args.own
+    if args.own and owner is not None:
+        raise PlatformError("invalid_argument", reason="own_use")
     if args.register_name is not None or args.birth_date is not None or args.consent:
         found: dict[str, Any] = {"name": args.register_name}
         if args.birth_date is not None:
@@ -1176,15 +1186,15 @@ def _program_options(args: Any) -> None:
     """The second program's login is the program's own device-code login: the options of the first program's login (the
     automatic one, a mailbox, a registration, a use, the screen) do not go with it."""
     names = ("email", "org", "mailbox_host", "mailbox_user", "mailbox_email", "mailbox_port", "register_name")
-    flags = ("automatic", "vnc", "mailbox_password_stdin", "birth_date", "consent")
+    flags = ("automatic", "vnc", "mailbox_password_stdin", "birth_date", "consent", "own")
     if any(getattr(args, name, None) is not None for name in names) or any(getattr(args, name, None) for name in flags):
         raise PlatformError("invalid_argument", reason="program_options")
 
 
 def _add_program(account: Account, args: Any, context: Context, org: str | None) -> dict[str, Any]:
     """`subscriptions add --for-org <org> --program`: a new subscription of the second program for the organization. The
-    first one without a name is the plain login of the organization's primary record (`program login --org`), which
-    every device takes; any other one names its new ID (`slot`), which the device stores it under."""
+    first one without a name is the plain login of `program login --org`, which every device takes; any other one names
+    its new ID (`slot`), which the device stores it under."""
     from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
 
     _program_options(args)
@@ -1195,7 +1205,7 @@ def _add_program(account: Account, args: Any, context: Context, org: str | None)
     _wait_option(args)
     words = {name: getattr(args, name) for name in LIMITS if getattr(args, name) is not None}
     _ensure_key(account, org)
-    named = bool(words) or orgsubs.has_primary_program(account, org)
+    named = bool(words) or orgsubs.holds_program(account, org)
     return _run_program_login(account, args, context, org, uuid7() if named else None, words=words)
 
 
@@ -1203,14 +1213,15 @@ def _run_program_login(
     account: Account,
     args: Any,
     context: Context,
-    org: str,
+    org: str | None,
     record_id: str | None,
     *,
     words: dict[str, str] | None = None,
     known: bool = False,
 ) -> dict[str, Any]:
-    """Send the second program's login of the organization's subscription `record_id` (None: its primary one) and follow
-    it up to `--wait`; `known`: the record exists, so a failed login starts again for it."""
+    """Send the second program's login of the subscription `record_id` of the organization (`org` None: of the user) -
+    without an ID the login of `program login`, for the record the forms without an ID mean - and follow it up to
+    `--wait`; `known`: the record exists, so a failed login starts again for it."""
     from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
 
     try:
@@ -1221,22 +1232,22 @@ def _run_program_login(
         if known and error.code == "device_request_failed" and record_id is not None:
             resume = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=resume)
-        error.fields.setdefault("org_id", org)
+        if org is not None:
+            error.fields.setdefault("org_id", org)
         raise
-    result = {**({} if record_id is None else {"subscription_id": record_id}), "org_id": org, **found}
+    result = {} if record_id is None else {"subscription_id": record_id}
+    result |= {**({} if org is None else {"org_id": org}), **found}
     if found["step"] != "done":
         result["next"] = f"agent-platform program login --request {found['request_id']} --wait 120"
     return result
 
 
 def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
-    """`subscriptions login --id` of an organization's second-program subscription. The primary one is logged in as
-    `program login --org` does, which every device takes, unless the record holds a name or a note: only a device that
-    keeps the records by their ID leaves those on it."""
+    """`subscriptions login --id` of a second-program subscription, the user's own or an organization's. The record the
+    forms without an ID mean (`primary` of the hub's answer) is logged in as `program login` does, which every device
+    takes, unless it holds a name or a note: only a device that keeps the records by their ID leaves those on it."""
     _program_options(args)
     org, keys = owner_keys(account, answer)
-    if org is None:
-        raise PlatformError("not_found")
     by_id = answer.get("primary") is not True
     if not by_id:
         try:
@@ -1257,16 +1268,14 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     record_id = uuid_argument(args.id)
     for meta in listed(account):
         if meta["id"] == record_id:
-            if meta["primary"]:
-                raise PlatformError("invalid_argument", reason="primary")
             parallel = _own_mailbox(account, record_id)
             return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
     # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
     answer = fetch(account, record_id)
-    if answer is not None and record_kind(account, answer) == PROGRAM_KIND:
+    if answer is not None and record_kind(answer) == PROGRAM_KIND:
         return _login_program(account, args, context, record_id, answer)
     org = None if answer is None else owner_keys(account, answer)[0]
-    if answer is None or org is None or answer.get("primary") is not False:
+    if answer is None or org is None:
         raise PlatformError("not_found")
     parallel = _own_mailbox(account, record_id)
     return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True, org=org)
@@ -1430,7 +1439,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    """Set, remove or check the own mailbox of a further subscription (ADR-100 sections 1 and 7), or take it over
+    """Set, remove or check the own mailbox of a subscription (ADR-100 sections 1 and 7), or take it over
     from the KAS account (`--from-kas`, `agent_platform.kas_mailbox`)."""
     _wait_option(args)
     if args.from_kas:
@@ -1487,34 +1496,39 @@ def change(
     *,
     owner: object = PINNED_ANY,
     program_edit: Any = None,
+    own: bool | None = None,
 ) -> dict[str, Any]:
-    """Open the own further subscription, apply `edit(body)` and seal it again (module docstring); its version. With
+    """Open the own subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
-    `program_edit` is the edit of an organization's second-program subscription, the primary one included (it is
-    managed by its ID like a further one); without it such a record is refused (`first_program_only`)."""
+    `program_edit` is the edit of a second-program subscription; without it such a record is refused
+    (`first_program_only`). `own` sets whether the record serves the user's own sessions (sealed and in the mirror;
+    an organization's record: `own_use`); None keeps it as it is (`_keep_own`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
-        kind = record_kind(account, answer)
+        kind = record_kind(answer)
         if kind == PROGRAM_KIND and program_edit is None:
             raise PlatformError("invalid_argument", reason="first_program_only")
-        if kind == KIND and answer.get("primary") is not False:
-            raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
             raise PlatformError("hub_refused", reason="owner_changed")
         org, keys = owner_keys(account, answer)
+        if own is not None and org is not None:
+            raise PlatformError("invalid_argument", reason="own_use")
         try:
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
-        (edit if kind == KIND else program_edit)(body)
+        if kind == PROGRAM_KIND:
+            program_edit(body)
+        else:
+            _keep_own(body, edit, own, org)
         version = int(str(header["version"]))
         try:
-            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind)
+            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind, own=own)
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
@@ -1524,6 +1538,21 @@ def change(
             body.clear()
         return {"subscription_id": record_id, "version": stored.get("version")}
     raise PlatformError("hub_refused", hub_error="version_conflict")
+
+
+OWNER_WORDS = ("name", "note", "use")
+
+
+def _keep_own(body: dict[str, Any], edit: Any, own: bool | None, org: str | None) -> None:
+    """Apply `edit` to a first-program body and keep the owner's sealed consent that it serves the owner's own sessions
+    (`own_sessions`; the runner's rule, `agent_runner.model.provision.further`): a body from before that field consents
+    by holding none of `OWNER_WORDS`, so the field is written once an edit adds one of them. `own` sets it."""
+    consented = org is None and "own_sessions" not in body and not any(name in body for name in OWNER_WORDS)
+    edit(body)
+    if own is not None:
+        body["own_sessions"] = own
+    elif consented and any(name in body for name in OWNER_WORDS):
+        body["own_sessions"] = True
 
 
 def rename(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1575,21 +1604,25 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     orgs = sorted({uuid_argument(org) for org in args.org or []})
-    if args.measure == bool(args.pool or orgs) or len(orgs) > MAX_ORGS:
+    shared = bool(args.pool or orgs)
+    # one of the three uses at least; `--measure` ends the sharing, so it goes with none of the two others
+    if (args.measure and shared) or not (args.measure or shared or args.own is not None) or len(orgs) > MAX_ORGS:
         raise PlatformError("invalid_argument", reason="use")
-    wanted = {"pool": bool(args.pool), "orgs": orgs}
+    result: dict[str, Any] = {}
 
     def edit(body: dict[str, Any]) -> None:
-        body.pop("use", None)
-        if not args.measure:
-            body["use"] = dict(wanted)
+        if args.measure or shared:
+            body.pop("use", None)
+        if shared:
+            body["use"] = {"pool": bool(args.pool), "orgs": orgs}
+        result["use"] = {"pool": False, "orgs": [], **body.get("use", {})}
 
-    result = change(account, uuid_argument(args.id), edit)
-    return {**result, "use": wanted}
+    stored = change(account, uuid_argument(args.id), edit, own=args.own)
+    return {**stored, **result, **({} if args.own is None else {"own_sessions": args.own})}
 
 
 def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
-    """Re-sign one further subscription a replaced agent of the user wrote last (module docstring, `resign_replaced`):
+    """Re-sign one subscription a replaced agent of the user wrote last (module docstring, `resign_replaced`):
     False when it verifies as it is (nothing written), `PlatformError` when it does not open that way."""
     answer = fetch(account, record_id)
     if answer is None:
@@ -1606,16 +1639,15 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
 
 
 def resign_replaced(account: Account, resigner: Resigner) -> int:
-    """After a rotation of `CK` (`credkey`): every further subscription whose newest version an agent of `resigner`
+    """After a rotation of `CK` (`credkey`): every subscription whose newest version an agent of `resigner`
     wrote is sealed again by the actor (ADR-082 section 9.14); the count. A record that does not open that way or is
     gone is left as it is (`resign.left`); a refusal of the hub fails the step, which runs again - raised once every
     other record was tried."""
     done = 0
     failure: PlatformError | None = None
     for meta in listed(account):
-        if meta["primary"]:
-            continue  # re-signed by the rotation itself
         try:
+            # one the rotation itself sealed again verifies as it is
             done += _resign(account, meta["id"], resigner)
         except PlatformError as error:
             if not left(error):
@@ -1640,7 +1672,7 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # which program's site ends the login: the hub names the kind it removed (also of a record it does not show while
     # `multi_agent` is off); an older hub names none, so the record is asked before
     answer = fetch(account, record_id)
-    asked = None if answer is None else record_kind(account, answer)
+    asked = None if answer is None else record_kind(answer)
     kind = discard(account, record_id) or asked
     removed = {"subscription_id": record_id, "status": "removed"}
     # nobody knows the program of a record that was gone before: no page is named rather than the wrong one
@@ -1665,12 +1697,9 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
 
 
 def foreign_label(shown: dict[str, Any]) -> dict[str, Any]:
-    """`shown` of another owner's record (`subscription_id`, `owner_id`, `primary`): a further one - the user's sessions
-    may use it only as one of `shared`, also when `list` does not hold it (no longer shared) - is
-    named by its `label` as `list` names those, never by its owner (no `owner_id`, ADR-703); another person's primary
-    record keeps its `owner_id` (ADR-103 section 3)."""
-    if shown["primary"]:
-        return shown
+    """`shown` of another owner's record: the user's sessions may use it only as one of `shared`, also when `list` does
+    not hold it (no longer shared), so it is named by its `label` as `list` names those, never by its owner (no
+    `owner_id`, ADR-703)."""
     kept = {key: value for key, value in shown.items() if key != "owner_id"}
     return {**kept, "label": subsummary.shared_label(shown["subscription_id"])}
 
@@ -1725,7 +1754,7 @@ class OwnNames:
         return None
 
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:
-        """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
+        """`entry` (a record's `subscription_id` and `owner_id`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
         `status` and `code`), the own login of the second program by its token's address, another owner's record by the
@@ -1733,9 +1762,9 @@ class OwnNames:
         name."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
-        # the sealed address is opened below, never shown
+        # the sealed address is opened below, never shown; `primary` is the hub's word for clients that name no ID
         shown = {
-            **{key: value for key, value in entry.items() if key != "address"},
+            **{key: value for key, value in entry.items() if key not in ("address", "primary")},
             "own": own,
             "name": found.get("name"),
         }
@@ -2200,7 +2229,8 @@ def usage_overview(
             }
             for person in entry["people"]
         ]
-        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        shown = {key: value for key, value in entry.items() if key != "primary"}
+        row: dict[str, Any] = {**shown, "name": named.get("name"), "email": named.get("email"), "people": people}
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
@@ -2353,6 +2383,7 @@ def register(tree: Tree) -> None:
     _login_options(sub)
     _mailbox_options(sub)
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
+    sub.add_argument("--own", action="store_true", help="it serves your user's own sessions")
     sub.add_argument("--register-name", help="a new Claude account: the full name (registration)")
     sub.add_argument("--birth-date", help="a new Claude account: the date of birth YYYY-MM-DD")
     sub.add_argument(
@@ -2440,15 +2471,23 @@ def register(tree: Tree) -> None:
         group,
         "use",
         use,
-        "which sessions may use a subscription: --measure (only measured), the shared pool of DFX or organizations",
+        "which sessions may use a subscription: your user's own (--own), the shared pool of DFX, organizations or none"
+        " of the others (--measure)",
         writes=True,
         example="agent-platform subscriptions use --id <subscription_id> --org <org_id>",
-        words="verwendung freigeben nutzen messen organisation pool use share measure organization",
+        words="verwendung eigene sitzungen own sessions freigeben nutzen messen organisation pool use share measure"
+        " organization",
     )
     sub.add_argument("--id", required=True)
-    sub.add_argument("--measure", action="store_true", help="only measure it (the default of a new subscription)")
+    sub.add_argument("--measure", action="store_true", help="no other owner's sessions may use it (the default)")
     sub.add_argument("--pool", action="store_true", help="the shared pool of DFX (platform role `operator` only)")
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
+    sub.add_argument(
+        "--own",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="whether it serves your user's own sessions (several may; without the option it stays as it is)",
+    )
     sub = tree.command(
         group,
         "remove",
