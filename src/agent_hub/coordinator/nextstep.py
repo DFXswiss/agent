@@ -1,5 +1,5 @@
-"""What happens next on an open pull request, who does it, since when and until when (ADR-3368): the field `work` of each
-row of `GET /v1/orgs/{org}/pulls/open-all` (`agent_hub.pulls.every`).
+"""What happens next on an open pull request, who does it, since when and until when (ADR-3368): the field `work` of
+each row of `GET /v1/orgs/{org}/pulls/open-all` (`agent_hub.pulls.every`).
 
 The owner's rule is that an open pull request never rests: a step runs, a job is ordered, it waits for one named event
 the hub watches, or its merge lies with the owner. This module only reads which of them holds. It decides nothing: the
@@ -39,6 +39,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.mergepolicy.contract import BY_A_PERSON
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import machine, store
 
@@ -54,8 +55,8 @@ MERGE, MERGE_QUEUED, MERGE_BLOCKED, RELEASE_MERGE = "merge", "merge_queued", "me
 WORK, NO_TASK, NOT_LED, NOT_SEEN, HEAD_UNREAD = "work", "no_task", "not_led", "not_seen", "head_unread"
 UNKNOWN = "unknown"
 OWN = (MERGE, MERGE_QUEUED, MERGE_BLOCKED, RELEASE_MERGE, WORK, NO_TASK, NOT_LED, NOT_SEEN, HEAD_UNREAD, UNKNOWN)
-"""The steps the machine has no word for: the merge, the queue of the hub's merges, a merge the hub's decision refuses, a
-release into another branch than `main` (an agent merges it); a session's work without a job; no open task, a task the
+"""The steps the machine has no word for: the merge, the queue of the hub's merges, a merge the hub's decision refuses,
+a release into another branch than `main` (an agent merges it); a session's work without a job; no open task, a task the
 hub does not lead, a pull request the machine has not decided yet, and a head it has not decided yet."""
 STEPS = (
     # the machine's jobs (`machine.KINDS`)
@@ -297,12 +298,12 @@ def _ordered(kept: Kept, session: Session | None, now: datetime) -> Next | None:
         return None
     kind, at, delivered = str(order.get("kind")), _at(order.get("at")), kept.delivered
     if delivered is None:
-        return Next(ORDERED, kind, HUB, None, at, _after(at, machine.DELIVERY_BOUND))
-    if session is None or session.state in ("stopped", "failed") or now - delivered >= machine.DELIVERY_BOUND:
+        return Next(ORDERED, kind, HUB, None, at, _after(at, DELIVERY_BOUND))
+    if session is None or session.state in ("stopped", "failed") or now - delivered >= DELIVERY_BOUND:
         return None
     if session.began is not None and session.began > delivered:
         return None
-    return Next(ORDERED, kind, SESSION, session.id, at, delivered + machine.DELIVERY_BOUND)
+    return Next(ORDERED, kind, SESSION, session.id, at, delivered + DELIVERY_BOUND)
 
 
 def _rerun(kept: Kept) -> Next:
@@ -317,8 +318,8 @@ def _rerun(kept: Kept) -> Next:
     return Next(WAITING, machine.RERUN_PENDING, CHECKS, None, given, _after(given, machine.RERUN_WAIT))
 
 
-def _wait(kept: Kept, pull: Pull, main: Session | None) -> Next:
-    """The wait the machine names for a head without an order on its way and without work (module docstring, 5 and 6)."""
+def _wait(kept: Kept, pull: Pull, main: Session | None) -> Next:  # noqa: PLR0911 - one return per sort of reason
+    """The wait the machine names for a head without an order on its way and without work (module docstring, 5, 6)."""
     reason, began = kept.reason, kept.began
     if kept.step == machine.ASKED:
         return Next(IDLE, machine.PERSON_ASKED, since=began, until=_after(began, machine.CHECKS_WAIT))
@@ -348,7 +349,7 @@ def _wait(kept: Kept, pull: Pull, main: Session | None) -> Next:
         machine.READY_PENDING: (HUB, kept.since, None),
         machine.MERGE_PENDING: (HUB, kept.since, None),
         machine.OTHER_JOB: (HUB, kept.since, None),
-        **{word: (HUB, None, None) for word in READING},
+        **dict.fromkeys(READING, (HUB, None, None)),
     }
     if reason not in waits:
         return Next(IDLE, reason, since=kept.since)  # a reason that lasts, or one this module does not know
@@ -364,7 +365,7 @@ def _started(kept: Kept) -> Next:
     return Next(IDLE, NOT_SEEN if reason is None else str(reason))
 
 
-def derive(
+def derive(  # noqa: PLR0911 - one return per kind of state, in the order of the module docstring
     pull: Pull,
     state: Json | None,
     live: Live | None,
@@ -427,8 +428,8 @@ _DROPPED = ("carry", "scope", "writes", "wait_read", "start_read", "reran", "lim
 _STATES = (
     "SELECT tm.task_id, (tm.driver_state - 'others') - %(dropped)s::text[],"
     " (SELECT jsonb_object_agg(o.key, o.value - %(dropped)s::text[]) FROM jsonb_each(CASE"
-    " WHEN jsonb_typeof(tm.driver_state -> 'others') = 'object' THEN tm.driver_state -> 'others' ELSE '{}'::jsonb END) o"
-    " WHERE jsonb_typeof(o.value) = 'object')"
+    " WHEN jsonb_typeof(tm.driver_state -> 'others') = 'object' THEN tm.driver_state -> 'others'"
+    " ELSE '{}'::jsonb END) o WHERE jsonb_typeof(o.value) = 'object')"
     f" FROM hub.task_mode tm WHERE tm.task_id = ANY(%(tasks)s) AND tm.mode = '{store.MODE}' AND tm.state = 'on'"
 )
 _OPERATIONS = (
@@ -509,7 +510,8 @@ class Task:
             if item.runs:
                 reviews = not item.main and touches.reviews(item.id)
                 live = Live(REVIEW if reviews else SESSION, item.id, item.moved)
-                found.append((4 if item.main else 2 if reviews else 3, item.created_at, touches.on(item.id, None), live))
+                rank = 4 if item.main else 2 if reviews else 3
+                found.append((rank, item.created_at, touches.on(item.id, None), live))
         found.sort(key=lambda item: item[1], reverse=True)
         return [(pull, live) for _rank, _at, pull, live in sorted(found, key=lambda item: item[0])]
 

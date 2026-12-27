@@ -116,7 +116,8 @@ SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_o
 """
 """The work the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
 them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents with 20 state
-changes each and 200 operations, so nearly each row of a page is another task; every second main session and one subagent of each task run."""
+changes each and 200 operations, so nearly each row of a page is another task; every second main session and one
+subagent of each task run."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )

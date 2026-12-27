@@ -1,6 +1,6 @@
 """U-HUB-coordinator-nextstep (ADR-3368): what happens next on an open pull request (`agent_hub.coordinator.nextstep`) -
-each kind of state, the machine's own bounds, a state whose time ran out, a word the module does not know, and the tie of
-a task's work to its pull requests. The statements are checked with the route
+each kind of state, the machine's own bounds, a state whose time ran out, a word the module does not know, and the tie
+of a task's work to its pull requests. The statements are checked with the route
 (`tests/platform/hub/pulls/routes/test_pulls_open_all.py`)."""
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from agent_hub.coordinator import machine, nextstep, store
 from agent_hub.coordinator.nextstep import Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
 from agent_hub.openpulls import store as openpulls
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 HEAD, OTHER_HEAD = "a" * 40, "b" * 40
@@ -148,7 +149,7 @@ def test_running_work_past_its_time_is_still_running_and_overdue() -> None:
 def test_a_job_is_ordered_until_its_session_takes_it() -> None:
     at = ago(minutes=5)
     undelivered = state("review_1", at, order=order("review_1", at))
-    bound = machine.DELIVERY_BOUND
+    bound = DELIVERY_BOUND
     assert shown(derive(Pull(HEAD), undelivered, None, NOW)) == ("ordered", "review_1", "hub", *times(at, at + bound))
     delivered = job("review_1", ago(minutes=4))
     found = derive(Pull(HEAD), delivered, None, NOW, given=session())

@@ -45,16 +45,7 @@ export type NextActor = (typeof NEXT)[number];
 export const WORK_KINDS = ['running', 'ordered', 'waiting', 'owner', 'idle', 'hidden'] as const;
 export type WorkKind = (typeof WORK_KINDS)[number];
 /** Who has the next step; the first four are named with their ID. */
-export const WORK_ACTORS = [
-  'session',
-  'review',
-  'operation',
-  'test_run',
-  'hub',
-  'checks',
-  'github',
-  'owner',
-] as const;
+export const WORK_ACTORS = ['session', 'review', 'operation', 'test_run', 'hub', 'checks', 'github', 'owner'] as const;
 export type WorkActor = (typeof WORK_ACTORS)[number];
 /** The next steps, for `idle` what is missing (`agent_hub.coordinator.nextstep.STEPS`). */
 export const WORK_STEPS = [
