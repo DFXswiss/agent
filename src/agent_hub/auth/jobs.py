@@ -22,6 +22,7 @@ from agent_hub.auth.ceremonies import purge_ceremonies
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
+from agent_hub.subscriptions import steps
 from agent_hub.telegram import store as telegram_store
 
 ORPHAN_SECONDS = 24 * 3600
@@ -54,7 +55,10 @@ USER_ROWS = (
     " AND g.credential_id = s.credential_id AND g.bucket = s.bucket",
     # the steps and the newest rows of the user's samples (the user's own records lose theirs with the record): found
     # through the samples' owner index, as the steps' only index leads with the record
-    # (20261224091001_subscription_step)
+    # (20261224091001_subscription_step; the packed rows since 20261226203500_subscription_course, the old table for the
+    # rows of the previous hub code after a rollback)
+    "DELETE FROM hub.subscription_course WHERE owner_id = %(user)s AND credential_id IN"
+    " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_step WHERE owner_id = %(user)s AND credential_id IN"
     " (SELECT s.credential_id FROM hub.subscription_sample s WHERE s.owner_id = %(user)s)",
     "DELETE FROM hub.subscription_newest WHERE owner_id = %(user)s AND credential_id IN"
@@ -88,7 +92,17 @@ USER_ROWS = (
     " AND h.hour = date_trunc('hour', u.slot, 'UTC') AND NOT EXISTS (SELECT 1 FROM hub.subscription_usage r"
     " WHERE r.credential_id = h.credential_id AND r.slot >= h.hour AND r.slot < h.hour + interval '1 hour'"
     " AND r.user_id = h.user_id AND r.session_id = h.session_id AND r.owner_id <> %(user)s)",
-    "DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s",
+    # the day rows of the user's five-minute rows (20261226115432_usage_day) lose what these rows added, as late rows of
+    # the opposite sign for the hours that are summed already; an hour that is not is summed without them. The mark
+    # first, as above. One statement removes the rows and writes what they added, so a row that a push commits beside
+    # it is in both or in none. The day rows and late rows of the user's own records go with the record
+    "SELECT 1 FROM hub.usage_day_fill WHERE source = 'subscription_usage' FOR UPDATE",
+    "WITH gone AS (DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s RETURNING slot, credential_id, org_id,"
+    " user_id, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens AS tokens)"
+    " INSERT INTO hub.subscription_usage_late (slot, credential_id, org_id, user_id, tokens)"
+    " SELECT g.slot, g.credential_id, g.org_id, g.user_id, -sum(g.tokens)::bigint FROM hub.usage_day_fill f"
+    " JOIN gone g ON g.slot >= f.folded_from AND g.slot < f.folded_to WHERE f.source = 'subscription_usage'"
+    " GROUP BY 1, 2, 3, 4",
     "DELETE FROM hub.credential WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_snapshot WHERE owner_id = %(user)s",
     "DELETE FROM hub.quota_unreadable WHERE owner_id = %(user)s",
@@ -128,7 +142,9 @@ OWN = (
 def _release(connection: Any, invite_id: str, user_id: Any, kind: str, audit: AuditRow) -> None:
     """Delete the user's rows, free the invitation and append the audit row (inside the caller's transaction). The
     plaintext mirror of a `telegram_bot` record is not deleted: its row is marked removed and unclaimed, as when the
-    record is deleted (`telegram.store.remove_owner`, E-66)."""
+    record is deleted (`telegram.store.remove_owner`, E-66). The caller holds the locks of the records whose packed
+    course rows the deletion changes (`steps.lock_owner`, Review 2 of #3046 at b1b14b44), so the deletion never holds a
+    course row while it waits for one a request holds."""
     telegram_store.remove_owner(connection, user_id, audit.at)
     for statement in USER_ROWS:
         connection.execute(statement, {"user": user_id})
@@ -156,6 +172,8 @@ def abandon_registration(context: Any, user_id: Any) -> dict[str, Any]:
             target_id=invite_id,
             detail={"invite_id": invite_id, "kind": kind},
         )
+        # the user's own request waits for the locks of the records in their order, as a request waits for its record
+        steps.lock_owner(connection, user_id, wait=True)
         _release(connection, invite_id, user_id, kind, audit)
     return {}
 
@@ -164,7 +182,9 @@ def release_orphan_registrations(context: Any) -> int:
     """Delete registrations older than 24 h whose invitation is still unused; the number released.
 
     Every orphan is released in its own transaction (re-checked under the locks of the invitation and the
-    principal), with the audit row last, so the audit lock is never held while rows of other users are deleted."""
+    principal), with the audit row last, so the audit lock is never held while rows of other users are deleted. A
+    registration whose record a request or a step of a job holds (`steps.lock_owner`, tried without waiting) is left to
+    the next pass."""
     now = context.clock()
     cutoff = now - timedelta(seconds=ORPHAN_SECONDS)
     with context.pool.connection() as connection:
@@ -176,6 +196,8 @@ def release_orphan_registrations(context: Any) -> int:
             if found is None:
                 continue
             user_id, kind = found
+            if not steps.lock_owner(connection, user_id, wait=False):
+                continue
             audit = AuditRow(
                 at=now,
                 actor_kind="hub",

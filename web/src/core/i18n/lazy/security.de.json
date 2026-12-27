@@ -1,6 +1,5 @@
 {
   "title": "Sicherheit",
-  "intro": "agent.dfx.swiss verschlüsselt Ihre Inhalte in diesem Browser, bevor sie Ihr Gerät verlassen. Diese Seite zeigt, welchen Build der Server ausgeliefert hat und was der Server sehen kann und was nicht.",
   "loading": "Wird geladen…",
   "unavailable": "Nicht verfügbar – das Build-Manifest konnte nicht geladen werden.",
   "build.title": "Ausgelieferter Build",
@@ -10,7 +9,6 @@
   "build.root-key": "Fingerabdruck des Plattform-Root-Schlüssels (SHA-256)",
   "build.hub-key": "Schlüssel-ID des Hubs",
   "build.mismatch": "Warnung: Das Build-Manifest nennt einen anderen Plattform-Root-Schlüssel als der Code in diesem Browser. Melden Sie sich nicht an und kontaktieren Sie den Support.",
-  "build.compare": "Der Build-Hash ist der SHA-256 von build-manifest.json, wie der Server es ausliefert, hier berechnet vom ausgelieferten Code selbst – diese Seite kann einen Build also bestätigen, ihn aber gegenüber einem unehrlichen Server nicht beweisen. Für eine unabhängige Prüfung laden Sie build-manifest.json von dieser Adresse mit einem separaten Werkzeug (zum Beispiel curl und sha256sum) und vergleichen den Hash mit dem für diese Version veröffentlichten. Jeder kann eine Version nachbauen: den Commit auschecken und npm ci und npm run build mit VITE_PLATFORM_ROOT_KEY gleich dem veröffentlichten Plattform-Root-Schlüssel ausführen; die Dateien und der Build-Hash sind byte-gleich.",
   "sees.title": "Was der Server sieht",
   "sees.body": "Um Daten zuzustellen, Rechte durchzusetzen und Zustände anzuzeigen, speichert der Hub Folgendes im Klartext:",
   "sees.ids": "IDs von Organisationen, Workgroups, Tasks, Sessions, Operationen, Geräten, Personen, Ereignissen und Whiteboard-Einträgen",

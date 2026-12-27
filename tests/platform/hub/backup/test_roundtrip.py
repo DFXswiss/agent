@@ -33,6 +33,7 @@ from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
+    "audit_count_cursor": [("(1,0)",)],
     "github_delivery_relay": [("(1,0,)",)],
     "gh_position": [
         ('(compare_pull,0,,,,f,,,,,,t,0,0,"")',),
@@ -40,6 +41,7 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
         ('(projector,0,,,,f,,,,,,t,0,0,"")',),
     ],
     "subscription_step_fill": [("(1,,,f,,,,,f,,,f,,,f)",)],
+    "org_member_span_fill": [("(1,,t,{})",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
@@ -47,7 +49,9 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
-place of its newest figures from `20261224221700_subscription_newest`)."""
+place of its newest figures from `20261224221700_subscription_newest`), the cursor of the audit's counts before the
+first row (migration `20261226113000_audit_counts`), and the finished cursor of the fill of the membership spans
+(migration `20261227003000_org_member_span_fill_seed`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
@@ -65,6 +69,23 @@ OPEN_NUMBERS = (
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
     " ORDER BY 1, 2"
 )
+
+RECOUNTED_OPERATIONS = ("operation_count", "operation_count_delta")
+"""The numbers of the operations per workgroup, hour, type, state and error code, counted again from the restored
+operations as delta rows (migration `20261226160742_operation_counts`); compared as the sum of both tables."""
+OPERATION_NUMBERS = (
+    "SELECT wg_id::text, start, type, state, error_code, sum(operations)::integer FROM (SELECT wg_id, start, type,"
+    " state, error_code, operations FROM hub.operation_count WHERE hours = 1 UNION ALL SELECT wg_id, hour, type, state,"
+    " error_code, operations FROM hub.operation_count_delta) x GROUP BY 1, 2, 3, 4, 5 HAVING sum(operations) <> 0"
+    " ORDER BY 1, 2, 3, 4, 5"
+)
+
+
+def operation_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
+    """The operations per workgroup, hour, type, state and error code of `database` (`OPERATION_NUMBERS`)."""
+    with database.admin() as connection:
+        return connection.execute(OPERATION_NUMBERS).fetchall()
+
 
 SUMMED_FIGURES = ("session_figure", "session_figure_delta")
 """The figures per session, summed again from the restored sessions, counters, charges and operations by their triggers
@@ -95,10 +116,14 @@ def open_numbers(database: HubDatabase) -> list[tuple[Any, ...]]:
 
 def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: str) -> None:
     """A restored hub holds of a table no export carries the source's open numbers for a recounted table (non-empty:
-    the estate has open sessions, one of them on a VM), the source's figures
-    per session (non-empty as well), the source's rows for a refilled table (non-empty: the estate
+    the estate has open sessions, one of them on a VM), the source's numbers of the operations and its figures per
+    session for their tables (non-empty as well), the source's rows for a refilled table (non-empty: the estate
     has a stored subscription address and a row of token use), else the seeded rows."""
-    if table in SUMMED_FIGURES:
+    if table in RECOUNTED_OPERATIONS:
+        kept = operation_numbers(source)
+        assert kept != [], table
+        assert operation_numbers(target) == kept, table
+    elif table in SUMMED_FIGURES:
         figures = figure_sums(source)
         assert any(any(row[4:]) for row in figures), table
         assert figure_sums(target) == figures, table

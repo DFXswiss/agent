@@ -57,9 +57,15 @@ Status: Accepted (2026-12-26).
    The answer is text of the image, the same for every session of its kind, and holds no platform data.
    So a runner or a hub without this change meets nothing new.
    The tool has a read limit of its own, so reading rules never costs a session its platform reads.
+   It waits at most 40 ms for the control process to say who reads and answers `unavailable` then, so the tool itself stays within 100 ms.
+   The check of the session's token comes before every tool of the server.
+   It waits for a control process that starts again, because no call of a session may be lost for a restart, and that wait is not part of the 100 ms.
 8. **A refused request says how to do it right.**
    `request_operation` answers `params_invalid` with the example of the type and `unknown_type` with the closest known types, each with the next step.
    It names no entry the session cannot read, for example one behind a switch that is off.
+   A request without usable parameters and one the runner or the hub refuses with `params_invalid` get the same help after the words of the refusal, which are never cut for it.
+   There the advice to request it again holds only unless the refusal names another step.
+   A refusal the session reads later with `get_operation`, and an operation that ends `failed`, keep the platform's words alone.
    Only the session's copy says more; the runner and the hub receive the plain error as before.
 9. **The version covers everything.**
    `harness_version` is the SHA-256 over the rules and every file of the reference, and an image without one of the directories starts no session.
@@ -68,7 +74,7 @@ Status: Accepted (2026-12-26).
     Text above it belongs into a topic or an entry, and a number follows a text that shrank by more than 1500 bytes.
     The personal rules and the organization's skills are not counted: they are not the platform's text.
 
-The sizes of this step, the most of any combination of the switches, in lines / bytes:
+The sizes of the first step, the most of any combination of the switches, in lines / bytes:
 
 | Role | Before | After |
 | --- | --- | --- |
@@ -77,6 +83,29 @@ The sizes of this step, the most of any combination of the switches, in lines / 
 | `analysis` | 1951 / 160801 | 1303 / 99779 |
 | `hosted` | 1951 / 162165 | 1407 / 111457 |
 | `orchestrator` | 1951 / 161191 | 1310 / 101423 |
+
+## Addendum: the sections for one kind of work or one role are topics (#3125)
+
+- The sections on the work VM, the dedicated Mac, the platform browser and the migrations, those of the working modes `test`, `monitor` and `coordinator`, and those of the process analysis, the hosted orchestrator and the orchestrator session of a task are topics.
+  What a session can break before it reads a topic stays in the core in one or two sentences.
+  [session-rules-mapping.md](../session-rules-mapping.md) names for every statement where it stands now, or why it was deleted; every later step extends it.
+- After the rules `agent_guest.harness.render` writes `## Topics`: one line per topic the session can read, with its `when` line, by the same filter as the answer of `get_reference`.
+  A session cannot ask for a topic it does not know, so the index is part of the prompt.
+- The three briefs at the end of the context (process analysis, hosted orchestrator, orchestrator session) are gone: the core holds a block for each of these roles, so a role is told once.
+- The line of the runner keeps naming the sections `Working mode: <name>`; the section "Working modes" of the core maps each name to its topic, and the section of `auto_merge` stays for now.
+
+The size now also counts the lines the runner adds to the context of a session, in their longest form for each session: the working modes, the rights profile, the size of the work VMs and, for a subagent, its own line.
+`tests/platform/images/test_harness_reference.py` takes them from the runner's own functions, so a longer line there counts as well.
+
+The sizes with this step, with the index and without the briefs, both columns with the lines of the runner, in lines / bytes:
+
+| Role | Before | After |
+| --- | --- | --- |
+| `main` | 1266 / 100418 | 996 / 81545 |
+| `subagent` | 1267 / 100825 | 984 / 80670 |
+| `analysis` | 1299 / 101305 | 944 / 76761 |
+| `hosted` | 1403 / 112779 | 968 / 78604 |
+| `orchestrator` | 1306 / 103132 | 967 / 78679 |
 
 ## Consequences
 

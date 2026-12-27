@@ -59,6 +59,7 @@ from agent_hub import vm_size
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.db.pool import transaction
 from agent_hub.device import runner_version
 from agent_hub.errors import HubError
@@ -353,9 +354,14 @@ STORED_SQL = (
 part one of the three partial unique indexes of the table."""
 
 
+def stored_read(device_id: UUID) -> kept.Read:
+    """The read of `compose`."""
+    return kept.Read(STORED_SQL, (device_id,))
+
+
 def compose(state: StateRequest) -> dict[str, Any]:
     """`decisions` of the device of `state` (module docstring): every registered field whose provider names a value."""
-    row = state.connection.execute(STORED_SQL, (state.device_id,)).fetchone()
+    row = next(iter(kept.rows(state.connection, stored_read(state.device_id))), None)
     if row is None:
         return {}
     rows = [(str(item[0]), item[1], int(item[2])) for item in cast(list[list[Any]], row[2])]

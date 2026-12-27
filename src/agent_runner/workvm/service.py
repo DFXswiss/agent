@@ -62,6 +62,8 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import review_records
 from agent_runner.github.app_form import TIME_RE
 from agent_runner.metrics.device import lima_home
+from agent_runner.metrics.parsers import ProbeError, parse_top_mem
+from agent_runner.metrics.probes import Tools, probe
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.queries.analysis_api import ENTITY_ID_RES
 from agent_runner.relay.grants import TOKEN_RE
@@ -84,7 +86,18 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.lima import Lima, LimaError, blocking, settled
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
-from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
+from agent_runner.workvm import (
+    accounts,
+    firewall,
+    image,
+    lifetime,
+    records,
+    resultfiles,
+    runkeep,
+    test_rule,
+    volume,
+    work_cap,
+)
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -106,6 +119,7 @@ from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
+from agent_runner.workvm.unquota import PGREP
 
 ATTRIBUTE = "_workvms"
 ABSENT_ATTRIBUTE = "_workvms_absent"
@@ -162,6 +176,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
             log=deps.log,
             policy=deps.run_files,
         ),
+        keep=runkeep.Folder(directory=resultfiles.directory(context.config.tmp_dir), log=deps.log),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -394,8 +409,9 @@ class HubLink:
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
         ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) is handed
-        on as it is, state and `held_back` alone (`manager._hub_held` keeps them), and so is the answer `placed` with
-        its placement (ML-18, `placed_source`); every other answer as its state."""
+        on as it is, state and `held_back` alone (`manager._hub_held` keeps them), and so are one that says a rollout
+        holds the device closed (`rollout`, `WorkVms._central_start`) and the answer `placed` with its placement
+        (ML-18, `placed_source`); every other answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -423,9 +439,10 @@ class HubLink:
         if state == PLACED:  # the VM is on the device the hub chose: the answer goes on with its placement (ML-18)
             return {name: result.get(name) for name in ("state", *PLACEMENT_FIELDS)}
         held = result.get("held_back")
-        if isinstance(held, Mapping):
-            return {"state": state, "held_back": held}
-        return state
+        named: dict[str, Any] = {"held_back": held} if isinstance(held, Mapping) else {}
+        if result.get("rollout") is True:
+            named["rollout"] = True
+        return {"state": state, **named} if named else state
 
     async def guest_link(self, vm: WorkVm) -> GuestGrant | None:
         """The hub's link of the work VM's guest (ML-06, `POST /v1/device/guest-links`): the stdin of `jobs.link_argv`
@@ -1170,7 +1187,7 @@ def disk_measured_of(
                 if boots:
                     starting.append((diskfit.start_gib(gib), on_work))
                 shared = None if base is None else found.get(base)
-                disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
+                disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), on_work, shared, name))
         # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
         return diskfit.figures(
             None if container is None else container[1],
@@ -1257,6 +1274,45 @@ class SlotAllocations:
                 for name, value in answers.items():
                     self.seen[(slot, name)] = (at, value)
         return len(due)
+
+
+VM_PROCESS = "com.apple.Virtua"
+"""The start of the name of the process that holds a VM's memory (`com.apple.Virtualization.VirtualMachine`): the kernel
+keeps 16 characters of a name, and which form `pgrep -l` prints is not verified on a device."""
+
+
+def _vm_pid(text: str) -> int:
+    """The one VM process in `pgrep -l` output (`<pid> <name>` per line); none or several is no answer."""
+    named = [line.strip().partition(" ") for line in text.splitlines()]
+    found = [pid for pid, _, name in named if name.strip().startswith(VM_PROCESS)]
+    if len(found) != 1 or not found[0].isdigit():
+        raise ProbeError("pgrep")
+    return int(found[0])
+
+
+def footprints_of(
+    slot_accounts: Sequence[str], tools: Tools | None = None
+) -> Callable[[Sequence[int]], Awaitable[dict[int, int]]]:
+    """`Deps.footprints_mib` with slot accounts: the physical footprint of the VM process each slot account runs, from
+    the process table (`pgrep`) and `top` of the host, so no guest has a say in it. `metrics.vm` finds the process
+    through the disk file, which the runner may not see in a slot account's home. That both commands show the processes
+    of another account to the runner is assumed for macOS, not verified on a device; a slot without exactly one VM
+    process or without a footprint, and every slot in self mode, is left out."""
+    host = tools or Tools()
+
+    async def footprints(slots: Sequence[int]) -> dict[int, int]:
+        from agent_runner.metrics.vm import top_argv  # noqa: PLC0415 - the monitoring imports the VM area
+
+        pids: dict[int, int] = {}
+        for slot in slots:
+            if slot < len(slot_accounts):
+                pid = await probe(host, (PGREP, "-l", "-u", slot_accounts[slot]), _vm_pid)
+                if pid is not None:
+                    pids[slot] = pid
+        found = (await probe(host, top_argv(list(pids.values())), parse_top_mem) if pids else None) or {}
+        return {slot: found[pid] // MIB for slot, pid in pids.items() if pid in found}
+
+    return footprints
 
 
 def slot_lima_homes(slots: Sequence[Any], home: Callable[[], str], *, self_mode: bool) -> Callable[[int], str | None]:
@@ -1492,6 +1548,7 @@ def workvms_for(context: Any) -> WorkVms | None:
             slot_allocated=allocations,
             base_of=base_names(config.vm_prefix, self_mode=config.workvm_slots_self),
         ),
+        footprints_mib=footprints_of(command.accounts),
         refresh_disk=refresh_disk,
         agent_pool_gib=functools.partial(agent_pool_gib, context),
         claim_agent_pool=functools.partial(claim_agent_pool, context),

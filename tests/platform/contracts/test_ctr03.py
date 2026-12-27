@@ -44,6 +44,7 @@ SPEC_SSE_FRAMES = (
     " pulls"  # ADR-1137 section 7: the stored pull requests of an organization's core repositories changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
+    " org"  # ADR-2813: the unique name of an organization changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -60,6 +61,8 @@ SPEC_CREDENTIAL_KINDS = (
     " cloudflare_pages"  # ADR-524 (contracts/changes/CFP-01.md)
     " telegram_bot"  # ADR-706
     " openai_api_key openai_subscription"  # the second agent program's records under CK (owner decision 2026-12-14)
+    # contracts/changes/ORCHESTRATOR-MISSION.md
+    " orchestrator_mission orchestrator_repositories orchestrator_instructions orchestrator_state"
 )
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check vnc.open mac.restore process.profile"
@@ -163,6 +166,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1316",  # P4: a device fetches the hub's notices to its sessions and reports their outcome
         "CI-LOGS",  # ADR-080 clarification of 2026-12-16: a device reads a task's ci.check events for `get_task`
         "WORK-START",  # ADR-1452 amendment of 2026-12-17: a device polls the hub's central admission of a VM start
+        "ADR-2970",  # a central executor hands over the grants it issued for placed test runs
         "ADR-1776",  # a target reports its attempt of a placed test run, a source cancels it
         "ML-18",  # a target reports a placed work VM, a source ends it (runner-host-inventory.md, second part)
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request

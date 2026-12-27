@@ -34,6 +34,7 @@ class Env:
     lines: list[str] = field(default_factory=list)
     context: Any = field(default_factory=SimpleNamespace)
     storage_key: bytes = b"k" * 32
+    desired: dict[str, Any] = field(default_factory=dict)
 
     def log(self, text: str) -> None:
         self.lines.append(text)
@@ -64,7 +65,8 @@ class Deliverer:
     def resumer(self) -> Deliverer:
         return self
 
-    async def resume(self, _session: Any) -> str:
+    async def wake(self, _session: Any, *, reason: str) -> str:
+        assert reason == records.PLATFORM_WAKE
         return self.answer
 
 

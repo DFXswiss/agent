@@ -370,7 +370,7 @@ def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
         if (spec := route_spec(route)) is not None and spec.read_cursor
     }
     assert declared == {
-        "/v1/device/pull": ("cursor",),
+        "/v1/device/pull": ("cursor", "kinds", "limit", "ref", "heads"),
         "/v1/device/github-events": ("after",),
         "/v1/scopes/{scope_id}/events": ("after",),
     }
@@ -611,3 +611,40 @@ def test_registered_api_routes_match_the_index(hub_config: HubConfig) -> None:
                 found += 1
     assert found >= 2
     assert outside >= 1
+
+
+def test_a_repeat_of_a_recorded_read_is_counted_from_memory(hub_pool: ConnectionPool[Any]) -> None:
+    """ADR-1191: `repeated` counts a repeat like `admit`, and says False - counting nothing - for every read `admit` has
+    to record: a new key, a window whose first row is not stored, one that is over."""
+    now = [0.0]
+    log = ReadLog(hub_pool, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
+    row = AuditRow(at=FIXED_NOW, actor_kind="user", actor_id=uuid7(), action="read.org", result="ok")
+    assert not log.repeated(row)
+    assert log.sizes() == (0, 0)
+    log.admit(row)
+    assert log.repeated(row)
+    assert log.repeated(row)
+    assert not log.repeated(row, "another query")
+    [window] = log._open.values()
+    assert window.repeats == 2
+    window.stored.clear()
+    assert not log.repeated(row)
+    window.stored.set()
+    now[0] = log.window
+    assert not log.repeated(row)
+    assert window.repeats == 2
+    log.flush()
+    with hub_pool.connection() as connection:
+        rows = [stored.row for stored in read_audit(connection)]
+    assert [(item.action, item.detail.get("repeats")) for item in rows] == [("read.org", None), ("audit.repeat", 2)]
+
+
+def test_a_repeated_read_over_http_takes_no_worker_thread(reads: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, org = reads.browser(), uuid7()
+    assert client.get(f"/v1/test/orgs/{org}").status_code == 200
+
+    def refused(self: ReadLog, row: AuditRow, query: str = "") -> None:
+        raise AssertionError("a repeat was handed to a worker thread")
+
+    monkeypatch.setattr(ReadLog, "admit", refused)
+    assert client.get(f"/v1/test/orgs/{org}").status_code == 200

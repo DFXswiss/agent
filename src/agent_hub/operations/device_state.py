@@ -138,4 +138,6 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(("limits", "remote_children", "refused_children"), provide)
+SECTION = Section(
+    ("limits", "remote_children", "refused_children"), provide, lambda r: (remote.listing_read(r.device_id, r.now),)
+)

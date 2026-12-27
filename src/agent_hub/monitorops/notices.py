@@ -70,6 +70,7 @@ from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.audit.chain import ACTING_AGENT, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.monitorops import messages
 from agent_hub.sessions.derive import FINAL
@@ -147,12 +148,16 @@ _WATCHED = (
 )
 
 
-def watched(connection: Connection, device: UUID, wgs: list[str], live: list[str]) -> list[dict[str, Any]]:
+def watched_read(device: UUID, wgs: list[str], live: list[str]) -> Read:
+    """The read of `watched`."""
+    return Read(_WATCHED, (wgs, device, live, wgs, device, live, LIST_MAX))
+
+
+def watched(rows: list[Any]) -> list[dict[str, Any]]:
     """The turns whose end the device is to report, oldest first (module docstring): `{task_id, kind, ref}`, `kind`
     `wake` (`ref` the wake) or `asked` (`ref` the orchestrator's prompt), of tasks of the workgroups `wgs`, each only
     while the session it went to is in a state of `live` on the device (a watch of a session that ended is closed by
     `close_ended`, so it never holds a place of the list)."""
-    rows = connection.execute(_WATCHED, (wgs, device, live, wgs, device, live, LIST_MAX)).fetchall()
     return [{"task_id": str(task), "kind": kind, "ref": str(ref)} for task, kind, ref in rows]
 
 
@@ -297,7 +302,7 @@ def listed(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     owners = connection.execute(_ON_DEVICE, (device,)).fetchall()
     found: list[dict[str, Any]] = []
     for (owner,) in owners:
-        session = _serving(connection, owner)
+        session = serving_owner(connection, owner)
         if session is None or session[1] != device:
             continue
         rows = connection.execute(_NEWEST_PER_TASK, (owner, LIST_MAX)).fetchall()
@@ -316,13 +321,13 @@ def serving_of(connection: Connection, notice: UUID) -> tuple[UUID, UUID] | None
     (None while the owner's orchestrator is not live, or for an unknown ID)."""
     found = connection.execute("SELECT owner_id FROM hub.monitor_notice WHERE id = %s", (notice,)).fetchone()
     owner = found[0] if found is not None else messages.orchestrator_owner(connection, notice)
-    return None if owner is None else _serving(connection, owner)
+    return None if owner is None else serving_owner(connection, owner)
 
 
 def owner_devices(connection: Connection, owner: UUID) -> list[UUID]:
     """The device that is to hand the owner's notices and dead-man messages now (none while the owner's orchestrator
     is not live)."""
-    serving = _serving(connection, owner)
+    serving = serving_owner(connection, owner)
     return [] if serving is None else [serving[1]]
 
 
@@ -332,7 +337,7 @@ def devices_of(connection: Connection, notice: UUID) -> list[UUID]:
     return [] if serving is None else [serving[1]]
 
 
-def _serving(connection: Connection, owner: UUID) -> tuple[UUID, UUID] | None:
+def serving_owner(connection: Connection, owner: UUID) -> tuple[UUID, UUID] | None:
     """The owner's hosted orchestrator's newest main session and its device while it is live."""
     newest = hosted.newest_main(connection, owner)
     if newest is None or newest[1] is None:

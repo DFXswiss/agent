@@ -21,11 +21,19 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"). A new row starts with `seq` 1 and `since` = the task's last state change;
+   agent (HOT-53, "Finished today"). A new row starts with `seq` 1 and `since` = the task's last state change, of an
+   open step (rule 1a) the time the step was captured, so a record that is derived again keeps the step's age. `need`
+   is what the agent on an open step waits for (rule 1a); it is never served, and its start counts as an occasion
+   (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
+   A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
+   the step was recorded, gets no second one;
+5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
+   watch it (`agent_hub.orchestration.events`), in the same transaction and after the attention rows; a `need` that
+   starts is such an event as well.
 
 `refresh_all(connection, task_ids, now, effects)` does the same for several tasks with each step once for all of them
 (ADR-1191: a request that ends the work of many tasks, `agent_hub.tasks.completion.report`): the audit lock once, the
@@ -35,7 +43,7 @@ frames and signals in that order. `refresh` is `refresh_all` of one task.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -68,6 +76,8 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
+from agent_hub.operations.types import PERSON_REQUEST
+from agent_hub.orchestration import events
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -96,7 +106,7 @@ ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
-    " wait_until"
+    " wait_until, need"
 )
 
 
@@ -116,16 +126,19 @@ class Stored:
     subagents_total: int
     subagents_active: int
     wait_until: datetime | None = None
+    need: str | None = None
 
 
 @dataclass(frozen=True)
 class Read:
-    """What `read_inputs_all` found for a task: the derivation inputs, the counters and the task's last state change."""
+    """What `read_inputs_all` found for a task: the derivation inputs, the counters, the task's last state change and,
+    of an open step (rule 1a), the time it was captured."""
 
     inputs: Inputs
     subagents_total: int
     subagents_active: int
     state_at: datetime
+    captured_at: datetime | None = None
 
 
 # The lookups of one task's or session's rows below are correlated subqueries: the planner estimates their rows from the
@@ -187,7 +200,11 @@ _INPUTS = (
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
-    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL)"
+    " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
+    # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
+    # `hub.operation`); one nobody is assigned to any more waits for its owner
+    " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -321,12 +338,14 @@ def read_inputs_all(
     now: datetime,
     *,
     rows: Sequence[tuple[Any, ...]] | None = None,
+    pull_known: Mapping[UUID, str] | None = None,
 ) -> dict[UUID, Read]:
     """The inputs of the derivation of known tasks (at least one, each with its task row), by task: each query once
     for all of them (ADR-1191). The queries that follow the first one need only its rows: they go out together and
     are read after the last one is sent, so in a pipeline (`agent_hub.tasks.completion.report`) they cost one wait
     instead of up to five. `rows`: the answer of the first query (`_inputs_query`) for these tasks that the caller read
-    already (`refresh_all`, sent with the lock of the records)."""
+    already (`refresh_all`, sent with the lock of the records). `pull_known`: what a read of every link of a task just
+    found its pull requests lack (`agent_hub.attention.pulls.lacks_sent`, `known`)."""
     ordered = list(task_ids)
     found_rows = connection.execute(*_inputs_query(ordered, now)).fetchall() if rows is None else rows
     rows_by_task = {cast(UUID, row[0]): tuple(row[1:]) for row in found_rows}
@@ -366,6 +385,7 @@ def read_inputs_all(
         connection,
         [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle" and rows_by_task[task_id][19]],
         now,
+        known=pull_known,
     )
     # every statement is sent: their answers are read in the order they went out
     for row in [] if turns_sent is None else turns_sent.fetchall():
@@ -444,7 +464,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits = row[25:27]
+    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -464,6 +484,7 @@ def _read(
         credit_exhausted=credit_exhausted,
         main_held=held,
         assigned_to=assigned_to,
+        step_of=step_of,
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
@@ -472,7 +493,7 @@ def _read(
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
     )
-    return Read(inputs, int(total), int(active), state_at)
+    return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
 
 def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetime) -> Callable[[], set[UUID]]:
@@ -519,16 +540,16 @@ def _lock(
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
     """The record to store (module docstring, step 3)."""
     if new:
-        seq, since = 1, read.state_at
+        step = derived.category in OCCASIONS and read.captured_at is not None
+        seq, since = 1, cast(datetime, read.captured_at) if step else read.state_at
     elif derived.category != current.category:
         seq, since = current.seq + 1, now
     elif derived.category == DONE and derived.reason != current.reason:
         # `done/idle` becomes `done/closed` (or back): "Finished today" counts the close, by whoever booked it (HOT-53)
         seq, since = current.seq, now
-    elif derived.category in OCCASIONS and (derived.reason, derived.ref_kind, derived.ref_id) != (
-        current.reason,
-        current.ref_kind,
-        current.ref_id,
+    elif derived.category in OCCASIONS and (
+        (derived.reason, derived.ref_kind, derived.ref_id) != (current.reason, current.ref_kind, current.ref_id)
+        or derived.need not in (None, current.need)
     ):
         seq, since = current.seq + 1, current.since
     else:
@@ -546,7 +567,19 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         read.subagents_total,
         read.subagents_active,
         derived.wait_until,
+        derived.need,
     )
+
+
+def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
+    """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
+    entered it or its ref changed, and the need of an agent on an open step when that starts."""
+    if stored.category not in OCCASIONS:
+        return []
+    own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
+    entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
+    started = [] if stored.need is None or stored.need == current.need else [stored.need]
+    return [stored.reason, *started] if entered else started
 
 
 def row_json(connection: Connection, task_id: UUID | str) -> dict[str, Any] | None:
@@ -597,20 +630,27 @@ def announce(connection: Connection, task_id: UUID | str, now: datetime, effects
         effects.org_frame(found[0], FRAME, row_json(connection, task_id) or {}, wg_id=found[1])
 
 
-def refresh(connection: Connection, task_id: UUID | str, now: datetime, effects: Effects) -> bool:
+def refresh(
+    connection: Connection,
+    task_id: UUID | str,
+    now: datetime,
+    effects: Effects,
+    *,
+    pull_known: Mapping[UUID, str] | None = None,
+) -> bool:
     """Derive and store the record of a task in the caller's transaction (module docstring); whether it changed
     (`refresh_all` of the one task)."""
-    return bool(refresh_all(connection, [task_id], now, effects))
+    return bool(refresh_all(connection, [task_id], now, effects, pull_known=pull_known))
 
 
 _WRITE_ALL = (
     "UPDATE hub.task_attention a SET category = k.category, reason = k.reason, ref_kind = k.ref_kind,"
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"
-    " subagents_active = k.subagents_active, wait_until = k.wait_until,"
+    " subagents_active = k.subagents_active, wait_until = k.wait_until, need = k.need,"
     " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::text[], %b::uuid[], %b::timestamptz[], %b::int[], %b::int[],"
-    " %b::int[], %b::timestamptz[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total,"
-    " subagents_active, wait_until) WHERE a.task_id = k.task_id RETURNING " + ROW_COLUMNS
+    " %b::int[], %b::timestamptz[], %b::text[]) AS k(task_id, category, reason, ref_kind, ref_id, since, seq,"
+    " subagents_total, subagents_active, wait_until, need) WHERE a.task_id = k.task_id RETURNING " + ROW_COLUMNS
 )
 """The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
 statement reads them back (ADR-1191)."""
@@ -623,12 +663,13 @@ def refresh_all(
     effects: Effects,
     *,
     closed: bool = False,
+    pull_known: Mapping[UUID, str] | None = None,
 ) -> set[UUID]:
     """Derive and store the records of tasks in the caller's transaction (module docstring), each step once for all of
     them (ADR-1191): the rows locked in the order of their task IDs, the inputs read, the changed records written and
     read back together; the frames and signals in the order of the task IDs. The tasks whose record changed.
     `closed`: the caller closed the tasks in this transaction (`agent_hub.tasks.completion`), so their inputs are read
-    as `read_closed_all` reads them."""
+    as `read_closed_all` reads them. `pull_known`: as `read_inputs_all` takes it."""
     ids = sorted(set(_ids(task_ids)))
     # the inputs of the derivation - of a closed task `_CLOSED_INPUTS` - are read with the lock of the records, in the
     # same wait
@@ -639,7 +680,7 @@ def refresh_all(
     if closed:
         reads = read_closed_all(connection, list(locked), now, rows=inputs)
     else:
-        reads = read_inputs_all(connection, list(locked), now, rows=inputs)
+        reads = read_inputs_all(connection, list(locked), now, rows=inputs, pull_known=pull_known)
     changed: dict[UUID, tuple[Stored, Stored, bool, Read]] = {}
     for task_id, (current, new) in locked.items():
         read = reads[task_id]  # known: the attention row was inserted from the task row
@@ -659,6 +700,7 @@ def refresh_all(
         "subagents_total",
         "subagents_active",
         "wait_until",
+        "need",
     )
     found = connection.execute(
         _WRITE_ALL,
@@ -669,11 +711,16 @@ def refresh_all(
         ),
     ).fetchall()
     records = {cast(UUID, row[0]): attention_json(row) for row in found}
+    woken: list[tuple[UUID, str]] = []
     for task_id, (current, stored, new, read) in changed.items():
         effects.org_frame(stored.org_id, FRAME, records.get(task_id) or {}, wg_id=stored.wg_id)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
         fresh = not new or stored.since >= now
-        if stored.category in OCCASIONS and fresh and (new or stored.seq != current.seq):
+        event = events.kind_of(stored.category, stored.reason)
+        before = None if new else events.kind_of(current.category, current.reason)
+        if event is not None and fresh and (stored.seq != current.seq or event != before):
+            woken.append((task_id, event))
+        for reason in _occasions(current, stored, new) if fresh else []:
             effects.signal(
                 SIGNAL,
                 task_id=task_id,
@@ -681,8 +728,9 @@ def refresh_all(
                 wg_id=stored.wg_id,
                 owner_id=stored.owner_id,
                 category=stored.category,
-                reason=stored.reason,
+                reason=reason,
                 seq=stored.seq,
                 task_state=read.inputs.task_state,
             )
+    events.record(connection, woken, now)
     return set(changed)

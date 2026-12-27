@@ -457,7 +457,9 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: only the user's own identity holds it (a browser
 session, or the agent tool that signs with the user's identity, ADR-106 section 1); an agent with its own identity -
-also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39).
+also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39),
+unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a).
+`POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -493,6 +495,17 @@ A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
 What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
 There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
+
+**The passes of the hosted orchestrator** (ADR-2807, `agent_hub.orchestration.passes`, `contracts/changes/ORCHESTRATOR-PASSES.md`).
+The platform starts them itself: 10 minutes after the last one while a watched task works, else 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+Both begin only once the user watches at least one task: without one there is no pass, and `mission passes show` names the reason `no_watched_task`.
+The schedule and the events lie in the hub's database, so a pause, a move, a release or a replaced session loses nothing; the job `orchestration.sweep` looks every 15 seconds.
+Only the holder of the claim runs passes: a pass takes or renews the claim for the hosted orchestrator, and none is ordered while a local orchestrator holds it.
+An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
+The prompt is fixed text of the platform with task IDs and event kinds.
+The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
+A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
+An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
@@ -589,7 +602,10 @@ Other writes name nothing beyond the `request_id` every device
 request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
-Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<unique name or org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+The link carries the organization's unique name where one is set (ADR-2813) and its ID otherwise; both lead to the page.
+The name comes from `GET /v1/me` (`Account.unique_name`), read at most once per command, never per row or per poll.
+When the names cannot be read (a refusal, the rate limit, a hub from before the names), the link carries the ID and the command goes on.
 These are the answers of every `task` command about one task, also its queue, operations, links, modes, history, watchers, work logs, pins, handling, identity, model, profile, verdicts, charges and usage, and every task row of `task list`, `task overview`, `task search`, `task children`, `task view apply` and `task import`.
 So are the answers of `monitor`, `whiteboard` on a task, `session starts`, `browser`, `test`, the work VM and Mac answers of a session, `window new|open|log`, `agents list|show|rename` and `pr list|show|link|unlink|who|responsible|auto-merge`.
 So are `task transitions|move`, `milestone show|link-task|unlink-task`, every row of a task in `notifications list` and `audit`, the task of a pull request of `repo overview` and every session of a task the user reads in `subscriptions usage`; `optimize adopt` names its analysis task's link as `analysis_url`.
@@ -632,8 +648,9 @@ commands and options as `agent-platform <group> --help` lists them):
     Without `--return-code`: polls every 2 s for at most `--timeout` (default 120, max 600) and returns `"state":"waiting"` or `"state":"confirmed"` (next: ask the user for the code the page shows).
     With `--return-code`: fetches and opens the handover, checks the code, only then claims, stores the state and returns like `pair`; a pairing started without `--replace` that finds a pairing stored here meanwhile (the person confirmed it; the agent stored before stays active until it is revoked, ADR-432) is stored and journaled with a fixed reason (ADR-082 §9.14).
     Expired: `pairing_timeout`; a handover that does not open or a wrong code: `pairing_failed`
-- Command: `status`
-  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices
+- Command: `status [--steps]`
+  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices.
+    `--steps` lists the user's open steps across all their tasks instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
     the listener answers on `127.0.0.1` and `::1`), `http://127.0.0.1:<free port>` for Google and any other provider; the listener is the pairing's (`pairing.serve_loopback`, loopback only, every connection bounded by the time left); the provider's page opened like `pair` (`AGENT_PLATFORM_BROWSER`) and printed on stderr, at most 300 s;
@@ -656,8 +673,10 @@ commands and options as `agent-platform <group> --help` lists them):
     A setup token names no account at the profile endpoint, so its record carries no address (`email` null): the web shows no address and no placeholder for it (an address is never taken from another record), and the tool's JSON shows `email` and `email_text` null
 - Command: `subscriptions list|add|login|rename|note|use|logout|remove`, `subscriptions add [--mailbox-host --mailbox-port --mailbox-user --mailbox-email --mailbox-password-stdin] [--org …] [--register-name --birth-date --consent …]`, `subscriptions add-many --file F|-`, `subscriptions mailbox --id (… | --clear | --check)`,
   `subscriptions mailbox --from-kas (--id | --all-missing) [--dry-run] [--org] [--device] [--wait]`, `subscriptions check --request [--out FILE] [--click X,Y | --relay]`, `subscriptions usage [--period five_hour|week|range] [--since] [--until] [--session] [--task]`, `subscriptions summary [--fable] [--sort name|least-free|usable-again]`,
-  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (SUB-COURSE-PAGED: it follows the pages of the hub's course to the last and prints the course of every subscription then, with `note` while the hub still prepares it, SUB-COURSE-PREPARED;
-  a course the hub starts again more than three times in a row ends as `hub_refused` with `course_changing`), `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
+  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (it prints the course of every subscription, which it orders and fetches as `subscriptions summary` does, SUB-SUMMARY-ORDER, with `note` while the hub still prepares it, SUB-COURSE-PREPARED;
+  an older hub sends the course in pages, which the tool still follows, and one that starts it again more than three times in a row ends as `hub_refused` with `course_changing`;
+  `list`, `summary` and `history` end as `hub_refused` with `summary_waiting` when the hub has not made the figures within a minute),
+  `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
   ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
@@ -763,7 +782,8 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `vnc (--login R | --session S | --task T) [--wait S]`
   - Effect: ADR-106: the user takes over the screen of a check for humans (a login's sandbox) or of an open platform browser: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool with the port only (Screen Sharing on macOS with `open vnc://127.0.0.1:<port>`, else `vncviewer`;
     the one-time password on stderr for the person, never in another program's arguments), only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
-    Only the user's own identity (`invalid_argument` `human_only` otherwise); no link to click
+    Only the user's own identity takes a screen over.
+    A tool with an identity of its own (every pairing since ADR-082) opens for `--session` and `--task` the page of the session's browser in the person's web browser, where the person presses "Bildschirm übernehmen" (`opened: web_page`, `url`; ADR-106 section 3a); `--login` and `--mac` are `invalid_argument` `human_only` for it
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
     `--subagent-model` is the model of the person's subagents (ADR-1032, `settings.subagent_model_id`): a child session a main agent starts without naming a model runs it, before the task's model - `default` clears it (like the main agent), without the option the body names no such field and the hub keeps the stored one,
@@ -785,6 +805,11 @@ commands and options as `agent-platform <group> --help` lists them):
     `rename` (admins) writes a new `org.profile` and, in the same request, a `wg.profile` naming the default workgroup alike while its name still follows the organization's (the old org name, "Default" or "Standard"; a name chosen on purpose stays);
     `org show` by an admin writes the names of the default workgroup and the private organization once (a default workgroup still called "Default"/"Standard" is named like the organization;
     for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view never fails on it)
+- Command: `org unique-name --org [--set NAME | --clear]` (ADR-2813)
+  - Effect: the organization's unique name in its links (`agent_platform.orguniquename`): without an option its entry of `GET /v1/me` as `unique_name`, `former_names` and `address`; `--set` and `--clear` (admins) send `PUT /v1/orgs/{org}/unique-name` and answer the state after it.
+    The hub decides the form and who may hold a name: `params_invalid` at `/unique_name` is `invalid_argument` `unique_name_invalid`, `409 conflict` is `hub_refused` with `reason` `name_taken` or `names_limit`, `403` is `not_admin`; a hub from before the names is `hub_outdated` with nothing sent.
+    The help says that the unique name is part of addresses and readable by the platform, unlike the encrypted display name; `org list`, `org show` and `status` show `unique_name` and `former_names` too.
+    `--org` takes the ID alone, in this command as in every other.
 - Command: `member list|role|remove --org`
   - Effect: the members with their role and access (explicit, or `inherited` as an admin, ADR-058); role changes and removal with the key rotation that follows
 - Command: `wg list|create|rename|grant|ungrant|archive|settings`, `wg placement [--auto] [--vm-per-task on|off]`, `task create [--device <id> [--vm <id>]|--auto]`, `wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`, `repos list|allow|disallow --wg`
@@ -820,7 +845,8 @@ commands and options as `agent-platform <group> --help` lists them):
     slot = the window), starts the person's `ssh` against a loopback port joined with the hub's tunnel and gives this terminal to it - for a device that announced `terminal.files` through a pseudo terminal of the window that passes the keys on and looks at them only for a file dragged in or an image pasted with Ctrl+V (`windowfiles`, `ptyrelay`;
     ADR-544 section "Files into the window"): such a file is uploaded as a prompt attachment of the task's workgroup (`task:write`, the limits of `task prompt --file`), named in a follow-up `{session, files}` of the window's `terminal.attach` request, and the pane gets its path in the VM;
     a refusal is one line on the terminal's last row: `Ctrl-b d` ends the window, a broken connection is made again by itself, an ended pane waits for the task's next session; a reader watches (`tmux attach -r`); without a terminal a Terminal window runs `open`, and without Terminal the command is named (`opened: none`);
-    `url <link>` is what the handler runs for a link of the button: it takes only `dfx-agent://open?task=<task>&session=<session>` with two UUIDv7 (anything else `invalid_argument` `link_invalid`, nothing run), asks the hub nothing and opens a Terminal window with `window open <task> --session <session>`;
+    `url <link>` is what the handler runs for a link of the button: it takes only `dfx-agent://open?task=<task>&session=<session>` with two UUIDv7, or the screen link below (anything else `invalid_argument` `link_invalid`, nothing run), asks the hub nothing and opens a Terminal window with `window open <task> --session <session>`;
+    for the link of the button "Bildschirm übernehmen", `dfx-agent://screen?request=<request>&pass=<pass>&key=<key>` (ADR-106 section 3a), it opens the client end `GET /v1/vnc/{request}`, signed with its own key and with the person's one-time pass, and Screen Sharing on a loopback port, and the person types the one-time password of the page there;
     `log <task>` prints the task's text log from its beginning and live (`task follow`, control characters removed, times in the computer's local time) and its situation in words.
     Errors `ssh_missing`, `install_failed` (the handler, see above), `terminal_refused` (`osascript` failed, mostly a refused macOS question whether the program may control Terminal; the handler's applet then shows an alert)
 - Command: `credentials list|set-api-key|set-mailbox|set-kas|show-kas|reveal-kas|move-kas|delete-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `program login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
@@ -902,6 +928,16 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `rules show|set|clear|sync`
   - Effect: the personal rules (ADR-344): `show` the stored text and version (`unverifiable` with a code when the record does not open; `author_not_writer` with the `next` of `credentials list` when another author wrote it, ADR-082 §9.14), `set` stores Markdown from stdin (`invalid_argument`, reason `rules_invalid`, outside the contract), `clear` deletes them;
     `set`, `clear` and `sync` keep `~/.claude/rules/agent-dfx-swiss.md` (or `$CLAUDE_CONFIG_DIR/rules/`) in line for the Claude Code sessions of this computer, `claude watch` runs `sync` every round
+- Command: `mission show [--doc] [--json]`, `mission set --doc (--text|--file) [--base-version --base-record]`, `mission repositories add|remove --repo`, `mission instructions add --text [--date]`, `mission history [--doc] [--before]`
+  - Effect: the mission every orchestrator of the user shares, local and hosted: four documents, `mission` (text), `repositories` (`owner/name`), `instructions` (the user's standing instructions in the user's own words, each with its date) and `state` (what the next pass needs), each one credential record `orchestrator_<doc>` sealed under the user's `CK` (04-crypto.md §4.4);
+    `show` answers `documents`, each with `status`, `version`, `record` (the ID of its credential record), `written_at`, `author` and its content: `default` (nothing stored: version 0 and, for `mission`, the general text the repository ships), `stored`, or `unverifiable` with the `code` of `rules show`, which hides no other document
+    (`header_invalid`: the signed header names another kind than the one asked for; `read_record` opens no such record of any kind, and nothing is written on it);
+    `set` replaces a document and names the version and the record it is based on: without `--base-version` and `--base-record` only a document nobody stored (`invalid_argument`, reason `mission_base_missing`), with another version or record than the present one it changes nothing (`mission_base_stale`),
+    both with the present `version` and `record`, also when another orchestrator writes at the same moment or the document was deleted and created again;
+    a content outside the contract is `mission_invalid`, one above 65 520 bytes, or an input of more than 1 048 576 characters on stdin or in a file, `mission_size` (it is never cut), a file that is no UTF-8 text `mission_file`;
+    `add` and `remove` change the stored list, make the same change again on a version written meanwhile, write nothing when nothing changes (`record` null while nothing is stored), and refuse a stored list that does not open (`record_unreadable`);
+    `history` lists who wrote which version when from the account audit (`GET /v1/me/audit?credential=`), never the content, no version a rotation of `CK` made and none from before a deletion;
+    the session of a task gets `orchestrator_only`
 - Command: `github accounts`, `github connect --org|--identity|--signing-key`, `github connect --org --app-id --private-key [--client-id] [--installation] [--identity]`, `github primary|remove --identity`, `github default set --org|--wg`, `task create --github-identity`, `task github-identity` (KOR-47, ADR-078)
   - Effect: the GitHub identities like the web client: own accounts opened and checked on this computer, company accounts by metadata only (no client opens them, KM-35) - one whose newest version a revoked agent wrote carries `code` `author_not_writer` and `next` the reconnect into the same record (ADR-082 §9.14):
     `github connect --org <org> --app-id <app_id> --private-key <file> --identity <id>` for a GitHub App (ADR-681), `github connect --org <org> --identity <id>` for any other company record (only the operator's account can still be one);
@@ -1008,7 +1044,8 @@ commands and options as `agent-platform <group> --help` lists them):
     a session that holds its prompts on purpose (its `state_reason` `credit_exhausted` or `budget_exceeded`,
     a wait or hold the task's attention record names with the reason `quota_wait`, `quota_choice`, `urgency_hold` or `credit_empty` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
     or the task's `urgency_hold` naming the session,
-    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`;
+    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
+    and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26), else `task_running`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
@@ -1042,6 +1079,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `todo list` reads a to-do of origin `order` only from the event its `text_event_id` names (the hub's answer of every to-do, DFXswiss/agent#2412), with the to-do's `ref` and its `created_by` as author; an event that does not open, or an answer without `text_event_id`, gives no text, never another event.
 - Command: `task list|create|prompt|show|follow|close|operations|overview|charges|usage|github-identity|model-consent`, `task overview|list --order tokens|value|core_time|memory_peak|runtime|equivalent`
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs and jobs with their waiting and run time from the task's sealed events (`machines`;
+    since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the runtime of the work VMs is the measured one, and `machines` names the test runs alone;
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
@@ -1067,6 +1105,8 @@ commands and options as `agent-platform <group> --help` lists them):
     `model-consent`: the task may continue on DFX access while its owner's own subscription is used up (`POST /v1/tasks/{task}/model-consent`, the card `quota_choice`, ADR-081 §5)
 - Command: `mission claim take|renew|handover|release|show [--minutes] [--to] [--to-agent]`, `mission lead set|handover|end|list (--task <task_id>|--pr <owner>/<name>#<n>) [--until|--hours] [--to] [--to-agent] [--force]`, `mission watch add|remove|list [--task <task_id>]` **(ADR-2807)**
   - Effect: who runs the passes of the user's orchestrators, who leads which task or pull request until when, and which tasks the passes watch (`agent_platform.missionclaim`); `--as <name>` on every command, or `AGENT_PLATFORM_LEAD`, names this session among them; a refusal is `hub_refused` with `reason`, `holder` and `until`
+- Command: `mission passes show|pause|resume` **(ADR-2807)**
+  - Effect: the state of the passes the platform starts for the hosted orchestrator, why they stand still and until when, the last and the next one; pauses and resumes them (`agent_platform.missionclaim`)
 - Command: `pr list --wg|--task|--org [--all] [--no-status] [--fresh] [--by-person]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
   the responsible task - the one whose session created or adopted it, else a device's link, else a person's link - with number, title and link, and the responsible person - its assignee, else who opened it, the first signed `task.meta` author that is a person or an agent account resolved to its person, else `person_error` instead of an unknown person - and the other tasks below it,
   from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway]` (KOR-48, ADR-084), `pr auto-fix <url> [on|off] [--wg]` (ADR-1088),
@@ -1663,7 +1703,7 @@ The page shows the orchestrator's state as the hub computes it (ADR-320 §1a:
    `claim_missing` (the agent is active and the session's device measured its claim missing in the session's VM after
    a move to another VM; the hub orders the restore, ADR-320 §4) the page **starts no pairing**: it follows the status
    until it is `running`, `connecting` without that reason (the hub revoked the agent - its claim was lost, or the
-   restore passed the hub's bound - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
+   restore passed the hub's bound, reason `claim_lost` - and step 4 runs as usual), another phase, or a start's time passed (shown as held,
    followed live).
 4. Unless the session's agent is active, the steps of §11 run without the dialog: request, keys, the browser's checks
    (private organization, `fp`, `device_sig` under the device key of the verified platform log), the confirmation and
@@ -1697,7 +1737,7 @@ The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
 It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
 The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
 `tests/platform/hub/agents/test_local_hosted_parity.py` fails on every new difference between the two sides (gap G6).
-The harness block "Hosted orchestrator" names the fixed instructions.
+The rules of the role `hosted` (`05-runner.md` §8) and the topic `hosted-orchestrator` hold the fixed instructions.
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`

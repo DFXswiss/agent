@@ -24,6 +24,9 @@ The same kind carries the restart prompt of a monitor session the hub placed aft
 stable `prompt_id`, after the orchestrator notices; its outcome is taken there (`outcome` dispatches on the key).
 Every runner of ADR-1316 P4 hands both to `session_id` like any notice of this kind, so ADR-1495 needs no runner
 change.
+
+For the same reason the passes of the hosted orchestrator (`agent_hub.orchestration.delivery`) go out with this kind,
+each as a prompt of its own.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from uuid import UUID
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.monitorops import messages, notices
+from agent_hub.orchestration import delivery
 
 KIND = "monitor"
 PROMPT_KIND = "monitor.notice"
@@ -86,13 +90,16 @@ def prompt(items: list[dict[str, Any]]) -> str:
     return f"{len(items)} monitor tasks have reports:\n{lines}\n{RULE}"
 
 
-def listed(connection: notices.Connection, device: UUID, limit: int = notices.LIST_MAX) -> list[dict[str, Any]]:
+def listed(
+    connection: notices.Connection, device: UUID, now: datetime, limit: int = notices.LIST_MAX
+) -> list[dict[str, Any]]:
     """The device's monitor notices as notices of the route: one per orchestrator session, keyed by its newest listed
     notice (module docstring), then the restart prompts of monitor sessions live on the device in the room left of
-    `limit` (`agent_hub.monitorops.messages.restart_listed`, ADR-1495)."""
+    `limit` (`agent_hub.monitorops.messages.restart_listed`, ADR-1495), then the passes of the hosted orchestrators
+    (`agent_hub.orchestration.delivery`) in the room left after both."""
     found = _orchestrator_listed(connection, device)
-    restarts = messages.restart_listed(connection, device, limit - len(found))
-    return [*found, *({**item, "kind": KIND} for item in restarts)]
+    found += [{**item, "kind": KIND} for item in messages.restart_listed(connection, device, limit - len(found))]
+    return [*found, *delivery.listed(connection, device, limit - len(found), now)]
 
 
 def _orchestrator_listed(connection: notices.Connection, device: UUID) -> list[dict[str, Any]]:
@@ -129,9 +136,12 @@ def outcome(
     """The device's outcome of the prompt keyed `key` for the orchestrator session `session` (module docstring); `404
     not_found` for a notice or dead-man message no live orchestrator session of the calling device takes now, and as
     `notices.delivered`. A restart prompt (`agent_hub.monitorops.messages.is_restart`) takes its outcome there
-    (`restart_outcome`)."""
+    (`restart_outcome`), a pass of the hosted orchestrator in `agent_hub.orchestration.delivery`."""
     if messages.is_restart(connection, key):
         return messages.restart_outcome(connection, device, key, outcome, session=session, covers=covers, now=now)
+    user = delivery.user_of(connection, key)
+    if user is not None:
+        return delivery.outcome(connection, device, user, key, outcome, session, now)
     serving = notices.serving_of(connection, key)
     if serving is None or serving != (session, device):
         raise HubError("not_found")  # a notice of another device or session, or one no orchestrator can take now

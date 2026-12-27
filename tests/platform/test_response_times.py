@@ -342,6 +342,100 @@ def test_a_measurement_within_the_bound_takes_the_time_back(tmp_path: Path, ms: 
     assert text == held
 
 
+REAL = "2026-12-24T08:58:05.583Z"
+"""When production measured its value in the tests of `--keep-production`."""
+
+
+def night(tmp_path: Path, row: str, ms: str) -> tuple[int, str]:
+    """Enter `ms` of a test VM for an endpoint whose value in production is 337.3 ms and whose row is `row`."""
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + row, encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(
+        f"endpoint,duration_ms,measured_at\nGET /v1/me,337.3,{REAL}\n", encoding="utf-8"
+    )
+    lines = line("2026-12-26T09:00:00Z", "GET", "/v1/me", ms) + line("2026-12-26T09:00:00Z", "GET", "/v1/a", "3.0")
+    code = times.main(["--file", str(path), "--keep-production"], stdin=io.StringIO(lines))
+    return code, path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("ms", ["6.9", "128.7", "337.3"])
+@pytest.mark.parametrize(
+    "row",
+    [
+        f"GET /v1/me,337.3,{REAL},{UNTIL}\n",
+        f"GET /v1/me,337.3,{REAL},\n",
+        f"GET /v1/me,337.3,{REAL},2026-12-25T00:00:00Z\n",  # its time is over
+        f"GET /v1/me,400.0,2026-12-26T01:00:00.000Z,{UNTIL}\n",  # a slower value of an earlier night
+        "GET /v1/me,400.0,2026-12-26T01:00:00.000Z,\n",  # the same, not ignored
+    ],
+)
+def test_a_faster_test_value_never_replaces_a_slow_one_of_production(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], row: str, ms: str
+) -> None:
+    code, text = night(tmp_path, row, ms)
+    assert code == 0
+    assert text == HEADER + "GET /v1/a,3.0,2026-12-26T09:00:00.000Z,\n\n" + row
+    held = row.split(",")[1]
+    assert capsys.readouterr().out == f"production value kept: GET /v1/me: {held} ms, test VM {ms} ms\n"
+
+
+@pytest.mark.parametrize(
+    ("row", "ms", "until"),
+    [
+        (f"GET /v1/me,337.3,{REAL},{UNTIL}\n", "337.4", UNTIL),  # slower than production
+        ("GET /v1/me,20.0,2026-12-26T01:00:00.000Z,\n", "5.0", ""),  # repaired since
+        ("GET /v1/me,128.0,2026-12-26T01:00:00.000Z,\n", "5.0", ""),  # slow in a test VM after the repair
+        ("GET /v1/me,0,0,\n", "5.0", ""),
+    ],
+)
+def test_every_other_test_value_is_entered(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], row: str, ms: str, until: str
+) -> None:
+    code, text = night(tmp_path, row, ms)
+    assert code == 0
+    assert f"GET /v1/me,{ms},2026-12-26T09:00:00.000Z,{until}\n" in text
+    assert capsys.readouterr().out == ""
+
+
+def test_a_slow_night_and_the_end_of_the_ignore_open_no_way_for_a_fast_value(tmp_path: Path) -> None:
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + f"GET /v1/me,337.3,{REAL},{UNTIL}\n", encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(
+        f"endpoint,duration_ms,measured_at\nGET /v1/me,337.3,{REAL}\n", encoding="utf-8"
+    )
+
+    def enter(at: str, ms: str, *options: str) -> str:
+        lines = io.StringIO(line(at, "GET", "/v1/me", ms))
+        assert times.main(["--file", str(path), *options], stdin=lines) == 0
+        return path.read_text(encoding="utf-8").splitlines()[1]
+
+    slower = enter("2026-12-25T01:00:00Z", "400.0", "--keep-production")
+    assert slower == f"GET /v1/me,400.0,2026-12-25T01:00:00.000Z,{UNTIL}"
+    times.ignore(path, "GET /v1/me", "")
+    assert enter("2026-12-26T01:00:00Z", "5.0", "--keep-production") == "GET /v1/me,400.0,2026-12-25T01:00:00.000Z,"
+    # a pull request that touches the endpoint enters its own value, and the next night renews that one
+    assert enter("2026-12-26T09:00:00Z", "20.0") == "GET /v1/me,20.0,2026-12-26T09:00:00.000Z,"
+    assert enter("2026-12-26T20:00:00Z", "5.0", "--keep-production") == "GET /v1/me,5.0,2026-12-26T20:00:00.000Z,"
+
+
+def test_without_the_values_of_production_nothing_is_written(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER, encoding="utf-8")
+    lines = io.StringIO(line("2026-12-26T09:00:00Z", "GET", "/v1/me", "5.0"))
+    assert times.main(["--file", str(path), "--keep-production"], stdin=lines) == 2
+    assert path.read_text(encoding="utf-8") == HEADER
+    assert "nothing was written" in capsys.readouterr().err
+
+
+def test_the_values_of_production_are_in_form_and_over_the_bound() -> None:
+    """Read by the script itself; one within the bound would keep nothing."""
+    rows = times.read(times.FILE.with_name(times.PRODUCTION).read_text(encoding="utf-8"))
+    assert rows
+    assert [name for name, row in rows.items() if row.measured_at is None or times.within(row)] == []
+
+
 def test_a_file_from_before_the_last_column_keeps_every_other_line(tmp_path: Path) -> None:
     old = HEADER.replace(",ignored_until", "") + f"GET /v1/a,0,0\nGET /v1/me,460.9,{AT}\n"
     _, text, path = run(tmp_path, old)

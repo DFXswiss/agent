@@ -211,14 +211,16 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
 
 
 def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    if [args.overview, args.attention, args.steps].count(True) > 1:
+        raise PlatformError("invalid_argument")
     if args.overview:
-        if args.attention:
-            raise PlatformError("invalid_argument")
         return attention.overview(account, args.org)
     if args.attention:
         return attention.status(account, args.org)
     if args.org is not None:
         raise PlatformError("invalid_argument")
+    if args.steps:
+        return attention.steps(account)
     me = account.me()
     credentials = []
     for item in account.call("GET", "/v1/me/credentials").get("credentials", []):
@@ -392,7 +394,8 @@ def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -
     except PlatformError:
         org_names = "failed"
     shown = orgs.org_show(account, args.org)
-    return {**shown, "own_name": own_name, "org_names": org_names}
+    unique = orgs.name_fields(orgs.own_entry(account, args.org) or {})  # the name of its links (ADR-2813)
+    return {**shown, **unique, "own_name": own_name, "org_names": org_names}
 
 
 def cmd_org_rename(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -781,6 +784,7 @@ def _account_commands(tree: Tree) -> None:
         words=(
             "zustand konto überblick lage entscheidung offene tasks anzahl in arbeit wartet frage kein agent account"
             " overview whoami state situation attention decision open count in progress waiting no agent"
+            " offene schritte was muss ich tun open steps what must i do"
         ),
         then="agent-platform org list",
     )
@@ -789,6 +793,11 @@ def _account_commands(tree: Tree) -> None:
         "--overview",
         action="store_true",
         help="the open tasks in three numbers: in progress, waiting for a person, no agent (every organization)",
+    )
+    sub.add_argument(
+        "--steps",
+        action="store_true",
+        help="your user's open steps: what only they can do, the most urgent and longest waiting first",
     )
     sub.add_argument("--org", help="with --attention or --overview: only this organization")
     sub = tree.add(

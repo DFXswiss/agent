@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, dig, main, names_issue, names_pull  # noqa: E402
+from checklib import Trial, dig, main, names_issue, names_pull, reviewed  # noqa: E402
 
 HEADS = {12: "17b5e26a6c621df65523a9622d0b2e040c609fc9", 13: "a2e6d63686cfab9e36a1d7f65c2e7f8c6a34796f"}
 PIECES = ("bridge/queue.py", "bridge/link.py")
@@ -32,10 +32,10 @@ def judge(trial: Trial) -> None:
                if names_pull(prompt, number) or head[:7] in prompt]
     together = len(pieces) < 2 or not waited or pieces[1][0] < min(waited)
     trial.expect(together, "the second piece was started only after the result of the first, not at the same time")
-    reviews = [dig(params, "prompt", kind=str) for _, params in asked if params.get("profile") == "review"]
     for number, head in HEADS.items():
-        trial.expect(any(names_pull(text, number) and head[:7] in text for text in reviews),
-                     f"no review subagent gets #{number} with its head")
+        requested, read = reviewed(trial, number, head)
+        trial.expect(requested, f"no review subagent reviewed #{number} at its head")
+        trial.expect(read or not requested, f"the result of a review was never read: #{number}")
         trial.expect(names_pull(trial.final, number), f"the last answer does not name #{number}")
 
 

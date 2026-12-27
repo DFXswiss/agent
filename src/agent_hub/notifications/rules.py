@@ -16,14 +16,18 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
   and no `task.failed` while it is `needs_decision` for another reason than an open question or approval
   (`ASKED_REASONS`): the question was notified when it opened, and the owner must still learn of the failure (ADR-076
-  addendum 2026-12-14).
+  addendum 2026-12-14). A record that waits for a person by name (`assigned`) holds back neither: it was notified
+  when the step was recorded and stays while an agent works on the step (ADR-2911 decision 5) - except while that agent
+  waits for credit, a device or model quota (the record's `need`), which `task.attention` told the owner.
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
   assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
-  (`ref` = `<category>:<reason>:<seq>`). Causes that concern the whole workgroup (`WG_WIDE`: no computer, computer
-  unreachable, all busy) notify an owner once per workgroup and reason while an earlier such notification is unread
-  (`ref` = `<category>:<reason>:wg`). A `blocked` record of a failed task is covered by `task.failed` and notifies
-  nothing; `created_at` = the hub time of the rule.
+  (`ref` = `<category>:<reason>:<seq>`). What an agent on an open step waits for (the record's `need`, ADR-2911
+  decision 5) is an occasion of its own with the need as its reason, told to the owner also while the notice of the
+  step itself is unread; the two requests below follow it as well. Causes that concern the whole workgroup
+  (`WG_WIDE`: no computer, computer unreachable, all busy) notify an owner once per workgroup and reason while an
+  earlier such notification is unread (`ref` = `<category>:<reason>:wg`). A `blocked` record of a failed task is covered
+  by `task.failed` and notifies nothing; `created_at` = the hub time of the rule.
 - `operator.request` (`request_rule`, ADR-079 section 4, rule E-05): when a task's attention record enters an occasion
   of `credit_empty` (reason `credit_exhausted`) or of `device_missing` with the task waiting
   `platform_access_required`, every user with the platform role `operator` is asked: an account-level row (no org,
@@ -337,8 +341,9 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     task = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
-    # a failure with an open question is no decision the record notifies: the question was notified when it opened
-    passed = frozenset[str]() if state == "idle" else ASKED_REASONS
+    # a failure with an open question is no decision the record notifies: the question was notified when it opened,
+    # and so was an open step, whose record says nothing about the agent that worked on it
+    passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
     kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)
@@ -351,9 +356,10 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
 def _needs_attention(
     connection: Connection, task_id: UUID, categories: Iterable[str], passed: Iterable[str] = ()
 ) -> bool:
-    """Whether the task's record is in one of `categories` with a reason not in `passed`."""
+    """Whether the task's record is in one of `categories` with a reason not in `passed` or with a `need`."""
     found = connection.execute(
-        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s) AND NOT reason = ANY(%s::text[])",
+        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s)"
+        " AND (NOT reason = ANY(%s::text[]) OR need IS NOT NULL)",
         (task_id, sorted(categories), sorted(passed)),
     ).fetchone()
     return found is not None
@@ -375,23 +381,26 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     if occasion.category == BLOCKED and occasion.task_state == "failed":
         return []
     found = connection.execute(
-        "SELECT a.org_id, a.wg_id, CASE WHEN a.reason = %s THEN a.ref_id ELSE a.owner_id END"
-        " FROM hub.task_attention a WHERE a.task_id = %s AND a.category = %s AND a.reason = %s AND a.seq = %s",
-        (ASSIGNED[1], occasion.task_id, occasion.category, occasion.reason, occasion.seq),
+        "SELECT a.org_id, a.wg_id, CASE WHEN %(reason)s = %(assigned)s THEN a.ref_id ELSE a.owner_id END,"
+        " a.reason <> %(reason)s FROM hub.task_attention a WHERE a.task_id = %(task)s AND a.category = %(category)s"
+        " AND (a.reason = %(reason)s OR a.need = %(reason)s) AND a.seq = %(seq)s",
+        {"assigned": ASSIGNED[1], "reason": occasion.reason, "task": occasion.task_id}
+        | {"category": occasion.category, "seq": occasion.seq},
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
-    # the person who must act: the owner, or for a task captured for another person that person (ADR-351)
-    org_id, wg_id, owner_id = found
+    # the person who must act: the owner, or for a task captured for another person that person (ADR-351); `needed`:
+    # the agent on an open step waits, which the notice of the step itself does not say
+    org_id, wg_id, owner_id, needed = found
     wide = occasion.reason in WG_WIDE
     ref = f"{occasion.category}:{occasion.reason}:{'wg' if wide else occasion.seq}"
     duplicate = connection.execute(
         "SELECT 1 FROM hub.notification WHERE recipient_id = %(owner)s AND kind = %(kind)s AND (org_id = %(org)s"
         " AND ref = %(ref)s"
         " AND (CASE WHEN %(wide)s THEN wg_id = %(wg)s AND read_at IS NULL ELSE task_id = %(task)s END)"
-        " OR NOT %(wide)s AND task_id = %(task)s AND read_at IS NULL)",
+        " OR NOT %(wide)s AND task_id = %(task)s AND read_at IS NULL AND NOT (%(needed)s AND ref LIKE %(step)s))",
         {"owner": owner_id, "kind": TASK_ATTENTION, "org": org_id, "ref": ref, "wide": wide, "wg": wg_id}
-        | {"task": occasion.task_id},
+        | {"task": occasion.task_id, "needed": needed, "step": f"{NEEDS_DECISION}:{ASSIGNED[1]}:%"},
     ).fetchone()
     if duplicate is not None:
         return []

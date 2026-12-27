@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -19,10 +20,11 @@ from agent_guest import mcp as mcp_core
 from agent_guest.api_routes import mcp as mcp_routes
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
-from agent_guest.mcp_tools import request_operation
+from agent_guest.mcp_tools import get_reference, request_operation
 from agent_guest.schema import SchemaError, SchemaSet
 from agent_guest.server import ApiHttpServer
 from agent_guest.state import Session
+from tests.platform import harness_text
 from tests.platform.guest.conftest import SESSION_ID
 from tests.platform.guest.mcp.conftest import McpClient
 from tests.platform.guest.mcp_tools.conftest import FakeRunner, contract_fixtures, forwarded
@@ -96,7 +98,7 @@ def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
         value = tool_json(result)
         assert schemas.errors(OUTPUT, value) == [], name
         assert (value["found"], value["name"], value["allowed"]) == (True, name, True)
-        assert value["text"] == harness.switched(entry.text).strip("\n")
+        assert value["text"] == harness.selected(entry.text, harness.Audience()).strip("\n")
         assert "<!--" not in value["text"]
         if name == RECURSIVE:
             continue
@@ -138,6 +140,14 @@ def test_the_type_of_a_parameter_in_words(schemas: SchemaSet, schema: dict[str, 
     assert reference.type_of(reference.Node.of(schemas, "ops/objects.json", schema)) == words
 
 
+def test_a_property_beside_a_reference_keeps_what_the_reference_says(schemas: SchemaSet) -> None:
+    """The contract of ``test.run`` names its fields once more beside the ``$ref`` that describes them, most of them
+    empty and ``timeout_seconds`` with its own maximum."""
+    rows = {row["name"]: row["type"] for row in reference.parameters(schemas, "test.run")}
+    assert "any" not in rows.values()
+    assert (rows["command"], rows["timeout_seconds"]) == ("string", "integer 1-5280")
+
+
 def test_a_contract_that_refers_to_itself_has_its_parameters(schemas: SchemaSet) -> None:
     """The condition tree of ``dfx.debug`` holds itself, so it cannot be written out whole."""
     with pytest.raises(SchemaError):
@@ -162,14 +172,17 @@ def test_a_topic_is_answered_with_its_text(
     assert schemas.errors(OUTPUT, value) == []
 
 
-@pytest.mark.parametrize("name", ["reviews", *HOSTILE])
+@pytest.mark.parametrize("name", ["no-such-topic", *HOSTILE])
 def test_an_unknown_topic_is_answered_with_the_topics(
     mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules, name: str
 ) -> None:
     result = mcp.tool("get_reference", {"topic": name})
     value = tool_json(result)
+    # a topic of one role is named to that role alone: the session here is a main session without a profile
+    read = [e for e in image.topics.values() if harness.selected(e.text, harness.Audience()).strip()]
+    entries = [{"name": e.name, "when": e.when} for e in read]
     assert result["isError"] is False
-    assert value == {"found": False, "entries": [{"name": e.name, "when": e.when} for e in image.topics.values()]}
+    assert value == {"found": False, "entries": entries}
     assert schemas.errors(OUTPUT, value) == []
 
 
@@ -313,6 +326,46 @@ def test_an_unreadable_reference_or_an_unknown_session_is_unavailable(
     assert (result["isError"], tool_json(result)) == (True, UNAVAILABLE)
 
 
+@pytest.mark.timing
+def test_a_control_process_that_is_away_is_answered_within_100_ms(tmp_path: Path) -> None:
+    client = ApiClient(str(tmp_path / "absent.sock"))
+    started = time.perf_counter()
+    with pytest.raises(ApiSockError):
+        client.call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
+    assert time.perf_counter() - started < 0.1
+
+
+@pytest.mark.timing
+def test_a_control_process_that_does_not_answer_is_not_waited_for(tmp_path: Path) -> None:
+    path = str(tmp_path / "silent.sock")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as silent:
+        silent.bind(path)
+        silent.listen()
+        started = time.perf_counter()
+        with pytest.raises(ApiSockError):
+            ApiClient(path).call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
+        assert time.perf_counter() - started < 0.1
+
+
+def test_a_control_process_that_comes_back_too_late_gets_no_second_limit(tmp_path: Path) -> None:
+    path, now = str(tmp_path / "late.sock"), 0.0
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as late:
+
+        def sleep(seconds: float) -> None:
+            nonlocal now
+            now += seconds
+            late.bind(path)
+            late.listen()
+
+        client = ApiClient(path, clock=lambda: now, sleep=sleep)
+        with pytest.raises(ApiSockError):
+            client.call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
+        assert now == get_reference.READER_SECONDS
+        late.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            late.accept()
+
+
 @pytest.mark.parametrize("args", [{}, {"session_id": 1}, {"session_id": SESSION_ID, "more": 1}])
 def test_the_control_op_checks_its_arguments(api_client: ApiClient, start: Meta, args: dict[str, Any]) -> None:
     with pytest.raises(ApiSockError):
@@ -365,6 +418,50 @@ def test_invalid_parameters_are_answered_with_the_example_and_the_next_step(
 
 
 @pytest.mark.usefixtures("start")
+@pytest.mark.parametrize("said", ["comment_rules=summary: Write one summary sentence.", None])
+def test_a_refusal_of_the_platform_keeps_its_words_and_gets_the_example(
+    mcp: McpClient, fake_runner: Callable[..., FakeRunner], said: str | None
+) -> None:
+
+    def answer(kind: str, body: dict[str, Any], session_id: str) -> dict[str, Any]:
+        error = {"code": "params_invalid", **({} if said is None else {"message": said})}
+        result = {"operation_id": body["operation_id"], "status": "rejected", "error": error}
+        return {"status": "ok", "result": result}
+
+    fake_runner(answer)
+    value = tool_json(mcp.tool("request_operation", {"type": "task.set_title", "params": {"title": "x"}}))
+    kept = said or reference.PARAMS_INVALID
+    assert value["error"]["message"].startswith(f'{kept} Example: {{"type": "task.set_title"')
+    assert "Unless this refusal says otherwise, correct the parameters" in value["error"]["message"]
+    assert 'get_reference {"operation": "task.set_title"}' in value["error"]["message"]
+
+
+@pytest.mark.usefixtures("start")
+@pytest.mark.parametrize("kind", ["cloudflare.pages_deploy", "cloudflare.pages_rollback"])
+def test_each_entry_of_a_deployment_says_that_an_unclear_failure_is_not_repeated(mcp: McpClient, kind: str) -> None:
+    text = " ".join(tool_json(mcp.tool("get_reference", {"operation": kind}))["text"].split())
+    assert "check the project's deployments first" in text
+    assert "check them before you request it again" in text
+
+
+def test_no_example_cuts_what_was_said_or_passes_the_length(image: harness.Rules, schemas: SchemaSet) -> None:
+    reader = reference.Reader(image, schemas)
+    for said in ("x" * 900, "x" * 1000, "x" * 1024):
+        for who in (reader, None):
+            told = reference.params_invalid("github.commit", who, said)
+            assert told.startswith(said)
+            assert len(told) <= reference.MAX_MESSAGE
+
+
+def test_an_entry_without_an_example_names_the_entry(image: harness.Rules, schemas: SchemaSet) -> None:
+    bare = harness.Entry("task.set_title", "to set the title", "Set the title.")
+    rules = harness.Rules(image.text, image.version, image.topics, {bare.name: bare})
+    told = reference.params_invalid(bare.name, reference.Reader(rules, schemas))
+    assert "Example" not in told
+    assert 'get_reference {"operation": "task.set_title"}' in told
+
+
+@pytest.mark.usefixtures("start")
 def test_an_unknown_type_is_answered_with_the_closest_types(
     mcp: McpClient, context: ControlContext, schemas: SchemaSet, fake_runner: Callable[..., FakeRunner]
 ) -> None:
@@ -399,8 +496,9 @@ def test_a_refusal_names_no_entry_the_session_cannot_read(
 
 def test_every_refusal_fits_the_contract(image: harness.Rules, schemas: SchemaSet) -> None:
     reader = reference.Reader(image, schemas, switches=harness.RULE_SWITCHES)
-    assert set(reader.operations()) == request_operation.known_types(schemas)
-    for kind in request_operation.known_types(schemas):
+    offered = request_operation.known_types(schemas) - set(harness_text.REFUSED)
+    assert set(reader.operations()) == offered
+    for kind in offered:
         error = {"code": "params_invalid", "message": reference.params_invalid(kind, reader)}
         assert schemas.errors("ops/objects.json#/$defs/error", error) == [], kind
         shown = re.search(r"Example: (\{.*\})\. Correct", error["message"])
