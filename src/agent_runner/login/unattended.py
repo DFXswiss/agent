@@ -154,9 +154,7 @@ async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None
     session = LoginSession(config.tmp_dir, job.id, argv, context.host.env.get("PATH", ""), full=True)
     try:
         url = await session.start(opts)
-        code = await _drive(
-            context, item, job, automation.authorize, url=url, plan=plan, workdir=session.workdir
-        )
+        code = await _drive(context, item, job, automation.authorize, url=url, plan=plan, workdir=session.workdir)
         done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
