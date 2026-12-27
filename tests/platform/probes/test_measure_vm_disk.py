@@ -1,8 +1,8 @@
 """`scripts/measure_vm_disk.py`, the disk probe of a work or test VM.
 
 The writers run for a moment on real files below `tmp_path`; bpftrace is a stand-in program that prints a trace, and
-the programs of PostgreSQL are replaced by what they answer. The real runs are in
-docs/platform/measurements/vm-disk-stalls.md."""
+the programs of PostgreSQL are replaced by what they answer, except in one short run of the real ones. The measurements
+are in docs/platform/measurements/vm-disk-stalls.md."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -18,7 +20,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 MS = 1_000_000
 BPFTRACE = """#!/bin/bash
-trap 'echo "@requests[253, WS]: 2"; exit 0' INT
+trap 'echo "@requests[253, WS]: 2"; echo "@overlapped[7, 0, FF]: 3"; exit 0' INT
 printf '%s' "$3" > "$PROGRAM"
 echo "disk 1000000 108000000 253:0 WS 8192 -"
 echo "disk 1000000 109000000 7:0 WS 8192 -"
@@ -99,6 +101,16 @@ def test_the_load_starts_its_file_again_before_it_fills_the_disk(
     assert list(tmp_path.iterdir()) == []
 
 
+def foreign(directory: Path) -> list[Path]:
+    """Files of someone else whose names resemble those of a measurement."""
+    paths = [directory / name for name in ("disk.img", "disk.json.bak", "database.json", "database1.sql")]
+    paths.append(directory / "disk-measure-pg" / "keep")
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("mine", encoding="utf-8")
+    return paths
+
+
 def small(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *more: str) -> Path:
     """The arguments of a short measurement on files below `tmp_path`; the answer is its result file."""
     files, out = tmp_path / "files", tmp_path / "out"
@@ -113,13 +125,14 @@ def test_a_worker_that_failed_leaves_no_result_and_no_earlier_one(
 ) -> None:
     monkeypatch.setattr(vm.shutil, "which", lambda _: None)
     result = small(monkeypatch, tmp_path, "--bound-ms=60000", "--load=20", f"--load-dir={tmp_path / 'absent'}")
-    result.parent.mkdir()
-    result.write_text("{}", encoding="utf-8")
-    (result.parent / "database0.json").write_text("{}", encoding="utf-8")
+    kept = foreign(result.parent)
+    earlier = [result, *(result.parent / name for name in ("database1.json", "database1.pause.json", "disk.trace"))]
+    for path in earlier:
+        path.write_text("{}", encoding="utf-8")
     assert vm.main() == 2
     assert "no result: Failed: load ended with 1" in capsys.readouterr().err
-    assert not result.exists()
-    assert not (result.parent / "database0.json").exists()
+    assert not any(path.exists() for path in earlier)
+    assert all(path.read_text(encoding="utf-8") == "mine" for path in kept)
 
 
 @pytest.mark.parametrize("error", [PermissionError("chown"), LookupError("no such user: 'postgres'")])
@@ -129,12 +142,50 @@ def test_a_failure_of_the_machine_never_reads_as_a_slow_value(
     def chown(*_: object) -> None:
         raise error
 
+    kept = foreign(tmp_path)
+    monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", chown)
     monkeypatch.setattr(vm.Cluster, "run", lambda *_: "")
     small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
     assert vm.main() == 2
     assert f"no result: {type(error).__name__}: {error}" in capsys.readouterr().err
-    assert not (tmp_path / "disk-measure-pg").exists()
+    assert list(tmp_path.glob("disk-measure-pg*")) == [tmp_path / "disk-measure-pg"]
+    assert all(path.read_text(encoding="utf-8") == "mine" for path in kept)
+
+
+def test_a_failed_database_stops_the_probes_and_the_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = tmp_path / "files"
+
+    class Cluster:
+        def __init__(self, _: Path) -> None: ...
+
+        def __enter__(self) -> Cluster:
+            return self
+
+        def __exit__(self, *_: object) -> None: ...
+
+        def sql(self, _: str) -> str:
+            return "on"
+
+        def inserts(self, *_: object) -> list[tuple[int, int]]:
+            until = time.monotonic() + 20
+            while len(list(files.iterdir())) < 4 and time.monotonic() < until:
+                time.sleep(0.01)
+            assert len(list(files.iterdir())) == 4  # three probes and the load
+            raise vm.subprocess.CalledProcessError(2, "pgbench", stderr="connection lost")
+
+    monkeypatch.setattr(vm, "Cluster", Cluster)
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    result = small(monkeypatch, tmp_path, "--no-idle", "--both", "--load=20", f"--database={tmp_path}", "--seconds=60")
+    began = time.monotonic()
+    assert vm.main() == 2
+    assert time.monotonic() - began < 30
+    assert "connection lost" in capsys.readouterr().err
+    assert vm.multiprocessing.active_children() == []
+    assert list(files.iterdir()) == []
+    assert list(result.parent.iterdir()) == []
 
 
 def test_a_tracer_that_does_not_end_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -179,12 +230,13 @@ def test_a_cluster_that_does_not_start_is_stopped_and_removed(
         return SimpleNamespace(stdout="")
 
     monkeypatch.setattr(vm.subprocess, "run", run)
+    monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
     small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
     assert vm.main() == 2
     assert "(id bigserial PRIMARY KEY, v text) refused" in capsys.readouterr().err
     assert calls[-1] == "pg_ctl stop"
-    assert not (tmp_path / "disk-measure-pg").exists()
+    assert list(tmp_path.glob("disk-measure-pg*")) == []
 
 
 def test_a_gap_of_the_sleeping_process_is_a_pause(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -202,7 +254,7 @@ def test_a_gap_of_the_sleeping_process_is_a_pause(tmp_path: Path, monkeypatch: p
 
 
 @pytest.mark.parametrize(("slow_ms", "code"), [(100, 0), (101, 1)])
-def test_one_commit_over_the_bound_makes_the_measurement_red(
+def test_one_insert_over_the_bound_makes_the_measurement_red(
     slow_ms: int, code: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     class Cluster:
@@ -218,7 +270,7 @@ def test_one_commit_over_the_bound_makes_the_measurement_red(
         def sql(self, _: str) -> str:
             return "on"
 
-        def commits(self, seconds: float, rate: int) -> list[tuple[int, int]]:
+        def inserts(self, seconds: float, rate: int) -> list[tuple[int, int]]:
             assert (seconds, rate) == (0.05, 100)
             return [(0, MS), (0, slow_ms * MS)]
 
@@ -230,8 +282,8 @@ def test_one_commit_over_the_bound_makes_the_measurement_red(
     assert vm.main() == code
     report = json.loads((out / "database0.json").read_text(encoding="utf-8"))
     assert report["settings"]["fsync"] == "on"
-    assert report["targets"]["COMMIT"]["max"] == slow_ms
-    assert len(report["targets"]["COMMIT"]["slow"]) == code
+    assert report["targets"]["INSERT"]["max"] == slow_ms
+    assert len(report["targets"]["INSERT"]["slow"]) == code
     assert report["traced"] is False
     assert (" ms: not traced, bpftrace is missing" in capsys.readouterr().out) == bool(code)
 
@@ -264,8 +316,8 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
     process = vm.multiprocessing.Process
 
     def started(target: object, args: tuple[object, ...]) -> object:
-        if target is vm.load:
-            loads.append((Path(str(args[0])), int(str(args[2]))))
+        if args[0] is vm.load:
+            loads.append((Path(str(args[1])), int(str(args[3]))))
         return process(target=target, args=args)
 
     monkeypatch.setattr(vm.multiprocessing, "Process", started)
@@ -279,7 +331,9 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
         f"--out={tmp_path / 'out'}",
     ]
     monkeypatch.setattr(sys, "argv", argv)
+    kept = foreign(tmp_path / "out")
     assert vm.main() == 0
+    assert all(path.read_text(encoding="utf-8") == "mine" for path in kept)
     program = (tmp_path / "program").read_text(encoding="utf-8")
     assert "> 20000000)" in program
     assert "LIMIT" not in program
@@ -288,7 +342,9 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
     assert set(report["targets"]) == {"volume", "root", "boot"}
     assert all(target["count"] for target in report["targets"].values())
     assert [row[1:] for row in report["disk_over_trace_ms"]] == [[107.0, "253:0", "WS"]]
+    assert report["overlapped"] == {"7:0 FF": 3}
     printed = capsys.readouterr().out
+    assert "trace incomplete, requests of the same device and sector at once: {'7:0 FF': 3}\n" in printed
     assert "requests over 20 ms below the VM: 1\n" in printed
     assert "| @requests[253, WS]: 2" in printed
     assert " by launchd\n" in printed
@@ -296,7 +352,7 @@ def test_an_idle_measurement_traces_every_layer_and_writes_the_load_beside_it(
     assert list(files.iterdir()) == []
 
 
-def test_the_cluster_keeps_the_defaults_and_reads_every_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_cluster_keeps_the_defaults_and_reads_every_insert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
     def run(command: list[str], **_: object) -> SimpleNamespace:
@@ -305,17 +361,54 @@ def test_the_cluster_keeps_the_defaults_and_reads_every_commit(tmp_path: Path, m
         if command[4].endswith("pgbench"):
             # client, transaction, latency in us with the lag, script, second, microsecond, lag in us
             lines = "0 1 1500 0 1000 500000 500\n0 2 101000 0 1001 0 0\n"
-            (tmp_path / "disk-measure-pg" / "commits.1").write_text(lines, encoding="utf-8")
+            prefix = command[command.index("--log-prefix") + 1]
+            Path(f"{prefix}.1").write_text(lines, encoding="utf-8")
         return SimpleNamespace(stdout="on\n")
 
     monkeypatch.setattr(vm.subprocess, "run", run)
+    monkeypatch.setattr(vm.os, "geteuid", lambda: 0)
     monkeypatch.setattr(vm.shutil, "chown", lambda *_: None)
     with vm.Cluster(tmp_path) as cluster:
         assert cluster.sql("SHOW fsync") == "on"
-        commits = cluster.commits(2.0, 100)
-    assert [ended - began for began, ended in commits] == [MS, 101 * MS]
-    assert commits[1][1] - commits[0][1] == 500 * MS
+        inserts = cluster.inserts(2.0, 100)
+    assert [ended - began for began, ended in inserts] == [MS, 101 * MS]
+    assert inserts[1][1] - inserts[0][1] == 500 * MS
     assert [Path(call[0]).name for call in calls] == ["initdb", "pg_ctl", "psql", "psql", "pgbench", "pg_ctl"]
     assert not any("fsync" in part or "synchronous_commit" in part for part in calls[0] + calls[1])
     assert calls[-1][-1] == "stop"
-    assert not (tmp_path / "disk-measure-pg").exists()
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("log", [None, ""])
+def test_a_missing_or_empty_log_of_the_database_is_no_measurement(
+    log: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(cluster: object, *command: str) -> str:
+        if command[0].endswith("pgbench") and log is not None:
+            Path(f"{command[command.index('--log-prefix') + 1]}.1").write_text(log, encoding="utf-8")
+        return "on"
+
+    monkeypatch.setattr(vm.Cluster, "run", run)
+    monkeypatch.setattr(vm.Cluster, "own", lambda *_: None)
+    monkeypatch.setattr(vm.shutil, "which", lambda _: None)
+    result = small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
+    assert vm.main() == 2
+    assert "no result: Failed: pgbench logged no transaction" in capsys.readouterr().err
+    assert not (result.parent / "database0.json").exists()
+
+
+@pytest.mark.skipif(not (vm.POSTGRES / "pgbench").exists(), reason="needs PostgreSQL 16, as the work image has it")
+def test_a_short_run_of_the_real_database_has_its_inserts() -> None:
+    # not `tmp_path`: as root the cluster runs as `postgres`, which may not enter it
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as name:
+        directory = Path(name)
+        directory.chmod(0o755)
+        before = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        with vm.Cluster(directory) as cluster:
+            assert {cluster.sql(f"SHOW {key}") for key in ("fsync", "synchronous_commit", "full_page_writes")} == {"on"}
+            inserts = cluster.inserts(1.0, 100)
+            assert int(cluster.sql("SELECT count(*) FROM t")) == len(inserts)
+        after = time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+        assert len(inserts) > 10
+        assert all(before < began < ended < after for began, ended in inserts)
+        assert list(directory.iterdir()) == []

@@ -24,8 +24,14 @@ Beside them `bpftrace` reports each step that took over `--trace-ms`:
 - `sync`: a file's `fsync` in ext4, with the process that called it (the loop device's worker is `kworker` or `loop`).
 
 A separate process sleeps 2 ms at a time (`pause`): a gap there means the VM itself did not run. `--database` starts a
-cluster with PostgreSQL's defaults (`fsync`, `synchronous_commit` and `full_page_writes` on) and commits one inserted
-row at a time with `pgbench`; the probes rest meanwhile unless `--both` is given. `--load` writes beside it.
+cluster with PostgreSQL's defaults (`fsync`, `synchronous_commit` and `full_page_writes` on) and inserts one row at a
+time with `pgbench`; the probes rest meanwhile unless `--both` is given. Its value `INSERT` is the whole transaction as
+the client sees it, without the wait for its turn: more than the COMMIT alone, and no figure of a statement of the hub.
+`--load` writes beside it.
+
+The kernel names a request by its device and sector only. Two of them under way at once with the same name cannot be
+told apart, so their times may be wrong: the result counts them by device and kind (`overlapped`) and says that the
+trace is incomplete there. Flushes, which all carry sector 0, do this.
 
 Nothing is averaged away: the result holds the count, the median, the 99th and 99.9th percentile, the slowest value and
 every single value over `--bound-ms`. The exit code is 1 when there is one, 0 otherwise, and 2 when a probe, the load,
@@ -40,11 +46,14 @@ import datetime
 import json
 import multiprocessing
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -58,12 +67,20 @@ ATTACH_SECONDS = 8.0
 """The probes of `bpftrace` are attached by then."""
 END_SECONDS = 60.0
 """`bpftrace` has written its last lines by then."""
+RESULTS = re.compile(r"(disk|database\d+)\.(trace|((volume|root|boot|pause)\.)?json)")
+"""The files a measurement writes into `--out`; no other file there is this program's to delete."""
+OVERLAPPED = re.compile(r"@overlapped\[(\d+), (\d+), (\w+)\]: (\d+)")
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
 
 TRACE = r"""
-tracepoint:block:block_rq_insert { @insert[args->dev, args->sector] = nsecs; }
+tracepoint:block:block_rq_insert
+{
+  if (@insert[args->dev, args->sector]) { @overlapped[args->dev >> 20, args->dev & 0xfffff, args->rwbs] = count(); }
+  @insert[args->dev, args->sector] = nsecs;
+}
 tracepoint:block:block_rq_issue
 {
+  if (@issue[args->dev, args->sector]) { @overlapped[args->dev >> 20, args->dev & 0xfffff, args->rwbs] = count(); }
   @issue[args->dev, args->sector] = nsecs;
   $queued = @insert[args->dev, args->sector];
   if ($queued && nsecs - $queued > LIMIT) {
@@ -115,7 +132,7 @@ def moment(boot_ns: int) -> str:
 
 def probe(directory: Path, seconds: float, every: float, out: Path) -> None:
     path = directory / f"disk-probe-{os.getpid()}"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         block = os.urandom(BLOCK)
         for offset in range(0, FILE_BYTES, BLOCK):
@@ -156,8 +173,8 @@ def load(directory: Path, seconds: float, mib_per_second: int) -> None:
     path = directory / f"disk-load-{os.getpid()}"
     block = os.urandom(1024**2)
     until = time.monotonic() + seconds
-    try:
-        with path.open("wb", buffering=0) as file:
+    with path.open("xb", buffering=0) as file:
+        try:
             began, written = time.monotonic(), 0
             while time.monotonic() < until:
                 file.write(block)
@@ -165,8 +182,8 @@ def load(directory: Path, seconds: float, mib_per_second: int) -> None:
                 if written % LOAD_BLOCKS == 0:
                     file.seek(0)
                 time.sleep(max(0.0, began + written / mib_per_second - time.monotonic()))
-    finally:
-        path.unlink(missing_ok=True)
+        finally:
+            path.unlink()
 
 
 @contextlib.contextmanager
@@ -248,21 +265,29 @@ def explained(value: tuple[int, int], events: list[dict[str, Any]]) -> list[str]
 
 
 class Cluster:
-    """A cluster with PostgreSQL's defaults, as the test setup makes it."""
+    """A cluster with PostgreSQL's defaults, as the test setup makes it, in a new directory of its own below
+    `directory`. PostgreSQL refuses root, so root runs it as `postgres`."""
 
     def __init__(self, directory: Path) -> None:
-        self.data = directory / "disk-measure-pg"
+        self.directory = directory
+        self.data = directory
+        self.root = os.geteuid() == 0
 
     def run(self, *argv: str) -> str:
-        command = ["runuser", "-u", "postgres", "--", *argv]
+        command = ["runuser", "-u", "postgres", "--", *argv] if self.root else [*argv]
         return subprocess.run(command, check=True, capture_output=True, text=True, cwd="/").stdout
 
+    def own(self, path: Path) -> None:
+        if self.root:
+            shutil.chown(path, "postgres", "postgres")
+
     def __enter__(self) -> Cluster:
-        shutil.rmtree(self.data, ignore_errors=True)
-        self.data.mkdir(parents=True)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.data = Path(tempfile.mkdtemp(prefix="disk-measure-pg-", dir=self.directory))
         try:
-            shutil.chown(self.data, "postgres", "postgres")
-            self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-A", "trust", "-E", "UTF8", "--locale=C")
+            self.own(self.data)
+            self.run(str(POSTGRES / "initdb"), "-D", f"{self.data}/data", "-U", "postgres", "-A", "trust", "-E", "UTF8",
+                     "--locale=C")  # fmt: skip
             options = f"-p 55999 -k {self.data} -c listen_addresses="
             self.run(str(POSTGRES / "pg_ctl"), "-w", "-D", f"{self.data}/data", "-l", f"{self.data}/log", "-o", options,
                      "start")  # fmt: skip
@@ -280,24 +305,30 @@ class Cluster:
         finally:
             shutil.rmtree(self.data, ignore_errors=True)
 
-    def sql(self, text: str) -> str:
-        return self.run(str(POSTGRES / "psql"), "-h", str(self.data), "-p", "55999", "-At", "-c", text).strip()
+    def client(self, program: str, *argv: str) -> str:
+        return self.run(str(POSTGRES / program), "-h", str(self.data), "-p", "55999", "-U", "postgres", *argv)
 
-    def commits(self, seconds: float, rate: int) -> list[tuple[int, int]]:
-        (self.data / "insert.sql").write_text("INSERT INTO t (v) VALUES (repeat('x', 200));\n", encoding="utf-8")
-        shutil.chown(self.data / "insert.sql", "postgres", "postgres")
-        prefix = f"{self.data}/commits"
-        self.run(
-            str(POSTGRES / "pgbench"), "-h", str(self.data), "-p", "55999", "-n", "-c", "1", "-R", str(rate), "-T",
-            str(int(seconds)), "-f", f"{self.data}/insert.sql", "-l", "--log-prefix", prefix, "postgres",
+    def sql(self, text: str) -> str:
+        return self.client("psql", "-At", "-c", text).strip()
+
+    def inserts(self, seconds: float, rate: int) -> list[tuple[int, int]]:
+        """Began and ended of every transaction, each the INSERT of one row with its commit."""
+        script = self.data / "insert.sql"
+        script.write_text("INSERT INTO t (v) VALUES (repeat('x', 200));\n", encoding="utf-8")
+        self.own(script)
+        self.client(
+            "pgbench", "-n", "-c", "1", "-R", str(rate), "-T", str(int(seconds)), "-f", str(script), "-l",
+            "--log-prefix", f"{self.data}/inserts", "postgres",
         )  # fmt: skip
         offset = time.time_ns() - time.clock_gettime_ns(time.CLOCK_BOOTTIME)
         values = []
-        for file in self.data.glob("commits.*"):
+        for file in self.data.glob("inserts.*"):
             for line in file.read_text(encoding="utf-8").splitlines():
                 part = line.split()
                 ended = int(part[4]) * 1_000_000_000 + int(part[5]) * 1000 - offset
                 values.append((ended - (int(part[2]) - int(part[6])) * 1000, ended))
+        if not values:
+            raise Failed("pgbench logged no transaction")
         return values
 
 
@@ -313,10 +344,30 @@ def steal() -> int:
     return int(Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0].split()[8])
 
 
-def finish(workers: dict[str, multiprocessing.Process]) -> None:
-    """Wait for all of them; one that failed measured nothing, or left the others without the load."""
-    for worker in workers.values():
-        worker.join()
+def work(target: Callable[..., None], *args: object) -> None:
+    """The body of a worker: told to stop, it still removes its file."""
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    target(*args)
+
+
+@contextlib.contextmanager
+def working(workers: dict[str, multiprocessing.Process]) -> Iterator[None]:
+    """All of them run beside the body and have ended after it, whatever fails. One that failed measured nothing, or
+    left the others without the load."""
+    started = []
+    try:
+        for worker in workers.values():
+            worker.start()
+            started.append(worker)
+        yield
+        for worker in started:
+            worker.join()
+    except BaseException:
+        for worker in started:
+            worker.terminate()
+        for worker in started:
+            worker.join()
+        raise
     failed = [f"{name} ended with {worker.exitcode}" for name, worker in workers.items() if worker.exitcode]
     if failed:
         raise Failed(", ".join(failed))
@@ -325,7 +376,7 @@ def finish(workers: dict[str, multiprocessing.Process]) -> None:
 def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str, Path], database: Path | None) -> int:
     workers = {}
     seconds = options.seconds
-    commits: list[tuple[int, int]] = []
+    inserts: list[tuple[int, int]] = []
     trace = shutil.which("bpftrace") is not None
     cluster = Cluster(database) if database else None
     with cluster or contextlib.nullcontext(), tracing(out / f"{name}.trace", options.trace_ms):
@@ -333,29 +384,29 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         started, stolen = time.clock_gettime_ns(time.CLOCK_BOOTTIME), steal()
         for target, directory in targets.items():
             workers[target] = multiprocessing.Process(
-                target=probe, args=(directory, seconds, options.every_ms / 1000, out / f"{name}.{target}.json")
+                target=work, args=(probe, directory, seconds, options.every_ms / 1000, out / f"{name}.{target}.json")
             )
-        workers["pause"] = multiprocessing.Process(target=pauses, args=(seconds, out / f"{name}.pause.json"))
+        workers["pause"] = multiprocessing.Process(target=work, args=(pauses, seconds, out / f"{name}.pause.json"))
         if options.load:
-            workers["load"] = multiprocessing.Process(target=load, args=(options.load_dir, seconds, options.load))
-        for worker in workers.values():
-            worker.start()
-        if cluster:
-            commits = cluster.commits(seconds, options.rate)
-        finish(workers)
+            workers["load"] = multiprocessing.Process(target=work, args=(load, options.load_dir, seconds, options.load))
+        with working(workers):
+            if cluster:
+                inserts = cluster.inserts(seconds, options.rate)
         stolen = steal() - stolen
     events, rest = traced(out / f"{name}.trace") if trace else ([], [])
+    overlapped = {f"{at[1]}:{at[2]} {at[3]}": int(at[4]) for at in map(OVERLAPPED.fullmatch, rest) if at}
     unexplained = "nothing over the trace's bound" if trace else "not traced, bpftrace is missing"
     found = {target: json.loads((out / f"{name}.{target}.json").read_text(encoding="utf-8")) for target in targets}
     if cluster:
-        found["COMMIT"] = commits
+        found["INSERT"] = inserts
     gaps = json.loads((out / f"{name}.pause.json").read_text(encoding="utf-8"))
     print(
         f"== {name}: {seconds:.0f} s from {moment(started)} UTC, load {options.load} MiB/s, {settings or 'no database'}"
     )
     print(f"   steal {stolen} ticks, pressure {pressure()}")
     slow = 0
-    report: dict[str, Any] = {"name": name, "settings": settings, "load": options.load, "traced": trace, "targets": {}}
+    report: dict[str, Any] = {"name": name, "settings": settings, "load": options.load, "traced": trace,
+                              "overlapped": overlapped, "targets": {}}  # fmt: skip
     for target, values in found.items():
         over = [value for value in values if value[1] - value[0] > options.bound_ms * 1e6]
         slow += len(over)
@@ -374,6 +425,8 @@ def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str
         for event in disk
     ]
     print(f"   requests over {options.trace_ms} ms below the VM: {len(disk) if trace else unexplained}")
+    if overlapped:
+        print(f"   trace incomplete, requests of the same device and sector at once: {overlapped}")
     for event in disk[:60]:
         print(f"     {moment(event['began'])} {(event['ended'] - event['began']) / 1e6:.1f} ms {event['device']}"
               f" {event['flags']} {event['bytes']} B")  # fmt: skip
@@ -398,7 +451,7 @@ def main() -> int:
     parser.add_argument("--database", type=Path, action="append", default=[], help="a directory for a cluster")
     parser.add_argument("--both", action="store_true", help="the probes run beside the database")
     parser.add_argument("--no-idle", action="store_true", help="no measurement without the database")
-    parser.add_argument("--rate", type=int, default=100, help="commits per second")
+    parser.add_argument("--rate", type=int, default=100, help="transactions per second")
     parser.add_argument("--load", type=int, default=0, help="MiB per second written beside the measurement")
     parser.add_argument("--load-dir", type=Path, default=Path("/var/tmp"))
     options = parser.parse_args()
@@ -407,8 +460,9 @@ def main() -> int:
     try:
         options.out.mkdir(parents=True, exist_ok=True)
         # the results of an earlier run, also of a part this one may not reach
-        for old in (*options.out.glob("disk.*"), *options.out.glob("database*.*")):
-            old.unlink()
+        for old in options.out.iterdir():
+            if RESULTS.fullmatch(old.name):
+                old.unlink()
         if not options.no_idle:
             slow += measure(options, options.out, "disk", targets, None)
         for number, directory in enumerate(options.database):
