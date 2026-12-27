@@ -315,7 +315,7 @@ runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
-runner/github: merges,2026-12-26T22:06:18Z,119.756,2,pass,
+runner/github: merges,2026-12-27T00:13:15Z,132.164,4,pass,
 
 runner/github: pull requests and reviews,2026-12-26T22:05:36Z,60.876,2,pass,
 
