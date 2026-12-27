@@ -14,7 +14,7 @@ with the read (`hub.core_skip_read.markers`), so no request counts.
 - **What counts** (`markers`): a marker that always leaves a test out or takes its failure as expected, once per marker
   also where it stands on a group of tests. One that depends on a condition does not count, since its test runs where
   the condition holds: `skipif`, `test.skip(condition, …)`, `condition ? describe : describe.skip`, `pytest.skip()`
-  while a test runs, and every marker inside an `if`. One in a comment or a docstring is no code.
+  while a test runs, and every marker inside an `if`. One in a comment, a docstring or a template literal is no code.
 - **Which.** Only a repository in the current scope of the organization's own installation (`agent_hub.github_access`,
   ADR-1778), a public one too: while there is no installation, or GitHub has not answered yet, a pass begins no read,
   and a repository outside the scope is not asked for (`not_permitted`).
@@ -85,21 +85,17 @@ _GUARD = re.compile(rb"[ \t}]*(?:if|elif|else|case|switch|catch|except)\b")
 _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 """A line that ends what a line of the same indent above it began, as the last one of a condition over several lines."""
 _STRING = rb"(?:\\.)++|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"'
-_COMMENT = rb"|(?<!\S)(?P<comment>/\*[^*]*+(?:\*(?!/)[^*]*+)*+)(?P<comment_end>\*/)?"
-_REGEX = (
-    rb"|(?P<regex>(?:[(,=:\[!&|?{;]|=>|(?<![\w$.])return\b)\s*+/(?![/*])"
-    rb"(?:[^/\\\[\n]++|\\[^\n]|\[[^\]\\\n]*+(?:\\[^\n][^\]\\\n]*+)*+\])*+)(?P<regex_end>/(?![/*]))?"
+_SCRIPT_TOKEN = re.compile(_STRING + rb"|//[^\n]*+|/\*|[/`{}]", re.DOTALL)
+_REGEX = re.compile(rb"/(?![/*])(?:[^/\\\[\n]++|\\[^\n]|\[[^\]\\\n]*+(?:\\[^\n][^\]\\\n]*+)*+\])*+/\w*+")
+_VALUE_FOLLOWS = re.compile(
+    rb"(?:^|[(,=:\[&|?{;%*/^~]|=>|(?<!\+)\+|(?<!-)-|(?<![\w$)\]])!"
+    rb"|(?<![\w$.])(?:return|typeof|case|do|else|in|instanceof|new|void|delete|throw)) ?$"
 )
-"""A regular expression behind one of these signs. A `/` in its brackets does not close it, and neither does one that
-begins a comment: then the first `/` began no regular expression, as in a division."""
-_SCRIPT_ASIDE = {
-    (comment, regex): re.compile(
-        _STRING + rb"|//[^\n]*+" + (_COMMENT if comment else b"") + (_REGEX if regex else rb"|\n"), re.DOTALL
-    )
-    for comment in (True, False)
-    for regex in (True, False)
-}
-"""By whether a `/*` and a regular expression may still begin (`_script`)."""
+"""What stands before a `/` that begins a regular expression; behind anything else it is a division."""
+_PATH = re.compile(rb"[\w$*]")
+"""What stands directly before the `/*` of a path such as `src/*`."""
+_TEMPLATE = re.compile(rb"[^`\\$]*+(?:(?:\\.|\$(?!\{))[^`\\$]*+)*+", re.DOTALL)
+"""The text of a template literal, up to its end or the next `${`."""
 _PYTHON_ASIDE = re.compile(
     rb"'''[^'\\]*+(?:(?:\\.|'(?!''))[^'\\]*+)*+(?:''')?|"
     + rb'"""[^"\\]*+(?:(?:\\.|"(?!""))[^"\\]*+)*+(?:""")?|'
@@ -108,16 +104,18 @@ _PYTHON_ASIDE = re.compile(
     re.DOTALL,
 )
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
-comment. A quote its line does not close opens nothing, such as an apostrophe in a text, and neither does a `/*` or a
-regular expression nothing closes. A template literal is not matched, because no line says whether a backtick opens or
-ends one: a `/*` in it that a later `*/` closes is taken for a comment, and a `/` in it may begin a regular expression
-that ends behind it. A regular expression behind another sign, such as `)` or `+`, is not known, nor one behind an open
-one in its line: a quote in it may open a string.
+comment. A quote its line does not close opens nothing, such as an apostrophe in a text.
+
+JavaScript is read token by token (`_script`), because only what stands before a `/` says whether it begins a regular
+expression, and only the backticks before one whether it opens a template literal. Three limits: the text between JSX
+tags is read as code, so a single backtick there opens a literal; a regular expression behind a `)` or a `}` is read as
+a division; a comment directly behind a name counts only where it ends in its line, since `src/*` in such a text is a
+path.
 
 A search holds every other thread of the hub (E-87), so these patterns never go back (`*+`): a line is read at most once
 more for each kind of quote, because an escaped quote opens nothing. What is open to its end is looked for no further, a
-comment in the file and a regular expression in its line. `_PYTHON` has no such bound: its time grows with the square of
-a run of blanks after `pytestmark =`."""
+comment and a template literal in the file and a regular expression in its line. `_PYTHON` has no such bound: its time
+grows with the square of a run of blanks after `pytestmark =`."""
 _BLANK, _CONTINUED = (bytes(byte if byte == 10 else fill for byte in range(256)) for fill in (32, 0))
 """Every byte but a line's end as a space, or as NUL."""
 _KIND = {b"todo": TODO, b"fixme": FIXME, b"failing": FAILING, b"fails": FAILING, b"xfail": FAILING}
@@ -155,20 +153,66 @@ def _indent(line: bytes) -> int:
 
 
 def _script(text: bytes) -> bytes:
-    """JavaScript with its comments as spaces."""
-    parts: list[bytes] = []
-    done = at = 0
-    comment = regex = True
-    while (match := _SCRIPT_ASIDE[comment, regex].search(text, at)) is not None:
-        token, at = match[0], match.end()
-        regex = regex or b"\n" in token
-        if match.lastgroup in ("comment", "regex"):  # nothing closes it, so the text behind its first byte is code
-            comment, regex = comment and match.lastgroup != "comment", regex and match.lastgroup != "regex"
-            at = match.start() + 1
-        elif token[:1] == b"/":
-            parts += [text[done : match.start()], token.translate(_BLANK)]
-            done = at
-    return b"".join((*parts, text[done:]))
+    """JavaScript with its comments as spaces and the text of its template literals as NUL."""
+    code = bytearray(text)
+    at = after_regex = no_regex = no_comment = 0  # `no_…`: up to there none has an end
+    before = b""  # the end of the code so far, a value as `)` and a comment as a space
+    comments = templates = True  # False once one has no end
+    braces: list[int] = []  # the open ones in each `${` around this place
+
+    while (match := _SCRIPT_TOKEN.search(text, at)) is not None:
+        token, start = match[0], match.start()
+        before = (before + text[at:start].rstrip())[-16:]
+        at = match.end()
+        if token[:2] in (b"//", b"/*"):
+            if token == b"/*":
+                if start != after_regex and _PATH.match(text, start - 1) is not None:
+                    line = at if start < no_comment else text.find(b"\n", at) % (len(text) + 1)
+                    end = text.find(b"*/", at, line)
+                    no_comment = max(no_comment, line) if end < 0 else no_comment
+                else:
+                    end = text.find(b"*/", at) if comments else -1
+                    comments = end >= 0
+                if end < 0:
+                    before = b")"
+                    continue
+                at = end + 2
+            code[start:at] = text[start:at].translate(_BLANK)
+            before = before.rstrip() + b" "
+        elif token == b"/":
+            regex = None
+            if start >= no_regex and _VALUE_FOLLOWS.search(before) is not None:
+                regex = _REGEX.match(text, start)
+                if regex is None:
+                    no_regex = text.find(b"\n", start) % (len(text) + 1)
+            before = b"/"
+            if regex is not None:
+                at = after_regex = regex.end()
+                before = b")"
+        elif token == b"{":
+            before = token
+            if braces:
+                braces[-1] += 1
+        elif token == b"}" and (not braces or braces[-1]):
+            before = token
+            if braces:
+                braces[-1] -= 1
+        elif token in (b"`", b"}"):
+            before = b")"
+            if token == b"}":
+                braces.pop()
+            if templates:
+                end = cast(re.Match[bytes], _TEMPLATE.match(text, at)).end()
+                templates = end < len(text) and text[end] != 92  # a backslash is left at the end of the file alone
+                if templates:
+                    code[at : end + 1] = text[at : end + 1].translate(_CONTINUED)
+                    at = end + 1
+                    if text[end] == 36:  # `$`, so its `{` comes next
+                        at, before = end + 2, b"{"
+                        braces.append(0)
+        else:
+            before = b")"
+    return bytes(code)
 
 
 def _python(text: bytes) -> bytes:
