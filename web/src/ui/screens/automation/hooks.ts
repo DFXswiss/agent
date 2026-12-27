@@ -36,16 +36,19 @@ import { pullEvents } from '../../../core/tasks/pull';
 import { readTopics } from '../../../core/tasks/tickets';
 import { readResolutionNames, readTopicKeys, readWorkNames } from '../../../core/work/names';
 import type { HubReadView } from '../../calm/ReadState';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { useOrgView } from '../tasks/hooks';
 import { type ConfigPage, useConfigPage } from '../work-config/hooks';
 
-/** The rules of a list: the live ones and the first page of the archived ones (a full list), or the live ones alone;
+/** The rules of a list: the live ones and the first page of the archived ones (a full list), or the newest
+ *  `OVERVIEW_LIMIT` live ones alone (a landing page; `further`: the hub has more of them);
  *  with the hub's figures of the scope, its `full` and the bound it names as the read of the live ones names them (null:
  *  named none). */
 export interface RulesRead {
   readonly live: readonly Rule[];
+  readonly further: boolean;
   readonly archived: Paged<Rule> | null;
   readonly figures: RuleFigures | null;
   readonly full: boolean | null;
@@ -53,7 +56,8 @@ export interface RulesRead {
 }
 
 /** The read of a list of rules (module comment): `topic` names the topic whose rules and the organization's are read,
- *  `archived` adds the first page of the archived ones. The hub answers the live and the archived rules in two requests,
+ *  `archived` adds the first page of the archived ones; without it the read is a landing page's and asks for no more
+ *  rules than it shows. The hub answers the live and the archived rules in two requests,
  *  read side by side: when the figures of the two answers differ, a rule changed its state between them - one may then
  *  name a rule the other names too, or neither names it -, and both are read once more (never more than once). When the
  *  figures of that second pair differ again, a rule changed its state between those reads too: the pair is not given as
@@ -62,17 +66,19 @@ export interface RulesRead {
 export function useRulesRead(org: string, topic: string | undefined, archived: boolean): ConfigPage<RulesRead> {
   return useConfigPage(org, RULE_KIND, async (app: AppSession): Promise<RulesRead> => {
     const query = { topic };
+    const live = archived ? query : { ...query, limit: OVERVIEW_LIMIT };
     const both = () =>
       Promise.all([
-        readRulesPage(app.tasks, org, query),
+        readRulesPage(app.tasks, org, live),
         archived ? readRulesPage(app.tasks, org, { ...query, archived: true }) : Promise.resolve(null),
       ]);
-    let [live, old] = await both();
-    if (old !== null && figuresDiffer(live.figures, old.figures)) {
-      [live, old] = await both();
-      if (old !== null && figuresDiffer(live.figures, old.figures)) throw new RequestError(RULES_INCONSISTENT);
+    let [now, old] = await both();
+    if (old !== null && figuresDiffer(now.figures, old.figures)) {
+      [now, old] = await both();
+      if (old !== null && figuresDiffer(now.figures, old.figures)) throw new RequestError(RULES_INCONSISTENT);
     }
-    return { live: live.items, archived: old, figures: live.figures, full: live.full, fullReason: live.fullReason };
+    const { items, next, figures, full, fullReason } = now;
+    return { live: items, further: next !== null, archived: old, figures, full, fullReason };
   });
 }
 

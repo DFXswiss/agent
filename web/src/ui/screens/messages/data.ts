@@ -9,6 +9,7 @@ import {
   CONVERSATIONS_MAX,
   loadConversations,
   loadThread,
+  PAGE,
   type Thread,
 } from '../../../core/direct/messages';
 import { conversationKey } from '../../../core/store/slices/direct';
@@ -143,15 +144,16 @@ export type ThreadView = Thread;
 
 /**
  * The newest page of the conversation with `other` (once the verified log is there: `ready`), and `more` to read the
- * next older page into the view; a new frame or a reconnect reads the newest page again and drops older pages.
+ * next older page into the view; a new frame or a reconnect reads the newest page again and drops older pages. A page
+ * holds `limit` messages: the landing page reads no more than it shows.
  */
-export function useThread(org: string, other: string, ready: boolean): PagedLoad<ThreadView> {
+export function useThread(org: string, other: string, ready: boolean, limit = PAGE): PagedLoad<ThreadView> {
   const { app } = useAppEnv();
   const signal = useStore((state) => state.direct.pulses[conversationKey(org, other)] ?? 0, app.store);
-  const read = useCallback(() => loadThread(app.tasks, org, other), [app, org, other]);
+  const read = useCallback(() => loadThread(app.tasks, org, other, null, limit), [app, org, other, limit]);
   const [load, reload] = useRead(ready ? read : null, signal);
   return usePaged(load, reload, {
-    page: (before) => loadThread(app.tasks, org, other, before),
+    page: (before) => loadThread(app.tasks, org, other, before, limit),
     items: (page) => page.messages,
     withItems: (page, messages, nextBefore) => ({ ...page, messages, nextBefore }),
     id: (message) => message.id,
