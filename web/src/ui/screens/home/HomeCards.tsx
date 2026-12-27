@@ -1,8 +1,8 @@
 // The two cards of Home below "Model availability" in the DFX Work design (the prototype's `pages/home.js`), both the
-// hub's task list of the organization's readable workgroups as the card table of the Tasks page, the ten with the
-// newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows; while the hub
-// counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks page filtered
-// by them:
+// hub's task list of the organization in one read (`GET /v1/orgs/{org}/tasks`) as the card table of the Tasks page, the
+// ten with the newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows;
+// while the hub counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks
+// page filtered by them:
 //
 // - "Waiting for you" (the prototype's `forMe`: the reader's tasks that wait, or wait for the merge): the hub's filter
 //   "My tasks" (`mine=1`) with the overview `waiting`, exactly the tasks whose state is "Waiting" or "Waiting for merge"
@@ -167,6 +167,7 @@ function TaskCard({
           state={listKey}
           showWorkgroup
           short
+          whole
           layout="list"
           card={false}
           since={since}

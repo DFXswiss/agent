@@ -5,10 +5,12 @@
 //
 // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window, which brings further rows
 // by itself while the reader scrolls, and so does the grouped list; a page that shows anything else has the first ten
-// rows (`short`) and a link to the list page. Titles, owners and attention records come from one selector each for the
-// list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads at most
-// `SCAN_PAGES` further pages at once, goes on while the reader scrolls and says how many tasks were searched
-// (`scan.ts`); "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
+// rows (`short`) and a link to the list page, and reads no more than these: ten of the one workgroup it lists, or the
+// ten newest of the whole organization in one read (`whole`). Titles, owners and attention records come from one
+// selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title
+// search loads at most `SCAN_PAGES` further pages at once, goes on while the reader scrolls and says how many tasks
+// were searched (`scan.ts`); "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a
+// scan.
 import '../../../core/i18n/lazy/home';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
@@ -70,7 +72,7 @@ import {
   taskRowAttributes,
 } from './TaskItem';
 import type { AppSession } from '../../../core/account/session';
-import type { TaskRow } from '../../../core/store/slices/tasks';
+import { orgScope, type TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { type DragState, isPending, placeOf } from '../../../core/work/dnd';
 import { taskWords } from '../../../core/work/label';
@@ -141,6 +143,9 @@ export interface TaskTableProps {
   /** A page that shows anything else (ADR-796 C3): only the first ten rows, in the overview list of the calm building
    *  blocks, with no window and no search status; the full list is the list page's. */
   readonly short?: boolean;
+  /** With `short`: the ten newest tasks of the whole organization `org` in one read of the hub (`orgScope`), not ten of
+   *  every workgroup; `wgs` are then all its readable workgroups. */
+  readonly whole?: boolean;
   /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
    *  caller (the tiles of Home). */
   readonly card?: boolean;
@@ -488,6 +493,7 @@ export function TaskTable({
   layout = 'compact',
   boardCounts,
   short = false,
+  whole = false,
   card = true,
   owner = false,
   preview = false,
@@ -502,7 +508,8 @@ export function TaskTable({
   const several = orgList.length > 1;
   // the same array while the workgroups are the same (the lists load again only when they or the state change)
   const wgsKey = JSON.stringify(wgs);
-  const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
+  const readable = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
+  const lists = useMemo(() => (whole && readable.length > 0 ? [orgScope(org)] : readable), [whole, org, readable]);
   const query = useMemo(
     () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns, query: queryPart }),
     [org, lists, state, search, githubOrg, githubRepo, columns, queryPart],
@@ -531,25 +538,28 @@ export function TaskTable({
       void loadTaskFields(app.tasks, view.merged);
     }
   }, [app, columns, groupedBySealed, readsFields, view.merged]);
+  const filtering = clientFiltered(query);
+  // a page that shows anything else loads no more than the rows it shows; what the browser filters itself it searches
+  // in whole pages
+  const size = !short || filtering || notUnique ? PAGE_SIZE : OVERVIEW_LIMIT;
   useEffect(() => {
-    void loadOverview(app.tasks, lists, state);
-  }, [app, lists, state]);
+    void loadOverview(app.tasks, lists, state, false, size);
+  }, [app, lists, state, size]);
   // a list by overview of the open tasks, and "My tasks", load again when a row of their workgroups appears or changes
   // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
   // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
   const selectSignature = useMemo(
-    () => selectCountsSignature(hubDecides(state) ? lists.join(',') : ''),
-    [state, lists],
+    () => selectCountsSignature(hubDecides(state) ? readable.join(',') : ''),
+    [state, readable],
   );
   const signature = useStore(selectSignature, app.store);
   const seen = useRef(signature);
   useEffect(() => {
     if (signature === seen.current) return;
     seen.current = signature;
-    void loadOverview(app.tasks, lists, state, true);
-  }, [app, lists, state, signature]);
-  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
-  const filtering = clientFiltered(query);
+    void loadOverview(app.tasks, lists, state, true, size);
+  }, [app, lists, state, signature, size]);
+  useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true, size));
   const scan = useSearchScan(app.tasks, query, view, filtering);
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
@@ -652,7 +662,7 @@ export function TaskTable({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadOverview(app.tasks, view.failed, query.state)}
+            onClick={() => void loadOverview(app.tasks, view.failed, query.state, false, size)}
           >
             {t('tasks.reload')}
           </button>

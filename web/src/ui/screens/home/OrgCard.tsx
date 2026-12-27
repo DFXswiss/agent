@@ -10,7 +10,8 @@
 // `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
 // table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
 // in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them. The card
-// has the first ten of them; "Show all {n}" with the hub's number leads to the whole list with the tile's filter.
+// reads and has the first ten of them of the whole organization (`GET /v1/orgs/{org}/tasks`); "Show all {n}" with the
+// hub's number leads to the whole list with the tile's filter.
 import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -163,6 +164,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               layout="list"
               card={false}
               short
+              whole
               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}
             />
           </div>

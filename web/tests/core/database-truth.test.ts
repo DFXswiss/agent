@@ -32,6 +32,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/tasks/org-events.ts:loads': 'shares one running read per scope within one store generation',
   'core/tasks/org-events.ts:byScope': 'a memo keyed by the immutable verified events object of a scope',
   'core/tasks/list.ts:rowsCache': 'a memo keyed by the immutable list and rows objects of the store',
+  'core/tasks/list.ts:listReads': 'the newest running read per list and the rows it asked for; holds no answer',
   'core/tasks/list.ts:titleQueues': 'a queue of title reads per store; their results go into the store',
   'core/store/slices/monitoring.ts:reads': 'the sequence of the newest read per key: only the newest read applies',
   'core/monitoring/charts.ts:loading': 'shares one running read per key; it holds promises, no hub answer',

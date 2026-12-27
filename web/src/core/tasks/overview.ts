@@ -1,6 +1,6 @@
 // The task overview of an organization (KOR-32, route `/o/:org/tasks`): every task of the workgroups the user can
-// read, newest activity first. The hub lists tasks per workgroup only (`GET /v1/workgroups/{wg}/tasks`, right
-// `wg:read`), so the overview loads the list of each readable workgroup – the readable set comes from the verified
+// read, newest activity first. The overview reads the hub's lists per workgroup (`GET /v1/workgroups/{wg}/tasks`, right
+// `wg:read`): it loads the list of each readable workgroup – the readable set comes from the verified
 // membership log, a workgroup the user cannot read is never requested – and merges them (k-way merge):
 //
 // - Every workgroup list is ordered by latest activity (`order=activity`) and paged with its own cursor; the lists are
@@ -10,6 +10,8 @@
 //   shows a row in the wrong place and never skips one.
 // - Reading on loads the next page of the list that holds the cut-off (the binding list) until at least one page more
 //   of merged rows is shown or no list has a further page.
+// - A page that shows only the first tasks of the organization merges nothing: it names the organization's one list
+//   (`orgScope`) in the place of the workgroups.
 // - The title search runs in the browser over the merged rows, because titles are encrypted; so do the GitHub
 //   organisation and repository of a captured task (sealed in its `task.meta`, ADR-107 section 2). Status, urgency,
 //   person, topic and "My tasks" (the tasks the reader created or is assigned to) are hub filters (the list key,
@@ -35,7 +37,7 @@ export function readableWorkgroups(state: OrgState, user: string): string[] {
 
 export interface OverviewQuery {
   readonly org: string;
-  /** The workgroups to merge (readable ones only, see `readableWorkgroups`). */
+  /** The workgroups to merge (readable ones only, see `readableWorkgroups`), or the one `orgScope`. */
   readonly wgs: readonly string[];
   /** The hub filters as a list key (`filters.ts`: the state alone, or with the ticket fields and "My tasks"; null:
    * every task). */
@@ -176,14 +178,16 @@ export function selectOverview(query: OverviewQuery): (state: StoreState) => Ove
   };
 }
 
-/** Loads the first page of every list (`refresh`: again after a reconnect, keeping further pages; KOR-11). */
+/** Loads the first page of every list (`refresh`: again after a reconnect, keeping further pages; KOR-11). The first
+ *  `size` merged rows need no more than `size` rows of each list. */
 export async function loadOverview(
   context: TasksContext,
   wgs: readonly string[],
   state: string | null,
   refresh = false,
+  size = PAGE_SIZE,
 ): Promise<void> {
-  await Promise.all(wgs.map((wg) => loadTasks(context, wg, state, false, refresh)));
+  await Promise.all(wgs.map((wg) => loadTasks(context, wg, state, false, refresh, size)));
 }
 
 /**
