@@ -391,7 +391,8 @@ What a gate that reads them has to do:
 - Auto-merge's draft hold of a person ends, with `records_decide` on, when the Review 1 record of exactly the head is newer than the hold, as the newer Review 1 comment of the head ended it before (DFXswiss/agent#2425).
   The build reads no comment for the hold and keeps the time of a hold that holds (`draft_held_at`), and the decision reads the time of that record in the statement of the review columns.
   A carried Review 1, a record of another head or no record ends no hold.
-- The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) and a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) name an earlier review by its record, not by its comment ID, and read its clear facts, not the comment's text.
+- The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) names an earlier review by its record, not by its comment ID, and reads its clear facts, not the comment's text.
+  No Review 1 is scoped to an interdiff ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) while the records decide: a later head is offered the reduced review of a conflict resolution or gets the full review ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
   Every place reads it through one call of the Agent API, `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>` (`src/agent_hub/pulls/device_reviews.py`, `src/agent_runner/github/review_records.py`).

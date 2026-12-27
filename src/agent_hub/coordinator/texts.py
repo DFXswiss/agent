@@ -150,11 +150,13 @@ RECORD_REDUCED_STEP = (
     "{step}. The last head with a clean Review {run} record is {reviewed} (record {record}). If this head only merged"
     " the base branch since, the review reads the conflict resolution only (docs/a38.md, Review records; ADR-3099): in"
     " a clone of github.bundle with this head, that head and the base run agent a38 review-scope --repo <clone>"
-    " --reviewed {reviewed} --head {head} --base-sha <newest commit of the base branch in the clone> --reviewed-base"
-    " <what git merge-base {reviewed} <that commit> prints> --pr {number} --records --run {run}{classes} --prompt"
-    " <file>. The hub names that head only while the pull request's base is the one it was reviewed against. When the"
-    " command prints the class merge, give the subagent the text of that file instead of the prompt below; for every"
-    " other class, or when the command fails, the prompt below, which is the full review of the whole diff."
+    " --reviewed {reviewed} --reviewed-base {started} --head {head} --base-sha <newest commit of the base branch in"
+    " the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is the commit of the base"
+    " GitHub named when that head came; pass it unchanged, never one computed now: the command proves that the base"
+    " still holds it. The hub names that head only while the pull request's base is the one it was reviewed against"
+    " and was not rewritten since. When the command prints the class merge, give the subagent the text of that file"
+    " instead of the prompt below; for every other class, or when the command fails, the prompt below, which is the"
+    " full review of the whole diff."
 )
 """The step of a review job of either run while the record decides and an earlier head has a clean record of the run
 (`Order.reviewed`, ADR-3099): the commits alone decide, with the one classifier `agent_cli.a38_head_class`."""
@@ -724,12 +726,13 @@ def review2_model(repo: str, base: str | None) -> str | None:
 
 def _reduced_step(order: Order, number: int, step: str, classes: bool) -> str:
     """The step that offers the reduced review of a conflict resolution (`RECORD_REDUCED_STEP`) as step `step`."""
-    reviewed, record = cast(machine.Reviewed, order.reviewed)
+    reviewed, record, started = cast(machine.Reviewed, order.reviewed)
     return RECORD_REDUCED_STEP.format(
         step=step,
         run=order.run,
         reviewed=reviewed,
         record=record,
+        started=started,
         head=order.head,
         number=number,
         classes=" --classes" if classes else "",

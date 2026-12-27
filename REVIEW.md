@@ -49,7 +49,8 @@ Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the ba
 
 Quality judges the diff against these files, read at the base revision.
 Logic judges whether the diff is sound and complete, and whether it adds a second mechanism for a job these files say to reuse.
-In the working mode `coordinator`, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need; Review 2 judges the whole diff, except the reduced review of a conflict resolution ([How a review is given](#how-a-review-is-given); [ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
+In the working mode `coordinator`, where the reviews are comments, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need ([ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
+Every other Review 1 and every Review 2 judges the whole diff, except the reduced review of a conflict resolution where the reviews are records ([How a review is given](#how-a-review-is-given)).
 A missing issue is not a defect.
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says.

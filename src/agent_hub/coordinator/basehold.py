@@ -8,7 +8,20 @@ sent (the mirror, `hub.gh_*`, and the stored deliveries, `hub.github_delivery_ra
 - the delivery that brought the reviewed head (`opened` with that head, else `synchronize` to it, the earliest one)
   names the present base: a change GitHub reported with no delivery of its own shows there as well;
 - since that delivery no `edited` event names a previous base: a pull request moved away and back is not proved;
+- since that delivery every push to the base followed the one before it without force
+  (`hub.core_branch.linear_since`, `agent_hub.pulls.handoff.LINEAR`): a base rewritten under its own name is not proved,
+  nor one whose pushes the hub does not follow;
 - the mirror's row names the present head and base and has no open reason, so it holds what came before that head.
+
+The result names the base commit of that delivery, which the job hands to `agent a38 review-scope --reviewed-base`: the
+command gives the reduced review only when the present base still holds it. GitHub may name an older commit of the base
+there, so it is evidence beside the history of the pushes and not in its place.
+
+A lost delivery: without the one that brought the head there is no proof. A lost push breaks the history at the next
+push; until then the command still finds a rewrite that dropped the named commit. A single lost `edited` is seen, since
+the mirror's base, the reader's base or the `edited` of the way back then disagrees; only two lost ones, away and back
+again, are not. `hub.gh_delivery_gap` names no repository and no pull request, so its open rows cannot tell whose
+delivery is missing, and they are not read here (ADR-3099, "Consequences").
 
 The proof starts with the head and not with its record, so a review that began before a change of the base and was
 recorded after it proves nothing. A fact that is missing or cannot be read is no proof: the review is the full one.
@@ -18,6 +31,7 @@ Nothing is written, and GitHub is not asked.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Collection
 from typing import Any
 from uuid import UUID
@@ -26,7 +40,8 @@ import psycopg
 
 HELD = (
     "SELECT x.sha, w.body, EXISTS (SELECT 1 FROM hub.gh_pull_event b WHERE b.pull_id = g.id AND b.action = 'edited'"
-    " AND b.detail IS NOT NULL AND b.at >= e.at)"
+    " AND b.detail IS NOT NULL AND b.at >= e.at) OR NOT EXISTS (SELECT 1 FROM hub.core_branch c WHERE c.repo_id = r.id"
+    " AND c.name = g.base_ref AND c.unlisted_at IS NULL AND c.linear_since <= e.at)"
     " FROM hub.core_repo r JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = %(number)s"
     " AND g.owner = split_part(lower(r.full_name), '/', 1) CROSS JOIN unnest(%(heads)s::text[]) AS x(sha)"
     " JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
@@ -37,30 +52,33 @@ HELD = (
     " AND s.owner = g.owner AND s.closed_at IS NULL)"
     " ORDER BY e.at, e.seq"
 )
-"""The deliveries that may have brought each head, the earliest first, each with whether the base changed since: the
-pull request by its unique key, its events by `gh_pull_event_once`, each delivery by its key."""
+"""The deliveries that may have brought each head, the earliest first, each with whether the base changed or may have
+been rewritten since: the pull request and the base branch by their unique keys, the events by `gh_pull_event_once`,
+each delivery by its key."""
+_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def held(
     connection: psycopg.Connection[Any], repo_id: UUID, number: int, heads: Collection[str], *, head: str, base: str
-) -> frozenset[str]:
-    """The heads of `heads` the pull request had with its present base, unchanged since (module docstring); `head` and
-    `base` are the present ones the reader holds."""
+) -> dict[str, str]:
+    """The heads of `heads` the pull request had with its present base, unchanged since (module docstring), each with
+    the commit of the base GitHub named when it came; `head` and `base` are the present ones the reader holds."""
     if not heads:
-        return frozenset()
+        return {}
     values = {"repo": repo_id, "number": number, "head": head, "base": base, "heads": sorted(heads)}
-    found: dict[str, bool] = {}
+    found: dict[str, str | None] = {}
     for sha, body, moved in connection.execute(HELD, values).fetchall():
         named = _named(bytes(body))
         if sha not in found and (named is None or named[0] == sha):
-            found[sha] = named is not None and named[1] == base and not moved
-    return frozenset(sha for sha, proved in found.items() if proved)
+            found[sha] = named[2] if named is not None and named[1] == base and not moved else None
+    return {sha: started for sha, started in found.items() if started is not None}
 
 
-def _named(body: bytes) -> tuple[object, object] | None:
-    """The head and the base a delivery's pull request names; None for a body out of form."""
+def _named(body: bytes) -> tuple[object, object, str] | None:
+    """The head, the base and the commit of the base a delivery's pull request names; None for a body out of form."""
     try:
         pull = json.loads(body)["pull_request"]
-        return pull["head"]["sha"], pull["base"]["ref"]
+        head, base, started = pull["head"]["sha"], pull["base"]["ref"], pull["base"]["sha"]
     except (ValueError, KeyError, TypeError):
         return None
+    return (head, base, started) if isinstance(started, str) and _SHA.fullmatch(started) else None

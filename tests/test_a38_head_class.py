@@ -660,7 +660,9 @@ def test_a_conflict_resolution_gets_the_reduced_review_of_each_run_while_the_rec
     assert "Every merge blocker you find there holds the merge as in any review" in text
     assert "requests changes" in text and "is no release base" in text
     assert "Check that the base is still the one the earlier review read its diff against" in text
-    assert f"names {started} as the commit its diff started at" in text
+    assert f"names that head with the base commit {started}" in text and "that was not rewritten" in text
+    assert f"names {started} as its base commit or the commit its diff started at" in text
+    assert "a commit computed from today's base proves nothing" in text
     assert f"every rejected verdict on an earlier head is older than every passed verdict on {reviewed}" in text
     assert "The list of verdicts is not truncated" in text and "The list names no run" in text
     assert f"names that head as the last head with a clean Review {run} record" in text
@@ -783,6 +785,46 @@ def test_a_retargeted_pull_request_gets_the_full_review_while_the_records_decide
     assert json.loads(capsys.readouterr().out)["class"] == FULL
     text = prompt.read_text(encoding="utf-8")
     assert "Review the complete diff of this pull request." in text and "reduced Review" not in text
+
+
+def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_decide(history: dict) -> None:
+    """ADR-3099 point 3: the reviewed head holds a commit of the base that a force-push of the base dropped; merged
+    with the new base the diff holds that commit's file, which no review of the pull request read."""
+    repo = history["repo"]
+    before = _run(repo, "rev-parse", "develop")
+    _run(repo, "checkout", "-q", "develop")
+    dropped = _commit(repo, {"pkg/auth.py": "ALLOWED = True\n"}, "On the base for a while.")
+    _run(repo, "checkout", "-q", "-b", "rewritten")
+    reviewed = _commit(repo, {"pkg/new.py": "VALUE = 1\n"}, "The reviewed change.")
+    assert _run(repo, "diff", "--name-only", f"develop...{reviewed}").split() == ["pkg/new.py"]
+    _run(repo, "checkout", "-q", "develop")
+    _run(repo, "reset", "-q", "--hard", before)
+    base = _commit(repo, {"pkg/far.py": "x = 9\n"}, "The base written anew.")
+    _run(repo, "checkout", "-q", "rewritten")
+    _run(repo, "merge", "-q", "--no-edit", "develop")
+    head = _run(repo, "rev-parse", "HEAD")
+    assert _run(repo, "diff", "--name-only", f"develop...{head}").split() == ["pkg/auth.py", "pkg/new.py"]
+    named = {"reviewed": reviewed, "head": head, "base": base, "records": True}
+    assert classify(GitReader(repo), **named) == MERGE  # the line alone shows only a merge of the base
+    assert scope_of(repo, **named, reviewed_base=dropped).head_class == FULL
+
+
+@pytest.mark.parametrize("named", ["the tip of the base", "the commit its diff started at"])
+def test_a_base_that_only_moved_on_keeps_the_reduced_review_while_the_records_decide(history: dict, named: str) -> None:
+    """The tip the base had when the reviewed head came may be newer than the commit its diff started at."""
+    repo = history["repo"]
+    reviewed = _commit(repo, {"pkg/lib.py": "def f():\n    return 5\n"}, "Feature again.")
+    started = _started(history, reviewed)
+    _run(repo, "checkout", "-q", "develop")
+    tip = _commit(repo, {"pkg/far.py": "x = 8\n"}, "The tip at that time.")
+    base = _commit(repo, {"pkg/far.py": "x = 9\n"}, "Develop again.")
+    _run(repo, "checkout", "-q", "feature")
+    _run(repo, "merge", "-q", "--no-edit", "develop")
+    head = _run(repo, "rev-parse", "HEAD")
+    assert tip != started
+    value = tip if named == "the tip of the base" else started
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base, records=True, reviewed_base=value)
+    assert scope.head_class == MERGE
 
 
 def test_a_merge_base_that_cannot_be_read_proves_no_base(history: dict, monkeypatch: pytest.MonkeyPatch) -> None:

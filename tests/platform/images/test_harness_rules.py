@@ -1093,13 +1093,15 @@ SWITCHED = {
         "the Review 1 record of a head stored without a merge blocker takes the place of its Review 1 comment in this"
         " section",
         "the label `ci` starts nothing: never set it to start a check.",
-        "There a later head gets its own Review 1 and Review 2 records; the reduced review of a head that only merged"
-        ' the base is given for each run as section "Where records decide" says.',
+        "in case (a) every later head gets its own Review 1 and Review 2 records before Ready and the merge; when"
+        " it only merged the base, read the topic `reduced-review`.",
         "When a later head only merged the pull request's own base branch since the last head with a clean record of a"
         " run, that run, Review 1 and Review 2 alike, reads the conflict resolution only",
         "This holds in every repository whose reviews are records, never for a release pull request, while a person"
-        " requests changes, after a change of the base or while the newest earlier record of either run names a merge"
-        " blocker.",
+        " requests changes, after a change or a rewrite of the base or while the newest earlier record of either run"
+        " names a merge blocker.",
+        "The base commit is the one the platform's job, or else that review, names; never compute it from the present"
+        " base.",
         "for every other class, or when the command fails, run the full review.",
         "give no review record either, in no job;",
         "the review subagents give `review.verdict` with their records, and no review comment is posted.",

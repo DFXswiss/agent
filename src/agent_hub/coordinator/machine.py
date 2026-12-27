@@ -118,17 +118,18 @@ clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the 
 `agent_hub.coordinator.scope`): the interdiff since the last reviewed head, the touched files and the earlier review
 comments with findings. A newly observed head waits for it as for a carry-over judgement (`CARRY_WAIT`), and the job
 `review_1` carries a `scoped` scope (`Order.scope`); a `full` scope, none, or the switch off gives today's job. Review 2
-never gets a scope: it reviews the whole diff, but for the reduced review below. A job that offers that reduced review
-carries no scope either.
+never gets a scope: it reviews the whole diff, but for the reduced review below. While the records decide no job
+carries a scope and none is waited for: a later head is offered the reduced review below, or one of its conditions is
+not proved and the full review is mandatory, so a scoped Review 1 is left to the review comments.
 
 **Reduced review of a conflict resolution** (ADR-3099): while the records decide, a review job of either run names the
 last head with a clean record of that run (`Facts.reviewed`, `Order.reviewed`). The session then classes the head with
 `agent a38 review-scope --records --run <run>`, and a head that only merged the base since gets a review of the conflict
 resolutions; every other head, and one whose class cannot be told, gets the job's own prompt, which is always the one
-of the whole diff. The head is named only while the base is the one it was reviewed against and nobody requests
-changes; while the hub has not read the latter for the head yet (`Facts.reviewed_unread`), the job of a run waits at
-most `CARRY_WAIT` for it - Review 1 from the observation of the head, Review 2 from its Review 1 - and is the full
-review after that.
+of the whole diff. The head is named, with the base commit it was reviewed against, only while the base is that one,
+was not rewritten since and nobody requests changes; while the hub has not read the latter for the head yet
+(`Facts.reviewed_unread`), the job of a run waits at most `CARRY_WAIT` for it - Review 1 from the observation of the
+head, Review 2 from its Review 1 - and is the full review after that.
 
 **The hub's own writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6): while the hub's
 writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
@@ -489,8 +490,9 @@ class Scope:
         )
 
 
-Reviewed = tuple[str, str]
-"""An earlier head and the ID of its clean review record of one run (`Facts.reviewed`)."""
+Reviewed = tuple[str, str, str]
+"""An earlier head, the ID of its clean review record of one run and the commit of the base GitHub named when the head
+came (`Facts.reviewed`, `basehold.held`)."""
 
 
 @dataclass(frozen=True)
@@ -745,9 +747,9 @@ class Order:
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         scope = value.get("scope")  # none in a job written before ADR-1476
         woken = value.get("woken")  # neither in a job written before the delivery wait (2026-12-21)
-        reviewed = value.get("reviewed")  # nor before ADR-3099
+        reviewed: list[Any] = value.get("reviewed") or []  # nor before ADR-3099; none without its base commit
         return Order(
-            reviewed=None if reviewed is None else (str(reviewed[0]), str(reviewed[1])),
+            reviewed=(str(reviewed[0]), str(reviewed[1]), str(reviewed[2])) if len(reviewed) == 3 else None,
             overdue=value.get("overdue") is True,
             woken=None if woken is None else UUID(woken),
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
@@ -1438,8 +1440,7 @@ def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
     ("Scoped Review 1") - while `CARRY_WAIT` has not passed since the head was observed."""
     if state.step != OBSERVE or now - cast(datetime, state.since) > CARRY_WAIT:
         return False
-    named = facts.records and facts.reviewed[0] is not None  # its job carries no scope (`_review_facts`)
-    if run == 1 and facts.scopable and state.scope is None and not named:
+    if run == 1 and facts.scopable and state.scope is None and not facts.records:  # else no scope (`_review_facts`)
         return True  # the hub's scope of a later Review 1 comes in the same pass (ADR-1476)
     return run in facts.carriable and state.judged(run, facts.records) is None
 
@@ -1745,12 +1746,14 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
     carried Review 1 no label is named: before a Review 1 comment of the head only a person adds `ci` (ADR-983), and
     its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring). While the record decides
     (`Facts.records`) every review job asks for the record and none names the label, which starts nothing then, and
-    names the last head with a clean record of its run (`Facts.reviewed`, ADR-3099); such a Review 1 carries no scope,
-    so that its own prompt is the full review every head gets that is no mere merge of the base."""
+    names the last head with a clean record of its run (`Facts.reviewed`, ADR-3099). No Review 1 carries a scope then:
+    where that head is named, the job's own prompt is the full review every head gets that is no mere merge of the base;
+    where it is not, a condition of the reduced review is not proved, and the interdiff would leave out what no review
+    read."""
     reviewed = facts.reviewed[run - 1] if facts.records else None
     if run == 1:
         scope = state.scoped(facts.records)  # a scope of the other source is none: the whole diff
-        scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED and reviewed is None
+        scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED and not facts.records
         return {"run": 1, "scope": scope if scoped else None, "records": facts.records, "reviewed": reviewed}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
     wanted = facts.draft and not facts.labelled and review1.carried_from is None and not facts.records

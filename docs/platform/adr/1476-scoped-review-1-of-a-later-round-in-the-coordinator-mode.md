@@ -8,6 +8,7 @@ Status: Proposed (2026-12-17, decision of the owner); builds on [ADR-1417](1417-
   The job `review_1` and its fixed prompt name the scope, so the Review 1 subagent reviews the interdiff and the touched files with the context they need, not the whole diff.
   The Review 1 comment still names the full head and counts as Review 1 of the head; its record carries one line `Scope: ...`.
   Review 2 stays a full review, except the reduced review of a conflict resolution ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+  Since 2026-12-27 this decision holds only where the reviews are review comments: while the review records decide, no Review 1 is scoped (ADR-3099, point 5).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -53,7 +54,7 @@ The decision, as the task's order states it: from round 2 on, Review 1 gets its 
 - The fixed review prompt keeps every sentence REVIEW.md asks of a pass lane's prompt and adds the scope: the interdiff range with the full SHAs, the touched files, a moved merge base, the comments of the open findings, and the instruction to review the touched files with the context they need (callers, tests and the rules the changed lines touch) and the pull request text as always.
 - The Review 1 comment names the full head in its block and its `Head` line and counts as Review 1 of the head, as always.
 - Its record carries the line `Scope: interdiff <reviewed>..<head>, <n> touched files of the pull request (ADR-1476)` right after the `Runs` line; the A38 guard's parser and the hub's count such a comment (`tests/platform/hub/coordinator/test_scope.py`).
-- Review 2 always reviews the whole diff, and its job is unchanged (amended on 2026-12-27 by [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md): except the reduced review of a conflict resolution, and a Review 1 job that offers it carries no scope).
+- Review 2 always reviews the whole diff, and its job is unchanged (amended on 2026-12-27 by [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md): except the reduced review of a conflict resolution).
 
 ### 4. What stays as it is
 

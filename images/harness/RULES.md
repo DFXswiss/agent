@@ -500,8 +500,8 @@ rule yet, it holds all the same.
   across topics does not count.
   A central file (configuration, shared helpers, dependencies, the database layer) touches no row by itself: a check
   names it as a hint and turns nothing red.
-  Markdown, and a merge of the base into your branch, touch no row; in a conflict of a list the side that changed a
-  row stays, and the newer run when both did.
+  Markdown, and a merge of the base into your branch, touch no row; in a conflict of the list of test runs the side
+  that changed a row stays, and the newer run when both did.
 - **How to run.**
   On the finished state of your change and before Review 1: run, enter the rows, push, so that no entry makes a new head
   after the review.
@@ -598,8 +598,7 @@ rule yet, it holds all the same.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
-  There a later head gets its own Review 1 and Review 2 records; the reduced review of a head that only merged the base
-  is given for each run as section "Where records decide" says.
+  There a later head gets its own records of both reviews.
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -738,18 +737,8 @@ Records decide only together with the switch `pull_records`, which the activatio
   stored no record, and no review comment counts there either: once the platform has read the pull request, a new
   review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
   is the `duplicate` of its first.
-- A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
-  changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
-- When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
-  that run, Review 1 and Review 2 alike, reads the conflict resolution only (`docs/a38.md` of DFXswiss/agent, "Review
-  records").
-  This holds in every repository whose reviews are records, never for a release pull request, while a person requests
-  changes, after a change of the base or while the newest earlier record of either run names a merge blocker.
-  In a clone of the head from `github.bundle` (with the base and that last head), run `agent a38 review-scope --records
-  --run <1 or 2> --repo <clone> --reviewed <that last head> --reviewed-base <the commit its review's diff started at>
-  --head <head> --base-sha <base> --pr <n> --prompt <file>`, with `--classes` where the classes of finding hold.
-  When it prints the class `merge`, start the review subagent of that run with the text of that file as its prompt; for
-  every other class, or when the command fails, run the full review.
+- A record counts only for exactly its head: in case (a) every later head gets its own Review 1 and Review 2 records
+  before Ready and the merge; when it only merged the base, read the topic `reduced-review`.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->

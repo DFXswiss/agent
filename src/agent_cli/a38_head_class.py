@@ -15,8 +15,8 @@ The guard decides with ``GitHubReader`` (`a38_review.evaluate_review_gate`); the
 
 While the review records decide (``--records``), no class keeps an earlier review: a head whose line holds nothing but
 merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, and every other
-later head the full review (``reviewed_class``, ADR-3099). The base must also be the one the earlier review read its
-diff against (``--reviewed-base``, ``_same_base``): without that proof the class is ``full``.
+later head the full review (``reviewed_class``, ADR-3099). The base must also still hold the commit the earlier review
+read its diff against (``--reviewed-base``, ``_same_base``): without that proof the class is ``full``.
 """
 
 from __future__ import annotations
@@ -220,7 +220,7 @@ class Scope:
     parents, empty for a merge without a resolution; None when git cannot show it or the size of what a merge brought,
     and the diff falls back to all that the merges changed in the files."""
     reviewed_base: str | None = None
-    """The commit the earlier review's diff started at, when it proved the base unchanged (``_same_base``)."""
+    """The base commit the earlier review read its diff against, still in the base (``_same_base``)."""
 
 
 def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]] | None:
@@ -303,14 +303,17 @@ def imports_of(path: str, source: str) -> Imports:
 
 
 def _same_base(repo: Path, reviewed: str, base: str, reviewed_base: str | None) -> bool:
-    """Whether the earlier review of ``reviewed`` read the pull request's diff from the commit it starts at today: the
-    one merge base of ``reviewed`` with the base branch is ``reviewed_base``. A pull request reviewed against another
-    branch started at a commit of that branch, so its diff now holds code that review never showed (ADR-3099); no
-    ``reviewed_base``, several merge bases and a failed read prove nothing."""
+    """Whether the base still holds ``reviewed_base``, the base commit the earlier review of ``reviewed`` read its diff
+    against (or the one its diff started at): then the diff starts no earlier today and holds nothing of the base that
+    review was not shown. A pull request moved to another base, or a base rewritten under its own name, has lost that
+    commit (ADR-3099). The caller names it from the time of that review; computed from today's base it would prove
+    itself. No ``reviewed_base``, several merge bases and a failed read prove nothing."""
     if reviewed_base is None or _SHA.fullmatch(reviewed_base) is None:
         return False
+    if _git(repo, "merge-base", "--is-ancestor", reviewed_base, base).returncode != 0:
+        return False
     found = _git(repo, "merge-base", "--all", reviewed, base)
-    return found.returncode == 0 and found.stdout.split() == [reviewed_base]
+    return found.returncode == 0 and len(found.stdout.split()) == 1
 
 
 def scope_of(
@@ -319,7 +322,7 @@ def scope_of(
     """The class of ``head`` and what its reduced review reads (local clone; ``records`` as in ``classify``). A line
     that cannot be walked down to ``reviewed``, or a list of files that cannot be read, makes the class ``full``: a
     reduced review never misses a merge without saying so. With ``records`` a merge is ``full`` as well unless
-    ``reviewed_base``, the commit the earlier review's diff started at, proves the same base (``_same_base``)."""
+    ``reviewed_base``, the base commit of the earlier review, proves the same base (``_same_base``)."""
     head_class = classify(GitReader(repo), reviewed=reviewed, head=head, base=base, records=records)
     if records and head_class == MERGE and not _same_base(repo, reviewed, base, reviewed_base):
         return Scope(FULL, reviewed, head)
@@ -492,9 +495,11 @@ def _resolved(scope: Scope, lines: list[str], pull: str, run: int) -> str:
         " request is no release base (staging, main or master), each merge below took in that base and nothing else,"
         " and no person's newest review requests changes.",
         "Check that the base is still the one the earlier review read its diff against: the platform job of this review"
-        " names that head, which the hub does only for an unchanged base, or the instruction or the summary of that"
-        f" review names {scope.reviewed_base} as the commit its diff started at. A pull request moved to another base"
-        " since holds code that review never read.",
+        f" names that head with the base commit {scope.reviewed_base}, which the hub does only for an unchanged base"
+        f" that was not rewritten, or the instruction or the summary of that review names {scope.reviewed_base} as its"
+        " base commit or the commit its diff started at. The command found that commit in today's base; a commit"
+        " computed from today's base proves nothing. A pull request moved to another base, or a base rewritten since,"
+        " holds code that review never read.",
         f"Then check the earlier reviews of both runs. The list of verdicts is not truncated, {scope.reviewed} has a"
         " passed verdict, and every rejected verdict on an earlier head is older than every passed verdict on"
         f" {scope.reviewed}. The list names no run, so the clean record of Review {run} is shown by one of two facts:"
@@ -652,9 +657,9 @@ def add_scope_parser(sub: Any) -> None:
     scope_p.add_argument(
         "--reviewed-base",
         dest="reviewed_base",
-        help="With --records: the full SHA of the commit the clean review of --reviewed started its diff at (the merge"
-        " base of that head and the base it was reviewed against); without it, or when it is not the merge base with"
-        " --base-sha, the class is full",
+        help="With --records: the full SHA of the base commit the clean review of --reviewed read its diff against, as"
+        " the hub's job or that review names it, never one computed now; without it, or when --base-sha does not"
+        " contain it, the class is full",
     )
     scope_p.add_argument("--pr", type=int, help="The pull request number named in the start text")
     scope_p.add_argument("--prompt", help="Write the reviewer's start text with its diff to this file")
