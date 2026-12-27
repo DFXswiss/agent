@@ -132,8 +132,8 @@ HEAD = (
 """The list's current versions (the organization's log head, the platform log's head in the mode with the verified
 platform state - without it neither the rule nor a verdict depends on that log -, the number and newest `set_at`
 of the uses that name the organization or the pool, with the number and newest `updated_at` of the further programs'
-subscriptions the organization holds, whose ownership is their release) and the stored ones (`stored_...`, none without a list row) with
-the number of rows the list was written with and its MAC (`list_mac_of`)."""
+subscriptions the organization holds, whose ownership is their release) and the stored ones (`stored_...`, none without
+a list row) with the number of rows the list was written with and its MAC (`list_mac_of`)."""
 VERSIONS = ("log_seq", "platform_seq", "uses", "uses_set_at")
 """The list's versions by their names in `HEAD`; the stored ones are `stored_<name>`."""
 ROWS = (
@@ -345,10 +345,10 @@ def _held_programs(connection: Connection, org: UUID) -> dict[UUID, tuple[str, b
 
 
 def _programs(held: Mapping[UUID, tuple[str, bool]], verdicts: Mapping[UUID, str]) -> list[Program]:
-    """`Prepared.programs` of the records `held` (`_held_programs`) with their verdicts."""
+    """`Prepared.programs` of the records `held` (`_held_programs`) with their verdicts, by ID."""
     return [
         Program(record, ORG_PROGRAM_FAMILIES[kind], primary, verdicts[record])
-        for record, (kind, primary) in held.items()
+        for record, (kind, primary) in sorted(held.items())
     ]
 
 
@@ -803,9 +803,9 @@ def rebuild(
     connect: Callable[[], AbstractContextManager[Connection]], root_key: bytes, key: VerdictKey, now: datetime
 ) -> int:
     """The job `access.candidate_rows` (module docstring): `read` for every list and for both modes of every
-    organization a use names or that holds a further program's subscription (`known`), each in a transaction of its own, which builds what does not hold. A failure of
-    one organization is logged by its kind and leaves the others to it; the mode with the verified platform state only
-    while there is one. The number of lists read."""
+    organization a use names or that holds a further program's subscription (`known`), each in a transaction of its own,
+    which builds what does not hold. A failure of one organization is logged by its kind and leaves the others to it;
+    the mode with the verified platform state only while there is one. The number of lists read."""
     with connect() as connection:
         targets = known(connection)
     done = 0

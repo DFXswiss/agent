@@ -1571,7 +1571,7 @@ def org_rows(
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
     for it - the order of the rows of a viewer without own records (`subscription_rows`), so both sum alike -, then the
     subscriptions of a further program's family it holds (`_org_programs`), each with the limits of every key it is
-    kept under (`limits.states_of`). `devices`: only the further subscriptions whose owner's records one of these devices opens
+    kept under (`limits.states_of`). `devices`: only the subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
     subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
@@ -1593,10 +1593,8 @@ def org_rows(
         further = {str(item.owner) for item in programs if not item.primary}
         by_id = eligible_owners_of(connection, records_devices(connection, devices), further) if further else set()
         programs = [item for item in programs if item.owner in (opened if item.primary else by_id)]
-    usable = [
-        *(Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases),
-        *programs,
-    ]
+    released = [Shared(item.id, item.owner, bool(item.pooled), item.named, item.pooled) for item in releases]
+    usable = [*released, *programs]
     keys = {str(item.id): [str(item.id)] for item in usable}
     for item in programs:
         if item.primary:

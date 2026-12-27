@@ -45,14 +45,14 @@ chain (`decide_again`).
 **The hold by urgency** (ADR-1148, feature `urgency_quota_pause`; `agent_hub.urgency`). After the walk the rule
 `urgency.rule.judge` is asked (`_over`), with the session as it judges it (`_subject`: its task's urgency,
 `Facts.urgency`; the source of the walk's order and whether that waits of its own; the hosted orchestrator; the variant
-of the figure by the agent program it is pinned to and the model it runs on a subscription; the organization's kept figure, read once per pass from what the
-job `urgency.sweep` keeps, `Facts.verified.figures`; and, only in the decision made for a raise of the task's urgency,
-the urgency before it,
-`decide_again(raised_from=...)`). A held order keeps the walk's access (kind, source, key) and waits until the hub's
-next look (`urgency.rule.HOLD_NEXT`, kept while it lies ahead, `recheck`) without the choice of DFX access, with the
-reason `urgency_hold`: a hold never moves a session to another access, and the runner carries it out as every wait. A
-decision whose verdict begins or ends a hold is recorded (`Judged.changed`), and the hold is written in the transaction
-that records the order, under the task's row lock and before the wait of the session (`_held`,
+of the figure by the agent program it is pinned to and the model it runs on a subscription; the organization's kept
+figure, read once per pass from what the job `urgency.sweep` keeps, `Facts.verified.figures`; and, only in the decision
+made for a raise of the task's urgency, the urgency before it, `decide_again(raised_from=...)`). A held order keeps the
+walk's access (kind, source, key) and waits until the hub's next look (`urgency.rule.HOLD_NEXT`, kept while it lies
+ahead, `recheck`) without the choice of DFX access, with the reason `urgency_hold`: a hold never moves a session to
+another access, and the runner carries it out as every wait. A decision whose verdict begins or ends a hold is recorded
+(`Judged.changed`), and the hold is written in the transaction that records the order, under the task's row lock and
+before the wait of the session (`_held`,
 `urgency.store.record`). The look of the periodic review (`changes`) judges the same, without a lock. While the feature
 is off nothing is held and every order is the walk's (an open hold ends at the next decision, cause `switch_off`).
 
@@ -171,10 +171,10 @@ and fails at its start with `model_access_unavailable` - a running one is suspen
 moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
 other; the release an order names for the access it leaves stays the true one. When a wait comes while every
 subscription of the organization, of any agent program, is used up as a whole or exhausted or blocked by a limit the
-hub keeps (`org_outage`, decided from the organization's state alone, never from one session's model, family or device), its
-admins are told once per outage that none of them is usable until the earliest true release, or for an unknown time
-(`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization
-with a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
+hub keeps (`org_outage`, decided from the organization's state alone, never from one session's model, family or device),
+its admins are told once per outage that none of them is usable until the earliest true release, or for an unknown time
+(`_outage`, `agent_hub.notifications.rules.no_access_rule`); the periodic job asks the same for every organization with
+a waiting session, whose order may stay as it is (`agent_hub.models.occasions.outage`).
 
 **Among the subscriptions the highest selection figure wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -2545,13 +2545,13 @@ def _outage(
     connection: Connection, facts: Facts, order: Order, reader: Reader, platform: Verified
 ) -> list[Notification]:
     """The notice to the admins of the organization whose subscriptions serve the session (`Reader.org`) that none
-    of them, of any agent program, is usable (`rules.no_access_rule`): for an order that waits while the organization's subscriptions as a
-    whole are in an outage (`org_outage`) - decided from the organization's state alone, never from what one session
-    runs, asks or may use, so neither a deferral nor a model, a family or a device of one session makes one. The
-    notice names the earliest true release, none when one of the subscriptions has no known release. An order held by
-    the rule of the hold by urgency (`urgency.REASON`) waits with an access the walk gave it, so its organization is in
-    no outage (a used-up organization gives a quota wait, which ends the hold): it is never asked, also not for every
-    held session of a pass (ADR-1148 section 4 point 1)."""
+    of them, of any agent program, is usable (`rules.no_access_rule`): for an order that waits while the organization's
+    subscriptions as a whole are in an outage (`org_outage`) - decided from the organization's state alone, never from
+    what one session runs, asks or may use, so neither a deferral nor a model, a family or a device of one session makes
+    one. The notice names the earliest true release, none when one of the subscriptions has no known release. An order
+    held by the rule of the hold by urgency (`urgency.REASON`) waits with an access the walk gave it, so its
+    organization is in no outage (a used-up organization gives a quota wait, which ends the hold): it is never asked,
+    also not for every held session of a pass (ADR-1148 section 4 point 1)."""
     if order.wait_until is None or order.reason == urgency.REASON:
         return []
     # the organization's state needs the verified platform state also for a session on a device of the organization
@@ -2661,13 +2661,13 @@ def _subject(  # noqa: PLR0917 - the parts of the session the rule judges
     """The session as the rule of the hold by urgency judges it (ADR-1148 section 2), with the order the walk gave
     it: its source, whether it waits of its own, and the variant of the figure it draws on - the family of a further
     program it is pinned to, else by the model it runs on a subscription (`Reader.model`, as `Scope.family` ranks the
-    candidates); it reads nothing. `hosted` is the hosted orchestrator an
-    organization's subscriptions serve (`pool_org`); whether it is the hosted orchestrator without one is asked by the
-    rule itself, only for a session it would otherwise hold (`_over`). `raised_from`: the urgency before the raise this
-    decision is made for (ADR-1148 section 3 point 3), None for every other look. For a session of an admin's private
-    organization the organization whose figure judges it is the one whose subscription its order names (`figure_org`,
-    `Subject.figure_org`, ADR-1907) - the only case that reads something; its hold stays the session's organization's
-    (`Subject.org`, the row of `hub.urgency_hold`), as every hold."""
+    candidates); it reads nothing. `hosted` is the hosted orchestrator an organization's subscriptions serve
+    (`pool_org`); whether it is the hosted orchestrator without one is asked by the rule itself, only for a session it
+    would otherwise hold (`_over`). `raised_from`: the urgency before the raise this decision is made for (ADR-1148
+    section 3 point 3), None for every other look. For a session of an admin's private organization the organization
+    whose figure judges it is the one whose subscription its order names (`figure_org`, `Subject.figure_org`, ADR-1907)
+    - the only case that reads something; its hold stays the session's organization's (`Subject.org`, the row of
+    `hub.urgency_hold`), as every hold."""
     assert facts.task is not None  # `SESSION` joins the task
     model = reader.model()
     judged = figure_org(connection, facts, reader, order)
