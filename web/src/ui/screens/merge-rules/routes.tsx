@@ -5,4 +5,9 @@ import { lazyScreen } from '../../lazy/screen';
 
 const MergeRulesScreen = lazyScreen(() => import('./MergeRulesScreen'), 'MergeRulesScreen');
 
-export const routes: RouteObject[] = [{ path: '/o/:org/settings/merge-rules', element: <MergeRulesScreen /> }];
+const MergeRulesAllScreen = lazyScreen(() => import('./MergeRulesScreen'), 'MergeRulesAllScreen');
+
+export const routes: RouteObject[] = [
+  { path: '/o/:org/settings/merge-rules', element: <MergeRulesScreen /> },
+  { path: '/o/:org/settings/merge-rules/all', element: <MergeRulesAllScreen /> },
+];

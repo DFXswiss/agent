@@ -127,7 +127,7 @@ def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None
     """The routes of when the hub merges (module docstring)."""
 
     def answer() -> Json:
-        return {"rules": repos(hub).rules, "repos": repos(hub).listed}
+        return {"rules": repos(hub).rules, "total": len(repos(hub).rules), "repos": repos(hub).listed}
 
     def rules(request: Request, body: Any, org: str) -> tuple[int, Any]:
         return (404, {"error": "not_found"}) if role(request, org) is None else (200, answer())

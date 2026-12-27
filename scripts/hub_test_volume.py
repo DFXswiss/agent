@@ -209,7 +209,7 @@ hold (`agent_hub.pulls.overview.MAX_REPOS`), so its landing page shows ten rows 
 (`Seeder.read_core`), so its page `/o/:org/pulls/repos/DFXswiss/agent` lists its open pull requests in two pages.
 `merge_rules`: the org's rules of when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26), the
 most it may hold (`agent_hub.automerge.mergerules.RULES_MAX`), so `/o/:org/settings/merge-rules` shows ten of them and
-the rest in place on request.
+`/o/:org/settings/merge-rules/all` every one.
 `children`: the children of the big task, made an epic (work management, WM-08): the hub's bound of children per parent,
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
 `deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each

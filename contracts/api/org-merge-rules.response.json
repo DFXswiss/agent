@@ -63,6 +63,11 @@
         "additionalProperties": false
       }
     },
+    "total": {
+      "description": "The number of stored rules, also with limit.",
+      "type": "integer",
+      "minimum": 0
+    },
     "repos": {
       "description": "The listed, coordinated core repositories of the organization in lower case, which a rule may name.",
       "type": "array",
@@ -75,6 +80,7 @@
   },
   "required": [
     "rules",
+    "total",
     "repos"
   ],
   "additionalProperties": false

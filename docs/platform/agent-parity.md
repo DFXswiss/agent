@@ -1486,7 +1486,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
   - State: done
 - Action: merge-rules
-  - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the stored rules; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
+  - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
   - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
   - State: done
 - Action: measuring-runs

@@ -596,7 +596,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 3,
     reason:
       'native <option>s of the form of one rule: the coordinated core repositories (a handful, at most 100), the two ' +
-      'times of the merge and the two choices of whose pull requests; the rules themselves are a ResponsiveTable',
+      'times of the merge and the two choices of whose pull requests; the rules themselves are a ' +
+      'ResponsiveTable of ten and the windowed list `merge-rules`',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {

@@ -32,6 +32,7 @@ from agent_hub.automerge.models import LinkRequest, MergeRuleRequest, OrderReque
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
@@ -147,15 +148,20 @@ async def post_merge_order_end(context: Context, principal: CurrentPrincipal, wg
     return await asyncio.to_thread(_end_order, context, principal, path_id(wg), path_id(order))
 
 
-def _rules(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+def _rules(context: HubContext, user: UUID, org: UUID, limit: int) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        return mergerules.answer(connection, org)
+        return mergerules.answer(connection, org, limit)
 
 
 @router.get("/v1/orgs/{org}/merge-rules", auth="browser", right="org:member", read_resource="org.merge_rules")
-async def get_merge_rules(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    return await asyncio.to_thread(_rules, context, cast(UUID, principal.principal_id), path_id(org))
+async def get_merge_rules(
+    context: Context, principal: CurrentPrincipal, org: str, *, limit: str | None = None
+) -> dict[str, Any]:
+    if limit is not None and len(limit) > len(str(mergerules.RULES_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})  # no conversion of thousands of digits
+    size = parse_count(limit, mergerules.RULES_MAX, 1, mergerules.RULES_MAX)
+    return await asyncio.to_thread(_rules, context, cast(UUID, principal.principal_id), path_id(org), size)
 
 
 def _put_rule(

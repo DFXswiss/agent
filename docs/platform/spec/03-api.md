@@ -708,11 +708,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Only an admin of the organization sets and ends one, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator for the admin (ADR-1528), not on an archived workgroup (`403`).
     `base` defaults to `develop` and is never `staging` or `main` (`400 request_invalid` at `/base`), `person_id` is an active member (`/person_id`), at most 50 orders are open (`400 request_invalid` at the root).
     The same open order again and ending an ended order change nothing; audit `workgroup.merge_order {person_id, until}` and `workgroup.merge_order_end {person_id, until}`; read audit `read.workgroup.merge_orders`
-- Endpoint: `GET /v1/orgs/{org}/merge-rules` / `PUT /v1/orgs/{org}/merge-rules` **(ADR-1153, amendment of 2026-12-26)**
+- Endpoint: `GET /v1/orgs/{org}/merge-rules?limit=` / `PUT /v1/orgs/{org}/merge-rules` **(ADR-1153, amendment of 2026-12-26)**
   - Right: org:member / org:admin
-  - Request → Response: → `{rules:[{repo, base, merge_after, pulls, set_by, set_at}], repos}` / `{repo, base, merge_after, pulls}` → the answer of `GET`: when the hub merges a finished pull request, per repository and base (`hub.core_merge_rule`).
+  - Request → Response: → `{rules:[{repo, base, merge_after, pulls, set_by, set_at}], total, repos}` / `{repo, base, merge_after, pulls}` → the answer of `GET`: when the hub merges a finished pull request, per repository and base (`hub.core_merge_rule`).
     `merge_after` is `review1` (after a clean Review 1, Review 2 follows the merge) or `both` (after both reviews, as without a rule); `pulls` is `all` or, with `review1` only, `admins` (the creating task belongs to an admin of the organization).
     `repos` names the listed, coordinated core repositories a rule may name; at most 100 rules are stored and answered.
+    With `limit` (1 to 100, else `400 request_invalid`) `GET` answers only the first rules by repository and base; `total` counts them all.
     `400 params_invalid` at `/repo` for any other repository, at `/base` for `staging` and `main`, at `/pulls` for `admins` with `both`, and at the root beyond 100 rules.
     Only an admin of the organization changes a rule, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same values again change nothing.
     A change counts with the hub's next decision and sends the frame `pulls`; audit `org.merge_rule {repository, base, before_merge_after, before_pulls, merge_after, pulls}`, which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.merge_rules`

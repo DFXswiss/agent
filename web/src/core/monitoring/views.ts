@@ -86,6 +86,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/settings/task-handling',
     '/o/:org/settings/pull-overview',
     '/o/:org/settings/merge-rules',
+    '/o/:org/settings/merge-rules/all',
   ],
   'platform-invites': ['/platform/invites'],
   'platform-fleet': [

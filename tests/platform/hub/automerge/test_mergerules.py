@@ -6,6 +6,8 @@ Red on the old state: the rule was a constant of the code, so a change needed a 
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -95,7 +97,7 @@ def test_an_organization_without_a_rule_has_none_and_reads_the_repositories_one_
     seed.repo("example-org/gone", unlisted_at=seed.now)
     seed.repo("example-org/elsewhere", org=seed.id())
     status, body = error(checkpoints.scene.reader.browser.get(path_of(checkpoints)))
-    assert (status, body) == (200, {"rules": [], "repos": [AGENT]})
+    assert (status, body) == (200, {"rules": [], "total": 0, "repos": [AGENT]})
 
 
 def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_kept(
@@ -136,7 +138,7 @@ def test_an_admin_sets_a_rule_every_member_reads_it_and_a_change_is_audited_and_
 
 def test_the_default_for_a_repository_without_a_rule_writes_nothing(checkpoints: Checkpoints) -> None:
     seed_of(checkpoints).repo(AGENT)
-    assert put(checkpoints, merge_after="both") == (200, {"rules": [], "repos": [AGENT]})
+    assert put(checkpoints, merge_after="both") == (200, {"rules": [], "total": 0, "repos": [AGENT]})
     assert (stored(checkpoints), audited(checkpoints)) == ([], [])
 
 
@@ -191,6 +193,65 @@ def test_the_rules_are_bounded_and_a_stored_one_can_still_change(checkpoints: Ch
     assert put(checkpoints, refused=True) == refused
     assert put(checkpoints, base="base-0", pulls="admins")[0] == 200
     assert len(stored(checkpoints)) == mergerules.RULES_MAX
+
+
+def test_a_short_answer_names_the_first_rules_and_the_number_of_all(checkpoints: Checkpoints) -> None:
+    """The first rules of the page (06-web.md 12.3c, C3): `limit` rules by repository and base, `total` of all."""
+    seed_of(checkpoints).repo(AGENT)
+    for base in ("c", "a", "b"):
+        merge_rule(checkpoints.outbox.desk, AGENT, base=base)
+    client, path = checkpoints.scene.reader.browser, path_of(checkpoints)
+    status, whole = error(client.get(path))
+    assert (status, whole["total"], [rule["base"] for rule in whole["rules"]]) == (200, 3, ["a", "b", "c"])
+    assert error(client.get(path, params={"limit": "2"})) == (200, {**whole, "rules": whole["rules"][:2]})
+    assert error(client.get(path, params={"limit": "100"})) == (200, whole)
+    for value in ("", "0", "101", "-1", "x", "1" * 4301):
+        status, body = error(client.get(path, params={"limit": value}, extensions=NOT_CONTRACT))
+        assert (status, body["error"]) == (400, "request_invalid"), value[:60]
+
+
+@pytest.mark.parametrize("second", ["admins", "all"])
+def test_two_first_saves_of_one_rule_at_once_follow_each_other(checkpoints: Checkpoints, second: str) -> None:
+    """No row is there to lock, so both saves insert: the second one waits for the first one's commit, reads its row and
+    is audited as a change of it; with the same values it changes and audits nothing."""
+    seed_of(checkpoints).repo(AGENT)
+    desk, admin = checkpoints.outbox.desk, UUID(str(checkpoints.scene.admin.id))
+    pool, org, now = desk.hub.pool, UUID(str(desk.org)), desk.hub.clock()
+    changed: list[bool] = []
+    failed: list[BaseException] = []
+    pids: list[int] = []
+
+    def save(connection: Any, pulls: str) -> bool:
+        return mergerules.put(connection, org, admin, mergerules.Rule(AGENT, "develop", "review1", pulls), now=now)
+
+    def later() -> None:
+        try:
+            with pool.connection() as connection, connection.transaction():
+                pids.append(connection.info.backend_pid)
+                changed.append(save(connection, second))
+        except BaseException as found:
+            failed.append(found)
+
+    def waits() -> bool:
+        if not pids:
+            return False
+        [(blocked,)] = desk.rows("SELECT cardinality(pg_blocking_pids(%s)) > 0", pids[0])
+        return bool(blocked)
+
+    thread = threading.Thread(target=later, name="second-first-save")
+    with pool.connection() as connection, connection.transaction():
+        assert save(connection, "all") is True
+        thread.start()
+        end = time.monotonic() + 10
+        while not waits() and thread.is_alive() and time.monotonic() < end:
+            time.sleep(0.01)
+        assert waits(), (failed, changed)  # it has read no row and waits at its insert
+    thread.join(10)
+    assert (thread.is_alive(), failed) == (False, [])
+    assert changed == [second == "admins"]
+    assert stored(checkpoints) == [(AGENT, "develop", "review1", second, str(admin))]
+    befores = [(detail["before_merge_after"], detail["before_pulls"]) for _actor, detail in audited(checkpoints)]
+    assert befores == [("both", "all"), ("review1", "all")][: 1 + changed[0]]
 
 
 @pytest.mark.parametrize("base", ["staging", "main", "Main"])

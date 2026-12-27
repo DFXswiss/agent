@@ -1,12 +1,15 @@
-// When the hub merges a finished pull request (ADR-1153, amendment of 2026-12-26), route
-// `/o/:org/settings/merge-rules`: the organization's setting per repository and base as the hub answers it
-// (`GET /v1/orgs/{org}/merge-rules`, read with every visit and after every save, never kept). A member reads the stored
-// rules; an admin sets one rule at a time (`PUT`), which counts with the hub's next decision. A repository and base
-// without a rule merge after both reviews; that default is a rule an admin can store as well, so nothing is removed
-// here. A calm page (06-web.md section 12.3c) like the setting of the open pull request overview beside it: one card
-// with the rules and, for an admin, one card with the form.
-import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
-import { useParams } from 'react-router-dom';
+// When the hub merges a finished pull request (ADR-1153, amendment of 2026-12-26): the organization's setting per
+// repository and base as the hub answers it (`GET /v1/orgs/{org}/merge-rules`, read with every visit and after every
+// save, never kept). A repository and base without a rule merge after both reviews; that default is a rule an admin can
+// store as well, so nothing is removed here. Two calm pages (06-web.md section 12.3c):
+//
+// - `/o/:org/settings/merge-rules`, the landing page: the first ten rules, read as these ten alone (C3), "Show all {n}"
+//   and, for an admin, "Set a rule", both to the full list.
+// - `/o/:org/settings/merge-rules/all`, the full list (C4) with search and order and, for an admin, the form that adds
+//   to it: one rule at a time (`PUT`), which counts with the hub's next decision. The form shows the stored values of the
+//   chosen repository and base, so it stands where every rule is read.
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/repos';
 import {
   loadMergeRules,
@@ -20,13 +23,14 @@ import {
 } from '../../../core/repos/mergeRules';
 import { requestErrorCode } from '../../../core/requests/client';
 import { Card, CARD_BODY, CARD_FORM, FORM_FIELD, FORM_LABEL } from '../../calm/Card';
-import { Disclosure } from '../../calm/Disclosure';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
@@ -40,21 +44,26 @@ type Read =
 /** The base a new rule starts with, the branch pull requests are opened against. */
 const BASE = 'develop';
 
-/** The organization's rules (read when the page opens, again with `reload`). */
-function useRules(org: string): Read & { readonly reload: () => void; readonly put: (value: MergeRules) => void } {
+const rulesPath = (org: string): string => `/o/${encodeURIComponent(org)}/settings/merge-rules`;
+
+/** The organization's rules, or the first `limit` of them (read when the page opens, again with `reload`). */
+function useRules(
+  org: string,
+  limit?: number,
+): Read & { readonly reload: () => void; readonly put: (value: MergeRules) => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<{ readonly org: string; readonly value: Read } | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
     let live = true;
-    loadMergeRules(app.tasks, org).then(
+    loadMergeRules(app.tasks, org, limit).then(
       (value) => live && setRead({ org, value: { status: 'ready', value } }),
       (error: unknown) => live && setRead({ org, value: { status: 'error', code: requestErrorCode(error) } }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, round]);
+  }, [app, org, limit, round]);
   const reload = useCallback(() => {
     setRead(null);
     setRound((n) => n + 1);
@@ -66,8 +75,30 @@ function useRules(org: string): Read & { readonly reload: () => void; readonly p
 
 const ruleKey = (rule: StoredRule): string => `${rule.repo} ${rule.base}`;
 
-/** The first ten rules in the card table, the rest in place on request (calm pages C3). */
-function Rules({ rules }: { readonly rules: readonly StoredRule[] }) {
+/** Loading, or the failed read with "Reload". */
+function Status({ read }: { readonly read: Exclude<Read, { status: 'ready' }> & { readonly reload: () => void } }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  if (read.status === 'loading')
+    return (
+      <p className="text-sm text-gray-600" data-testid="merge-rules.loading">
+        {t('repos.setting.loading')}
+      </p>
+    );
+  return (
+    <div className="flex flex-col items-start gap-2">
+      <p className="text-sm text-red-800" role="alert" data-testid="merge-rules.load-failed" data-code={read.code}>
+        {t('repos.setting.load-failed', { error: reason(read.code) })}
+      </p>
+      <button type="button" className={BUTTON} onClick={read.reload} data-testid="merge-rules.reload">
+        {t('repos.setting.reload')}
+      </button>
+    </div>
+  );
+}
+
+/** The first rules in the card table, with "Show all {n}" to the full list. */
+function FirstRules({ org, value }: { readonly org: string; readonly value: MergeRules }) {
   const { t } = useI18n();
   const columns: readonly Column<StoredRule>[] = [
     { id: 'repo', header: t('repos.rules.repo'), kind: 'title', cell: (rule) => rule.repo },
@@ -86,34 +117,58 @@ function Rules({ rules }: { readonly rules: readonly StoredRule[] }) {
       cell: (rule) => <TimeLabel at={Date.parse(rule.setAt)} testId="merge-rules.set-at" />,
     },
   ];
-  const rest = rules.slice(OVERVIEW_LIMIT);
   return (
-    <>
+    <Overview total={value.total} allTo={`${rulesPath(org)}/all`} testId="merge-rules.overview">
       <ResponsiveTable
         card
         label={t('repos.rules.list')}
         title={t('repos.rules.list')}
-        count={rules.length}
+        count={value.total}
         columns={columns}
-        rows={rules}
+        rows={value.rules}
         getKey={ruleKey}
         empty={t('repos.rules.none')}
         testId="merge-rules.table"
       />
-      {rest.length > 0 && (
-        <Disclosure summary={t('repos.rules.all', { count: String(rules.length) })} testId="merge-rules.all">
-          <ResponsiveTable
-            card
-            label={t('repos.rules.list')}
-            columns={columns}
-            rows={rest}
-            limit={rest.length}
-            getKey={ruleKey}
-            testId="merge-rules.rest"
-          />
-        </Disclosure>
-      )}
-    </>
+    </Overview>
+  );
+}
+
+const GRID = 'md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)]';
+
+/** The column names of the full list, from `md`. */
+function RuleHead() {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`hidden min-w-0 gap-4 border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:grid ${GRID}`}
+      data-testid="merge-rules.head-row"
+    >
+      <span>{t('repos.rules.repo')}</span>
+      <span>{t('repos.rules.base')}</span>
+      <span>{t('repos.rules.merge')}</span>
+      <span>{t('repos.rules.pulls')}</span>
+      <span>{t('repos.setting.stored')}</span>
+    </div>
+  );
+}
+
+/** One rule of the full list. */
+function RuleRow({ item }: RowProps<StoredRule>) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={`grid min-w-0 grid-cols-1 gap-x-4 gap-y-1 text-sm text-gray-700 md:items-center ${GRID}`}
+      data-testid="merge-rules.row"
+    >
+      <span className="min-w-0 font-medium text-gray-900 [overflow-wrap:anywhere]">{item.repo}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{item.base}</span>
+      <span>{t(`repos.rules.merge.${item.mergeAfter}`)}</span>
+      <span>{t(`repos.rules.pulls.${item.pulls}`)}</span>
+      <span>
+        <TimeLabel at={Date.parse(item.setAt)} testId="merge-rules.set-at" />
+      </span>
+    </div>
   );
 }
 
@@ -255,14 +310,18 @@ function RuleForm({ org, value, put }: FormProps) {
   );
 }
 
+/** Whether the reader is an admin of the organization. */
+function useAdmin(org: string): boolean {
+  const { state, userId } = useOrgView(org);
+  return state !== null && userId !== null && state.isAdmin(userId);
+}
+
 export function MergeRulesScreen() {
   const { org } = useParams() as { readonly org: string };
   const { t } = useI18n();
-  const reason = useReason();
-  const { state, userId } = useOrgView(org);
-  const admin = state !== null && userId !== null && state.isAdmin(userId);
-  const read = useRules(org);
-  const page = (children: ReactNode) => (
+  const admin = useAdmin(org);
+  const read = useRules(org, OVERVIEW_LIMIT);
+  return (
     <Page
       head={
         <PageHead
@@ -272,46 +331,98 @@ export function MergeRulesScreen() {
             </Info>
           }
           title={t('repos.rules.title')}
+          {...(admin && {
+            tools: (
+              <Link
+                className={`${BUTTON} inline-flex items-center`}
+                to={`${rulesPath(org)}/all`}
+                data-testid="merge-rules.set"
+              >
+                {t('repos.rules.set')}
+              </Link>
+            ),
+          })}
           testId="merge-rules"
         />
       }
       testId="merge-rules.screen"
     >
-      {children}
+      {read.status !== 'ready' ? (
+        <Status read={read} />
+      ) : (
+        <>
+          <FirstRules org={org} value={read.value} />
+          {!admin && (
+            <p className="text-sm text-gray-700" data-testid="merge-rules.readonly">
+              {t('repos.rules.readonly')}
+            </p>
+          )}
+        </>
+      )}
     </Page>
   );
-  if (read.status === 'loading')
-    return page(
-      <p className="text-sm text-gray-600" data-testid="merge-rules.loading">
-        {t('repos.setting.loading')}
-      </p>,
-    );
-  if (read.status === 'error')
-    return page(
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-sm text-red-800" role="alert" data-testid="merge-rules.load-failed" data-code={read.code}>
-          {t('repos.setting.load-failed', { error: reason(read.code) })}
-        </p>
-        <button type="button" className={BUTTON} onClick={read.reload} data-testid="merge-rules.reload">
-          {t('repos.setting.reload')}
-        </button>
-      </div>,
-    );
-  return page(
-    <>
-      <Rules rules={read.value.rules} />
-      {admin && read.value.repos.length > 0 && (
-        <Card title={t('repos.rules.set')} headBelow={16} testId="merge-rules.card">
-          <div className={CARD_BODY}>
-            <RuleForm key={org} org={org} value={read.value} put={read.put} />
-          </div>
-        </Card>
-      )}
-      {!admin && (
-        <p className="text-sm text-gray-700" data-testid="merge-rules.readonly">
-          {t('repos.rules.readonly')}
-        </p>
-      )}
-    </>,
+}
+
+const NONE: readonly StoredRule[] = [];
+
+/** The full list (module comment). */
+export function MergeRulesAllScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t } = useI18n();
+  const admin = useAdmin(org);
+  const read = useRules(org);
+  const sorts = useMemo<readonly SortDef<StoredRule>[]>(
+    () => [
+      // the hub's order, by repository and base: a stable sort keeps it
+      { id: 'repo', label: t('repos.rules.sort.repo'), compare: () => 0 },
+      {
+        id: 'newest',
+        label: t('repos.rules.sort.newest'),
+        compare: (a, b) => Date.parse(b.setAt) - Date.parse(a.setAt),
+      },
+    ],
+    [t],
+  );
+  // the search finds a rule by every word of its row
+  const text = useCallback(
+    (rule: StoredRule): string =>
+      [rule.repo, rule.base, t(`repos.rules.merge.${rule.mergeAfter}`), t(`repos.rules.pulls.${rule.pulls}`)].join(' '),
+    [t],
+  );
+  return (
+    <FullListPage<StoredRule>
+      title={t('repos.rules.all')}
+      back={{ to: rulesPath(org), label: t('repos.rules.title') }}
+      listId="merge-rules"
+      items={read.status === 'ready' ? read.value.rules : NONE}
+      getKey={ruleKey}
+      Row={RuleRow}
+      text={text}
+      sorts={sorts}
+      tableHead={<RuleHead />}
+      byScroll
+      {...(admin &&
+        read.status === 'ready' &&
+        read.value.repos.length > 0 && {
+          intro: (
+            <Card title={t('repos.rules.set')} headBelow={16} testId="merge-rules.card">
+              <div className={CARD_BODY}>
+                <RuleForm key={org} org={org} value={read.value} put={read.put} />
+              </div>
+            </Card>
+          ),
+        })}
+      ready={read.status === 'ready'}
+      empty={
+        read.status === 'ready' ? (
+          <p className="px-4 py-2 text-sm text-gray-600" data-testid="merge-rules.none">
+            {t('repos.rules.none')}
+          </p>
+        ) : (
+          <Status read={read} />
+        )
+      }
+      testId="merge-rules.all"
+    />
   );
 }

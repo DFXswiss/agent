@@ -9,5 +9,6 @@ export const nav: NavEntry[] = [
     to: '/o/:org/settings/merge-rules',
     labelKey: 'shell.page.merge-rules',
     category: 'org',
+    nested: true, // its full list, `/all`
   },
 ];

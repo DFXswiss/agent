@@ -13,8 +13,9 @@ of 2026-12-26), never a constant of the code.
 - **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`):
   conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and `staging` and `main` take no rule -
   the table and `put` refuse them.
-- `answer(connection, org)`: `GET /v1/orgs/{org}/merge-rules` (a member of the organization): the stored rules and the
-  names of the listed, coordinated core repositories a rule may name.
+- `answer(connection, org)`: `GET /v1/orgs/{org}/merge-rules` (a member of the organization): the stored rules, or the
+  first `limit` of them for a page that shows no more, how many there are, and the names of the listed, coordinated core
+  repositories a rule may name.
 - `put(connection, org, user, rule, now=...)`: `PUT /v1/orgs/{org}/merge-rules` (an admin, never a session): one rule.
   An unchanged rule writes nothing; a change writes the row (the trigger keeps the old one in `hub.row_history`, E-66)
   and the audit row `org.merge_rule` with the repository, the base and the values before and after, in the chain at
@@ -73,7 +74,7 @@ _FOR_ALL: LiteralString = (
     " AND mr.merge_after = 'review1' AND mr.pulls = 'all' ORDER BY mr.repo, mr.base LIMIT %s"
 )
 _RULES: LiteralString = (
-    "SELECT repo, base, merge_after, pulls, set_by, set_at FROM hub.core_merge_rule WHERE org_id = %s"
+    "SELECT repo, base, merge_after, pulls, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s"
     " ORDER BY repo, base LIMIT %s"
 )
 _REPOS: LiteralString = (
@@ -126,9 +127,9 @@ def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]
     return [(str(repo), str(base)) for repo, base in connection.execute(_FOR_ALL, (org_id, RULES_MAX)).fetchall()]
 
 
-def answer(connection: Connection, org_id: UUID) -> dict[str, Any]:
+def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:
     """The answer of `GET` and `PUT /v1/orgs/{org}/merge-rules` (module docstring)."""
-    rules = connection.execute(_RULES, (org_id, RULES_MAX)).fetchall()
+    rules = connection.execute(_RULES, (org_id, limit)).fetchall()
     repos = connection.execute(_REPOS, (org_id, REPOS_MAX)).fetchall()
     return {
         "rules": [
@@ -140,8 +141,9 @@ def answer(connection: Connection, org_id: UUID) -> dict[str, Any]:
                 "set_by": None if set_by is None else str(set_by),
                 "set_at": format_time(set_at),
             }
-            for repo, base, merge_after, pulls, set_by, set_at in rules
+            for repo, base, merge_after, pulls, set_by, set_at, _total in rules
         ],
+        "total": rules[0][6] if rules else 0,
         "repos": [str(row[0]) for row in repos],
     }
 

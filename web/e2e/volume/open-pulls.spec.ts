@@ -29,6 +29,8 @@ export const COVERS = [
   'route:/o/:org/open-pulls/all',
   'route:/o/:org/settings/pull-overview',
   'route:/o/:org/settings/merge-rules',
+  'route:/o/:org/settings/merge-rules/all',
+  'list:merge-rules',
 ];
 
 /** Both filters of the one page on "All": without them the page starts with the reader's own pull requests older than 24
@@ -119,7 +121,7 @@ test('route:/o/:org/settings/pull-overview', async ({ volume }, info) => {
 });
 
 // when the hub merges (ADR-1153, amendment of 2026-12-26): the most rules an organization may hold (`merge_rules` of the
-// seed), ten in the table and the rest in place on request
+// seed), ten on the landing page and every one in the full list with the admin's form
 test('route:/o/:org/settings/merge-rules', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/settings/merge-rules',
@@ -128,4 +130,15 @@ test('route:/o/:org/settings/merge-rules', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('merge-rules.table'),
   });
   await expect(volume.page.getByTestId('merge-rules.table')).toContainText('volume-org/volume-repo-0');
+  await expect(volume.page.getByTestId('merge-rules.overview.show-all')).toHaveAttribute('data-total', '100');
+});
+
+test('route:/o/:org/settings/merge-rules/all', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/settings/merge-rules/all',
+    path: orgPath(volume.data, '/settings/merge-rules/all'),
+    primary: (page) => page.getByTestId('merge-rules.all.title'),
+    ready: (page) => page.getByTestId('merge-rules.row').first(),
+    also: ['list:merge-rules'],
+  });
 });

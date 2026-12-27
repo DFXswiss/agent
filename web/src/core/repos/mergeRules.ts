@@ -1,7 +1,8 @@
 // When the hub merges a finished pull request (ADR-1153, amendment of 2026-12-26): the organization's setting per
 // repository and base, in the clear.
 //
-// - `loadMergeRules`: `GET /v1/orgs/{org}/merge-rules` - the stored rules and the repositories a rule may name. A
+// - `loadMergeRules`: `GET /v1/orgs/{org}/merge-rules` - the stored rules (with `limit` the first ones alone), how many
+//   there are and the repositories a rule may name. A
 //   repository and base without a rule merge after both reviews.
 // - `saveMergeRule`: `PUT /v1/orgs/{org}/merge-rules` - one whole rule (an admin); the answer is the setting after it.
 import { isRecord } from '../registry';
@@ -28,6 +29,8 @@ export interface StoredRule extends MergeRule {
 
 export interface MergeRules {
   readonly rules: readonly StoredRule[];
+  /** The number of stored rules, also where `rules` holds the first ones alone. */
+  readonly total: number;
   /** The repositories a rule may name. */
   readonly repos: readonly string[];
 }
@@ -60,13 +63,14 @@ function rule(value: unknown): StoredRule {
 
 function answer(value: unknown): MergeRules {
   if (!isRecord(value) || !Array.isArray(value.rules) || !Array.isArray(value.repos)) invalid();
+  if (!Number.isInteger(value.total)) invalid();
   if (!value.repos.every((repo) => typeof repo === 'string')) invalid();
-  return { rules: value.rules.map(rule), repos: value.repos as string[] };
+  return { rules: value.rules.map(rule), total: value.total as number, repos: value.repos as string[] };
 }
 
-/** The organization's rules (module comment). */
-export async function loadMergeRules(context: TasksContext, org: string): Promise<MergeRules> {
-  return answer(await context.client.request('GET', path(org)));
+/** The organization's rules by repository and base (module comment), or the first `limit` of them. */
+export async function loadMergeRules(context: TasksContext, org: string, limit?: number): Promise<MergeRules> {
+  return answer(await context.client.request('GET', `${path(org)}${limit === undefined ? '' : `?limit=${limit}`}`));
 }
 
 /** Saves one rule (an admin); the rules as the hub stored them. */
