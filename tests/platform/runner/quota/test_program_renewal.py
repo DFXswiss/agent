@@ -1057,7 +1057,7 @@ def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(
 
 @WHOSE
 @pytest.mark.parametrize(
-    ("ends", "renewable", "refusal", "cause"),
+    "case",
     [
         (LATER, False, 401, "token_refused"),
         (LATER, False, 403, "token_refused"),
@@ -1067,8 +1067,9 @@ def test_a_login_the_endpoint_refuses_is_renewed_once_before_it_needs_its_owner(
     ],
 )
 def test_each_cause_is_reported_with_the_reading_that_shows_it(
-    store_dsn: str, whose: str, ends: float, renewable: bool, refusal: int | None, cause: str
+    store_dsn: str, whose: str, case: tuple[float, bool, int | None, str]
 ) -> None:
+    ends, renewable, refusal, cause = case
     first = org_login("a", ends)
     if not renewable:
         del first["refresh_token"]

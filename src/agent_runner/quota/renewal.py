@@ -88,6 +88,7 @@ class Outcome(Enum):
     SETTLED = "settled"
     """The reading counts as it is."""
 
+
 RENEW_BEFORE_S = 1800.0
 """Renew this long before the access token expires (sessions on other devices learn of it through the hint)."""
 RETRY_S = 60.0

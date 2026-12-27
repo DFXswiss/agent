@@ -381,20 +381,7 @@ class ProgramQuotaPoller:
         if self.named:
             reading["subscription_id"] = item.id
         if refused(response):
-            outcome = await self._settled(item, now, status)
-            if outcome is Outcome.RENEWED:
-                state.next_at, state.failures = now, None  # its new version is read at the next tick
-                return
-            if outcome is Outcome.WAITS:
-                self.line(f"program_renewal_waits owner={owner} id={item.id}")
-                state.failures = state.failures or 0
-                self._again(item, state, now)
-                return
-            state.unavailable_version = item.version
-            state.unavailable_until = now + UNAVAILABLE_S
-            state.settled_at, state.failures = now, None
-            self.line(f"program_quota_unavailable owner={owner} status={status} id={item.id}")
-            await self.enqueue({**reading, "unavailable": True, "fetched_at": time_text(now)})
+            await self._refused(item, state, reading, status, now=now)
             return
         if status == 429:
             state.next_at = state.limited_until = now + backoff(response, now)
@@ -420,6 +407,25 @@ class ProgramQuotaPoller:
         if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)
+
+    async def _refused(
+        self, item: Subscription, state: RecordState, reading: Mapping[str, Any], status: int, *, now: float
+    ) -> None:
+        """The endpoint refused the login (`refused`; module docstring, "result" and "need")."""
+        outcome = await self._settled(item, now, status)
+        if outcome is Outcome.RENEWED:
+            state.next_at, state.failures = now, None  # its new version is read at the next tick
+            return
+        if outcome is Outcome.WAITS:
+            self.line(f"program_renewal_waits owner={item.owner} id={item.id}")
+            state.failures = state.failures or 0
+            self._again(item, state, now)
+            return
+        state.unavailable_version = item.version
+        state.unavailable_until = now + UNAVAILABLE_S
+        state.settled_at, state.failures = now, None
+        self.line(f"program_quota_unavailable owner={item.owner} status={status} id={item.id}")
+        await self.enqueue({**reading, "unavailable": True, "fetched_at": time_text(now)})
 
     async def _settled(self, item: Subscription, now: float, refusal: int | None) -> Outcome:
         """Hand a settled reading over (`settle`): what became of it."""

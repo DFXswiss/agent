@@ -439,9 +439,7 @@ class ProgramRenewer:
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
 
-    async def usage_settled(
-        self, item: subscriptions.Subscription, now: float, refusal: int | None
-    ) -> renewal.Outcome:
+    async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
         usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported;
         nothing towards a hub that keeps no need of these records by ID."""

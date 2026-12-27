@@ -410,21 +410,8 @@ class FurtherPoller:
     ) -> None:
         status = response.status_code
         base = {"owner_id": item.owner, "subscription_id": item.id}
-        if status == 401 and await self.renew_due(item, now, force=True):
-            state.next_at = now  # measured again at the next tick, with the new token
-            return
-        if status == 401 and self.renewal_waits(item, now):
-            self.line(f"renewal_waits id={item.id}")
-            self.early.setdefault(item.id, (item.version, 0))
-            self.again(item, state, now)
-            return
         if status in (401, 403):
-            self.early.pop(item.id, None)  # settled: the token is refused
-            state.unavailable_version = item.version
-            state.unavailable_until = now + UNAVAILABLE_S
-            state.settled_at = now
-            self.line(f"quota_unavailable id={item.id} status={status}")
-            await self.enqueue(await self.with_need(item, {**base, "unavailable": True}, now, refused=True))
+            await self.refused(item, state, status, now)
             return
         if status == 429:
             self.early.pop(item.id, None)  # settled: the wait after a `429` decides the next reading
@@ -455,6 +442,24 @@ class FurtherPoller:
             reading["account_ref"] = known[1]
         await self.enqueue(await self.with_need(item, reading, now, refused=False))
         self.line(f"reported id={item.id} windows={len(windows)}")
+
+    async def refused(self, item: subscriptions.Subscription, state: OwnerState, status: int, now: float) -> None:
+        """The endpoint refused the token (`401`, `403`; module docstring, "renewal")."""
+        if status == 401 and await self.renew_due(item, now, force=True):
+            state.next_at = now  # measured again at the next tick, with the new token
+            return
+        if status == 401 and self.renewal_waits(item, now):
+            self.line(f"renewal_waits id={item.id}")
+            self.early.setdefault(item.id, (item.version, 0))
+            self.again(item, state, now)
+            return
+        self.early.pop(item.id, None)  # settled: the token is refused
+        state.unavailable_version = item.version
+        state.unavailable_until = now + UNAVAILABLE_S
+        state.settled_at = now
+        self.line(f"quota_unavailable id={item.id} status={status}")
+        reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
+        await self.enqueue(await self.with_need(item, reading, now, refused=True))
 
     async def with_need(
         self, item: subscriptions.Subscription, reading: dict[str, Any], now: float, *, refused: bool
