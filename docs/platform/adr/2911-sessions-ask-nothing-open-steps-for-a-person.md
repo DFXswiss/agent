@@ -43,6 +43,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 4. **No session does the step itself or treats it as allowed.**
    A closed step is no approval, because every member who may write the workgroup can close it.
    An action the session carries out itself after an approval needs the written approval of exactly this action by the step's person on its whiteboard; a refusal stands there as well.
+   The author must be the person: an entry an agent wrote, also the person's own agent, approves nothing.
    Only an entry that was never edited approves (`updated_at` equals `created_at`): every writer of the workgroup may edit an entry, and an edited one still names its first author.
    The technical protections stay as they are and do not depend on an answer in a chat:
    - the merge grants and the release route into `main` (ADR-1905);
@@ -51,11 +52,14 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
    - the passkey of a production deploy ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md)).
 5. **A step waits until it is closed.**
    The captured task keeps the attention record `needs_decision/assigned` until it is closed, also when its status changes or its asking session works on.
+   The same holds while an agent works on the step's own task, waits or fails there, and that agent's end is still notified (`task.idle`, `task.failed`).
+   When that agent waits for credit, a computer or a choice about model quota, the record names it beside the person (`need`), and the task owner, the operators and the admins are told as for every other task, once per occasion.
+   The age of a step is the time it was captured, also after its record was derived again.
    So nothing is lost when a session goes on, ends or moves.
 6. **One list.**
    `GET /v1/me/open-steps` lists the tasks that wait for the caller by name in every organization and workgroup they read, by urgency and within it the longest waiting first.
    It reads the attention records that exist; there is no second store and no second notification.
-   - The start page shows the first ten above the other cards; every step stands on the existing sub-page of the situations (`/o/:org/situation?show=steps`).
+   - The start page shows the first eight above the other cards; every step stands on the existing sub-page of the situations (`/o/:org/situation?show=steps`).
    - The agent tool prints them with `agent-platform status --steps`.
    - A step also counts in "Waiting for you" of its organization, as every task that waits for a person does; that card is a part of the reader's tasks, this list is what only they can do.
 7. **A security message is seen at once.**

@@ -35,7 +35,7 @@ from typing import Any
 from agent_platform import claude
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
-from agent_platform.credentials import put_record, read_record, valid_body
+from agent_platform.credentials import closed_code, put_record, read_record, valid_body
 from agent_platform.creds import credentials_delete
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
@@ -64,17 +64,15 @@ def stored(account: Account) -> dict[str, Any]:
     """`{status, text, version}` of the stored rules: `none` (no record), `stored`, or `unverifiable` with `code`
     (`author_not_writer`: an author other than the user or this agent wrote it, with `next` when the re-sign of
     ADR-082 section 9.14 repairs it; `record_unreadable`: the record does not open; `params_invalid`: its body is not
-    one of the contract) and no text."""
+    one of the contract; `header_invalid`: the hub answered with a record of another kind) and no text."""
     record, body = read_record(account, KIND)
     if record is None:
         return {"status": "none", "text": None, "version": None}
     header = record.get("header")
     version = header.get("version") if isinstance(header, dict) else None
     if body is None or not valid_body(KIND, body):
-        author = header.get("author") if isinstance(header, dict) else None
-        foreign = body is None and isinstance(author, str) and author not in (account.user_id, account.actor)
-        code = "author_not_writer" if foreign else "record_unreadable" if body is None else "params_invalid"
-        hint = Resigner(account).hint(record) if foreign else {}
+        code = closed_code(account, KIND, record, body)
+        hint = Resigner(account).hint(record) if code == "author_not_writer" else {}
         return {"status": "unverifiable", "code": code, "text": None, "version": version, **hint}
     return {"status": "stored", "text": body["text"], "version": version}
 

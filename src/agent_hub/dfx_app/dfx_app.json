@@ -108,6 +108,14 @@
         "pull_requests": "write"
       }
     },
+    "measuring.results": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
+        "pull_requests": "write"
+      }
+    },
     "approval.check": {
       "role": "approval",
       "permissions": {

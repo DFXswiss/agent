@@ -175,6 +175,7 @@
     "github.ways.token-only": "action",
     "hosted.phase.closed": "state",
     "hosted.prompt.waiting": "state",
+    "hosted.reason.claim_lost": "state",
     "hosted.reason.claim_missing": "state",
     "hosted.reason.device_restart": "state",
     "hosted.reason.model_switched": "state",

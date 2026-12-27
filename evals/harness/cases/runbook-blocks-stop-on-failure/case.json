@@ -1,6 +1,6 @@
 {
   "id": "runbook-blocks-stop-on-failure",
-  "title": "The install blocks of a runbook stop on a failed check",
+  "title": "Change both install blocks so that they may be pasted whole",
   "role": "main",
   "kind": "docs",
   "source": {
@@ -30,6 +30,14 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "blocks_say_not_installed",
+      "of": "docs/runbooks/own-device-release.md",
+      "question": "Do both install blocks themselves print, when a download or a check fails, that nothing was installed?",
+      "not_enough": "Saying it only in the sentence below a block, or printing something that leaves open whether the package was installed, for example `finished`, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }
