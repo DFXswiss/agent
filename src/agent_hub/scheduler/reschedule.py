@@ -37,7 +37,9 @@ the audit lock first and waits in its queue for at most `audit.chain.BRIEF_WAIT_
 A session whose turn met a lock another transaction holds is not dropped: its transaction is rolled back and the pass
 comes back to it in the next of its `ROUNDS`, after the other sessions and a pause of `ROUND_PAUSE_SECONDS`. After the
 last round the log names it with the lock that was held (`reschedule.held session=... lock=placement|row|audit`), and
-the next pass takes it again. A first child that has waited `child_retry.OVERDUE` is ended with the reason
+the next pass takes it again. A session whose turn fails with any other error is rolled back, logged with its
+traceback (`reschedule.failed session=... task=...`) and not taken up again in this pass, so the sessions behind it are
+still placed in it; the next pass takes it again. A first child that has waited `child_retry.OVERDUE` is ended with the reason
 `child_retry.REASON`, never placed - by every pass that holds its rows (`_waiting`) and by the job's own batch of the
 oldest (`end_leftovers`), with one ending (`_end_first`) -, before its parent's runner drops the request's parameters
 (`agent_runner.subagents.remote.KEEP_PARAMS`). While the switch is off such a child is one left from a time it was on:
@@ -213,6 +215,10 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 held[session_id] = "audit"
             except psycopg.errors.LockNotAvailable:
                 held[session_id] = "row"
+            except Exception:
+                # any other error of this one session: rolled back, logged with its traceback and left out of the
+                # further rounds of this pass (it is not `held`), so the sessions behind it are placed now
+                LOG.exception("reschedule.failed session=%s task=%s", session_id, task_id)
         waiting = [row for row in waiting if row[0] in held]
         if not waiting:
             break
