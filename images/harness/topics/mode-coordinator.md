@@ -6,7 +6,8 @@
   conflict or the closing comment.
   Do exactly that on the same pull request and its branch, then end your turn: the hub reads the result itself.
 - When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
-  When you cannot, or the same cause comes a second time, finish everything else and name it in your answer.
+  When the same cause comes again, take another way.
+  When it is technically impossible for you to remove it, finish everything else and name it in your answer.
 - Never close or replace the pull request, open no second one for the same change, and request `github.merge` only when
   a job names it.
 - The light checks start by themselves after a Review 1 without a defect.

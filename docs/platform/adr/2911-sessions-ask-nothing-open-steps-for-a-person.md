@@ -5,6 +5,7 @@ Amended on 2026-12-27 by pull request #3282: the open step a session recorded fo
 It succeeds [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) in its decision 3 and its section "Question gate": no reason lets a session ask any more.
 The principle, the goals and the section "Early stop" of ADR-2194 stay, and so does its switch `work_through`.
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (no operation of a session asks a question) and [ADR-351](351-agreements-with-people-on-the-platform.md) sections 1 and 5 (no session requests anything of a person; people assign tasks to each other as before).
+Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the job `ask` of decision 9 comes again until the pull request has a new head, and the same cause a second time asks for another way.
 
 - [KONZEPT](../KONZEPT.md): [E-98](../KONZEPT.md#e-98), [E-76](../KONZEPT.md#e-76), [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -67,7 +68,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 9. **The coordinator.**
    Every decision above holds for the coordinator and for the session it gives its jobs.
    Its job `ask` asks nobody: the session repairs the cause itself.
-   When the same cause comes a second time, or a protection makes the repair impossible, it pushes no further attempt, finishes everything else and reports the cause in one plain sentence.
+   When the same cause comes a second time, it takes another way (ADR-3364); when a protection makes the repair impossible, it finishes everything else and reports the cause in one plain sentence.
    A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent the hub counts to the pull request or a check run of the head goes on; while the hub leads, a writing subagent counts from its first push.
    After the end of an operation or a check run the session has `DELIVERY_BOUND` to push the result; the whole wait ends `CHECKS_WAIT` after the fix job.
 10. **A conversation stays a conversation.**
