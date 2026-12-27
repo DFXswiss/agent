@@ -78,7 +78,8 @@ AT_1243 = [comment(REVIEWED), comment(HEAD, second=True, comment_id=2)]
 
 def test_the_refusal_of_1128_at_1243_names_the_missing_review_1_of_the_current_head() -> None:
     facts = read(Client(AT_1243))
-    assert facts.registration() == {"requested": True, "present": False, "review1": False}  # the hub refused on it
+    # the hub refused on it
+    assert facts.registration() == {"requested": True, "present": False, "review1": False, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED], "unwritable": False}  # Review 2 is no Review 1
     text = label_ci.message("github.update_pull_request", facts.registration(), facts.detail(), REPO, 1128)
     assert text.startswith(
@@ -94,7 +95,7 @@ def test_a_review_1_comment_of_the_current_head_lets_ci_through() -> None:
     """The task's own draft with a defect-free Review 1 on its current head (#1128 after 12:51Z) gets `ci`: the facts
     name it, and the hub accepts them (`hub/operations/test_labels.py`)."""
     facts = read(Client([*AT_1243, comment(HEAD, comment_id=3)]))
-    assert facts.registration() == {"requested": True, "present": False, "review1": True}
+    assert facts.registration() == {"requested": True, "present": False, "review1": True, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": [REVIEWED, HEAD], "unwritable": False}
 
 
@@ -126,7 +127,7 @@ def test_a_review_1_of_the_current_head_by_a_poster_without_write_access_is_name
     alone = [person(HEAD, "forker", 4)]
     for comments, reviewed in ((alone, []), ([comment(REVIEWED), *alone], [REVIEWED])):
         facts = read(Permissions(comments))
-        assert facts.registration() == {"requested": True, "present": False, "review1": False}
+        assert facts.registration() == {"requested": True, "present": False, "review1": False, "person": False}
         assert facts.detail() == {"head": HEAD, "reviewed": reviewed, "unwritable": True}
         text = label_ci.message("github.update_pull_request", facts.registration(), facts.detail(), REPO, 1128)
         assert text.startswith(
@@ -139,7 +140,7 @@ def test_a_review_1_of_the_current_head_by_a_poster_without_write_access_is_name
 
 def test_a_review_1_of_the_current_head_by_a_writer_counts_after_one_by_a_poster_without_write_access() -> None:
     facts = read(Permissions([person(HEAD, "forker", 4), person(HEAD, "maintainer", 5)], writers=("maintainer",)))
-    assert facts.registration() == {"requested": True, "present": False, "review1": True}
+    assert facts.registration() == {"requested": True, "present": False, "review1": True, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": [HEAD], "unwritable": True}
 
 
@@ -178,7 +179,7 @@ def test_a_new_issue_names_no_number() -> None:
 
 def test_comments_that_do_not_read_leave_the_reason_unknown() -> None:
     facts = read(Client(None))
-    assert facts.registration() == {"requested": True, "present": False, "review1": None}
+    assert facts.registration() == {"requested": True, "present": False, "review1": None, "person": False}
     assert facts.detail() == {"head": HEAD, "reviewed": None, "unwritable": False}
 
 
