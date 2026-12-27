@@ -82,7 +82,8 @@ A source offers the workspace whenever the hub answers that the attempt waits fo
 A result is open for 30 minutes after the end; after that the hub answers `result_expired`, and the source ends the run `result_lost`; a silent target's lease ends its attempt `lost` (`vm_lost`).
 A result the source already checked and whose result files alone were still on their way stands instead, without the files ([ADR-2488](2488-a-test-run-hands-over-result-files.md)).
 A restart of the session's device ends its placed run `error` (`restart`), as every run, and cancels the attempt at the hub.
-Every end of a run before its result, a stop of its session included, closes its ticket at the hub, whether the source knows the attempt or not: the hub may place the run right after an answer that named no attempt, and the close ends that attempt as well (#3315).
+When a run ends before its result, also by a stop of its session, the source sends one close of its ticket, whether it knows the attempt or not: the hub may place the run right after an answer that named no attempt, and the close ends that attempt as well (#3315).
+The close is a single try: after a crash of the source, a failed close, a close that overtakes the ticket's first ask, or a daemon stop that already closed its hub client, the ticket's lease and the hub's end of an attempt without its source (next sentence, `source_gone`) end what is left.
 The hub ends a live attempt whose source no longer holds it on the target's next report, whether or not that cancel arrived: its session ends (`stopping`, `stopped`, `failed`), its task closed or its operation ended (before and after the start), or before the start its ticket's time lapsed past the hub's grace (`source_gone`).
 The source renews that time with every ask, also after the ticket gave its grant back at `accepted`.
 A session suspended for being idle, or one that resumes into a new sandbox, keeps its placed run, as a run on its own device went on.
