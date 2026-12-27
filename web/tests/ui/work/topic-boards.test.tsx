@@ -827,10 +827,10 @@ describe('the boards of a topic in its settings', () => {
   });
 
   it('says a refused save of the columns with its code when the board was not archived', async () => {
-    for (const [detail, archived] of [
-      [{ reason: 'archived' }, true],
-      [{ reason: 'other' }, false],
-      [undefined, false],
+    for (const [detail, code] of [
+      [{ reason: 'archived' }, 'board_archived'],
+      [{ reason: 'other' }, 'conflict'],
+      [undefined, 'conflict'],
     ] as const) {
       const t = await world();
       boards(t, [board()]);
@@ -840,8 +840,7 @@ describe('the boards of a topic in its settings', () => {
       const { dialog, click, type } = await dialogOf(t, 'columns');
       type('topicconfig.column.wip', '5');
       click('topicconfig.columns.save');
-      const code = (await dialog.findByTestId('topicconfig.columns.failed')).getAttribute('data-code');
-      expect([detail, /archived/.test(code ?? '')]).toEqual([detail, archived]);
+      expect(await dialog.findByTestId('topicconfig.columns.failed')).toHaveAttribute('data-code', code);
       cleanup();
     }
   });

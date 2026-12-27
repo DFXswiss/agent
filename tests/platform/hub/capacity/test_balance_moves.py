@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -112,6 +113,35 @@ def test_a_session_whose_device_answered_busy_is_left_alone_and_the_next_one_is_
     calm(moves, later=16)
     assert moves.run() == 0
     calm(moves, later=marks.MOVE_COOLDOWN.total_seconds())
+    assert moves.run() == 1
+    assert marked(moves, found) == [first]
+
+
+def test_the_cooldown_after_busy_counts_from_the_answer_also_under_the_locks(moves: Moves) -> None:
+    """Review 1 of #3095: a device that answered long after the request was asked again too early, since the cooldown
+    counted from the request; and an answer that came while the job judged its list was not seen under the locks."""
+    found = tasks(moves, 4)
+    calm(moves)
+    assert moves.run() == 1
+    [first] = marked(moves, found)
+    [task] = [task for task, session in found if session == first]
+    for other, session in found:  # only the first is left to ask
+        if session != first:
+            moves.desk.execute(
+                "UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now() + 2 * marks.MOVE_COOLDOWN, other
+            )
+    moves.desk.hub.clock.advance(40)
+    moves.answer(first, "busy")
+
+    def movable() -> bool:
+        with transaction(moves.desk.hub.pool) as connection:
+            return balance._movable(connection, UUID(task), UUID(first), moves.now())
+
+    calm(moves, later=marks.MOVE_COOLDOWN.total_seconds() - 20)  # 20 s after the end of the time from the request
+    assert moves.run() == 0
+    assert not movable()
+    calm(moves, later=21)
+    assert movable()
     assert moves.run() == 1
     assert marked(moves, found) == [first]
 

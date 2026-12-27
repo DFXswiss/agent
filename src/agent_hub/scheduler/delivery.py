@@ -7,7 +7,8 @@ score of the device was 57, because the machine itself was free, so the placemen
 a device reports shows this; the hub sees it itself, from its own rows, without asking the device.
 
 **What waits.** A prompt waits for a session on a connected device (heartbeat within the online window) that could take
-it now, since the later of the session's state and the prompt's arrival at the hub (`watchdog.delivering_since`):
+it now, since the later of the session's state and the prompt's arrival at the hub (`watchdog.delivering_since`), and
+not before its device connected, a hold of the session ended or its mark for a move was answered (`_BEGAN`):
 
 - a session in `prompt_delivering`: its start is done and its first prompt is on its way. A main session needs a prompt
   of the queue that is still undelivered (`agent_hub.sessions.prompts.routing_of`); one that started without a first
@@ -39,19 +40,24 @@ delayed, as before the first measurement.
 2. **An alarm** (`lines`): the hub's textfile names per device how many prompts wait longer than `SLOW_SECONDS` and how
    long the oldest of them waits, on which the alert rule `agent-hub-device-prompts-late` fires. The textfile is
    written once a minute and the rule needs two minutes, so it names the largest figures of the last `ALARM_SECONDS`
-   (`State.worst`): a delay between two writes is not lost.
+   (`State.worst`): a delay between two writes is not lost. It also counts the prompts that waited longer than
+   `SLOW_SECONDS` and were taken up between two measurements (`delivered`); the placement does not, since nothing waits
+   for them any more.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 
 from agent_hub.sessions.derive import INTERRUPTED_SQL
+
+if TYPE_CHECKING:
+    from agent_hub.sessions import prompts
 
 Connection = psycopg.Connection[Any]
 INTERVAL_SECONDS = 15.0
@@ -64,8 +70,17 @@ FRESH_SECONDS = 45
 """How long a measurement counts for the placement: three intervals of the job."""
 ALARM_SECONDS = 240
 """How long a measurement counts for the alarm: four writes of the textfile, whose rule fires after two minutes."""
+OVERLAP_SECONDS = 5
+"""How far `delivered` reads back behind the last measurement: a transition received before it may commit after it."""
+_BEGAN = (
+    "GREATEST({state}, p.connected_at, s.wait_at, s.release_closed_at,"
+    " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id))"
+)
+"""SQL over `hub.session s` and `hub.device_presence p`: since when the session could take a prompt - the latest of its
+state (`state`), the connection of its device, the last change of its wait, its access order and the end of its mark for
+a move. None of these times is a delay of the runner."""
 READY_SQL = (
-    "SELECT s.device_id::text, s.id::text, s.depth, s.state, n.received_at,"
+    f"SELECT s.device_id::text, s.id::text, s.depth, s.state, {_BEGAN.format(state='n.received_at')},"
     " CASE WHEN {paused} THEN s.org_id::text END FROM hub.device_presence p"
     " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
     " CROSS JOIN LATERAL (SELECT t.received_at FROM hub.session_transition t WHERE t.session_id = s.id"
@@ -73,12 +88,30 @@ READY_SQL = (
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
     " AND (s.state = 'prompt_delivering' OR (s.state IN ('idle', 'suspended') AND s.depth = 0))"
     " AND NOT {holds} AND NOT {waits} AND NOT {moving} AND NOT {interrupted}"
-    " AND n.received_at < %(slow)s ORDER BY s.device_id, s.id"
+    f" AND {_BEGAN.format(state='n.received_at')} < %(slow)s ORDER BY s.device_id, s.id"
 )
 """The sessions of the connected devices that could take a prompt now and have been able to for longer than
 `SLOW_SECONDS` (module docstring): device, session, depth, state, since when, and the organization of one
 suspended for model quota, whose credit `measure` still has to ask. Its cost follows the live sessions (the
 partial index `session_device_open`, the primary key of `hub.session_transition`), never the history."""
+TAKEN_SQL = (
+    "SELECT s.device_id::text, s.id::text, s.depth, t.state, t.received_at, b.began FROM hub.device_presence p"
+    " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
+    " AND s.active_at > %(since)s"
+    " CROSS JOIN LATERAL (SELECT x.seq, x.state, x.received_at FROM hub.session_transition x WHERE x.session_id = s.id"
+    " AND x.received_at > %(since)s AND x.state IN ('working', 'resuming')"
+    " AND NOT COALESCE(x.reason = ANY(%(uncounted)s), false)) t"
+    f" JOIN LATERAL (SELECT y.state, y.reason, {_BEGAN.format(state='y.received_at')} AS began"
+    " FROM hub.session_transition y WHERE y.session_id = s.id AND y.seq = t.seq - 1) b"
+    " ON b.state = 'prompt_delivering' OR (b.state IN ('idle', 'suspended') AND s.depth = 0)"
+    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
+    " AND NOT COALESCE(b.reason = ANY(%(holding)s), false) AND t.received_at - b.began > %(late)s"
+    " ORDER BY s.device_id, s.id, t.seq DESC"
+)
+"""The steps since `since` with which a session of a connected device may have taken a prompt up (`working`, or
+`resuming` for one in a stopped VM) after it could have for longer than `SLOW_SECONDS`: device, session, depth, the
+step's state and time, and since when it could have been. A turn no prompt began (`prompts.UNCOUNTED_TURNS`) and one
+after a hold count not; whether a step of a main session took a prompt says `_taken_up`."""
 
 
 @dataclass(frozen=True)
@@ -91,10 +124,12 @@ class Waits:
 
 @dataclass(frozen=True)
 class Measured:
-    """One measurement: the hub's time and the devices with a prompt that waits too long."""
+    """One measurement: the hub's time, the devices with a prompt that waits too long and those where one was delivered
+    too late since the measurement before (`delivered`, for the alarm alone)."""
 
     at: datetime
     waits: Mapping[str, Waits]
+    delivered: Mapping[str, Waits] = field(default_factory=dict)
 
     def fresh(self, now: datetime) -> bool:
         """The measurement still counts at `now` (`FRESH_SECONDS`)."""
@@ -120,16 +155,25 @@ class State:
         return recent[-1].waits if recent and recent[-1].fresh(now) else {}
 
     def worst(self, now: datetime) -> dict[str, Waits]:
-        """Per device the largest count and the longest wait measured within the last `ALARM_SECONDS` (the alarm)."""
+        """Per device the largest count and the longest wait measured within the last `ALARM_SECONDS` (the alarm); the
+        count of one measurement holds the prompts that waited and those delivered late since the one before."""
         found: dict[str, Waits] = {}
         for item in self._recent:
             if item.at < now - timedelta(seconds=ALARM_SECONDS):
                 continue
-            for device, waits in item.waits.items():
-                before = found.get(device, waits)
-                oldest = max(before.oldest_seconds, waits.oldest_seconds)
-                found[device] = Waits(max(before.count, waits.count), oldest)
+            for device in {**item.waits, **item.delivered}:
+                late = [waits for waits in (item.waits.get(device), item.delivered.get(device)) if waits is not None]
+                before = found.get(device, late[0])
+                oldest = max(before.oldest_seconds, *(waits.oldest_seconds for waits in late))
+                found[device] = Waits(max(before.count, sum(waits.count for waits in late)), oldest)
         return found
+
+    def since(self, now: datetime) -> datetime:
+        """From when on a measurement at `now` reads the late deliveries: the last measurement less `OVERLAP_SECONDS`,
+        at most `ALARM_SECONDS` back; in a new process one interval back."""
+        recent = self._recent
+        last = recent[-1].at if recent else now - timedelta(seconds=INTERVAL_SECONDS)
+        return max(last - timedelta(seconds=OVERLAP_SECONDS), now - timedelta(seconds=ALARM_SECONDS))
 
     def counts(self, now: datetime) -> dict[str, int]:
         """How many prompts wait too long per device (`Candidate.prompts_waiting`)."""
@@ -190,6 +234,61 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
         if began < slow:
             begins.setdefault(device, []).append(began)
     return {device: Waits(len(found), round((now - min(found)).total_seconds(), 3)) for device, found in begins.items()}
+
+
+def _taken_up(queue: prompts.Routed, state: str, at: datetime) -> prompts.Prompt | None:
+    """The prompt of the queue the step `state` at `at` took up, None for a step that took none: a turn that began
+    without one, or a stopped VM that started for a wake alone. A `working` step took the prompt it delivered
+    (`Routed.steps`); a `resuming` one the oldest that had arrived and was not delivered yet, since its turn begins only
+    once the VM runs."""
+    from agent_hub.sessions.prompts import STEP_SKEW  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    steps = list(zip(queue.delivered, queue.steps, strict=True))
+    if state == "working":
+        return next((prompt for prompt, step in steps if step == at), None)
+    waiting = [*(prompt for prompt, step in steps if step is not None and step >= at), *queue.pending]
+    return next((prompt for prompt in waiting if prompt.received_at <= at + STEP_SKEW), None)
+
+
+def delivered(connection: Connection, online_after: datetime, since: datetime) -> dict[str, Waits]:
+    """The devices on which a prompt taken up since `since` had waited longer than `SLOW_SECONDS` (`TAKEN_SQL`), each
+    session once with its longest wait. A step of a main session counts from the arrival of the prompt it took up at the
+    earliest, and not at all when it took none (`_taken_up`)."""
+    from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
+    from agent_hub.sessions import prompts, transitions  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    late = timedelta(seconds=SLOW_SECONDS)
+    rows = connection.execute(
+        TAKEN_SQL,
+        {
+            "since": since,
+            "after": online_after,
+            "late": late,
+            "uncounted": list(prompts.UNCOUNTED_TURNS),
+            "holding": [*watchdog.HOLDING_REASONS, transitions.MODEL_QUOTA],
+        },
+    ).fetchall()
+    mains: dict[str, set[str]] = {}
+    for device, session, depth, *_rest in rows:
+        if depth == 0:
+            mains.setdefault(device, set()).add(session)
+    routed: dict[str, prompts.Routed] = {}
+    for sessions in mains.values():  # per device, as `_pending`
+        routed.update(prompts.routing_of(connection, sorted(sessions)))
+    waited: dict[str, dict[str, float]] = {}
+    for device, session, depth, state, taken, began in rows:
+        arrived = None
+        if depth == 0:
+            queue = routed.get(session)
+            prompt = None if queue is None else _taken_up(queue, state, taken)
+            if prompt is None:
+                continue
+            arrived = prompt.received_at
+        waits = taken - watchdog.delivering_since(began, arrived)
+        if waits > late:
+            found = waited.setdefault(device, {})
+            found[session] = max(found.get(session, 0.0), waits.total_seconds())
+    return {device: Waits(len(found), round(max(found.values()), 3)) for device, found in waited.items()}
 
 
 def lines(found: Mapping[str, Waits]) -> list[str]:
