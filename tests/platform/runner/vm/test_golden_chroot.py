@@ -17,7 +17,6 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.vm import golden
 from agent_runner.vm import golden_chroot as chroot
-from tests.platform.images.test_provisioning import _lint
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / chroot.SCRIPT
@@ -200,7 +199,10 @@ def test_the_copied_image_is_checked_against_the_named_one(tmp_path: Path) -> No
 
 
 def test_the_script_is_lint_free_strict_bash() -> None:
-    done = _lint([SCRIPT])
+    """As `tests/platform/images/test_provisioning.py` lints the provisioning: shellcheck at style, else bash -n."""
+    shellcheck = shutil.which("shellcheck")
+    argv = ["bash", "-n"] if shellcheck is None else [shellcheck, "--severity=style"]
+    done = subprocess.run([*argv, str(SCRIPT)], check=False, capture_output=True, text=True)
     assert done.returncode == 0, done.stdout + done.stderr
     lines = SCRIPT.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "#!/bin/bash"
