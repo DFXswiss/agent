@@ -67,7 +67,7 @@ async def _page(
 ) -> tuple[list[Any], int | None]:
     """The page and the number of the next one, from the hub's mirror where it answers (`mirror.pulls`), else GitHub."""
     repo = str(ctx.params["repo"])
-    kept = await mirror.pulls(ctx, repo, query)
+    kept = await mirror.pulls(mirror.Asker(ctx, client), repo, query)
     if kept is not None:
         return [_as_github(item, f"{client.web_url}/{repo}") for item in kept["pulls"]], kept["next_page"]
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=query)
