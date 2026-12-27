@@ -27,9 +27,9 @@ A line that sets a time may name the task that repairs its row: `<mark> <task ID
 later line with the same time names the task again until that time has come (`write`).
 
 `write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
-line, unless it names tasks and its times have come: no new line names a task for such a time, so none is half the same.
-Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and newer entries
-only supersede more, so no order of merges loses the newest one.
+line, unless it names tasks and its times have come: no new line names a task for such a time, so none is half the
+same. Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and
+newer entries only supersede more, so no order of merges loses the newest one.
 
 This file stands twice, byte for byte: in `scripts/`, which the checks run without the hub's code, and in
 `src/agent_hub/pulls/`, which the hub runs without the scripts. It needs the standard library alone.
@@ -294,6 +294,7 @@ def write(
     base: Mapping[str, Values],
     new: Mapping[str, Values],
     now: datetime,
+    *,
     tasks: Mapping[str, str] | None = None,
 ) -> None:
     """Enter what turns the list `file`, whose own rows are `base`, into the rows `new`, and tidy its folder (module
@@ -360,6 +361,6 @@ def _over(form: Form, file: str, text: str, now: datetime) -> bool:
 
 
 def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str], now: datetime = FIRST) -> list[str]:
-    """The oldest entries that decide nothing any more, at most `TIDIED` and none with a long line (module docstring)."""
+    """The oldest entries that decide nothing any more, at most `TIDIED`, none with a long line (module docstring)."""
     unused = sorted(files.keys() - merged(form, base, files).used)
     return [file for file in unused if _short(files[file]) or _over(form, file, files[file], now)][:TIDIED]
