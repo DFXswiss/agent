@@ -1,6 +1,7 @@
-"""The volume of the timing tests of `limit` and `part` (U-HUB-costs-lists): the seeded organization `many`, the choices
-of a request and the measurement of each of them. `test_lists_timing.py` and `test_lists_person_timing.py` share it, so
-each file stays within one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`)."""
+"""The volume of the timing tests of `limit` and `part` (U-HUB-costs-lists): the seeded organization `many`, the same
+without an assignee, the choices of a request and the measurement of each of them. The files `test_lists_*timing.py` and
+`test_openers_timing.py` share it and hold one test each, so each file stays within one part of the job `timing`
+(`scripts/affected_tests.py`, `TIMING_SECONDS`)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.costs import kept
+from agent_hub.costs import kept, openers
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
@@ -157,6 +158,28 @@ def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any], mo
 
 PERSON = "01930000-0000-7000-9002-000000000001"
 """One of the 31 people of `many`, with every 31st task."""
+
+
+@pytest.fixture
+def without_assignee(many: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
+    """`many` with no assignee at all: one `task.meta` event per task by the person who was its assignee, and every
+    opener entered by the job (`costs.openers`), as the hub writes it with a new task."""
+    with statement_budget.fixture_setup("without_assignee"):
+        owner.execute(
+            "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind,"
+            " kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT t.wg_id, s.last + t.number,"
+            " ('01930000-0000-7000-9005-' || lpad(to_hex(t.number), 12, '0'))::uuid, 'wg', t.org_id, t.wg_id, t.id,"
+            " coalesce(t.assignee_id, t.owner_id), 'user', 'task.meta', '', 1, t.created_at, 0, '{}',"
+            " '\\x00'::bytea, %s, 1, t.created_at FROM hub.task t CROSS JOIN"
+            " (SELECT coalesce(max(e.scope_seq), 0) AS last FROM hub.event e) s WHERE t.number > 100000",
+            (bytes(64),),
+        )
+        owner.execute("UPDATE hub.task SET assignee_id = NULL")
+        openers.run(many.costs.hub.app.state.hub, sleep=lambda _seconds: None)
+        entered = owner.execute("SELECT count(opener_id) FROM hub.task WHERE number > 100000").fetchone()
+        assert entered == (2 * VOLUME_TASKS,)
+    quiet(migrated_db, "hub.task", "hub.event")
+    return many
 
 
 def _with_later(

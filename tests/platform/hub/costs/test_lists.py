@@ -6,8 +6,8 @@ monitoring, of a person's costs and of the AI value overview.
   on every amount; the total is that of the whole list on every page;
 - the refusals of the parameters, the rights, a list without a row, a model that left the span;
 - the amounts the hub computes in `double precision` are those of the exact expression;
-- one snapshot without JIT compilation; every request within 100 ms at volume (ADR-1191) is held by
-  `test_lists_timing.py` and `test_lists_person_timing.py`.
+- one snapshot without JIT compilation; every request within 100 ms at volume (ADR-1191) is held by the
+  files `test_lists_*timing.py`.
 """
 
 from __future__ import annotations
