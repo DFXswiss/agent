@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-claim-post.request.json",
+  "title": "POST /v1/me/orchestration/claim request",
+  "description": "Body of POST /v1/me/orchestration/claim (ADR-2807): take the free claim on the passes (or renew the own one), renew it, hand it over or release it; seconds is how long it holds without a renewal, 2700 when left out.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "take"
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 7200
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "renew"
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 7200
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "handover"
+        },
+        "to": {
+          "description": "handover only: the orchestrator that takes over; hosted without an agent, every other name with the local agent it belongs to",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "const": "hosted"
+                },
+                "agent_id": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "agent_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                  "not": {
+                    "const": "hosted"
+                  }
+                }
+              },
+              "required": [
+                "agent_id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 7200
+        }
+      },
+      "required": [
+        "action",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "release"
+        },
+        "seconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 7200
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
