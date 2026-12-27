@@ -18,6 +18,8 @@ writes nothing, and the worker judges the ticket once that one committed); a ref
 waiting ticket keeps its time. It gives no grant and sets no target. It takes no row of the task or the session either,
 because the start judged meanwhile holds them when it is one of the same task, and only its own ticket's row, `SKIP
 LOCKED`: a ticket another transaction holds is being judged, reported or closed right now, so nothing is left to write.
+Without the row of the session, whose stop may commit right after its read, it hands out no run attempt or placement
+made meanwhile either: the next poll answers that one under the rows (`starts._unjudged_run`, `work.unjudged`).
 A refusal that finds its ticket held changes nothing: the grant stands, the next poll answers it, and the device checks
 and refuses it again.
 
@@ -190,7 +192,7 @@ def left(
         return waits(req)
 
 
-def _left(
+def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open tickets answer apart
     db: room.Connection,
     device: UUID,
     req: starts.Request,
@@ -233,10 +235,13 @@ def _left(
     if row is None:
         reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
         seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
+        if seq is not None:
+            rollout, _counted_from = starts._rollout(db, seq, now, now)  # it waits from its first poll on
+            return {**waits(req), **rollout}
         # another request opened the ticket meanwhile: its row is checked like every ticket that is there
-        row = None if seq is not None else db.execute(TICKET_SQL, key).fetchone()
+        row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
-        # opened here, or held or not committed yet by the other request: the worker judges it. Not written because
+        # held or not committed yet by the other request: the worker judges it. Not written because
         # another ticket of the same operation is being opened: the next poll opens it, or is refused
         return _unlocked(db, req, key, now, need) or waits(req)
     return _left_open(db, device, req, now, row=row, need=need, disk_need=disk_need, placed=placed)
@@ -283,9 +288,12 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         return {**waits(req, None, poll_ms=POLL_MS), **rollout}
     since = created
     if req.kind == "run":
-        attempt = starts._placed_run(db, seq, now)  # settles one whose lease ran out; a live one answers
-        if attempt is not None:
-            return attempt
+        attempt = runplace.live(db, seq)
+        if attempt is not None and runplace.settle(db, attempt, now) is not None:
+            return waits(req, None)  # placed meanwhile: its next poll is answered without a judgement
+        over = runplace.ended_outcome(db, seq, now)
+        if over is not None:
+            return over
         failed, last_ended = runplace.failed_attempts(db, seq)
         if failed >= runplace.RUN_ATTEMPTS:
             return starts._end(db, seq, starts.REFUSED, starts.attempts(disk_need, req.cpus, failed), now)

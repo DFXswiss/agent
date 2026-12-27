@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import threading
 import time
 import uuid
@@ -23,6 +24,7 @@ from itertools import pairwise
 from types import SimpleNamespace
 from typing import Any, cast
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import (
@@ -64,6 +66,8 @@ USUAL = {later.POLL_AFTER: later.POLL_MS}
 """A ticket that was judged, or is as old as the runner's usual interval, is asked for at that interval."""
 KINDS = ["work", "run", "placed"]
 """A start on the caller's device, a placed `test.run` and a work VM placed anywhere (ML-18)."""
+TOLD = re.compile(r"work_start\.judgement_left kind=work waited_s=\d+")
+"""The log of a long wait; how many whole seconds it was depends on the machine."""
 
 
 @pytest.fixture
@@ -233,7 +237,7 @@ def test_tickets_left_to_the_worker_keep_their_order(scene: Moves) -> None:
 
 
 def test_two_starts_of_one_task_are_both_answered_while_the_first_is_left(scene: Moves) -> None:
-    """The request takes neither the task's nor the session's row, so a start of the same task never answers `503`."""
+    """The request only tries the task's and the session's row, so a start of the same task never answers `503`."""
     first = start(scene, "placed")
     second = Start(scene, "placed", first.session, 2)
     task = scene.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", first.session)[0][0]
@@ -269,6 +273,18 @@ def test_a_refusal_during_a_rollout_names_it_and_marks_its_ticket(scene: Moves) 
     with held(scene):
         assert found.post("refuse").json() == LEFT | USUAL | {"rollout": True}
         assert found.row("target, reason, rollout_at") == (None, starts.REFUSED, scene.now())
+    later.wait()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_first_poll_during_a_rollout_names_it_and_marks_the_ticket_it_opens(scene: Moves, kind: str) -> None:
+    """The ticket waits from this poll on: the runner's deadline and the backstop count from it as from every later
+    one."""
+    found = start(scene, kind)
+    rollout(scene, scene.short, scene.room)
+    with held(scene):
+        assert found.post().json() == left(kind) | {"rollout": True}
+        assert found.row("rollout_at") == (scene.now(),)
     later.wait()
 
 
@@ -1081,12 +1097,118 @@ def test_a_held_closed_ticket_of_a_started_vm_waits_until_its_placement_is_settl
     assert found.post().json() == {**placed, "placement_state": "lost", "reason": "device_lost"}
 
 
-def test_a_session_that_left_the_caller_during_its_poll_gets_no_unlocked_answer(scene: Moves) -> None:
-    """`starts._owner` found the session on the caller, the next unlocked read does not any more."""
+def test_a_session_that_left_the_caller_during_its_poll_is_left_to_the_next_one(scene: Moves) -> None:
+    """`starts._owner` found the session on the caller, the read that takes its row does not any more."""
     found = start(scene, "work")
     [(task,)] = scene.desk.rows("SELECT task_id FROM hub.session WHERE id = %s", found.session)
-    with scene.desk.hub.pool.connection() as db, pytest.raises(starts.Ended):
-        starts._lock_owner(db, uuid.UUID(scene.room.id), found.request(), task, locked=False)
+    with scene.desk.hub.pool.connection() as db, pytest.raises(starts.Held):
+        starts._lock_owner(db, uuid.UUID(scene.room.id), found.request(), task)
+
+
+STOP = "UPDATE hub.session SET state = 'stopped' WHERE id = %s"
+
+
+@pytest.mark.parametrize("reported", [False, True])
+@pytest.mark.parametrize("kind", KINDS)
+def test_no_stop_commits_between_the_look_at_the_session_and_what_the_poll_hands_out(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str, reported: bool
+) -> None:
+    """The stop of the session comes right after the poll read that the session lives, before the poll renews or reads
+    the grant, attempt or placement (`reported`: a report holds the ticket's row): it does not get the session's row, so
+    it commits after the poll, and the next poll ends the ticket. Without the rows it committed there, and the runner
+    got a grant of a stopped session."""
+    found = start(scene, kind)
+    granted = found.post().json()
+    assert granted["state"] == GRANTED[kind]
+    met: list[str] = []
+
+    def stops() -> None:
+        if met:
+            return
+        try:
+            with scene.desk.hub.pool.connection() as other, other.transaction():
+                other.execute("SET LOCAL lock_timeout = '50ms'")
+                other.execute(STOP, (found.session,))
+            met.append("committed")
+        except psycopg.errors.LockNotAvailable:
+            met.append("held")
+
+    ticket = starts.ticket
+
+    def overtaken_ticket(*args: Any) -> Any:
+        stops()
+        return ticket(*args)
+
+    with row_held(scene, found) if reported else nullcontext(), monkeypatch.context() as patched:
+        patched.setattr(starts, "ticket", overtaken_ticket)
+        patched.setattr(later, "queue", lambda *_: None)  # the worker would meet the stop first
+        # a grant only with its renewal, for which the ticket's row must be free
+        assert found.post().json() == (LEFT if reported and kind == "work" else granted)
+    assert met == ["held"]
+    scene.desk.execute(STOP, found.session)
+    assert found.post().json() == {"state": "closed"}
+
+
+@pytest.mark.parametrize("rows", ["session", "task", "session and ticket"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_poll_beside_an_open_stop_hands_nothing_out_and_the_worker_ends_the_ticket(
+    scene: Moves, kind: str, rows: str
+) -> None:
+    """The stop holds the session's row, or the close of the task the task's, and has not committed: no read shows it
+    yet, so the poll names neither the grant nor the placement, and it renews nothing."""
+    found = start(scene, kind)
+    assert found.post().json()["state"] == GRANTED[kind]
+    before = found.row("expires_at, target")
+    scene.desk.hub.clock.advance(1)
+    with (
+        ThreadPoolExecutor(max_workers=1) as asks,
+        scene.desk.hub.pool.connection() as writer,
+        writer.transaction(),
+    ):
+        if rows == "task":
+            of_session = "(SELECT task_id FROM hub.session WHERE id = %s)"
+            writer.execute(f"SELECT 1 FROM hub.task WHERE id = {of_session} {taskstate.ROW_LOCK}", (found.session,))
+        else:
+            writer.execute(STOP, (found.session,))
+        if rows == "session and ticket":
+            writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (found.session,))
+        assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+        assert found.row("expires_at, target") == before
+        if rows == "task":  # the session ends with its task, in the same transaction
+            writer.execute(STOP, (found.session,))
+    later.wait()
+    assert found.row("target, closed_at") == (None, scene.now())
+    assert found.post().json() == {"state": "closed"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_poll_beside_a_writer_of_its_session_gets_its_grant_once_that_one_committed(scene: Moves, kind: str) -> None:
+    """The session goes on: the worker renews what the poll did not hand out, and the next poll answers it."""
+    found = start(scene, kind)
+    granted = found.post().json()
+    with ThreadPoolExecutor(max_workers=1) as asks, scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute(f"SELECT 1 FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (found.session,))
+        scene.desk.hub.clock.advance(1)
+        assert asks.submit(found.post).result(timeout=3).json() == left(kind)
+    later.wait()
+    assert found.row("expires_at") == (scene.now() + (starts.LEASE if kind == "work" else runplace.ATTEMPT_LEASE),)
+    assert found.post().json() == granted
+
+
+def test_an_attempt_made_before_the_poll_was_left_is_answered_by_the_next_poll(scene: Moves) -> None:
+    """`later.left` holds no row of the session, so it neither names nor renews an attempt a judgement made since the
+    poll read its ticket."""
+    found = start(scene, "run")
+    placed = found.post().json()
+    before = found.row("expires_at")
+    [(task,)] = scene.desk.rows("SELECT task_id FROM hub.session WHERE id = %s", found.session)
+    scene.desk.hub.clock.advance(1)
+    asked, device = found.request(), uuid.UUID(scene.short.id)
+    with scene.desk.hub.pool.connection() as db, db.transaction():
+        answer = later.left(db, device, asked, scene.now(), task_id=task, vm_class=None, placed=False)
+    assert answer == left("run")
+    assert found.row("expires_at") == before
+    assert found.post().json() == placed
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -1249,7 +1371,8 @@ def test_a_judgement_nobody_asks_for_any_more_is_given_up_and_a_poll_brings_it_b
     with caplog.at_level(logging.WARNING, "agent_hub.capacity"), held(scene):
         assert found.post().json() == LEFT
         later.wait()
-    assert [record.getMessage() for record in caplog.records] == ["work_start.judgement_left kind=work waited_s=0"]
+    (record,) = caplog.records
+    assert TOLD.fullmatch(record.getMessage())
     assert found.row("target, closed_at") == (None, None)
     assert found.post().json() == {"state": "grant"}
 
@@ -1271,7 +1394,8 @@ def test_a_long_wait_is_logged_once_while_the_runner_goes_on_asking(
             while time.monotonic() < deadline:
                 assert found.post().json() == LEFT
                 time.sleep(0.05)
-            assert told() == ["work_start.judgement_left kind=work waited_s=0"]
+            (text,) = told()
+            assert TOLD.fullmatch(text)
         later.wait()
     assert len(told()) == 1
     assert found.session not in {str(key[1]) for key in later._waiting}

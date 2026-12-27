@@ -570,8 +570,9 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     retry time passed go to the judged path; one that became due after the unlocked read is handed over the same way,
     after the savepoint is rolled back, so the request takes the placement lock while it holds no row. While another
     transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
-    it, only to a request of the ticket's cores (`starts.same`); `starts.Ended` when the session is over then, or the
-    placement's lease ran out and it waits to be settled."""
+    it, under the task's and the session's rows and only to a request of the ticket's cores (`starts.same`);
+    `starts.Ended` when the session is over then, the placement's lease ran out and it waits to be settled, or one of
+    those two rows is held as well and the placement lives."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -583,26 +584,34 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     closed, early, placed, seq, cpus = peek
     if not (closed or early or placed):
         return None
-    try:
-        with db.transaction():
-            task, session = starts._lock_owner(db, device, req, task_id, locked=False)
-            _task_id, state, task_state, _depth, _moved, _held = session
-            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
-            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
-                return starts.close_ended(db, key, now)
-            return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
-    except starts._Judge:
-        return None
-    except starts.Ended:
-        raise
-    except starts.Held as met:
+
+    def unlocked(met: starts.Held, *, owned: bool) -> dict[str, Any]:
+        """The ticket as an unlocked read finds it; `owned`: this transaction holds the task and the session."""
         starts.same(req, cpus=cpus)
         found = live(db, seq, locked=False)
-        if found is not None and lapsed(found.expires_at, now):
+        if found is not None and (not owned or lapsed(found.expires_at, now)):
             raise starts.Ended from met
         if found is not None:
             return answer(found)
         return closed_answer(db, seq) or {"state": "closed" if closed else "waiting"}
+
+    try:
+        with db.transaction():
+            task, session = starts._lock_owner(db, device, req, task_id)
+            _task_id, state, task_state, _depth, _moved, _held = session
+            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
+            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
+                return starts.close_ended(db, key, now)
+            try:
+                return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
+            except starts.Held as met:  # the ticket's row, tried before any write
+                return unlocked(met, owned=True)
+    except starts._Judge:
+        return None
+    except starts.Ended:
+        raise
+    except starts.Held as met:  # the task's or the session's row
+        return unlocked(met, owned=False)
 
 
 def close(db: Connection, seq: int, now: datetime) -> None:
