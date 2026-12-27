@@ -14,8 +14,13 @@ from datetime import datetime, timedelta
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import FILE, SHARED, Order
+from agent_hub.orgs import logs
+from agent_hub.scheduler import settings as scheduler_settings
+from agent_hub.scheduler.settings import AccessSettings
+from agent_hub.subscriptions import verdict
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
@@ -204,6 +209,39 @@ def test_a_subscription_the_organization_owns_serves_only_with_a_record_that_ver
     alone = _decide(keys, session, _now(keys))
     assert alone is not None
     assert alone.key is None
+
+
+@programs.both
+def test_a_log_that_is_not_verified_yet_refuses_no_subscription(
+    keys: Keys, program: programs.Program, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart of the hub no signature check is kept, and a membership log the start left out is still to be
+    verified (`logs.LaterLogs`). A decision that needs it is asked again (`503 unavailable`), the same for both agent
+    programs: the record is never `not_eligible` for that, the running session keeps its order, and once the log is
+    verified the record serves as before."""
+    config = keys.hub.config
+    unkept = AccessSettings(config.platform_root_key, config.model_catalog, config.features, None)
+    monkeypatch.setattr(scheduler_settings, "access", lambda: unkept)  # no prepared list: both are judged here
+    record = program.owned(keys, keys.bill.scene.admin, 20)
+    _settings(keys, "subscription")
+    session = program.session(keys)
+    serving = Order("subscription", SHARED, record)
+    assert _decide(keys, session, _now(keys)) == serving
+    stored = keys.rows("SELECT * FROM hub.session_access WHERE session_id = %s", session)
+    verdict._SIGNED.clear()
+    verdict._NAMED.clear()
+    logs.ORG_LOGS.clear()
+    fresh = program.session(keys)
+    with monkeypatch.context() as patch:
+        patch.setattr(logs.LATER, "ask", lambda _orgs: True)
+        for asked, again in ((session, True), (fresh, False)):
+            with pytest.raises(HubError) as refused:
+                _decide(keys, asked, _now(keys), again=again)
+            assert (refused.value.code, refused.value.headers) == ("unavailable", {"Retry-After": "1"})
+    assert keys.rows("SELECT * FROM hub.session_access WHERE session_id = %s", session) == stored
+    assert keys.rows("SELECT count(*) FROM hub.access_decision WHERE session_id = %s", fresh) == [(0,)]
+    assert _decide(keys, fresh, _now(keys)) == serving
+    assert _candidates(keys, fresh)[record]["reason"] is None
 
 
 def test_the_own_subscription_is_no_candidate_when_its_catalog_does_not_serve_the_model(keys: Keys) -> None:
