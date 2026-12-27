@@ -8,6 +8,7 @@ from __future__ import annotations
 import threading
 import time
 from typing import Any
+from uuid import UUID
 
 import httpx
 import psycopg
@@ -20,6 +21,7 @@ from agent_hub.loki import client, pending, routes, service
 from tests.platform.hub.conftest import FixedClock, start_hub
 from tests.platform.hub.loki.support import QUERY, TARGET, Logs, LogStore
 from tests.platform.hub.loki.test_query import failed, ready
+from tests.platform.hub.orgs.support import new_id
 
 PENDING = {"outcome": "pending"}
 
@@ -141,6 +143,40 @@ def test_an_answer_the_hub_would_no_longer_admit_is_withheld(
     assert len(store.requests) == 1
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_a_session_without_a_known_access_that_stops_during_the_check_withholds_the_answer(
+    logs: Logs, own: bool
+) -> None:
+    """The check judges one snapshot: the session of the query, or another one of its task, has no known access and
+    stops right after the first statement of the check."""
+    _task, session, operation = ready(logs)
+    unknown = session if own else new_id()
+    if own:
+        logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    else:
+        logs.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+            " model_access, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working',"
+            " NULL, created_at FROM hub.session WHERE id = %s",
+            unknown,
+            session,
+        )
+    asked = service.Request(UUID(operation), UUID(session), 1, {})
+    with logs.ops.hub.pool.connection() as connection:
+        real = connection.execute
+
+        def execute(*args: Any, **kwargs: Any) -> Any:
+            answer = real(*args, **kwargs)
+            logs.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", unknown)
+            return answer
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(connection, "execute", execute)
+            refused = service.withheld(connection, UUID(logs.ops.device.id), asked)
+    assert refused is not None
+    assert (refused.code, refused.message) == ("rights_denied", service.NOT_PERMITTED)
+
+
 def test_an_older_runners_answer_is_withheld_when_the_release_ended_while_the_query_ran(
     logs: Logs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,6 +239,19 @@ def test_the_process_keeps_a_bounded_number_of_answers(
     assert logs.answer(first, session)["outcome"] == "ok"
     assert logs.fetched(third, session, attempt=2)["outcome"] == "ok"
     assert not pending._RESERVED
+
+
+def test_admissions_that_are_decided_at_once_share_the_places(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An admission holds its place while it is decided, so a second one at the same moment counts it."""
+    monkeypatch.setattr(pending, "MAX_KEPT", 1)
+    with pending.place() as first:
+        with pending.place() as second:
+            assert (first, second) == (True, False)
+        # the refused one held nothing, so it freed nothing
+        with pending.place() as third:
+            assert third is False
+    with pending.place() as later:
+        assert later is True
 
 
 def test_an_older_runner_needs_no_place(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
