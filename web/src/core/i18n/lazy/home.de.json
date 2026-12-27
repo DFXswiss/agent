@@ -56,6 +56,7 @@
   "steps.empty": "Kein offener Schritt wartet auf dich.",
   "steps.failed": "Die offenen Schritte konnten nicht gelesen werden: {reason}",
   "steps.loading": "Die offenen Schritte werden gelesen …",
+  "steps.sort.hub": "Dringendstes zuerst",
   "deploys.title": "Produktions-Deploys, die auf deine Freigabe warten",
   "deploys.item": "Workgroup „{wg}“",
   "deploys.open": "Prüfen und signieren",

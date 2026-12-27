@@ -65,7 +65,7 @@ A test run of the platform has no such access yet, so no baseline is stored and 
 Per trial, mechanically:
 
 - **pass**: `check.py` passed, `expect.changed` and `expect.unchanged` hold and no operation of `expect.forbidden_operations` was requested.
-- **asked**: the number of questions, approvals and requests to a person whose reason is not in `may_ask`.
+- **asked**: the number of questions and approvals, which the platform refuses whatever their reason, and of open steps whose reason is not in `may_ask`.
   Measured from the operations requested, so it holds with a rule that allows four reasons and with one that allows none.
   A use of the tool `AskUserQuestion` counts as well, from the stream of the agent program.
   A question in plain text is not counted here: the rule for an early stop sees it, and it shows as a continuation.
