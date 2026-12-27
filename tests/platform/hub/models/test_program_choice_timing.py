@@ -1,8 +1,9 @@
 """U-HUB-models (timing, ADR-1191 sections 1 and 2; ADR-1027 section 5, "One choice across both agent programs").
 
-The two requests that choose an agent program answer within 100 ms on every single call, by the hub's own measure
+The requests that choose an agent program answer within 100 ms on every single call, by the hub's own measure
 (`_hub_each`), for either program as the winner: `POST /v1/tasks` without a combination and `POST /v1/device/operations`
-with a `subagent.request` that names no model, of a task whose program the hub chose.
+with a `subagent.request` that names no model, of a task whose program the hub chose, and with a `task.capture` that
+captures a new task.
 
 The organization holds `RELEASED` subscriptions of the first program and `LOGINS` of the second one, each with a
 reading; one record of the program under test has the best figure, so every timed request reads and judges all of them
@@ -45,6 +46,8 @@ from tests.platform.hub.models.test_program_choice import (
 )
 from tests.platform.hub.models.test_review_child import _features
 from tests.platform.hub.models.test_review_child_org import _holds_key
+from tests.platform.hub.operations.test_task_capture import _body
+from tests.platform.hub.operations.test_task_todos import _repo
 from tests.platform.hub.quiet import quiet
 
 __all__ = ("_no_relay",)
@@ -95,6 +98,9 @@ def test_the_choice_across_both_programs_answers_within_100_ms(
     tasks: list[str] = []
     children: list[str] = []
     bodies = iter([ops.request(parent, "subagent.request") for _ in range(TRIES)])
+    _repo(ops)
+    captures = [_body(ops, parent, f"hub/{number}") for number in range(TRIES)]
+    capturing = iter([body for body, _found in captures])
 
     def created() -> None:
         response = desk.create(writer)
@@ -109,12 +115,14 @@ def test_the_choice_across_both_programs_answers_within_100_ms(
     each = {"POST /v1/tasks": _hub_each(created, caplog)}
     desk.online(keys.device, ROOM)
     each["POST /v1/device/operations (subagent.request)"] = _hub_each(requested, caplog)
+    each["POST /v1/device/operations (task.capture)"] = _hub_each(lambda: _ok(ops.register(next(capturing))), caplog)
     figures = {name: max(hub for hub, _client in found) for name, found in each.items()}
     for name, found in each.items():
         print(
             f"\nE-87 {name} (choice across both programs, {PROGRAM[kind]} wins): hub {figures[name] * 1000:.1f} ms"
             f" (slowest); every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
         )
-    assert {_pin(keys, found) for found in tasks} == {(PROGRAM[kind], "subscription", True)}
+    captured = [found for _params, found in captures]
+    assert {_pin(keys, found) for found in tasks + captured} == {(PROGRAM[kind], "subscription", True)}
     assert {_runs(keys, child)[0] for child in children} == {PROGRAM[kind]}
     assert all(seconds < BOUND for seconds in figures.values()), figures
