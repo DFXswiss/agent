@@ -137,7 +137,7 @@ _REVIEWED_ONCE = (
     " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
     " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
     " WHERE f.repo_id = p.repo_id AND f.number = p.number"
-    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at + interval '0' >= %(fresh)s"
     " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f"
     " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
@@ -153,7 +153,9 @@ decision holds it, so it takes no place of another one. Whose they are is asked 
 Read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_review1_clean`. The facts are read by their key, one row per pull request of that index (`OFFSET 0` keeps the
 planner from joining the other way round): as a plain join it walked the fresh facts from the newest build on, to stop
-at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304)."""
+at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304). `+ interval '0'` keeps the
+index on `built_at` out of that read: while the statistics are older than the facts, the planner takes hardly any for
+fresh and read all fresh ones by it for every single pull request (#3323)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"

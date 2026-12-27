@@ -3510,7 +3510,7 @@ a version of the record that names another App clears it; the hub's provider of 
 both `null` withdraws it, one without the other or the record's own chosen installation or account `400 request_invalid`); the same rights and refusals as `.../installation`, which it does not change; a version of the record that names another App clears it;
 the hub verifies it in the background and reads through it only `heads.read` for a repository the organization's current setting lists, never in the request; audit `github.head_read_installation {app_id,installation_id,account_id}` |
 | `GET /v1/me/subscriptions` | user | `[?shared=brief]` (SUB-SHARED-BRIEF: every row of `shared` without `mine`, `tasks` and `tasks_truncated`, which the hub then does not read;
-another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`need`:
+another value `400 request_invalid` `/shared`) → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at,reading,state,fable_state,duplicate,need}]}` (`provider`: the provider family of the record's agent program, `claude` or `openai`, the same field in every list of subscriptions, SUB-PROVIDER) (`need`:
 what the record needs before it can be measured again, `{cause,blocker,since}` – `cause` `token_expiring`/`token_expired`/`token_refused`/`renewal_failed`, or `unreadable` for an unreadable reading an older device reported without a need (the hub derives it, no client does), `blocker` `mailbox_missing`/`human_check`/`login_failed`/`manual` or `null` while the platform logs it in itself,
 `since` since when – or `null`; kept in `subscription_need` from the measuring device's `quota.need` until a reading without one; SUB-NEED, 05-runner.md §10.6a) (`duplicate`: the primary record's account is already a subscription of one of the caller's organizations, the selection skips it;
 HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest change first) with its newest reading `{fetched_at,device_id,unreadable,windows:[{window,used_percent,resets_at,severity}]}` or `null` (the primary record's from the owner's quota windows of the newest measuring device, a further one's from `subscription_quota`;
@@ -3586,10 +3586,13 @@ Without such a session every further subscription counts as before.
 While the switch is off the field is absent.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
-| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&session][&task]` →
-`{period,since?,until?,subscriptions:[{subscription_id,owner_id,primary,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
+| `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&subscription][&session][&task]` →
+`{period,since?,until?,subscriptions:[{subscription_id,owner_id,primary,provider,own,workspace,since,until,measured:{used_percent,resets_at,fetched_at}\|null,total\|null,people:[{user_id,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens,sessions,token_share,estimated_percent,by_session?:[{session_id,task_id\|null,readable,wg_id\|null,org_id\|null,first_at,last_at,requests,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,tokens}],by_session_truncated?}]}]}`:
 who used how much of which subscription, of every agent program (KOR-75, ADR-103, ADR-1882 amendment of 2026-12-27).
+Each entry names its `provider` like every list of subscriptions (SUB-PROVIDER).
 `by_session` (ADR-103 §5): the person's sessions on the subscription in the span, the latest use first, at most 500 (`by_session_truncated: true` when cut); `readable` with `wg_id` and `org_id` (else null) when the caller reads the session's workgroup, so the client may open the task's title; times exact to five minutes.
+It is listed only for a request with `subscription`, `session` or `task` (ADR-103 §8, SUB-USAGE-SESSIONS): the sessions of every subscription together do not fit into 100 ms (ADR-1191).
+`subscription` (a UUID, `400 request_invalid` otherwise) keeps that subscription's entry alone, with `people` and `people_total` over it.
 `session`/`task` (UUIDs, `400 request_invalid` otherwise) keep only that session's or that task's sessions in `by_session` and leave out every person and subscription without such use; the figures stay those of the whole span.
 `five_hour`/`week`: the running window of each subscription by its newest reading (`measured`), else the last 5 h / 7 d (`measured` null); `range`: `since` required, `until` default now, at most 92 days, `measured` null.
 Every own subscription with every person and the `total`; every subscription of the caller's workspace (ADR-896: another owner's that the caller's sessions may use through one of the caller's organizations, the scope of `shared`) when anybody used it in the span, with `workspace: true`, every person of its use by the sessions of those organizations and the caller's own use, and their `total`;
@@ -3675,7 +3678,7 @@ The owner's upload of a new version of the second program's primary record (`PUT
 The request makes no signature check: the hub makes the missing ones right after the answer, and the next read names such a record in `owner_requests` when it verifies and waits, else in neither.
 `program_records` (ADR-1882 as amended on 2026-12-21 and 2026-12-24): the organization's `openai_subscription` records, at most 201, the primary one first, then its `kas` record (ADR-418 as amended on 2026-12-23, listed whatever the switch `org_kas` says, while `org_subscriptions` is on, without which this route is not served),
 each sealed as stored, which an admin's client lists and seals again with every rotation of the organization's key.
-Beside `kind` and `record` each subscription names the fields of a `subscription_row` (ID, state, reading, need) without `fable_state` and `duplicate`.
+Beside `kind` and `record` each subscription names the fields of a `subscription_row` (ID, `provider`, state, reading, need) without `fable_state` and `duplicate`.
 The `kas` record is no subscription and has no address: `addresses` names the two subscription kinds only.
 An admin's agent paired to a platform session gets no `kas` item (the KAS login never reaches a session, ADR-418 as amended).
 `?records=sealed` (ADR-1892 §6c) adds `records:[{id,record}]`, every subscription record of the organization sealed as stored (one statement, at most 200), and `addresses` of the subscriptions of both programs (at most 401), `addresses:[{id,kind,version,sealed:[sealed_subscription_address],due:[org]}]` (three statements).
@@ -4996,6 +4999,19 @@ judges only the newest of each device, the one with the highest `seq`.
     - Every request names the device (`X-Agent-Device`) and the placement (`X-Agent-Placement`) and is signed by the device's key over `P‖"archive-request\0"‖canonical({build_id, device, executor, kind, method, part, placement, sha256, v: 1})` (`part` -1 for an opening, `sha256` of the body) in `X-Agent-Signature`.
     - The executor serves `ci_head` only to the device of the build's current placement while it builds and takes `ci_image` only from it while it uploads, by the orders of its own desired state; the image archive at most the rule's `max_bytes`, with the size and SHA-256 the device reported to the hub, renamed to its final name only after its last part.
     - Refusals (JSON `{error}`): `403` `signature_invalid`, `not_placed`; `409` `part_order`; `413` `oversized`; `404` `head_missing`; `400` `request_invalid`, `part_invalid`, `image_mismatch`, `image_incomplete`.
+  - The images of the VMs (ML-05 part 2 step 2, [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8; built, `agent_runner.central.archive` and `agent_runner.central.imagerun`; dormant until a runner announces `central.images`):
+    - `POST .../vm_image` and `PUT .../vm_image/<i>` take the image of a VM image build exactly as `ci_image` takes an image archive (kind `vm_image`, 04-crypto.md §4.15f), admitted by the entry of `vm_images.stores` of the executor's own desired state instead of an order.
+      They take it only from the device that entry names, for the attempt in `X-Agent-Placement` (`placements`), once that device reported the image built, with the `sha256` and `size_bytes` of its report and at most the entry's `max_bytes` (at most 64 GiB).
+      The image is kept under its SHA-256 in a directory of its own, never in the spool of the image builds.
+    - The executor reports to `POST /v1/device/image-builds/{id}/report` `stored` for each entry whose image it keeps complete with that size, and `refused` (`oversized`, `image_mismatch`, `image_incomplete`) for a transfer it refused for those reasons; a `503`, `429` or other `5xx` is sent again after its `Retry-After`, a lost answer at the next pass.
+    - `GET /archive/v1/images/<sha256>` serves an image the executor keeps - the `address` of `GET /v1/device/images` and of a start order - to a device its verified platform log certifies.
+      The request is signed with that device's key in the `agent-request-v1` form of device requests, as the launcher's `hub.Client.Fetch` sends it: headers `Agent-Key` `device.<device ID without dashes>`, `Agent-Time` within 120 s, `Agent-Nonce` and `Agent-Signature`.
+      The signature covers the host line of `ARCHIVE_URL`, the request target as received and the SHA-256 of the empty body.
+      It answers the whole image (`200`) or one range `Range: bytes=<first>-[<last>]` (`206`); the bytes are not signed, and the device checks size and SHA-256.
+      The executor records no nonce of a fetch (`archive.Channel.fetching`), so the same signed fetch can be repeated within the 120 s window.
+      That is accepted: a fetch only reads, over TLS, bytes the device checks against the digest of its order, so a repetition reveals and changes nothing more than the first fetch.
+    - It keeps the images `vm_images` names `current` or `previous` and those of its stores, and removes every other file of its directory only while the field is there.
+    - Refusals (JSON `{error}`): `403` `signature_invalid`; `404` `image_missing`; `416` `range_invalid`; `400` `request_invalid` (another path, a body, or a failure of the disk other than a missing image).
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
@@ -5874,7 +5890,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `{owner_id,record,expected_version,request_id}` → `{version}`; user records only (a company record is written by an admin, `403 forbidden`)
 - Endpoint: `GET /v1/device/subscriptions`
   - Right: eligible for the user's `CK`
-  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,owner_id,primary,version,epoch,created_at,updated_at}]}`: every record of the owner of `kind`, `claude_subscription` without one; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
+  - Request → Response: `?owner_id=&kind=` → `{subscriptions:[{id,provider,owner_id,primary,version,epoch,created_at,updated_at}]}`: every record of the owner of `kind`, `claude_subscription` without one; clears the device's notice of `(owner, kind)`; `404` otherwise (KOR-69).
     `kind=openai_subscription` lists an organization's subscriptions of the second program, the primary one included (ADR-1882 as amended on 2026-12-24); another kind is `400 request_invalid`
 - Endpoint: `GET /v1/device/subscriptions/{id}`
   - Right: as above
@@ -6222,7 +6238,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - The launcher (ADR-2020 section 3 point 1): a start order of `GET /v1/device/launcher/orders` names its image by `sha256`, `size_bytes` and `address` (`contracts/launcher/objects.json` `$defs/start_image`; the launcher reads `params.image.address`).
     The hub takes the image from its image registry when it queues the start (`agent_hub.images.store.start_image`, used by the order producer of ML-09), and the order's signature covers it; the images of a launcher's report (`$defs/image`) name no address.
     No start order is queued while the image has no address, and no route `/v1/device/launcher/images/{sha256}` exists: the hub never serves the bytes of an image.
-    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor that accepts such signed ranged requests is part 2 of ML-05.
+    The launcher fetches the image from the address with a request signed with its device key and checks the SHA-256 and the size before use; the central executor accepts such signed requests, also of one range, since ML-05 part 2 step 2 (§4.16a "The archive channel", the images of the VMs).
 - Endpoint: `POST /v1/device/image-builds/{id}/report` **(ML-05)**
   - Right: device, `device`: the build's device (`started`, `built`, `failed`) or its executor (`stored`, `refused`), else `404 not_found`; only while `central_images` is on
   - Request → Response: body of one closed variant per event, `{event, placements}` with `{sha256, size_bytes}` for `built` and `stored` and `{reason}` for `failed` and `refused` (a field of another event, a missing field or a null is `400 request_invalid`) → `{state}`.

@@ -1420,13 +1420,14 @@ describe('the page', () => {
         .queryAllByTestId(/^subscriptions\.account\.fact\./)
         .map((found) => [found.dataset.testid!.slice('subscriptions.account.fact.'.length), found.textContent]);
     const own = within(account(id(2)));
-    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent('claude@example.com own sessions');
+    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent(
+      'claude@example.com own sessions · Claude',
+    );
     expect(facts(id(2))).toEqual([
       ['status', 'logged in'],
       ['note', '—'],
       ['use', 'own sessions'],
       ['listed', 'listed'],
-      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
@@ -1434,7 +1435,7 @@ describe('the page', () => {
       within(account(id(2)))
         .getAllByRole('term')
         .map((term) => term.textContent),
-    ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Provider', 'Plan', 'Changed']);
+    ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Plan', 'Changed']);
     // the own subscription is changed in the credentials section, a further one on "Manage subscriptions" (ADR-642)
     expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute(
       'href',
@@ -1448,7 +1449,6 @@ describe('the page', () => {
       ['note', 'night shifts'],
       ['use', 'pool, 1 organization'],
       ['listed', 'listed'],
-      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
@@ -1477,7 +1477,6 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'pool'],
       ['listed', 'listed'],
-      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
@@ -1489,7 +1488,6 @@ describe('the page', () => {
       ['note', '—'],
       ['use', '—'],
       ['listed', 'listed'],
-      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '—'],
     ]);
@@ -1499,12 +1497,11 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'pool'],
       ['listed', 'token file'],
-      ['provider', 'Claude'],
       ['plan', 'usable'],
       ['changed', '—'],
     ]);
     expect(within(account('operator:team-a')).queryByTestId('subscriptions.account.manage')).toBeNull();
-    expect(facts('operator:team-b')[5]).toEqual(['plan', 'later']);
+    expect(facts('operator:team-b')[4]).toEqual(['plan', 'later']);
     expect(within(account('operator:team-b')).getByTestId('subscriptions.account.none')).toHaveTextContent(
       'not measured yet',
     );
@@ -1649,7 +1646,7 @@ describe('the page', () => {
     // the row's menu (ADR-796, C9)
     const owned = within(account(id(71)));
     await waitFor(() =>
-      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶team-71@example\.com$/),
+      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶team-71@example\.com · Claude$/),
     );
     expect(screen.getByTestId('subscriptions.all.rows')).not.toHaveTextContent('Subscription of');
     const copy = vi.fn(() => Promise.resolve());
@@ -2864,7 +2861,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     mount(t, ALL, '/subscriptions/all');
     await openedRows();
     const found = within(account(id(1)));
-    expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com$/);
+    expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com · Claude$/);
     expect(found.getByTestId('subscriptions.account.free')).toHaveTextContent('net 70% free');
     fireEvent.click(found.getByTestId('subscriptions.account.login'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
@@ -2927,24 +2924,12 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Provider: ChatGPT');
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(shownKeys()).toEqual([id(1), id(2)]);
-    // each one names its provider in its details, in both languages
-    for (const [language, label] of [
-      ['en', 'Provider'],
-      ['de', 'Anbieter'],
-    ] as const) {
-      cleanup();
-      mount(t, ALL, '/subscriptions/all', language);
-      await openedRows();
-      for (const [key, provider] of [
-        [id(1), 'Claude'],
-        [id(2), 'ChatGPT'],
-      ] as const) {
-        toggle(account(key), true);
-        expect(fact(key, 'provider')).toBe(provider);
-        const terms = within(account(key)).getAllByRole('term');
-        expect(terms.map((term) => term.textContent)).toContain(label);
-      }
-    }
+    // each one names its provider in its line, the one the filter goes by
+    for (const [key, provider] of [
+      [id(1), '· Claude'],
+      [id(2), '· ChatGPT'],
+    ] as const)
+      expect(within(account(key)).getByTestId('subscriptions.account.provider').textContent?.trim()).toBe(provider);
   });
 });
 

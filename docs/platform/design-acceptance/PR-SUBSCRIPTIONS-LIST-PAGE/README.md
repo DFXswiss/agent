@@ -33,6 +33,7 @@ And they are older than the wording of the first red link, which now says "Actio
 ## The list `/subscriptions/all`
 
 One list with every subscription, and no second list or total beside it.
+The pictures of the list, also of the waiting ones, are older than the provider behind the name of every row ([#3222](https://github.com/DFXswiss/agent/pull/3222)); there it is missing.
 
 | | Before | After |
 |---|---|---|

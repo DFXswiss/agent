@@ -1005,7 +1005,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
   A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "not measured yet") with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
-  Its facts are status, note, use, listed, provider, plan and changed; the provider is the one the hub names for its figures, by which the list filters.
+  Behind the name stands its provider ("· Claude", "· ChatGPT"), the one the hub names for its figures, by which the list filters.
+  Its facts are status, note, use, listed, plan and changed.
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
   A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
@@ -1086,6 +1087,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      (5 hours × week; a week per model does not count, ADR-081 §2; 50 % × 50 % = 25 %), 0 % while it is not usable.
      A
      subscription only to look at shows, in place of "usable" or "not usable", what is left and when it resets ("resets 14:05 (in 1 hr 30 min)"), and is never marked red.
+     Each names its provider behind its name and address ("· Claude", "· ChatGPT"), as the hub names it in `provider`.
      One that does not verify is named
      "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
      offered to no session, and the error catalog's text of the code (§2.5);

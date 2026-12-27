@@ -1066,7 +1066,7 @@ describe('who used how much: one subscription', () => {
     const total = await screen.findByTestId('subusage.total');
     expect(total).toHaveTextContent('Total16K tokens');
     expect(within(total).getByTestId('subusage.total.estimated')).toHaveTextContent(/^–$/);
-    expect(t.client.of(USAGE).at(-1)!.target).toContain('period=range&since=2026-11-');
+    expect(t.client.of(USAGE).at(-1)!.target).toContain(`period=range&subscription=${SUB}&since=2026-11-`);
     expect(screen.getByTestId('subusage.from')).toHaveValue('2026-11-20');
     expect(screen.getByTestId('subusage.to')).toHaveValue('2026-11-21');
     // only the end of the span changes: a valid span is read

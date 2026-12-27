@@ -689,10 +689,10 @@ test('the readings: the overview without a list, one link to the list, one row t
   await expect(page.getByTestId('subscriptions.table')).toHaveCount(0);
   await page.getByTestId('subscriptions.account.toggle').click();
   await expect(page.getByTestId('subscriptions.account.window')).toHaveCount(2);
-  // its status and its facts on the third level, its provider among them
+  // its provider in its line, its status and its facts on the third level
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
-  await expect(page.getByTestId('subscriptions.account.fact.provider')).toHaveText('Claude');
+  await expect(page.getByTestId('subscriptions.account.provider')).toHaveText('· Claude');
   await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
     'href',
     '/subscriptions/access#settings-credentials',

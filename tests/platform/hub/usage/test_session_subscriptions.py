@@ -6,7 +6,7 @@ with the filters `session` and `task`. Through the real routes and a real Postgr
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -179,7 +179,7 @@ def test_the_usage_lists_every_session_per_person(meter: Meter) -> None:
     assert _push(meter, first, primary, triggered_by=reader.id) == ("ok", None)
     assert _push(meter, second, primary, triggered_by=writer.id) == ("ok", None)
     assert _push(meter, second, primary, triggered_by=writer.id) == ("ok", None)
-    [entry] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
+    [entry] = _get(writer, f"/v1/me/subscriptions/usage?period=week&subscription={primary}")["subscriptions"]
     mine, theirs = entry["people"]
     assert (mine["user_id"], theirs["user_id"]) == (writer.id, reader.id)
     newest = format_time(slot_of(meter.hub.clock()) + timedelta(minutes=5))
@@ -247,14 +247,14 @@ def test_a_session_the_owner_does_not_read(meter: Meter) -> None:
         unknown,
         slot_of(meter.hub.clock()),
     )
-    [entry] = _get(stranger, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
+    [entry] = _get(stranger, f"/v1/me/subscriptions/usage?period=week&subscription={theirs}")["subscriptions"]
     [person] = entry["people"]
     found = {row["session_id"]: row for row in person["by_session"]}
     assert (found[session]["task_id"], found[session]["readable"], found[session]["wg_id"]) == (task, False, None)
     assert found[session]["org_id"] is None
     assert (found[unknown]["task_id"], found[unknown]["readable"], found[unknown]["wg_id"]) == (None, False, None)
     # the person who used it sees their own row with its sessions on the other person's subscription
-    [foreign] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"]
+    [foreign] = _get(writer, f"/v1/me/subscriptions/usage?period=week&subscription={theirs}")["subscriptions"]
     rows = {row["session_id"]: row for row in foreign["people"][0]["by_session"]}
     seen = (rows[session]["readable"], rows[session]["wg_id"], rows[unknown]["readable"])
     assert seen == (True, meter.desk.wg, False)
@@ -268,8 +268,43 @@ def test_a_long_breakdown_is_cut(meter: Meter, monkeypatch: pytest.MonkeyPatch) 
     for _ in range(2):
         _task, session = meter.session("subscription")
         assert _push(meter, session, primary) == ("ok", None)
-    [person] = _get(writer, "/v1/me/subscriptions/usage?period=week")["subscriptions"][0]["people"]
+    asked = f"/v1/me/subscriptions/usage?period=week&subscription={primary}"
+    [person] = _get(writer, asked)["subscriptions"][0]["people"]
     assert (len(person["by_session"]), person["by_session_truncated"], person["sessions"]) == (1, True, 2)
+
+
+def test_the_sessions_are_listed_for_one_subscription_only(meter: Meter) -> None:
+    """ADR-103 section 8: without `subscription`, `session` or `task` no session is listed; `subscription` keeps that
+    entry alone, whose figures are those of the full answer, with the people over it - also from the sums per hour, and
+    together with the filter of a session."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    primary, second = _record(meter, writer, primary=True), _record(meter, writer, primary=False)
+    _use(meter, second, writer, orgs=[meter.desk.org])  # else a further record serves no session
+    task, session = meter.session("subscription")
+    _prompts(meter, task, writer, reader)
+    for at in (-3 * 86400, -7200, -60):
+        assert _push(meter, session, primary, triggered_by=reader.id, at=meter.time(at)) == ("ok", None)
+    assert _push(meter, session, second, triggered_by=writer.id) == ("ok", None)
+    whole = _get(writer, "/v1/me/subscriptions/usage?period=week")
+    assert not [person for entry in whole["subscriptions"] for person in entry["people"] if "by_session" in person]
+    entries = {entry["subscription_id"]: entry for entry in whole["subscriptions"]}
+    for record, person, requests in ((primary, reader, 3), (second, writer, 1)):
+        one = _get(writer, f"/v1/me/subscriptions/usage?period=week&subscription={record}")
+        [entry] = one["subscriptions"]
+        [row] = entry["people"][0].pop("by_session")
+        assert (row["session_id"], row["requests"], entry["people"]) == (session, requests, entries[record]["people"])
+        assert (entry["total"], entry["total"]["requests"]) == (entries[record]["total"], requests)
+        assert [item["user_id"] for item in one["people"]] == [person.id]
+        assert (one["people_total"]["requests"], one["people_total"]["sessions"]) == (requests, 1)
+    both = f"/v1/me/subscriptions/usage?period=week&subscription={second}&session={session}"
+    assert [entry["subscription_id"] for entry in _get(writer, both)["subscriptions"]] == [second]
+    # one the caller does not see, or that does not exist, is no entry; an own one without use is listed as always
+    for actor, record in ((meter.scene.stranger, primary), (writer, new_id())):
+        answer = _get(actor, f"/v1/me/subscriptions/usage?period=week&subscription={record}")
+        assert (answer["subscriptions"], answer["people"]) == ([], [])
+    span = f"period=range&since={meter.time(-6 * 86400)}&until={meter.time(-5 * 86400)}"
+    [unused] = _get(writer, f"/v1/me/subscriptions/usage?{span}&subscription={primary}")["subscriptions"]
+    assert (unused["subscription_id"], unused["people"]) == (primary, [])
 
 
 @pytest.mark.parametrize(
@@ -282,15 +317,25 @@ def test_a_long_breakdown_is_cut(meter: Meter, monkeypatch: pytest.MonkeyPatch) 
         ("task", "{01930050-0000-7000-8000-000000000060}"),
         ("session", "urn:uuid:01930050-0000-7000-8000-000000000060"),
         ("task", "0193005000007000800000000000006a"),
+        ("subscription", "x"),
     ],
 )
 def test_a_malformed_filter_is_refused(name: str, value: str) -> None:
     with pytest.raises(HubError) as refused:
-        usage.narrowed(value if name == "session" else None, value if name == "task" else None)
+        usage.narrowed(*(value if name == asked else None for asked in ("session", "task", "subscription")))
     assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": [f"/{name}"]})
 
 
+@pytest.mark.parametrize(("days", "count"), [(0, 20), (7, 20), (8, 20), (16, 10), (92, 1), (400, 1)])
+def test_a_statement_of_a_longer_span_reads_fewer_subscriptions(days: int, count: int) -> None:
+    now = datetime(2026, 12, 27, tzinfo=UTC)
+    spans = [usage.Span(now - timedelta(days=back), now, None) for back in (0, days)]
+    assert (usage.at_once(spans), usage.at_once([])) == (count, usage.USES_AT_ONCE)
+
+
 def test_the_filter_reads_both() -> None:
-    assert not usage.narrowed(None, None).on
+    assert not usage.narrowed(None, None).lists
     found = usage.narrowed(KEY, OWNER)
-    assert (str(found.session), str(found.task), found.on) == (KEY, OWNER, True)
+    assert (str(found.session), str(found.task), found.on, found.lists) == (KEY, OWNER, True, True)
+    one = usage.narrowed(None, None, KEY)
+    assert (str(one.subscription), one.on, one.lists) == (KEY, False, True)

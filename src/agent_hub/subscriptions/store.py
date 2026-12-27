@@ -8,7 +8,8 @@ and delete it. Further records are created without the mark and never get it.
 An organization's records of the second program (`openai_subscription`, ADR-1882) are read by the same functions: their
 readings are kept with the record (`subscription_quota`), those of its primary one too.
 
-- `subscription_meta(identity)`: the `subscription_meta` object.
+- `subscription_meta(identity)`: the `subscription_meta` object, with the provider family of the record's kind
+  (`provider_of`; no statement of its own).
 - `answer(identity)`: the body of `GET /v1/subscriptions/{id}` and `GET /v1/device/subscriptions/{id}`.
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
@@ -28,7 +29,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   `limits.own_key`) or for an unreadable reading an older device reported without a need; null when it needs nothing.
   `reading_of(...)`: that reading of one record (also
   of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
-  one read (the subscriptions of other owners of the list and the summary, ADR-703).
+  one read (the subscriptions of other owners of the list and the summary, ADR-703); `readings_for(...)` those of any
+  records, primary ones too (the usage overview).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`), by the one rule of
   `agent_hub.subscriptions.shared.released_in` (ADR-788), each with the organizations it is released for.
@@ -78,10 +80,16 @@ from agent_hub.usage.routes import quota_rows
 Connection = psycopg.Connection[Any]
 
 
+def provider_of(kind: str) -> str:
+    """The provider family of a subscription record by its kind, as every list names it (`provider`)."""
+    return PROVIDER if kind == SUBSCRIPTION else KIND_FAMILIES[kind]
+
+
 def subscription_meta(identity: Identity) -> dict[str, Any]:
     """The `subscription_meta` object."""
     return {
         "id": str(identity.id),
+        "provider": provider_of(identity.kind),
         "owner_id": str(identity.owner.id),
         "primary": identity.primary,
         "version": identity.version,
@@ -182,6 +190,19 @@ def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, d
     if not records:
         return {}
     return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
+
+
+def readings_for(connection: Connection, records: Sequence[tuple[UUID, UUID, bool]]) -> dict[UUID, dict[str, Any]]:
+    """The newest readings of any subscription records, by record (as `reading_of` gives each; a record without one is
+    missing), each given with its owner and whether it is the primary one. The further ones are read at once. An owner
+    has one primary record and it serves its owner's sessions alone, so a list holds the caller's and, rarely, one of
+    another owner that was a further one when the caller used it: each is read on its own."""
+    found = readings_of(connection, [record for record, _owner, primary in records if not primary])
+    for record, owner, primary in records:
+        reading = _primary_reading(connection, owner) if primary else None
+        if reading is not None:
+            found[record] = reading
+    return found
 
 
 PROVIDER_REFUSED, UNREADABLE, MANUAL = "provider_refused", "unreadable", "manual"
@@ -338,6 +359,8 @@ FAMILY_READING = (
 FAMILY_KINDS = {"openai": "openai_subscription"}
 """A further program's family -> the kind of its owner's subscription login (`QuotaBody.family`)."""
 KIND_FAMILIES = {kind: family for family, kind in FAMILY_KINDS.items()}
+PROVIDER = "claude"
+"""The provider family of the first program's records (`SUBSCRIPTION`)."""
 
 
 def store_family_reading(

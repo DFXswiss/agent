@@ -1227,7 +1227,16 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     const address = await sealedAddress(t.store, t.org, PROGRAM, TEAM_GPT);
     t.client.on(LIST, () => ({
       subscriptions: [item(1, { reading: read() })],
-      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null, address }],
+      shared: [
+        {
+          id: PROGRAM,
+          provider: 'openai',
+          owner_id: t.org,
+          via: { pool: false, orgs: [t.org] },
+          reading: null,
+          address,
+        },
+      ],
     }));
     await serve(t, 1, 'Seat');
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
@@ -1248,6 +1257,15 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
     expect(within(shared).getByTestId('subscriptions.account.free')).toHaveTextContent('net 48% free');
     expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+
+  it('names the provider of every entry of the list, own and shared', async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions/all');
+    await listed();
+    const provider = (key: string) => within(row(key)).getByTestId('subscriptions.account.provider');
+    expect(provider(id(1))).toHaveTextContent(/^· Claude$/);
+    expect(provider(PROGRAM)).toHaveTextContent(/^· ChatGPT$/);
   });
 
   it("names the organization's login in German as a shared one, never as the person's own", async () => {

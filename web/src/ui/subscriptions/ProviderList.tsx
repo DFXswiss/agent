@@ -22,7 +22,7 @@
 //    (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
 //    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
-//    and age of its measurement; also its facts, each once: status, note, use, listed, provider, plan and changed, and
+//    and age of its measurement; also its facts, each once: status, note, use, listed, plan and changed, and
 //    the way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
 //    ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. A row opens and closes
@@ -365,6 +365,11 @@ export function Account({
             {more}
           </span>
         )}
+        {/* the provider of every entry (SUB-PROVIDER), the one the hub names for its figures: the list filters by it */}
+        <span className="text-gray-600" data-testid="subscriptions.account.provider" data-provider={account.provider}>
+          {' '}
+          · {providerName(account.provider)}
+        </span>
       </span>
     </button>
   );
@@ -482,8 +487,6 @@ export function Account({
               <Fact name="note">{row.note ?? '—'}</Fact>
               <Fact name="use">{sharing({ t, locale }, row)}</Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
-              {/* the provider the hub names for its figures, by which the list filters (`?provider=`) */}
-              <Fact name="provider">{providerName(account.provider)}</Fact>
               <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
