@@ -15,7 +15,7 @@
   ],
   "primary_key": ["org_id", "n"],
   "indexes": [
-    "(org_id, at) WHERE ((amount_micro_usd > 0) AND (balance_micro_usd > 0) AND ((balance_micro_usd - amount_micro_usd) <= 0))"
+    "(org_id, at) WHERE ((kind <> 'start'::text) AND (amount_micro_usd > 0) AND (balance_micro_usd > 0) AND ((balance_micro_usd - amount_micro_usd) <= 0))"
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,

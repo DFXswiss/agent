@@ -77,13 +77,17 @@ OVERLAP_SECONDS = 5
 """How far `delivered` reads back behind the last measurement: a transition received before it may commit after it."""
 _PAID_SINCE = (
     "CASE WHEN {paused} THEN (SELECT max(c.at) FROM hub.credit_entry c WHERE c.org_id = s.org_id"
-    " AND c.amount_micro_usd > 0 AND c.balance_micro_usd > 0 AND c.balance_micro_usd - c.amount_micro_usd <= 0) END"
+    " AND c.kind <> 'start'"
+    " AND c.amount_micro_usd > 0 AND c.balance_micro_usd > 0 AND c.balance_micro_usd - c.amount_micro_usd <= 0"
+    " AND c.at >= (SELECT min(l.valid_from) FROM hub.price_list l)) END"
 )
 """SQL over `hub.session s`: when the used up credit of its organization was last filled up again, for a session
-suspended for model quota, which waits for that as well (`watchdog.QUOTA_PAUSED`). Credit that comes while some is left
-ends no wait (Review 2 of #3290). An entry's balance holds every charge booked before it (`billing.credit.settle`), only
-a balance set by hand in the database is recorded before them. The newest such entry comes from the partial index
-`credit_entry_refilled`, however long the history."""
+suspended for model quota, which waits for that as well (`watchdog.QUOTA_PAUSED`). Only what ended a wait counts
+(`billing.credit.exhausted`, Reviews 2 of #3290): not credit that comes while some is left, none booked before the first
+price list was in force (billing was not active; a price list is never removed), and not the start credit, with which an
+organization without an account counts already. An entry's balance holds every charge booked before it
+(`billing.credit.settle`), only a balance set by hand in the database is recorded before them. The newest such entry
+comes from the partial index `credit_entry_refilled`, however long the history."""
 _BEGAN = (
     "GREATEST(n.received_at, p.connected_at, s.wait_at, s.release_closed_at,"
     " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id),"

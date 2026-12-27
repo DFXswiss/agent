@@ -12,6 +12,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.billing import credit
 from agent_hub.capacity import room, starts
@@ -24,6 +25,7 @@ from agent_hub.sessions import prompts
 from agent_hub.storage import textfile
 from agent_hub.storage.jobs import TEXTFILE_INTERVAL_SECONDS
 from agent_hub.workplace import store as workplace
+from tests.platform.hub.billing.support import price_list
 from tests.platform.hub.device.support import org_device_scene
 from tests.platform.hub.failover.test_watchdog import child_of, order_waits, placed_on, waiting_with_a_prompt
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -287,13 +289,25 @@ def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
     assert measured(two) == {}
 
 
-def booked(two: Desk, session: str, amount: int, balance: int) -> None:
+def priced(two: Desk) -> None:
+    """Billing is active from now on: the first price list comes into force."""
+    now = two.hub.clock()
+    two.execute(
+        "INSERT INTO hub.price_list (version, valid_from, document, created_at) VALUES (1, %s, %s, %s)",
+        now,
+        Jsonb(price_list()),
+        now,
+    )
+
+
+def booked(two: Desk, session: str, amount: int, balance: int, kind: str = "manual") -> None:
     """A booking of `amount` now that leaves the organization of the session `balance`."""
     two.execute(
         "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
         " SELECT org_id, (SELECT COALESCE(max(e.n), 0) + 1 FROM hub.credit_entry e WHERE e.org_id = s.org_id), %s,"
-        " 'manual', %s, %s, NULL, 'operator' FROM hub.session s WHERE s.id = %s",
+        " %s, %s, %s, NULL, 'operator' FROM hub.session s WHERE s.id = %s",
         two.hub.clock(),
+        kind,
         amount,
         balance,
         session,
@@ -301,17 +315,19 @@ def booked(two: Desk, session: str, amount: int, balance: int) -> None:
 
 
 @pytest.mark.parametrize(
-    ("amount", "balance", "waited"),
+    ("booking", "of", "waited"),  # the booking: its amount and the balance after it
     [
-        (2, 1, 14.0),  # it was used up
-        (1, 1, 14.0),
-        (1, 11, 74.0),  # some was left: nothing waited for it (Review 2)
-        (1, -1, 74.0),  # still used up after it, so it ended nothing
-        (-1, 1, 74.0),
+        ((2, 1), "manual", 14.0),  # it was used up
+        ((1, 1), "manual", 14.0),
+        ((1, 11), "manual", 74.0),  # some was left: nothing waited for it (Review 2)
+        ((1, -1), "manual", 74.0),  # still used up after it, so it ended nothing
+        ((-1, 1), "manual", 74.0),
+        ((1, 1), "start", 74.0),  # without an account the organization counted with it already
+        ((1, 1), "before the prices", 74.0),  # billing was not active, so nothing waited for credit (Review 2)
     ],
 )
 def test_a_waiting_prompt_counts_from_the_end_of_the_used_up_credit(
-    two: Desk, monkeypatch: pytest.MonkeyPatch, amount: int, balance: int, waited: float
+    two: Desk, monkeypatch: pytest.MonkeyPatch, booking: tuple[int, int], of: str, waited: float
 ) -> None:
     """Reviews of #3290: a session paused for model quota could take its prompt only from the booking on that filled the
     used up credit of its organization again. Any other booking hid a prompt that waited for its runner, from the
@@ -322,8 +338,16 @@ def test_a_waiting_prompt_counts_from_the_end_of_the_used_up_credit(
     two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
     pass_time(two, 60)
     assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
-    booked(two, session, amount, balance)
-    pass_time(two, 9)
+    if of == "before the prices":
+        booked(two, session, *booking)
+        assert measured(two) == {device.id: delivery.Waits(1, 60.0)}  # without any price list
+        pass_time(two, 1)
+        priced(two)
+        pass_time(two, 8)
+    else:
+        priced(two)
+        booked(two, session, *booking, of)
+        pass_time(two, 9)
     assert measured(two) == ({} if waited < 60 else {device.id: delivery.Waits(1, 69.0)})
     pass_time(two, 5)
     assert measured(two) == {device.id: delivery.Waits(1, waited)}
@@ -597,7 +621,16 @@ def test_what_follows_a_late_delivery_does_not_hide_it(two: Desk, then: str) -> 
 
 
 @pytest.mark.parametrize(
-    "hold", ["lifted before", "lifted meanwhile", "still held", "paid meanwhile", "paid with credit left"]
+    "hold",
+    [
+        "lifted before",
+        "lifted meanwhile",
+        "still held",
+        "paid meanwhile",
+        "paid with credit left",
+        "paid without prices",
+        "paid before the prices",
+    ],
 )
 def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(two: Desk, hold: str) -> None:
     """Review 2 of #3212: the reason `model_quota_exhausted` outlives the wait, so no resume from such a pause counted.
@@ -614,18 +647,21 @@ def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(tw
             assert moves.wait(connection, UUID(session), None, False, two.hub.clock())
 
     pass_time(two, 60)
-    if hold in ("lifted before", "paid meanwhile", "paid with credit left"):
+    if hold == "lifted before" or hold.startswith("paid"):
         lift()
     pass_time(two, 60)
     assert two.prompt(two.scene.writer, task).status_code == 200
     pass_time(two, 60)
     if hold == "lifted meanwhile":
         lift()
-    elif hold == "paid meanwhile":
-        booked(two, session, 1, 1)
-    elif hold == "paid with credit left":
-        booked(two, session, 1, 11)
-    pass_time(two, 14)
+    elif hold.startswith("paid"):
+        if hold in ("paid meanwhile", "paid with credit left"):
+            priced(two)
+        booked(two, session, 1, 11 if hold == "paid with credit left" else 1)
+    pass_time(two, 4)
+    if hold == "paid before the prices":
+        priced(two)
+    pass_time(two, 10)
     two.transition(session, "resuming", device=device)
     if hold == "still held":
         assert taken(two, began) == {}
