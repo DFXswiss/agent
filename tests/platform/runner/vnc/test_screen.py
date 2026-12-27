@@ -120,6 +120,25 @@ def test_connect_starts_the_helper_and_close_ends_it_on_every_path(monkeypatch: 
     asyncio.run(main())
 
 
+def test_a_sandbox_with_its_own_helper_is_reached_by_its_own_command() -> None:
+    async def main() -> None:
+        spawned: list[list[str]] = []
+
+        async def spawn(command: Sequence[str]) -> Any:
+            spawned.append(list(command))
+            return Process()
+
+        shell = Shell(ShellResult(0, b'{"ok":true}\n', False), ShellResult(0, b"", False))
+        screen = VmScreen(shell, spawn, lambda command: ["/own/helper", command])
+        await screen.start("Ab3dEf7h")
+        await screen.connect()
+        await screen.stop()
+        assert [call[0] for call in shell.calls] == [["/own/helper", "start"], ["/own/helper", "stop"]]
+        assert spawned == [["/own/helper", "connect"]]
+
+    asyncio.run(main())
+
+
 def test_screens_are_found_by_their_owner_only_and_end_when_withdrawn() -> None:
     async def main() -> None:
         context = SimpleNamespace()

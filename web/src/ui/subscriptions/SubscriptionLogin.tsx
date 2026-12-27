@@ -64,7 +64,7 @@ export function SubscriptionLogin({
         const prepared = await startSubscriptionLogin(
           app.tasks,
           found.preselected,
-          first.current,
+          { ...first.current, screen: found.screen },
           found.parallel,
           target,
         );

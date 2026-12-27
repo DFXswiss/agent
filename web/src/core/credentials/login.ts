@@ -17,6 +17,9 @@
 //   `PreparedRequest.org`) passes its organization to every follow-up (`prepareRequest` takes the root's), so an
 //   active admin's code, click and relay reach the device of the organization's key; the device takes the admin's
 //   own identity as the person of the check.
+// - ADR-106 (section 3a): a login that says `vnc: true` is answered `needs_human {vnc_available}` before the first
+//   picture; `screenOffered` tells whether the person can take that screen over instead of clicking into the picture
+//   (`core/browser/takeover.ts` `offerLoginScreen`).
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
@@ -94,7 +97,8 @@ export type LoginProgress =
       readonly automationFailed: boolean;
       readonly reason: AutomationReason | null;
     }
-  /** `image` is the relayed picture of this frame, null while it has not arrived (or did not verify). */
+  /** `image` is the relayed picture of this frame, null while it has not arrived (or did not verify); `frame` is 0
+   *  before the first one, when the device has only said that a person is needed. */
   | { readonly step: 'verify'; readonly frame: number; readonly image: VerifyImage | null }
   | { readonly step: 'done'; readonly email: string | null }
   | { readonly step: 'failed'; readonly code: string };
@@ -126,6 +130,8 @@ function fromBody(body: ResponseBody, picture: LoginPicture | null): LoginProgre
       };
     case 'verify':
       return { step: 'verify', frame: body.frame, image: picture?.frame === body.frame ? picture.image : null };
+    case 'needs_human':
+      return { step: 'verify', frame: 0, image: null };
     case 'progress':
       return { step: 'progress', stage: body.stage };
     default:
@@ -141,6 +147,13 @@ export function loginProgress(original: RequestView, followUp: RequestView | nul
   const stopped = ended(followUp ?? original);
   if (stopped !== null) return stopped;
   return fromLast ?? { step: 'waiting' };
+}
+
+/** Whether the device offers the screen of the check for humans that waits now (the newest `needs_human`, ADR-106). */
+export function screenOffered(view: RequestView): boolean {
+  if (loginProgress(view, null).step !== 'verify') return false;
+  const asked = verified(view).findLast((item) => item.body.step === 'needs_human')?.body;
+  return asked?.step === 'needs_human' && asked.vnc_available;
 }
 
 // --- the second agent program's subscription login ---

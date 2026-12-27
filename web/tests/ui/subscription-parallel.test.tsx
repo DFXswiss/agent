@@ -127,6 +127,58 @@ describe('adding one subscription on a parallel device', () => {
     noPassword();
   });
 
+  it('offers the screen of the waiting check for humans, and says why the connection ended', async () => {
+    const { t, d } = await page();
+    features(t, [...PARALLEL, 'vnc']);
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fillMailbox('subadd.mailbox');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(await d.opened(0)).toMatchObject({ mode: 'automatic', extended: true, vnc: true });
+    // a person is needed: the button stands there before the first picture, and beside it
+    await d.respond(0, { step: 'needs_human', vnc_available: true });
+    expect(await screen.findByTestId('claude.verify.loading')).toBeVisible();
+    expect(screen.getByTestId('browser.takeover.start')).toHaveTextContent('Take over the screen');
+    await d.verify(0, 1, IMAGE);
+    await screen.findByTestId('claude.verify.picture');
+    fireEvent.click(screen.getByTestId('browser.takeover.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    const login = d.sent[0]!.id;
+    expect(await d.opened(1)).toEqual({ kind: 'login', id: login });
+    expect(d.sent[1]!.posted.slot).toBe(login);
+    t.client.on(`POST /v1/vnc/${d.sent[1]!.id}/passes`, () => {
+      throw new HubError('rate_limited', 429); // no link is followed here: the viewer is `browser-takeover.test.tsx`'s
+    });
+    await d.respond(1, { step: 'vnc', key: `${'A'.repeat(42)}A`, password: 'Ab3dEf7h', idle_seconds: 120 });
+    expect(await screen.findByTestId('browser.takeover.password')).toHaveTextContent('Ab3dEf7h');
+    // the check passed: the login goes on, and the reason stays when the picture is gone
+    await d.respond(0, { step: 'progress', stage: 'verified' });
+    await d.respond(1, { step: 'done', reason: 'ended' }, true);
+    expect(await screen.findByTestId('browser.takeover.ended')).toHaveTextContent(
+      'Connection ended: the login no longer needs the screen.',
+    );
+    expect(screen.queryByTestId('claude.verify')).toBeNull();
+    expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
+    noPassword();
+  });
+
+  it('keeps the picture with clicks alone where the device offers no screen', async () => {
+    const { t, d } = await page();
+    features(t, [...PARALLEL, 'vnc']);
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fillMailbox('subadd.mailbox');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.respond(0, { step: 'needs_human', vnc_available: false });
+    await d.verify(0, 1, IMAGE);
+    expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
+    expect(screen.queryByTestId('browser.takeover')).toBeNull();
+  });
+
   it('reports a click or a relay that could not be sent', async () => {
     const { d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add'));

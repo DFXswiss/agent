@@ -173,6 +173,8 @@ export type ResponseBody =
     }
   | { readonly step: 'progress'; readonly stage: (typeof PROGRESS_STAGES)[number] }
   | { readonly step: 'verify'; readonly frame: number }
+  /** `claude.login` with `vnc`: a check for humans waits, and whether the device can show its screen (ADR-106). */
+  | { readonly step: 'needs_human'; readonly vnc_available: boolean }
   | {
       readonly step: 'done';
       readonly login?: string;
@@ -323,11 +325,13 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       if (body.owner !== undefined && !isUuid7(body.owner)) return false;
       if (followUp) return isLoginFollowUp(withoutOwner(body));
       // KOR-69 (ADR-090 section 2): a further subscription, its label and note and, automatic only, the address;
-      // KOR-73 (ADR-100 section 5): automatic only, the data of a new account
+      // KOR-73 (ADR-100 section 5): automatic only, the data of a new account; ADR-106: `vnc`, this client can take the
+      // screen of a check for humans over
       return (
-        keysAre(body, ['mode'], ['subscription_id', 'name', 'note', 'email', 'account', 'extended', 'owner']) &&
+        keysAre(body, ['mode'], ['subscription_id', 'name', 'note', 'email', 'account', 'extended', 'vnc', 'owner']) &&
         (body.owner === undefined || body.subscription_id !== undefined) &&
         (body.extended === undefined || body.extended === true) &&
+        (body.vnc === undefined || body.vnc === true) &&
         (body.mode === 'manual' || body.mode === 'automatic') &&
         optionalUuid(body.subscription_id) &&
         (body.name === undefined || isLabel(body.name, 64)) &&
@@ -449,6 +453,8 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
             (body.reason === undefined || (AUTOMATION_REASONS as readonly unknown[]).includes(body.reason))
           );
         if (body.step === 'verify') return isVerify(body);
+        if (body.step === 'needs_human')
+          return keysAre(body, ['step', 'vnc_available']) && typeof body.vnc_available === 'boolean';
         if (body.step === 'progress')
           return keysAre(body, ['step', 'stage']) && (PROGRESS_STAGES as readonly unknown[]).includes(body.stage);
         return (
