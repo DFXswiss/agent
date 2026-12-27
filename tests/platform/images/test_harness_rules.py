@@ -1,10 +1,12 @@
-"""The static harness text images/harness/RULES.md (docs/platform/spec/05-runner.md section 8, 03-api.md
-sections 8.1 and 9, 13-work-vm.md section 9, ADR-083 section 1): every mandatory statement and every operation type
+"""The static harness text images/harness/RULES.md with the reference beside it (`tests.platform.harness_text`,
+ADR-2944; docs/platform/spec/05-runner.md section 8, 03-api.md sections 8.1 and 9, 13-work-vm.md section 9, ADR-083
+section 1): every mandatory statement and every operation type
 with a parameter example (KOR-25: the issue types, the pull-request list, the connection request and the rule to
 request GitHub operations even without a connection; KOR-46: only the platform's hook line names the sender)."""
 
 from __future__ import annotations
 
+import functools
 import itertools
 import json
 import re
@@ -17,9 +19,9 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from agent_guest import harness
+from tests.platform import harness_text
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 
 # 03-api.md section 9: parameters (required, optional) of every operation type.
 SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
@@ -162,7 +164,7 @@ MANDATORY = [
     # ADR-2925: what a session found about a pull request is a note of the platform, never a comment on GitHub
     "write what you found about a pull request, your own task's or another one's, on its page of the platform",
     "A note informs and holds no merge",
-    "is a note of `pull.note` on that pull request, never a comment on GitHub",
+    "A note about a pull request is a `pull.note`, no GitHub comment.",
     # FIX-02: an A38 review comment is checked by the guard's parser and posted in one call
     'For an A38 review comment add `"a38_review": true`',
     "posts it only if the guard would count it, otherwise the operation fails with the guard's reasons",
@@ -533,7 +535,7 @@ FORBIDDEN = [
 def text() -> str:
     """The rules as a session reads them while every switch of the review records is off (`harness.switched`): the
     rules of today; the section "The switches of the review records" below checks each switch on."""
-    return harness.switched(RULES.read_text(encoding="utf-8"))
+    return harness.switched(raw())
 
 
 def examples(text: str) -> list[dict[str, Any]]:
@@ -645,6 +647,7 @@ def test_names_every_tool_of_the_platform_api(text: str) -> None:
         "get_task_messages",
         "get_whiteboard",
         "get_notifications",
+        "get_reference",
         "read_skill",
         "get_operation",
         "list_operations",
@@ -738,9 +741,8 @@ ORCHESTRATOR_MISSION = [
     "A standing order of your user to merge finished pull requests is such an order for every pull request it covers",
     "every operation but those of points 3 and 13",
     "`github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request`.",
-    "A merge blocker is a note on the pull request, written with `pull.note` and the class `merge_blocker` (ADR-2925),"
-    " that names the blocker, the head SHA and what resolves it; write a new one only when one of the three changed",
-    "Only when `pull.note` answers `not_found` is it a comment with `github.comment`.",
+    "A merge blocker is a note of `pull.note` that names the blocker, the head SHA and what resolves it; write a new one"
+    " only when one of the three changed.",
     "Set the label `ci` on a draft only after Review 1 stands at the current head",
     "never two tasks on one pull request.",
     "Leave a task or pull request alone that another session of your user leads",
@@ -1241,9 +1243,10 @@ BOTH = {
 
 
 def raw() -> str:
-    return RULES.read_text(encoding="utf-8")
+    return harness_text.whole()
 
 
+@functools.cache
 def flat_of(switches: frozenset[str]) -> str:
     return " ".join(harness.switched(raw(), switches).split())
 
