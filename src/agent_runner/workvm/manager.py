@@ -353,6 +353,10 @@ NOT_THE_VOLUME = frozenset({"instance_present", "relist_failed", "not_relisted"}
 """The causes of `WorkVms.instance_held` that do not say the volume is away: answered with `NOT_RESUMED`."""
 UNAVAILABLE = {"boundary": NO_BOUNDARY, "volume": NO_VOLUME}
 """The message of `workvm_unavailable` per reason of `_availability` (else `NOT_READY`)."""
+UNREADY = frozenset({"image", "volume", "boundary"})
+"""The reasons of `_availability` the hub takes as `unready` of a work start's poll (ML-18,
+`contracts/api/device-work-start.request.json`): the device can start no new work VM now, another one may. `slots` is
+none of them: a device without work VMs at all."""
 VOLUME_WAIT = 90.0
 """How long a start waits for the volume of the slot homes to be mounted back before `workvm_unavailable`."""
 VOLUME_POLL = 10.0
@@ -624,6 +628,15 @@ class Waiter:
     """When its first placement was recorded (`time.monotonic`)."""
     boot_seconds: float | None = None
     """How long the placed VM took to start from then on; None: its VM is on this device."""
+    elsewhere: bool = False
+    """This device could start no new work VM when it was made (`UNREADY`): it waits only for the hub to place it on
+    another device, and its polls name why (`WorkVms._elsewhere`, ML-18)."""
+
+
+class NotPlaced(Exception):
+    """The hub places a start this device could not take (`Waiter.elsewhere`) on no other device: the switch
+    `work_vm_anywhere` is off, no other device could ever take it, or it granted the start to this device. Never leaves
+    `WorkVms._elsewhere`: the device's own checks answer then, as without the hub's placements."""
 
 
 @dataclass
@@ -695,6 +708,16 @@ def _hub_held(waiter: Waiter, answer: str | Mapping[str, Any]) -> str:
         if isinstance(message, str) and message.strip():
             waiter.hub_message = message.strip()[:HUB_MESSAGE_MAX]
     return state
+
+
+def _request_ended(waiter: Waiter) -> Exception:
+    """The end of a hub ticket by an answer that is no wait, grant or placement: `NotPlaced` for a start this device
+    could not take and the hub placed nowhere, else the start ends, retryable."""
+    if waiter.elsewhere and waiter.placement is None:
+        return NotPlaced()
+    return OperationFailed(
+        "workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message="The central VM request ended."
+    )
 
 
 def poll_after(answer: str | Mapping[str, Any], usual: float = QUEUE_POLL) -> float:
@@ -862,6 +885,9 @@ class Deps:
     placed: PlacedSource | None = None
     """The work VMs of this device's sessions on other devices (ML-18, `placed_source`); None (a standalone harness):
     an answer `PLACED` ends the start like every unknown one."""
+    asks_elsewhere: Callable[[], bool] = field(default_factory=lambda: _asks_nowhere)
+    """Whether this runner's connection announced `work.placed` (`service.asks_elsewhere`): only then does a start this
+    device cannot take now ask the hub for another device (`WorkVms._elsewhere`, ML-18). Default: no."""
     emit: Callable[[Any, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
     """Writes an event of the session (`Identity`, kind, body); default: none."""
     real_free_memory_mib: Callable[[], Awaitable[int]] | None = None
@@ -1015,6 +1041,10 @@ def _readable() -> bool:
 
 
 def _no_guest_links() -> bool:
+    return False
+
+
+def _asks_nowhere() -> bool:
     return False
 
 
@@ -2012,13 +2042,58 @@ class WorkVms:
         `limit_exceeded` -, availability); returns the ready image. There is no number of VMs per task,
         organization or owner: the free resources decide (`_fits`, ADR-075 addendum 2). `wait`: see `_ready_image`
         (False inside a tool call)."""
+        self.check_request(session, cpus=cpus, scope=scope)
+        return await self._ready_image(wait=wait)
+
+    def check_request(self, session: LocalSession, *, cpus: int, scope: str = "task") -> None:
+        """The checks of `check_new` that concern the request itself, the same whichever device takes its VM."""
         self._check_credit(session)
         _cores(cpus, self.deps.settings.vm_class)
         largest = self.deps.settings.largest(scope)
         if cpus > largest:
             text = SIZE_LIMIT if scope != RUN_SCOPE else f"{TEST_SIZE_LIMIT} It gives one at most {largest} CPU cores."
             raise OperationFailed("limit_exceeded", message=text)
-        return await self._ready_image(wait=wait)
+
+    async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
+        """The checks before a start whose `obtain` follows: those of `check_new`, but where the hub may place the VM
+        on another device (`_asks_hub`) only those of the request - what this device lacks refuses nothing before
+        `obtain` has asked the hub."""
+        if self._asks_hub(session):
+            self.check_request(session, cpus=cpus, scope=scope)
+        else:
+            await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
+
+    def _asks_hub(self, session: LocalSession) -> bool:
+        """Whether the hub may place a work VM of the session on another device: this runner announced `work.placed`
+        (`Deps.asks_elsewhere`; no runner does yet), knows the hub and takes a placement up. The hub decides whether it
+        does (rule E-76)."""
+        deps = self.deps
+        known = deps.start_request is not None and deps.placed is not None
+        return known and _task_of(session.task_id) is not None and deps.asks_elsewhere()
+
+    async def _unready(self) -> str | None:
+        """Why this device can start no new work VM now, as the hub takes it (`UNREADY`); None: it can, or it has no
+        work VMs at all."""
+        _image, reason = await self._availability()
+        return reason if reason in UNREADY else None
+
+    async def _elsewhere(
+        self, session: LocalSession, start: Callable[[str], Awaitable[WorkVm]], *, cpus: int, scope: str
+    ) -> WorkVm | None:
+        """A new VM of `start` this device cannot take now: the hub is asked before the device refuses it (rule E-92,
+        ML-18). Its polls name what the device lacks at that moment (`_central_start`), so the hub leaves the device
+        out while that lasts, and nothing starts here. None when the device can take the start, or when the hub places
+        it nowhere else (`NotPlaced`): `check_new` answers then."""
+        self.check_request(session, cpus=cpus, scope=scope)
+        reason = await self._unready()
+        if reason is None:
+            return None
+        self.deps.log(f"runner.workvm asks_elsewhere session_id={session.id} scope={scope} cause={reason}")
+        try:
+            return await start("")
+        except NotPlaced:
+            self.deps.log(f"runner.workvm not_placed session_id={session.id} scope={scope}")
+            return None
 
     async def obtain_login(self, request_id: str, *, cpus: int = LOGIN_CPUS) -> WorkVm:
         """A new running login VM for the login request (module docstring): only the device's availability is checked
@@ -2059,12 +2134,12 @@ class WorkVms:
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
-        `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836)."""
+        `_ready_image`). An ordinary scope is held to the hub's cap first (`within_cap`, ADR-1836). A work VM this
+        device cannot take now is asked of the hub first (`_elsewhere`), never one the hub placed here (`hub_placed`)."""
         self.within_cap(scope, cpus)
-        image = await self.check_new(session, cpus=cpus, wait=wait, scope=scope)
-        vm = await self._obtain(
+        start = partial(
+            self._obtain,
             session,
-            image,
             scope=scope,
             cpus=cpus,
             implicit=implicit,
@@ -2073,6 +2148,10 @@ class WorkVms:
             kind=kind,
             hub_placed=hub_placed,
         )
+        found = None
+        if kind == WORK and not hub_placed and self._asks_hub(session):
+            found = await self._elsewhere(session, start, cpus=cpus, scope=scope)
+        vm = found or await start(await self.check_new(session, cpus=cpus, wait=wait, scope=scope))
         try:
             await self.open_volume(vm, session.task_id)
         except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
@@ -2135,6 +2214,9 @@ class WorkVms:
         kind: str = WORK,
         hub_placed: bool = False,
     ) -> WorkVm:
+        """`image`: the ready image, or empty for a start this device cannot take now (`_elsewhere`): it gets its VM
+        from the hub on another device or ends `NotPlaced`, and takes nothing here."""
+
         async def from_pool() -> WorkVm | None:
             pooled = await self._from_pool(
                 session,
@@ -2190,7 +2272,7 @@ class WorkVms:
 
         memory_mib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)][1]
         # the disk the clone gets: the disk checks reserve it, its row books it; a pool entry holds its own clone's
-        disk_gib, pool_gib = await self._clone_disks(cpus, image)
+        disk_gib, pool_gib = await self._clone_disks(cpus, image) if image else (0, 0)
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
@@ -2201,6 +2283,7 @@ class WorkVms:
             place=_place_key(session, scope),
             org_id=session.org_id,
             build=build_placed if kind == WORK else None,
+            elsewhere=not image,
         )
 
         async def attempt() -> WorkVm | None:
@@ -2209,7 +2292,9 @@ class WorkVms:
             fit otherwise, the oldest stopped VM its disk - neither while the volume of the slot homes is away: the
             deletion would count as done while the disk stays out of sight (`volume_away`). Every try checks the hub's
             cap again (ADR-1836): a start that waited in the queue while the cap came takes nothing and fails with
-            `vm_size_invalid` before it claims a slot."""
+            `vm_size_invalid` before it claims a slot. A start without an image (`_elsewhere`) takes nothing here."""
+            if waiter.elsewhere:
+                raise NotPlaced
             while True:
                 self.within_cap(scope, cpus)
                 pooled = await from_pool()
@@ -2330,7 +2415,8 @@ class WorkVms:
         """Collect the hub grant. A physical refusal gives it back without joining a local queue. A VM the hub placed
         on another device is recorded and the ticket polled on until the hub says that it runs (`placed_source`). The
         queue deadline counts from the last answer that says a rollout holds the device closed (`rollout`, PR 3021):
-        the hub decides how long such a wait may last."""
+        the hub decides how long such a wait may last. A start this device cannot take now (`Waiter.elsewhere`) names in
+        each poll what the device lacks then (`unready`), nothing once it lacks nothing any more."""
         send = self.deps.start_request
         assert send is not None
         request = {
@@ -2346,8 +2432,9 @@ class WorkVms:
         deadline = self.deps.now() + limit
         try:
             while self.deps.now() < deadline:
+                lacks = await self._lacks(waiter)
                 self._withdrawn_meanwhile(waiter)
-                answer = await send({**request, "action": action})
+                answer = await send({**request, "action": action, **lacks})
                 state = _hub_held(waiter, answer)
                 if isinstance(answer, Mapping) and answer.get("rollout") is True:
                     deadline = self.deps.now() + limit
@@ -2364,12 +2451,7 @@ class WorkVms:
                     await self.deps.sleep(QUEUE_POLL)
                     continue
                 if state not in ("waiting", "moving", "grant", GRANT_YIELD):
-                    raise OperationFailed(
-                        "workvm_unavailable",
-                        retryable=True,
-                        retry_after=ASK_AGAIN_S,
-                        message="The central VM request ended.",
-                    )
+                    raise _request_ended(waiter)
                 action = "poll"
                 # the order holds for the ticket's grant until the runner gives it back: a renewal of the same grant
                 # answers `grant` (an answer lost, a held waiter), a refusal or a wait ends it
@@ -2395,6 +2477,11 @@ class WorkVms:
                 await self._abandon_placed(waiter)
             finally:
                 await self._end_ticket(waiter, request, send)
+
+    async def _lacks(self, waiter: Waiter) -> dict[str, str]:
+        """The field `unready` of the next poll of a start this device could not take (`Waiter.elsewhere`)."""
+        reason = await self._unready() if waiter.elsewhere else None
+        return {} if reason is None else {"unready": reason}
 
     async def _end_ticket(
         self, waiter: Waiter, request: dict[str, Any], send: Callable[[Mapping[str, Any]], Awaitable[Any]]
@@ -6385,7 +6472,7 @@ class WorkVms:
         scope, cpus = start.vm.scope, start.vm.cpus
         async with self.deps.db.connection() as conn:
             stamp = await acting.stamp(conn, session)
-        await self.check_new(session, cpus=cpus)
+        await self.check_start(session, cpus=cpus)
         try:
             return await self.obtain(
                 session, scope=scope, cpus=cpus, implicit=True, workvm_id=start.vm.id, triggered_by=stamp

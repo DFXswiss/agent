@@ -283,6 +283,10 @@ class Request(BaseModel):
     """The run's resource declaration (kind `run` only; null without one)."""
     model: RunModel | None = None
     """The model access the run asks for (kind `run` only; absent: none)."""
+    unready: Literal["image", "volume", "boundary"] | None = None
+    """Why the caller's own device can start no new work VM now (kind `work` only; ML-18): its work image is missing,
+    the volume of its slot homes is away or its network boundary does not hold. The judgement leaves that device out
+    (`agent_hub.workplace.store.admit`)."""
     _grant: datetime | None = PrivateAttr(None)
     """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
     `hub.work_start.granted_at`, which only a new grant changes, never a renewal. Never part of a request."""
@@ -1653,7 +1657,9 @@ def dispatch(
     from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
 
     of_run = req.declared is not None or req.model is not None  # the fields only a run may name
-    if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and of_run):
+    unready = req.unready is not None  # the caller's own device can start no work VM now: only a work start says so
+    foreign = (req.kind != "run" and of_run) or (req.kind != "work" and unready)
+    if (req.kind == "run") != (req.operation_id is not None) or foreign:
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
@@ -1664,10 +1670,11 @@ def dispatch(
     placed = req.kind == "work" and work.anywhere(db, switches, device)
     if leave and not placed:
         req = later.refusing(db, device, req)  # a poll never renews a grant whose refusal is still open
-    if req.action == "close":
+    if req.action == "close" or (unready and not placed):
         # only ends the caller's own ticket (and a run's live attempt, or a work VM's placement that has not started):
-        # no placement lock (module docstring)
-        return close_or_leave(db, req, key, now)
+        # no placement lock (module docstring). So does a start whose own device cannot take it (`Request.unready`)
+        # where no other device may either: no ticket opens, no grant is given, the runner refuses with its own reason
+        return close_or_leave(db, req, key, now, leave=leave)
     if req.kind == "run" and (switches is None or not switches.enabled(PLACED_TEST_RUNS)):
         # the switch `placed_test_runs` is off: no kind `run`, as before ADR-1776; a close above still ends a ticket
         # from before the switch went off
