@@ -28,7 +28,7 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   pair stores nothing (`_same`, `unchanged` of the answer).
   A sealed item equals the current row only with the same sealed text; a new sealing of the same version and epoch
   (the repair of a stored text that does not open or names another address) is written.
-- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
+- **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` or `program.login`) runs on a
   platform device that holds no member key, so the device cannot seal the new address. The hub clears the current
   addresses of the record in the same transaction (a row without `sealed`, `reason` `login`), and the owner's client -
   for an organization's record an admin's client - writes new ones with its next visit of "All subscriptions" (an
