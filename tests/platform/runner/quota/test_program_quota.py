@@ -20,10 +20,10 @@ import httpx
 import pytest
 
 from agent_runner.central import role
-from agent_runner.config import PROGRAM_TOKEN_URL, PROGRAM_USAGE_URL, PROGRAM_VERSION
+from agent_runner.config import PROGRAM_USAGE_URL, PROGRAM_VERSION
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.program_login import KIND
-from agent_runner.quota import program_quota, program_renewal
+from agent_runner.quota import program_quota
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.sessions.records import time_text
@@ -66,14 +66,8 @@ class Endpoint:
     def __init__(self) -> None:
         self.answers: list[httpx.Response] = []
         self.seen: list[httpx.Request] = []
-        self.renewals: list[httpx.Response] = []
-        """The next answers of the program's token endpoint, asked after a `401`; `503` without one."""
-        self.exchanged = 0
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        if str(request.url) == PROGRAM_TOKEN_URL:
-            self.exchanged += 1
-            return self.renewals.pop(0) if self.renewals else httpx.Response(503)
         self.seen.append(request)
         return self.answers.pop(0)
 
@@ -336,80 +330,6 @@ def test_the_schedule_and_the_wait_after_a_429(store_dsn: str) -> None:
         assert f"runner.quota program_rate_limited owner={ALICE}" in env.log()
         assert len(await quota_items(env)) == 2
         await assert_no_secret(env)
-
-    run(store_dsn, body)
-
-
-def renewal_of(access: str) -> httpx.Response:
-    return httpx.Response(200, json={"access_token": access, "refresh_token": "refresh-SECRETMARK-2"})
-
-
-def test_a_401_renews_the_login_once_and_reads_with_the_new_token(store_dsn: str) -> None:
-    """As for the first program's further subscriptions: the refused login is renewed at once and read again at the
-    next tick; a renewed login that is refused as well is reported and renewed no more until a reading succeeded."""
-
-    async def body(env: Env, endpoint: Endpoint) -> None:
-        env.hub.renewers.add(ALICE)
-        add(env, login())
-        found = poller(env, endpoint)
-        endpoint.answers.append(httpx.Response(401))
-        endpoint.renewals.append(renewal_of("access-SECRETMARK-quota-2"))
-        await found.tick(desired(ALICE), NOW)
-        assert (endpoint.exchanged, await quota_items(env)) == (1, [])
-        endpoint.answers.append(httpx.Response(200, json=USAGE))
-        await found.tick(desired(ALICE), NOW + 30)
-        assert endpoint.seen[-1].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
-        assert [len(item["windows"]) for item in await quota_items(env)] == [2]
-        # a reading succeeded: the next `401` renews again, and the renewed login is refused as well
-        endpoint.answers.extend([httpx.Response(401), httpx.Response(401)])
-        endpoint.renewals.append(renewal_of("access-SECRETMARK-quota-3"))
-        await found.tick(desired(ALICE), NOW + 30 + POLL_S)
-        await found.tick(desired(ALICE), NOW + 60 + POLL_S)
-        await found.tick(desired(ALICE), NOW + 90 + POLL_S)
-        assert (endpoint.exchanged, len(endpoint.seen)) == (2, 4)
-        sent = await quota_items(env)
-        assert [item.get("unavailable") for item in sent] == [None, True]
-        assert "access-SECRETMARK-quota-3" not in env.log()
-        await assert_no_secret(env)
-
-    run(store_dsn, body)
-
-
-def test_a_401_of_a_login_the_provider_no_longer_renews_is_reported(store_dsn: str) -> None:
-    async def body(env: Env, endpoint: Endpoint) -> None:
-        env.hub.renewers.add(ALICE)
-        add(env, login())
-        found = poller(env, endpoint)
-        endpoint.answers.append(httpx.Response(401))
-        endpoint.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
-        await found.tick(desired(ALICE), NOW)
-        [item] = await quota_items(env)
-        assert item["unavailable"] is True
-        await found.tick(desired(ALICE), NOW + 30)  # the record is marked for a new login: nothing to read
-        assert (endpoint.exchanged, len(endpoint.seen)) == (1, 1)
-
-    run(store_dsn, body)
-
-
-def test_a_401_of_a_record_that_is_gone_after_its_renewal_is_reported(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def body(env: Env, endpoint: Endpoint) -> None:
-        add(env, login())
-        found = poller(env, endpoint)
-
-        async def renewed(*_args: Any) -> bool:
-            monkeypatch.setattr(found, "_held", gone)
-            return True
-
-        async def gone(*_args: Any) -> list[Any]:
-            return []
-
-        monkeypatch.setattr(program_renewal.ProgramRenewer, "renew_refused", renewed)
-        endpoint.answers.append(httpx.Response(401))
-        await found.tick(desired(ALICE), NOW)
-        [item] = await quota_items(env)
-        assert item["unavailable"] is True
 
     run(store_dsn, body)
 

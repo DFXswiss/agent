@@ -15,6 +15,16 @@ The pipeline runs the route under `agent_hub.audit.recorder.recording()` and, be
 Both go through the windowed log of `agent_hub.http.readlog` (the first row of a key is written at once, repeats in its
 window are counted in `audit.repeat`), so a device that pushes telemetry or retries does not flood the chain.
 
+A route that stores something and audits nothing (`POST /v1/device/pr-watch`) records the first row of its key in its
+own transaction with `append_first` and opens the window after its commit (`ReadLog.opened`). Storing that row then
+needs no second durable commit and waits for no other writer of the audit log: while another transaction holds the audit
+lock, the row is stored to wait for its place (`agent_hub.audit.readwait`, ADR-1191 V17). `settle` finds the request
+recorded either way. Two waits stay. The route itself may take the audit lock before and wait for it: a report with a
+conflict or an `auto_merge` item does so at its beginning, also when it audits nothing in the end
+(`agent_hub.contexts.watch._lock`). And when `append_first` finds the key's window open, it writes nothing: if that
+window has ended and the key has no open one when `settle` records the request (`ReadLog.admit`), `settle` writes the
+row in a transaction of its own, a second commit.
+
 Both rows carry the request's actor (`Principal.actor_kind`, the agent of an agent principal), the device of a device
 principal, the organization, workgroup, task and session IDs the request named (path parameters of those names, else
 single query parameters; UUIDv7 text only, never looked up), the last path parameter as target (for one piece of an
@@ -38,10 +48,11 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow, DetailValue
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AuditRow, DetailValue, StoredAudit, prepare, try_append_audits
 from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.audit.placement import named_ids, piece, write_target
-from agent_hub.audit.recorder import Recording, any_committed
+from agent_hub.audit.recorder import Recording, any_committed, deferred, unrecorded
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import ERROR_STATUSES
@@ -108,6 +119,27 @@ def guard_row(
         detail=detail,
         agent_id=agent if isinstance(agent, UUID) else None,
     )
+
+
+def append_first(
+    connection: psycopg.Connection[Any], log: ReadLog, row: AuditRow
+) -> StoredAudit | readwait.Waiting | None:
+    """Record `row` (`guard_row` of the request being processed, whose route is one of `readwait.ROUTES`, takes no query
+    and names no ID) at the end of the route's transaction, when it is the first of its key: appended to the chain, or
+    stored to wait for its place while another transaction holds the audit lock, so the route never waits for that lock
+    here. The caller passes the result to `ReadLog.opened` after the commit. None, with nothing written, when the
+    request's audit is a row of its own and when the key's window is open (`settle` counts the request in it)."""
+    if not readwait.deferrable_write(row):
+        raise ValueError(f"append_first records the rows of readwait.ROUTES, not of {row.detail.get('route')}")
+    if not unrecorded() or log.repeat_window(row) is not None:
+        return None
+    appended = try_append_audits(connection, [row])
+    if appended is not None:
+        return appended[0]
+    prepared = prepare(row)  # in the request's context: its acting agent (`chain.ACTING_AGENT`)
+    waiting = readwait.Waiting(readwait.store(connection, prepared), prepared)
+    deferred()  # the row is committed with the route's transaction: `settle` adds and counts nothing
+    return waiting
 
 
 def _recorded(pool: ConnectionPool[psycopg.Connection[Any]], recorded: Recording, status: int) -> bool:

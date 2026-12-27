@@ -8,9 +8,10 @@ the same role and database as the pool's (`kwargs` of the pool), never lent by t
 hub never runs here, so nothing the guard must see is hidden (the guard itself is unchanged).
 
 A test that stores its scene on the hub's pool all the same uses `storing`: the guard times every statement of it as
-before, and only its `COMMIT` does not wait for the disk. A `COMMIT` that waits takes as long as the disk of the test
-machine stalls, over 100 ms on a busy one (F-PR2306), and a database that is dropped after the test gains nothing by
-the wait. The hub's own commits, those of its routes and jobs, keep theirs."""
+before, and only its `COMMIT` does not wait until the write-ahead log is on the disk. A `COMMIT` that waits takes as
+long as the disk of the test machine stalls, over 100 ms on a busy one (F-PR2306), and a database that is dropped after
+the test gains nothing by the wait. A stall can still hold up any statement in another way, such as a full buffer of the
+log. The commits of the hub's own routes and jobs stay as the hub's code makes them."""
 
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ from typing import Any
 import psycopg
 
 NO_DISK_WAIT = "SELECT pg_catalog.set_config('synchronous_commit', 'off', true)"
-"""The commit of the running transaction does not wait for the disk; every other one of the connection does."""
+"""The commit of the running transaction does not wait for the flush of the log; the next one of the connection does as
+the connection is set."""
 
 
 @contextmanager
@@ -36,8 +38,8 @@ def seeding(pool: Any) -> Iterator[psycopg.Connection[Any]]:
 @contextmanager
 def storing(pool: Any) -> Iterator[psycopg.Connection[Any]]:
     """A connection of the hub's `pool` in one transaction with which a test stores its own data, committed when the
-    block ends without an error and rolled back otherwise. Its commit does not wait for the disk (`NO_DISK_WAIT`), so a
-    stall of the disk under the test is no slow statement of the hub."""
+    block ends without an error and rolled back otherwise. Its commit does not wait for the flush of the log
+    (`NO_DISK_WAIT`), so a slow flush under the test is no slow statement of the hub."""
     with pool.connection() as connection, connection.transaction():
         connection.execute(NO_DISK_WAIT)
         yield connection

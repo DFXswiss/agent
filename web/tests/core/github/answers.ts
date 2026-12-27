@@ -45,6 +45,7 @@ export const entry = (values: Json = {}): Json => ({
   ignored_until: null,
   due_at: '2026-12-29T08:00:00.000Z',
   target: null,
+  marker: null,
   ...values,
 });
 
@@ -63,12 +64,22 @@ export const repo = (values: Json = {}): Json => ({
   ...values,
 });
 
+export const cell = (values: Json = {}): Json => ({ state: 'current', count: 0, read_at: NOW, ...values });
+
+export const ignoredRow = (values: Json = {}): Json => ({
+  repo: 'invented/one',
+  measurements: cell(),
+  tests: { ...cell(), runs: 0, markers: 0 },
+  ...values,
+});
+
 export const page = (values: Json = {}): Json => ({
   owner: OWNER,
   now: NOW,
   totals: { repos: 1, pulls: 0, ignored: 0, tests_red: 0, tests_due: 0, times_due: 0, times_slow: 0 },
   missing: { repos: 0, pulls: 0, 'test-results': 0, 'response-times': 0 },
   ignored: [],
+  ignored_by_repo: [ignoredRow()],
   repos: [repo()],
   ...values,
 });
@@ -83,6 +94,7 @@ export const entries = (values: Json = {}): Json => ({
       read_at: NOW,
       problem: null,
       lists: { 'test-results': file(), 'response-times': file() },
+      markers: null,
     },
   ],
   total: 1,

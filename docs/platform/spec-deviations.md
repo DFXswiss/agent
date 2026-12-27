@@ -292,7 +292,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent-core: decisions/HOT-02.md case A
   - Handling: as built
 - §: §4.5 `GET …/device-candidates`
-  - As built: Lists only certified, active platform devices not yet assigned to the workgroup (none without platform access of the org), online devices first, then the free figure while no online device lacks one, free memory and device ID; extra field `capacity_low` (agent-core: `src/agent_hub/workgroups/read.py:83-110`).
+  - As built: Lists only certified, active platform devices not yet assigned to the workgroup (none without platform access of the org), online devices first, then the free figure while no online device lacks one, free memory and device ID (the free slots left with `contracts/changes/VM-SLOTS.md`); extra field `capacity_low` (agent-core: `src/agent_hub/workgroups/read.py:83-110`).
   - Source: agent-core: decisions/HUB-09.md #7
   - Handling: as built
 - §: §4.6.1 step 1 (also 04 §5.9 step 4, 06 §4.3 step 1)
@@ -672,7 +672,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/VM-02.md #3
   - Handling: as built
 - §: §3.4 (no slot)
-  - As built: If `vm_slots_free = 0` a pool VM is deleted first, then the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
+  - As built: If the device has no room for the VM a pool VM is deleted first, then the LRU idle VM of another workgroup is stopped, else `capacity_exhausted` (agent: `src/agent_runner/vm/lifecycle.py:264-286`).
   - Source: agent: decisions/VM-02.md #11
   - Handling: as built
 - §: §3.5 (lifecycle)
@@ -1075,6 +1075,7 @@ ADRs exist in both repositories and are cited by number only.
   - Handling: spec updated
 - §: §3 (`vm_slots`)
   - As built: The gauge is exported as `agent_runner_device_vm_slots` (no `_total` suffix on gauges, promtool lint) (agent: `src/agent_runner/metrics/textfile.py:13,128`, `deploy/monitoring/README.md:24`).
+    The gauge left with `contracts/changes/VM-SLOTS.md`.
   - Source: agent: decisions/RUN-15.md #12; ADR-042
   - Handling: as built
 - §: §3 (`model_spend_usd`)
@@ -1144,7 +1145,7 @@ ACC-FINAL checked every bullet against the code (`docs/platform/acceptance/FINAL
   ACC-FINAL: no deviation.
 - The hub does not check the platform budget on `POST /v1/tasks` or follow-ups; the runner fails the session with `budget_exceeded`; not checked whether 05 §6.1/§10 describe this (agent-core: decisions/HUB-14.md #10).
   ACC-FINAL: no deviation (the session fails with `budget_exceeded`).
-- `vm_state` columns `memory_mib`, `disk_gib`, `free_vm_slots` are `integer` (2^31−1) while the contract allows 2^53−1; contract vs. code (agent-core: decisions/HUB-10.md #10).
+- `vm_state` columns `memory_mib`, `disk_gib` are `integer` (2^31−1) while the contract allows 2^53−1; contract vs. code (agent-core: decisions/HUB-10.md #10).
   ACC-FINAL: deviation, harmless (larger values are refused by validation).
 - 04 §4.3 `ref`: the specification says "object id", the contract has `uuid_or_empty`, the Python reference accepts `[A-Za-z0-9._:/-]{1,200}`; open whether the reference narrows or the specification widens (agent-core: decisions/CRY-01.md #6; agent-core: decisions/SCN-04.md #13).
   ACC-FINAL: deviation, harmless (the references accept more than the contract).

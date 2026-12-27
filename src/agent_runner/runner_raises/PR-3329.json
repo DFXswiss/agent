@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner books late usage to the subscription the session has moved to and never says that a subscription is not known (usage.subscription_unknown), which subscriptions.usage_unknown lets it send"}

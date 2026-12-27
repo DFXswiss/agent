@@ -34,7 +34,8 @@ from agent_hub.audit.invites import audit_invite_use
 from agent_hub.config import LIMITS
 from agent_hub.crypto.encoding import b64u_encode, canonical, parse_time
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.features import LOG_ADMIT, LOG_POLICY, LOG_SUPPORT, outdated_devices
+from agent_hub.device.enroll import FORMER_COUNTERS
+from agent_hub.device.features import LOG_ADMIT, LOG_CAPACITY, LOG_POLICY, LOG_SUPPORT, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.log.entries import Head, entry_hash
 from agent_hub.log.platform import PlatformState, apply_platform
@@ -131,6 +132,8 @@ def _check_hub_rules(connection: psycopg.Connection[Any], body: dict[str, object
         device = connection.execute("SELECT kind FROM hub.device WHERE id = %s", (body["device"],)).fetchone()
         if (principal is not None and principal[0] != "device") or (device is not None and device[0] != "platform"):
             raise HubError("id_conflict", detail={"pointers": [pointer + "/body/device"]})
+        if FORMER_COUNTERS.isdisjoint(cast(dict[str, object], body["capacity"])):  # contracts/changes/VM-SLOTS.md
+            _require_feature(connection, LOG_CAPACITY, None)
     if kind in ("org_platform_access", "org_operator_subscriptions"):
         found = connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (body["org"],)).fetchone()
         if found is None:
@@ -144,9 +147,9 @@ def _check_hub_rules(connection: psycopg.Connection[Any], body: dict[str, object
 
 
 def _require_feature(connection: psycopg.Connection[Any], feature: str, kind: str | None) -> None:
-    """ADR-060, ADR-079: an older runner verifies the whole platform log and would stop at an unknown type or value
-    (and so miss every later decertification); every active device (of `kind`, or of every kind: organization devices
-    verify the platform log too) must have announced `feature` first."""
+    """ADR-060, ADR-079: an older runner verifies the whole platform log and would stop at an unknown type, value or
+    form (and so miss every later decertification); every active device (of `kind`, or of every kind: organization
+    devices verify the platform log too) must have announced `feature` first."""
     active = [
         str(row[0])
         for row in connection.execute(

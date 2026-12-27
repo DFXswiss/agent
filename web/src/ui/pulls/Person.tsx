@@ -3,7 +3,7 @@
 //
 // - `AgeLine`: since when the link exists ("Opened 3 hr ago" for a pull request a session opened, "Linked …" for one a
 //   person linked), with "Older than 24 h" in the warning tone where the hub says so (`stale`, E-58).
-// - `PersonLine`: "Responsible: <name>" (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
+// - `PersonLine`: the name of the responsible person (`core/pulls/person.ts`). A row that carries the hub's person (`personId`, while
 //   the hub has the feature `pulls_stale_by_person` on, PR-STALE-BY-PERSON) shows that person and reads nothing for it.
 //   Without it: the person set for the link, else the task's, "being read" while it is not known yet, "nobody" when it
 //   can never be known; it reads the task row and opener it needs.
@@ -19,6 +19,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { personName } from '../names/names';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { usePeople } from '../screens/tasks/tickets';
@@ -61,16 +62,8 @@ function usePersonOf(link: PullLink): string {
   return found;
 }
 
-/** "Responsible: <name>" (module comment); `plain`: the name alone, in a column that names what it holds. */
-export function PersonLine({
-  org,
-  link,
-  plain = false,
-}: {
-  readonly org: string;
-  readonly link: PullLink;
-  readonly plain?: boolean;
-}) {
+/** The responsible person by name (module comment), in a column that names what it holds. */
+export function PersonLine({ org, link }: { readonly org: string; readonly link: PullLink }) {
   const { t } = useI18n();
   const found = usePersonOf(link);
   const { state } = useOrgView(org);
@@ -80,9 +73,7 @@ export function PersonLine({
       ? t('pulls.person.pending')
       : found === 'unresolvable'
         ? t('pulls.person.nobody')
-        : plain
-          ? personName(t, directory, found)
-          : t('pulls.person', { name: personName(t, directory, found) });
+        : personName(t, directory, found);
   return (
     <span
       className="min-w-0 break-words"
@@ -127,21 +118,18 @@ export function PersonChange({ org, link }: { readonly org: string; readonly lin
       <label htmlFor={id} className="text-gray-700">
         {t('pulls.person.change')}
       </label>
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 min-w-0 max-w-full self-start rounded border border-gray-300 bg-white px-2"
+        options={[
+          { value: '', label: t('pulls.person.task') },
+          ...options.map((person) => ({ value: person.id, label: person.name })),
+        ]}
         value={value}
         disabled={saving.kind === 'busy'}
-        onChange={(event) => void change(event.target.value)}
-        data-testid="pulls.person.select"
-      >
-        <option value="">{t('pulls.person.task')}</option>
-        {options.map((person) => (
-          <option key={person.id} value={person.id}>
-            {person.name}
-          </option>
-        ))}
-      </select>
+        onChange={(next) => void change(next)}
+        testId="pulls.person.select"
+      />
       {saving.kind === 'saved' && (
         <p role="status" className="text-green-800" data-testid="pulls.person.saved">
           {t('pulls.person.saved')}

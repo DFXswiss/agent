@@ -147,11 +147,12 @@ def bare(rows: Mapping[str, Any]) -> dict[str, Any]:
 
 def known(root: Path, base: str, run: str, row: Any) -> bool:
     """Whether the result file held this row of this run at any time in the history of `base`. No commit from before the
-    run holds it, so only the later ones are read: the light check has the history without the contents of its files and
-    fetches each one it reads."""
+    run holds it (`since`), so only the later ones are read: the light check has the history without the contents of its
+    files and fetches each one it reads."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     line = results.text_of({run: row}).splitlines()[1].removesuffix(",")  # whatever its `ignored_until`, or without
-    later = ("--full-history", "-m", f"--since={row.last_run}")
+    ran = results.entries.moment(row.last_run)
+    later = ("--full-history", "-m", *([results.times.since(ran)] if ran else []))
     return bool(git(root, "log", "-1", "--format=%H", *later, f"-S{line}", base, "--", name))
 
 
@@ -176,15 +177,9 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
             if newer and row > own.get(run, results.EMPTY) and not known(root, base, run, row):
                 own[run] = row
     ask = functools.partial(git, root)
-    added = results.times.branch_entries(ask, root, file, results.entries.TESTS, start=start, base=base)
-
-    @functools.cache
-    def list_at(commit: str) -> Mapping[str, Any]:
-        texts = results.times.entries_at(ask, root, file, commit, results.entries.TESTS)
-        found: Mapping[str, Any] = results.with_entries(dict(rows_at(root, commit)), texts)
-        return found
-
-    for run, values in results.times.runs_in(results.entries.TESTS, added, list_at):
+    added = results.times.branch_entries(ask, root, file, results.with_entries, start=start, base=base)
+    of_base = functools.partial(results.times.held_by, ask, file, results.entries.TESTS, base)
+    for run, values in results.times.runs_in(results.entries.TESTS, added, of_base):
         row = results.times.bare(results.Run(*values))
         own[run] = max(row, own.get(run, results.EMPTY))
     return own

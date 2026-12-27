@@ -39,6 +39,7 @@ from tests.platform.hub.credentials.login_timing import BOUND, TRIES, status
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
@@ -173,7 +174,7 @@ def _further(studio: Studio, kind: str, count: int) -> list[str]:
     """`count` further records of the kind sealed by the admin under epoch 1, inserted as the hub stores them."""
     now, ids = studio.hub.clock(), []
     made = [_record(studio, kind, str(uuid7())) for _ in range(count)]
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for record in made:
             ids.append(str(record["header"]["id"]))
             connection.execute(
@@ -189,7 +190,7 @@ def _addresses(studio: Studio) -> None:
     held = studio.rows(
         "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s)", studio.org, [KIND, FIRST]
     )
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         for (record_id,) in held:
             connection.execute(
                 "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
@@ -475,11 +476,17 @@ def _rotations(studio: Studio, routes: Routes) -> None:
 
 
 def _rotations_at_once(studio: Studio, routes: Routes, owner: Any) -> None:
-    """Rotations in one request with the most records it takes (`MAX_ROTATED`): every record the scene holds once those
-    of the first program are gone; `ROTATIONS` of them with the scene's small records and `ROTATIONS` with the most
-    ciphertext it takes (`MAX_ROTATED_CHARS`). A body near the bytes the route takes (`EVENT_BATCH_BYTES`) is refused
-    for its ciphertext, names the parts and changes nothing."""
+    """Rotations in one request with the most records it takes (`MAX_ROTATED`): the records the scene holds once those
+    of the first program and the further ones of the second beyond that number are gone; `ROTATIONS` of them with the
+    scene's small records and `ROTATIONS` with the most ciphertext it takes (`MAX_ROTATED_CHARS`). A body near the
+    bytes the route takes (`EVENT_BATCH_BYTES`) is refused for its ciphertext, names the parts and changes nothing."""
     owner.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", (studio.org, FIRST))
+    [(held,)] = studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s", studio.org)
+    owner.execute(
+        "DELETE FROM hub.credential WHERE id IN (SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s"
+        " AND NOT is_primary ORDER BY id LIMIT %s)",
+        (studio.org, KIND, held - MAX_ROTATED),
+    )
     readers = [studio.scene.device, studio.scene.other_device, studio.scene.admin]
     first = 2 + 2 * ROTATIONS
     route = "POST /v1/orgs/{org}/credentials/rotate"

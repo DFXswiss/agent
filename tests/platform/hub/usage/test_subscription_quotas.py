@@ -50,6 +50,7 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
         "family_elected": True,  # the readings of the second program are taken from whatever device is elected
         "shared": [],
         "duplicates": [],
+        "usage_unknown": True,  # `usage.subscription_unknown` (ADR-103 section 1)
         "admin_private": True,  # ADR-1907: the switch `admin_private_accesses` is on in the tests' feature file
     }
 

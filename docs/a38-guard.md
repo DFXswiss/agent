@@ -1,7 +1,7 @@
 # dfx pr guard
 
 dfx pr guard explains a repository's centrally defined [A38 rules](a38.md), checks the newest author report that meets the requirements, and maintains one friendly English/German comment.
-Adopters keep only their manifest, integration, and contributing pointer; this guide is not copied into consumer repositories.
+Adopters keep only their manifest, integration, `docs/ci-runner-budget.md`, and contributing pointer; this guide is not copied into consumer repositories.
 The guard never checks out or executes pull-request code.
 A valid report is a consistent author declaration, not cryptographic proof of execution.
 
@@ -32,7 +32,7 @@ A repository whose guard and gate `ci-after-review-1.yml` are retired gets its l
 
 ## Installation
 
-The adopting repository's file checklist (manifest, `pr-guard.json`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository).
+The adopting repository's file checklist (manifest, `pr-guard.json`, `docs/ci-runner-budget.md`, contributing pointer, and what not to copy) is in [Adopting A38 in a repository](a38.md#adopting-a38-in-a-repository).
 This section is only the guard workflow.
 
 Install the [example workflow](../examples/a38-guard.yml) on the target repository's default branch.
@@ -1319,7 +1319,7 @@ The exact base SHA remains in the comment.
 Policy-migration approval is bound to the current head only; a base-only move does not require a new approval.
 
 After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch.
-`develop` is excepted: by the owner's order of 2026-12-21 ([ADR-1921](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction) no instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand.
+For `develop` and `staging` no context is required, and no rule of any branch requires one without a bypass for the owner, because GitHub never holds the owner's merge by hand ([ADR-1921, amendment](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 The JSON verdict remains false for an invalid report even in advisory mode.
 This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests into a production branch and protected paths stay with a person).
 [The A38 method](a38.md#ready-and-who-merges) names who merges the release pull request into `staging`.

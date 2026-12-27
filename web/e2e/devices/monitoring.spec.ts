@@ -68,7 +68,6 @@ test('shows device, VM and session with units, live values, charts and the capac
       disk_used_bytes: 200 * GIB,
       disk_limit_bytes: 1000 * GIB,
       uptime_seconds: 3 * 86_400 + 4 * 3600,
-      free_vm_slots: 6,
       free_mem_bytes: 40 * GIB,
       net_rx_bytes: 4_000_000,
       net_tx_bytes: 400_000,
@@ -172,7 +171,7 @@ test('shows device, VM and session with units, live values, charts and the capac
   await item.getByTestId('monitoring.device.charts-toggle').click();
   await expect(item.getByTestId('monitoring.charts')).toHaveCount(0);
 
-  // a new device takes the slots away from this one: offline, capacity low (< 10 % free)
+  // a new device takes the room away from this one: offline, capacity low (< 10 % free)
   await newDevice();
   // the device's detail is a dialog (the DFX Work design, #1608): closed before leaving the page
   await page.getByTestId('devices.detail.dismiss').click();

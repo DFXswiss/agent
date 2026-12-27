@@ -59,7 +59,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   prompt goes to the attempt). After `MAX_ATTEMPTS` the hub gives up: audit
   `session.recovery_exhausted {cause, attempts}` on the failed session, the task stays `failed` - now it is stuck.
   A session that only never got a VM (`placing`, the watchdog's `PLACE_SECONDS`, ADR-2928) is placed again
-  at once and never gives the task up: like a refusal for capacity (`agent_hub.sessions.retry`) it waits
+  at once, also without a prompt (KONZEPT E-56), and never gives the task up: like a refusal for capacity
+  (`agent_hub.sessions.retry`) it waits
   `AGENT_HUB_REFUSAL_HOLD_SECONDS` once the attempts are used up (`Plan.held`), its number stays `MAX_ATTEMPTS`.
 - **Visible note.** The attempt's first transition `requested` carries the reason `platform_recovery` (it takes over
   the prompts of the failed session like the hub's other attempts, `agent_hub.sessions.prompts.RETRY_REASONS`), the
@@ -488,7 +489,8 @@ def planned(
 ) -> Plan | None:
     """The next attempt after `session_id` of the locked task failed with `cause` in state `was`, None when none is
     due; at the limit the hub gives up and records it (module docstring). `placing`: the session never got a VM, so
-    the limit holds the attempt back instead (`Plan.held`)."""
+    the limit holds the attempt back instead (`Plan.held`), and it is placed again also without a prompt: a session
+    that started without one (KONZEPT E-56) waits for its person on the next device as it would have here."""
     if not _applies(connection, task, session_id, cause):
         return None
     stopped, interrupted = failover.held(connection, session_id)
@@ -504,7 +506,7 @@ def planned(
         or _repeats_open(connection, session_id, cause, was, routed)
     )
     again = routed.delivered[-1:] if cut and not interrupted else ()
-    if not again and not routed.pending:
+    if not again and not routed.pending and not placing:
         return None
     attempt = attempt_number(connection, task.id)
     held = placing and attempt > MAX_ATTEMPTS
@@ -534,6 +536,12 @@ def hurry(connection: Connection, session_id: UUID) -> None:
     )
 
 
+def _starter(connection: Connection, session_id: UUID) -> UUID | None:
+    """Who started the session that ended: the attempt that takes over no prompt of it is attributed to that person."""
+    row = connection.execute("SELECT triggered_by FROM hub.session WHERE id = %s", (session_id,)).fetchone()
+    return None if row is None else cast("UUID | None", row[0])
+
+
 def start(
     connection: Connection,
     task: TaskRow,
@@ -552,7 +560,7 @@ def start(
         connection.execute(
             "UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (plan.again[0].event_id, failed)
         )
-    created = max(now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes))
+    created = max([now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes)])
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
     backoff = settings.refusal_hold_seconds() if plan.held else BACKOFF_SECONDS[plan.attempt - 1]
     not_before = created + timedelta(seconds=backoff if wait else 0)
@@ -572,7 +580,7 @@ def start(
         actor=HUB,
         effects=effects,
         reason=REASON,
-        triggered_by=prompts.first_author(connection, takes),
+        triggered_by=prompts.first_author(connection, takes) if takes else _starter(connection, failed),
         # with its row, as for every session that continues another one: the decision of its model access reads the
         # binding of that session (ADR-791 section 2) when the scheduler places the attempt
         continues=Continues(*marks),

@@ -27,21 +27,35 @@ CLOSE_LINE = f'{{"sha256": "{SHA}", "size_bytes": 1610612736}}\n'
 
 
 class FakeShell:
-    """The build VM: records every call and answers the phase `close` and the step `claude`."""
+    """The build VM: records every call and answers the phase `close` and the step `claude`; `raising` names, by a part
+    of the step or phase, what the shell raises instead of running it (a timeout, a broken transport)."""
 
-    def __init__(self, source: golden.Source, *, failing: str | None = None, claude: str | None = None) -> None:
+    def __init__(
+        self,
+        source: golden.Source,
+        *,
+        failing: str | None = None,
+        claude: str | None = None,
+        close: str = CLOSE_LINE,
+        raising: dict[str, BaseException] | None = None,
+    ) -> None:
         self.calls: list[list[str]] = []
         self.failing = failing
         self.claude = claude if claude is not None else f"{source.claude_version} (Claude Code)\n"
+        self.close = close
+        self.raising = {} if raising is None else raising
 
     def __call__(self, argv: list[str], timeout: float) -> tuple[int, str]:
         assert timeout == golden.INSTALL_TIMEOUT_S
         self.calls.append(argv)
         step = argv[6:] if argv[2] == "run" else argv[2:3]
+        for part, error in self.raising.items():
+            if part in " ".join(step):
+                raise error
         if self.failing is not None and self.failing in " ".join(step):
             return 1, ""
         if argv[2] == "close":
-            return 0, "agent-golden-chroot: compressed qcow2\n" + CLOSE_LINE
+            return 0, "agent-golden-chroot: compressed qcow2\n" + self.close
         if step[:1] == ["/opt/claude/claude"]:
             return 0, self.claude
         return 0, ""
@@ -138,6 +152,72 @@ def test_a_shell_that_cannot_run_fails_the_phase(source: golden.Source) -> None:
     assert [call[2] for call in calls] == ["open", "abort"]
 
 
+class TransportError(Exception):
+    """A shell whose connection to the build VM broke."""
+
+
+TIMEOUT = subprocess.TimeoutExpired(["bash", "chroot-build.sh"], golden.INSTALL_TIMEOUT_S)
+NESTED = "[" * 100000 + "]" * 100000 + "\n"
+"""A `close` line nested deeper than the JSON decoder recurses: `json.loads` raises `RecursionError`, not a `ValueError`
+(review of #3376)."""
+
+
+@pytest.mark.parametrize(
+    ("close", "bound"),
+    [
+        (f'{{"sha256": "{"A" * 64}", "size_bytes": 1610612736}}\n', chroot.MAX_IMAGE_BYTES),
+        (CLOSE_LINE, 1610612735),
+        (NESTED, chroot.MAX_IMAGE_BYTES),
+    ],
+    ids=["digest out of form", "image above the bound", "nested too deep"],
+)
+def test_a_close_result_out_of_form_is_announced_failed_not_done(source: golden.Source, close: str, bound: int) -> None:
+    shell = FakeShell(source, close=close)
+    events: list[tuple[str, dict[str, str | int | bool]]] = []
+    made = chroot.ChrootBuilder(
+        shell=shell, tree=TREE, user="runner", uid=501, max_bytes=bound, announce=lambda n, f: events.append((n, f))
+    )
+    with pytest.raises(RunnerError) as raised:
+        made.build(source, "/var/tmp/bundle.tar")
+    assert (raised.value.code, raised.value.name) == ("golden_chroot_failed", "close")
+    assert events[-1] == ("image.failed", {"step": "close"})
+    assert "close" not in made.steps
+    assert shell.phases()[-2:] == ["close", "abort"]
+
+
+@pytest.mark.parametrize("error", [TIMEOUT, TransportError("reset")], ids=["timeout", "transport"])
+def test_a_shell_that_times_out_or_breaks_fails_its_phase(source: golden.Source, error: Exception) -> None:
+    shell = FakeShell(source, raising={"install.sh": error})
+    events: list[tuple[str, dict[str, str | int | bool]]] = []
+    with pytest.raises(RunnerError) as raised:
+        builder(shell, events).build(source, "/var/tmp/bundle.tar")
+    assert (raised.value.code, raised.value.name) == ("golden_chroot_failed", "install")
+    assert events[-1] == ("image.failed", {"step": "install"})
+    assert shell.phases()[-1] == "abort"
+
+
+def test_a_timeout_of_the_clean_up_keeps_the_error_of_the_failed_phase(source: golden.Source) -> None:
+    shell = FakeShell(source, failing="10-slim.sh", raising={"abort": TIMEOUT})
+    with pytest.raises(RunnerError) as raised:
+        builder(shell).build(source, "/var/tmp/bundle.tar")
+    assert (raised.value.code, raised.value.name) == ("golden_chroot_failed", "slim")
+    assert shell.phases()[-1] == "abort"
+
+
+def test_discard_after_a_build_removes_it_and_never_raises_an_error(source: golden.Source) -> None:
+    shell = FakeShell(source)
+    made = builder(shell)
+    made.build(source, "/var/tmp/bundle.tar")
+    made.discard()
+    assert shell.phases()[-2:] == ["close", "abort"]
+    shell.raising["abort"] = TIMEOUT
+    made.discard()
+    assert shell.phases()[-1] == "abort"
+    shell.raising["abort"] = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        made.discard()
+
+
 @pytest.mark.parametrize(
     ("user", "uid"),
     [
@@ -172,6 +252,7 @@ def test_the_last_line_names_the_image() -> None:
         f'{{"sha256": "{SHA}", "size_bytes": 0}}\n',
         f'{{"sha256": "{SHA}", "size_bytes": true}}\n',
         f'{{"sha256": "{SHA}", "size_bytes": 68719476737}}\n',
+        NESTED,
     ],
 )
 def test_a_result_out_of_form_fails_the_close(text: str) -> None:

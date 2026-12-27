@@ -67,12 +67,7 @@
     "what": "WindowedList",
     "count": 1
   },
-  {
-    "file": "src/ui/screens/wg-settings/ProfilesSection.tsx",
-    "kind": "limit",
-    "what": "(list?.profiles ?? []).length",
-    "count": 1
-  },
+  { "file": "src/ui/screens/wg-settings/ProfilesSection.tsx", "kind": "limit", "what": "profiles.length", "count": 1 },
   { "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx", "kind": "control", "what": "WindowMoves", "count": 1 },
   {
     "file": "src/ui/screens/workgroups/WorkgroupsScreen.tsx",
@@ -92,7 +87,6 @@
     "what": "list-markup.test.ts",
     "count": 1
   },
-  { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/settings/sections/agents/index.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
   {
     "file": "src/ui/settings/sections/agents/SecurityActivity.tsx",
@@ -134,6 +128,12 @@
     "count": 1
   },
   { "file": "src/ui/settings/sections/push/PushView.tsx", "kind": "limit", "what": "devices.items.length", "count": 1 },
+  {
+    "file": "src/ui/settings/sections/vault/VaultPolicy.tsx",
+    "kind": "markup",
+    "what": "list-markup.test.ts",
+    "count": 1
+  },
   { "file": "src/ui/subscriptions/AddSeveral.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/NotComparedNote.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/subscriptions/OrgManager.tsx", "kind": "limit", "what": "limit", "count": 1 },

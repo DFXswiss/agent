@@ -15,6 +15,7 @@ import { formatCompact, formatNumber, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
 import { HOUR_MS, hourLabel, hourTime } from '../../core/subscriptions/hours';
+import { refreshed } from '../../core/subscriptions/orders';
 import { formatTokens } from '../../core/subscriptions/usage';
 import {
   loadWorkspaceHours,
@@ -51,7 +52,7 @@ interface Read {
   readonly hours: WorkspaceHours;
 }
 
-/** The hours of `range` of the organization `org`, read at once and every `REFRESH_MS` (`org` null: nothing is read -
+/** The hours of `range` of the organization `org`, read at once and every `REFRESH_MS` (`refreshed`; `org` null: nothing is read -
  *  the chart shows the hours its page read, `WorkspaceHoursChart`'s `hours`). */
 export function useWorkspaceHours(org: string | null, range: HistoryRange) {
   const { app } = useAppEnv();
@@ -61,22 +62,15 @@ export function useWorkspaceHours(org: string | null, range: HistoryRange) {
   const key = `${org ?? ''} ${range.id}`;
   useEffect(() => {
     if (org === null) return;
-    let live = true;
-    const read = () =>
-      loadWorkspaceHours(app.tasks, org, range, app.tasks.now()).then(
-        (hours) => {
-          if (!live) return;
-          setFound({ key, hours });
-          setError(null);
-        },
-        (failure: unknown) => live && setError(requestErrorCode(failure)),
-      );
-    void read();
-    const timer = setInterval(() => void read(), REFRESH_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
+    return refreshed(
+      (live) => loadWorkspaceHours(app.tasks, org, range, app.tasks.now(), live),
+      REFRESH_MS,
+      (hours) => {
+        setFound({ key, hours });
+        setError(null);
+      },
+      (failure) => setError(requestErrorCode(failure)),
+    );
   }, [app, org, range, key, round]);
   const reload = useCallback(() => {
     setError(null);

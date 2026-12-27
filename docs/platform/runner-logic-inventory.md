@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1042 modules; 529 modules decide nothing (their line in the module table names why).
+603 items in 1049 modules; 536 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -110,6 +110,8 @@ They were counted again on 2026-12-26 by #2804 after its merge of develop at 633
 On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
 On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and #3209 counted the module table again, with module lines no count above included: 1041 module lines, of which 528 name no item.
 On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
+On 2026-12-27 #3351 added the module line of `src/agent_runner/runplace/shutdown.py`, which names no item: 603 items, 1043 module lines, of which 530 name no item.
+On 2026-12-27 #3422 added the module line of `src/agent_runner/github/rights.py` (#3069), which names no item, and counted the module table again, with module lines no count above included: 603 items, 1049 module lines, of which 536 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -995,7 +997,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
-  - Where: `src/agent_runner/model/access.py` `owner_status` (212), `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
+  - Where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
   - Decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing.
   - Package: WP-21
 - ID: MQ-24
@@ -1096,8 +1098,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
-    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`), `renewed`, `accepted` (the second program's login);
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `Renewer.waits`, `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/model/gateways.py` `hand_over` (766);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`, `_renew_now`, `_postponed`), `renewed`, `accepted` (the second program's login);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
   - Decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
@@ -1137,7 +1139,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, fallback
   - Where: `src/agent_runner/sessions/start.py` `Starter._ensure_vm` (392-421), `Starter._origin_vm` (383)
-  - Decides: on which VM the session runs: the hub's `vm_id_pref`, then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone).
+  - Decides: on which VM the session runs: the hub's `vm_id_pref` (an operator's choice, else the running VM the hub named with the placement, ADR-3028), then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone).
   - Package: WP-06
 - ID: SE-09
   - Risk: high
@@ -1230,7 +1232,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, fallback, measure-decide
   - Where: `src/agent_runner/vm/capacity.py` `host_cpu_ratio` (313), `cpu_percents` (329); `src/agent_runner/vm/lifecycle.py` `VmManager.report` (379)
-  - Decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room`/`vm_slots_free` so that the hub arrives at the device's own verdict.
+  - Decides: the load per core up to which VMs start when `CPU_LOAD_MAX_PERCENT` is unset; and it clamps `cpu_load_pct` and zeroes `room` so that the hub arrives at the device's own verdict.
   - Package: WP-LOAD
 - ID: VM-05
   - Risk: high
@@ -1258,8 +1260,8 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, fallback
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._choose_once` (749), `_passed_over`, `_beyond_running`, `_preferred` (885), `_from_stopped_or_new` (836), `_room_on` (822), `_new_vm` (1134); `hub_vm_order`
-  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`).
-    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first, its `withheld` passed over), else smallest ID first; the runner judges nothing of that order.
+  - Decides: the order preferred VM, running VM with room, stopped VM (restart or replace), new VM, and which candidates are passed over (`full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`, `withheld`, `program`: it holds a session of another agent program, ADR-3028).
+    The order of the running VMs is the hub's where it names one (`session_vm_order` of the device state, ADR-1872: its `order` first; `withheld` is empty since ADR-3028), else smallest ID first; the runner judges nothing of that order.
   - Package: WP-01
 - ID: VM-10
   - Risk: high
@@ -1374,7 +1376,7 @@ covers that.
   - Verdict: moves
   - Kind: admit, measure-decide, threshold
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._fits` (1726), `WorkVms._disk_fits` (2005), `WorkVms.can_start` (1714), `WorkVms._obtain.attempt` (1311), `WorkVms._resume_queued.attempt` (2573); `service.py` `workvms_for.free_memory_mib` (686)
-  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot.
+  - Decides: whether a VM may start now: RAM above the reserve with overcommit, the CPU bound, the measured disk (no quota since #1855), a free slot account.
   - Package: WP-LOAD
 - ID: WV-12
   - Risk: high
@@ -1387,7 +1389,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: threshold, schedule, local-state
-  - Where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms.stop` (2509)
+  - Where: `src/agent_runner/workvm/manager.py` `WorkVms.idle_pass` (2723), `WorkVms._idle_one` (2745), `WorkVms._expired` (3958), `WorkVms.stop` (2509)
   - Decides: stops a VM after `WORKVM_IDLE_SECONDS` (600) without a call or job and deletes a stopped VM with its disk after `WORKVM_KEEP_STOPPED_SECONDS` (86400).
   - Package: WP-03
 - ID: WV-17
@@ -2517,8 +2519,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: estimate, fallback
-  - Where: `src/agent_runner/model/served.py` `subscription` (113), `keep` (94), `_own_access` (72); `src/agent_runner/model/usage.py` `handle` (198-256)
-  - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.
+  - Where: `src/agent_runner/model/served.py` `record_of`, `marked`, `note`, `attributed`, `of_request`; `src/agent_runner/model/usage.py` `handle`
+  - Decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item: the record the request's own usage record names.
+    For an older guest, which names none, the only record the session ever held (`runner.session.held_records`), else none.
   - Package: WP-21
 - ID: MQ-47
   - Risk: medium
@@ -2532,7 +2535,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
+  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`_report`, `usage_settled`) (the second program's login)
   - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
   - Package: WP-24
 - ID: RV-01
@@ -2772,7 +2776,7 @@ covers that.
   - Verdict: moves
   - Kind: admit, measure-decide
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.report` (397-399), `VmManager._golden_awaited` (425)
-  - Decides: that a device without ready golden reports `vm_slots_free: 0` (so nothing is placed), except an own device without demand, which reports its room to attract the placement.
+  - Decides: that a device without ready golden reports no free RAM (`memory_free_mib: 0`, so nothing is placed), except an own device without demand, which reports its room to attract the placement.
   - Package: WP-LOAD
 - ID: VM-11
   - Risk: medium
@@ -4717,8 +4721,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
-  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
+  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, the look for placed test runs nobody took up every 5 s, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
   - Package: -
 - ID: WV-47
   - Risk: low
@@ -5671,7 +5675,7 @@ covers that.
 - Module: `src/agent_runner/github/executors.py`
   - Items: none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - Module: `src/agent_runner/github/fix_instruction.py`
-  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v2 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
+  - Items: none - the fixed text of the platform instruction "fix merge conflicts" v3 that the agent tool sends (ADR-1088 section 9; no choice, no device code uses it)
 - Module: `src/agent_runner/github/fork.py`
   - Items: GA-29
 - Module: `src/agent_runner/github/gitdata.py`
@@ -5794,6 +5798,8 @@ covers that.
   - Items: RG-02
 - Module: `src/agent_runner/github/revoke.py`
   - Items: GB-34
+- Module: `src/agent_runner/github/rights.py`
+  - Items: none - names the reads GitHub proved for a token with the age of the proof, and the digest of what an operation reads; the hub decides whether that is enough for an answer from its mirror (`agent_hub.ghmirror.sessionread`, ADR-2032 S9)
 - Module: `src/agent_runner/github/selection.py`
   - Items: GB-35
 - Module: `src/agent_runner/github/signing.py`
@@ -6369,7 +6375,7 @@ covers that.
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`
-  - Items: MQ-51
+  - Items: MQ-49, MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/renewal.py`
@@ -6481,6 +6487,8 @@ covers that.
 - Module: `src/agent_runner/runplace/seal.py`
   - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/shutdown.py`
+  - Items: none - leaves the runs of other devices to the next runner process when this one stops (ADR-3021 point 9)
 - Module: `src/agent_runner/runplace/source.py`
   - Items: WV-51
 - Module: `src/agent_runner/runplace/stream.py`
@@ -6653,6 +6661,8 @@ covers that.
   - Items: none - transport reconnect backoff
 - Module: `src/agent_runner/sync/codes.py`
   - Items: none - copied closed lists
+- Module: `src/agent_runner/sync/confirm.py`
+  - Items: none - waits for the hub's answer to a start, the hub decides whether the session goes on here (ADR-2928)
 - Module: `src/agent_runner/sync/extensions.py`
   - Items: none - registry discovery only
 - Module: `src/agent_runner/sync/hints.py`

@@ -507,6 +507,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
         "again shortly."
     ),
+    ("hub_refused", "hours_waiting"): (
+        "The hub has not made the token use per hour within a minute; no figure is printed. Run the command again "
+        "shortly."
+    ),
+    ("hub_refused", "usage_waiting"): (
+        "The hub has not made the figures of the span within a minute; none are printed. Run the command again "
+        "shortly, or name a shorter span."
+    ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
         "removed or changed its use), so the hub started the course again each time; nothing is printed as complete. "
@@ -1268,6 +1276,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
         "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
         "person switches it on in the task page."
+    ),
+    ("hub_refused", "mode_stays_on"): (
+        "An agent inside a platform session cannot switch the coordinator off while the task has an open pull "
+        "request; nothing was changed. Work on with the mode: finish, commit and push the change, then end the turn; "
+        "the hub gives the next job."
     ),
     ("hub_refused", "mode_needs"): (
         "The mode needs other modes that are off (`missing`, when the hub names them; `modes list` shows what each "

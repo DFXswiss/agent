@@ -90,12 +90,9 @@ function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly d
   return (
     <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700" data-testid="devices.item.details">
       {details.map(([field, value]) => {
-        const text =
-          (field === 'sessions_per_vm' || field === 'vms_max') && value === 0
-            ? t(`devices.detail.${field}.none`)
-            : t(`devices.detail.${field}`, {
-                value: field.endsWith('_mib') ? gib.format(value / 1024) : String(value),
-              });
+        const text = t(`devices.detail.${field}`, {
+          value: field.endsWith('_mib') ? gib.format(value / 1024) : String(value),
+        });
         return (
           <li key={field} data-detail={field}>
             {text}
@@ -263,7 +260,8 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {row.decertified && (
             <StateLabel label={t('devices.decertified')} tone="bad" testId="devices.item.decertified" />
           )}
-          {/* KONZEPT E-89: the one badge of the device lists, also on the platform overview (`RunnerBelow.tsx`) */}
+          {/* KONZEPT E-89: the one badge of the device lists (`RunnerBelow.tsx`); the platform overview names it as a
+              reason of the device's one state instead */}
           {hub !== null && <RunnerBelow version={hub.runner_version} testId="devices.item.runner-below" />}
           {/* rule E-78 point 6: the device's starts keep failing, the hub places no new session there (`StartFailing.tsx`) */}
           {hub !== null && <StartFailing failures={hub.start_failures} testId="devices.item.start-failing" />}

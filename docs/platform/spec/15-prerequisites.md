@@ -1369,6 +1369,12 @@ packages that add them.
   - Why it is needed: an agent inside a platform session is a session: it switches a mode on only with a quote of the person's instruction, or passes on a mode of its own task (ADR-098 §3)
   - Handling: the step the platform starts (E-05): the agent's session requests `task.mode` with the quote
   - Started by: agent
+- Code: `mode_stays_on`
+  - Where: request (mode off by an agent of a session), operation (`task.mode`, as `rights_denied` with `mode_rule=mode_stays_on`)
+  - Class: `rights`
+  - Why it is needed: the hub runs the process of the task's open pull requests; a session that switches the coordinator off leaves them without anyone who drives them (ADR-1417, addendum "A session leaves the mode on")
+  - Handling: the step the platform starts (E-05): none is missing - the session works on with the mode, and the hub gives the next job; a person still switches the mode off
+  - Started by: agent
 - Code: `workspace_dirty`
   - Where: operation (GitHub)
   - Class: `third_party`

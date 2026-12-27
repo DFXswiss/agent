@@ -36,7 +36,7 @@ export function Bar(props: {
 }) {
   const { testId, text, share, short, now, max } = props;
   const stale = props.stale === true;
-  const part = Number.isFinite(share) ? Math.min(1, Math.max(0, share)) : 0;
+  const part = Math.min(1, Math.max(0, share));
   const fill = stale ? 'bg-gray-400' : short ? 'bg-red-700' : 'bg-blue-700';
   return (
     <div
@@ -75,7 +75,7 @@ function useGib() {
 /** The device's load – its score and, where the hub serves them, the CPU use and the RAM use of the whole device as
  *  two bars (they carry no verdict: the score orders the devices, nothing is "short") – and the memory bar of the VM
  *  budget with the promised and the queued memory beside it, red while the hub says the memory is short (the really
- *  free memory or an older runner's VM slots, `capacity_reasons`). */
+ *  free memory, `capacity_reasons`). */
 export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
   const { t, locale } = useI18n();
   const gib = useGib();
@@ -165,7 +165,7 @@ export function CapacityBars({ hub }: { readonly hub: HubDevice }) {
 /**
  * The capacity-low badge (`capacity_low`) with what the hub found short and its (i). The (i) stays while its sheet is
  * open, also when a poll ends the warning meanwhile: the badge is gone and the sheet says that the warning has ended
- * (with the current figures of a runner that reports them; the sentence on an older runner's slots only while the
+ * (with the current figures of a runner that reports them; the sentence on a missing report only while the
  * warning lasts); closed, it goes with the badge. The warning is about room for a new VM; the device's load is the
  * figure above the bars, not a reason of the warning (E-71).
  */
@@ -185,9 +185,9 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
   const memory = hub.memory_use;
   const figures = memoryFigures(hub.capacity);
   const threshold = gib(memory.low_below_mib);
-  // the figures of a runner that reports them, with the hub's verdict; an older runner (`slots`) and an older hub (no
-  // reasons, so no verdict) each say so instead
-  const unknown = reasons === null || named.includes('slots');
+  // the figures of a runner that reports them, with the hub's verdict; a runner that reports no free memory
+  // (`unreported`) and an older hub (no reasons, so no verdict) each say so instead
+  const unknown = reasons === null || named.includes('unreported');
   const box = useRef<HTMLSpanElement>(null);
   // the focus is in the badge's (i) or its sheet (React passes the sheet's focus events on through the portal)
   const focused = useRef(false);
@@ -264,7 +264,7 @@ function LowBadge({ hub, onOpenChange }: { readonly hub: HubDevice; readonly onO
             })}
           </p>
         )}
-        {hub.capacity_low && named.includes('slots') && (
+        {hub.capacity_low && named.includes('unreported') && (
           <p data-testid="devices.capacity-low.why.unknown">{t('capacity.why.unknown')}</p>
         )}
         {hub.capacity_low && reasons === null && (

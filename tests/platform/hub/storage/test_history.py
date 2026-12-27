@@ -17,7 +17,7 @@ import re
 import secrets
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -629,6 +629,54 @@ def test_a_credential_keeps_its_owner_and_only_the_users_own_texts_keep_their_te
     assert kept[("delete", str(texts[-1]))][2]["ct"] == "\\x" + b"new".hex()
 
 
+def test_the_updates_of_credentials_have_one_trigger_per_statement(owner: Connection) -> None:
+    [(place, (kind, arguments, _))] = _triggers(owner, "keep_credential_updates").items()
+    assert (place, kind) == (("credential", "credential_history_updates"), 16)  # after an update, per statement
+    assert arguments == history.CREDENTIAL_UPDATES
+    [whole, secret] = HISTORY["credential"]
+    assert arguments[0].split(",") == list(secret.excluded)
+    # the kinds it leaves out are exactly those of the trigger that keeps their text
+    assert re.findall(r"'([^']*)'", whole.when) == re.findall(r"'([^']*)'", secret.when) == arguments[1].split(",")
+    assert sorted(arguments[1].split(",")) == sorted(OWN_TEXT_KINDS)
+
+
+def test_one_update_of_many_credentials_keeps_each_record_once(writer: Connection, owner: Connection) -> None:
+    """The rows `hub.keep_row()` wrote per record: the old values of the changed columns, by the old owner. A column
+    added later is kept without a change of the function, one of a type without an equality of its own (`json`)
+    included, and a record whose ID changes keeps every old value that was not NULL."""
+    org, user = _org(writer), _principal(writer)
+    company = _credential(writer, org, "github", "org")
+    secret = _credential(writer, user, "claude_subscription", "user")
+    text = _credential(writer, user, "personal_rules", "user")
+    later = FIXED_NOW + timedelta(hours=1)
+    writer.execute("UPDATE hub.credential SET version = version + 1, ct = %s, updated_at = %s", (b"new", later))
+    old = {"version": 1, "updated_at": _history(writer, "credential")[0][2]["updated_at"]}
+    assert datetime.fromisoformat(old["updated_at"]) == FIXED_NOW
+    kept = sorted(_history(writer, "credential"), key=lambda row: str(row[1]))
+    assert kept == sorted(
+        [
+            ("update", {"id": str(company)}, old, "org", org),
+            ("update", {"id": str(secret)}, old, "user", user),
+            ("update", {"id": str(text)}, {**old, "ct": "\\x" + b"sealed".hex()}, "user", user),
+        ],
+        key=lambda row: str(row[1]),
+    )
+    writer.execute("UPDATE hub.credential SET version = version")  # the same values again
+    writer.execute("UPDATE hub.credential SET version = 9 WHERE false")
+    assert len(_history(writer, "credential")) == 3
+    owner.execute("ALTER TABLE hub.credential ADD COLUMN later text DEFAULT 'before'")
+    owner.execute("UPDATE hub.credential SET later = 'after' WHERE id = %s", (secret,))
+    assert _history(writer, "credential")[-1][2] == {"later": "before"}
+    owner.execute("""ALTER TABLE hub.credential ADD COLUMN form json DEFAULT '{"a": 1}'""")
+    owner.execute("""UPDATE hub.credential SET form = '{"a": 2}' WHERE id = %s""", (secret,))
+    assert _history(writer, "credential")[-1][2] == {"form": {"a": 1}}
+    moved = uuid7()
+    owner.execute("UPDATE hub.credential SET id = %s WHERE id = %s", (moved, secret))
+    [(_, key, whole, kind, sel)] = [row for row in _history(writer, "credential") if "owner_id" in row[2]]
+    assert (key, whole["id"], whole["later"], kind, sel) == ({"id": str(secret)}, str(secret), "after", "user", user)
+    assert not {"ct", "record_digest"} & set(whole)
+
+
 def test_a_credential_key_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
     """D3: a `cred` scope names the owner of the records - a user, or an org with company records."""
     org = _org(writer)
@@ -1017,6 +1065,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_review",
         # ADR-2784: a request for the changed lists changes only when it was asked (20261226090000_core_lists)
         "core_list",
+        # ADR-3234: a read of the skipped tests that only started (20261227094500_core_skips)
+        "core_skip_read",
         # ADR-1088 section 11: the sweep's last look at an order (20261214082911_pr_auto_fix)
         "pr_fix",
         # TASK-GLANCE: a re-check that changes only its time and the branch head it saw

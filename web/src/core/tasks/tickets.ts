@@ -256,8 +256,14 @@ export async function prepareCapture(
 }
 
 /** Hands own sealed events with the positions the hub gave them to the reader. */
-async function readOwn(context: TasksContext, org: string, wg: string, events: readonly unknown[], results: unknown) {
-  const items = (Array.isArray(results) ? results : []).flatMap((result, index) =>
+async function readOwn(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  events: readonly unknown[],
+  results: readonly unknown[],
+) {
+  const items = results.flatMap((result, index) =>
     isRecord(result) && result.scope_id === wg && Number.isSafeInteger(result.scope_seq) && index < events.length
       ? [{ scope_seq: result.scope_seq as number, received_at: null, event: events[index] }]
       : [],

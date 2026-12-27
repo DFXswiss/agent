@@ -1,1 +1,1 @@
-{"kind": "rule", "reason": "the runner reads the quota of the second program's subscriptions wherever the hub elects it, renews a login the usage endpoint refused with 401 once and reads the subscription that served a session after its 429, so both programs have current readings without a central executor"}
+{"kind": "rule", "reason": "the runner reads the quota of the second program's subscriptions wherever the hub elects it and reads the subscription that served a session after its 429, so both programs have current readings without a central executor"}

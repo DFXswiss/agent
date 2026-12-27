@@ -313,8 +313,7 @@ def test_a_current_draft_s_checks_are_answered_from_the_hub_s_rows(stored: Desk)
     [
         "UPDATE hub.core_pull SET draft = false WHERE repo_id = %s",
         "UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s",
-        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = true,"
-        " review2_result = 'no_defect' WHERE repo_id = %s",
+        "UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET ci = 'pending' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET ci_counts = '{\"success\": 2}' WHERE repo_id = %s",
         "UPDATE hub.core_pull SET head_sha = repeat('e', 40) WHERE repo_id = %s",
@@ -360,6 +359,26 @@ def test_the_hub_s_entry_of_the_light_checks_keeps_the_rows_answering(stored: De
     assert found is not None
     assert (found.checks.state, found.checks.counts) == ("success", {"success": 1})
     assert [status.context for status in found.checks.statuses] == [derive.LIGHT_STATUS]
+
+
+def test_a_check_that_runs_again_is_not_answered_with_its_old_green_result(stored: Desk) -> None:
+    stored.deliver(("workflow_run", FLOWED), ("check_run", DONE))
+    stored.stored("success", {"success": 1})
+    assert stored.head() is not None
+    # the workflow runs again; its check runs come later, and the reader follows the same deliveries
+    stored.deliver(("workflow_run", mirror.workflow_run(2, "in_progress", 6, suite=500)))
+    assert stored.head() is None
+
+
+def test_a_lost_delivery_of_a_check_sends_the_build_to_github(stored: Desk) -> None:
+    stored.deliver(("workflow_run", FLOWED), ("check_run", DONE))
+    stored.stored("success", {"success": 1})
+    stored.desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
+        " VALUES ('app:1', 'lost', 'check_run', 0, 'failed', %s, now())",
+        stored.context.clock(),
+    )
+    assert stored.head() is None
 
 
 def test_an_old_reconciliation_confirms_nothing(stored: Desk) -> None:
