@@ -15,6 +15,11 @@
       "repo": "DFXswiss/wallet-api",
       "endpoints_per_vm": 60,
       "seconds_per_endpoint": 10
+    },
+    {
+      "repo": "DFXswiss/front-api",
+      "endpoints_per_vm": 60,
+      "seconds_per_endpoint": 10
     }
   ]
 }

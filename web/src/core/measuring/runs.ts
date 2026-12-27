@@ -196,6 +196,6 @@ export async function saveSetting(context: TasksContext, org: string, chosen: Se
 /** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none. */
 export function taskIn(text: string): string | null {
   const said = text.trim();
-  const id = (/\/t\/([^/?#]+)/.exec(said)?.[1] ?? said).toLowerCase();
+  const id = (/^https?:\/\/[^/?#]+\/o\/[^/?#]+\/t\/([^/?#]+)/i.exec(said)?.[1] ?? said).toLowerCase();
   return isUuid7(id) ? id : null;
 }

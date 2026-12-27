@@ -141,6 +141,8 @@ describe('the writes of the measuring runs', () => {
     // another address with an ID in it names no task
     expect(taskIn(`https://agent.dfx.swiss/o/${TASK}`)).toBeNull();
     expect(taskIn(`https://agent.dfx.swiss/o/${TASK}/t/x`)).toBeNull();
+    expect(taskIn(`https://agent.dfx.swiss/o/x/wg?next=/o/x/t/${TASK}`)).toBeNull();
+    expect(taskIn(`https://example.com/t/${TASK}`)).toBeNull();
     expect(taskIn('task 7')).toBeNull();
     expect(taskIn('0190f000-0000-4000-8000-00000000aa01')).toBeNull();
   });
