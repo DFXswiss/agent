@@ -46,6 +46,10 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 - A build sends at most a few reads more: a remembered read it no longer needs, and up to three more looks at a pull request whose merge state GitHub still computes.
 - More builds run in the same time, all within the one guard: below 1,000 remaining points the job builds one at a time, below 200 none.
   The job looks at the points before it takes each pull request.
+- Amended on 2026-12-27: the job begins no pass while less than half of the window's quota is left (`agent_hub.pulls.ready.RESERVE`).
+  The installation's quota is also the one the sessions' operations spend, and the job had no bound above 1,000 points.
+  On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
+  Below the reserve the reader builds these pull requests in its pass, as before this decision.
 - No endpoint of the API waits for any of this; it all runs in jobs.
 - A restart loses the names and the remembered reads: the first build of each repository after it is as slow as before.
 
