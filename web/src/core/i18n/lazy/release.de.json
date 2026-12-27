@@ -273,6 +273,6 @@
   "reviews.reason.not_open": "Der Pull Request ist nicht mehr offen.",
   "reviews.reason.records_off": "Der Hub nimmt gerade keine Ergebnisse von Reviews an, deshalb lässt sich kein Review starten.",
   "reviews.no_base": "Der Hub kennt den Stand von main noch nicht; bis dahin lässt sich kein Review starten.",
-  "reviews.gate": "Die Release-Freigabe zählt diese Ergebnisse noch nicht: Nach beiden Reviews postet eine dafür eingetragene Person weiterhin die zwei Record-Kommentare auf dem Pull Request.",
+  "reviews.gate": "Die Release-Freigabe mancher Repositories zählt diese Ergebnisse noch nicht: Dort postet eine dafür eingetragene Person nach beiden Reviews weiterhin die zwei Record-Kommentare auf dem Pull Request.",
   "reviews.unread": "Die Reviews dieses Releases konnten nicht gelesen werden. Die Seite versucht es von selbst erneut."
 }
