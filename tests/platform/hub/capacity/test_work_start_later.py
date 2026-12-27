@@ -1887,8 +1887,9 @@ def test_a_judgement_that_fails_never_stops_the_next(
 def test_a_drain_that_fails_leaves_the_next_request_a_new_one(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broken: str
 ) -> None:
-    """What fails beside the judgement itself ends that drain and is logged; the next request that is left to the worker
-    starts a new one, which judges its ticket."""
+    """What fails beside the judgement itself ends that drain and is logged; with nothing pending no other follows, and
+    the next request that is left to the worker starts a new one, which judges its ticket."""
+    monkeypatch.setattr(later, "FAILED_PAUSE_S", 0.0)
     found = start(scene, "work")
     original = getattr(later, broken)
     failed: list[bool] = []
@@ -1910,6 +1911,56 @@ def test_a_drain_that_fails_leaves_the_next_request_a_new_one(
         assert found.post().json() == LEFT
     later.wait()
     assert found.row("target = caller") == (True,)
+
+
+@pytest.mark.parametrize(("broken", "met", "order"), [("_tell", "row", "1201"), ("_over", None, "120")])
+def test_a_drain_that_fails_is_followed_by_one_new_drain_after_a_pause(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broken: str, met: str | None, order: str
+) -> None:
+    """What is pending then waits for no further request: neither the `close` of ticket 1 in hand that met a held row,
+    nor the one of ticket 2 that comes during the pause, which starts no second drain."""
+    ask = asks_of_an_idle_worker(monkeypatch)
+    drains: list[Callable[[], None]] = []
+    paused: list[float] = []
+    tried: list[str] = []
+
+    def submit(drain: Callable[[], None]) -> Future[None]:
+        drains.append(drain)
+        return Future()
+
+    def sleep(seconds: float) -> None:
+        paused.append(seconds)
+        if seconds == later.FAILED_PAUSE_S:
+            ask("2", "close")
+            assert not drains
+
+    def judged(entry: later.Entry) -> str | None:
+        tried.append(entry.req.ticket[0])
+        return met if len(tried) == 1 else None
+
+    original = getattr(later, broken)
+
+    def fails_once(*args: Any) -> None:
+        if len(tried) == 1:
+            raise RuntimeError("broken")
+        original(*args)
+
+    monkeypatch.setattr(later, "_worker", SimpleNamespace(submit=submit))
+    monkeypatch.setattr(later, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+    monkeypatch.setattr(later, "_judged", judged)
+    monkeypatch.setattr(later, broken, fails_once)
+    ask("0")
+    ask("1", "close")
+    with caplog.at_level(logging.ERROR, "agent_hub.capacity"):
+        later._drained()
+        assert (len(drains), "drain" in later._drain) == (1, True)
+        drains[0]()
+    assert [record.getMessage() for record in caplog.records] == ["work_start.drain_failed"]
+    assert "".join(tried) == order
+    assert paused == [later.FAILED_PAUSE_S]
+    assert len(drains) == 1
+    assert not later._pending
+    assert "drain" not in later._drain
 
 
 def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -> None:

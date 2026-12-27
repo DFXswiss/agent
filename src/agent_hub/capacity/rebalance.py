@@ -126,7 +126,9 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     turn (`move_after_turn`: the end of that turn asks without the cooldown, and so does the round that finds it
     between turns - but not a flag the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves
     it); None otherwise. Both locks are taken without waiting: `AuditHeld` while another transaction holds one of them
-    (module docstring, "No wait for the audit lock")."""
+    (module docstring, "No wait for the audit lock"). The move a work start asks for (`starts._move`, by `consider`)
+    comes here with the placement lock alone, which its judgement holds already: it takes no audit lock
+    (`audit.chain.without_audit_lock`)."""
     task_id, session_id = pair
     occupancy.tried(connection)
     task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
