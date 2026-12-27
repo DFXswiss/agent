@@ -9,9 +9,9 @@
   that is not allowed is `400 request_invalid` with the pointers of `combinations.pointers` (all three fields or none),
   a model outside it the pointer `/model_id`; a combination whose use waits for the owner (`combinations.OPEN`)
   `409 combination_unavailable` with the reason `owner_decision_open`. The hosted orchestrator (ADR-320) is never
-  pinned: it runs on the subscriptions of an organization of its owner only (`agent_hub.models.access.pooled`), so a request
-  that names a combination for it is refused at `/agent_program`. A captured task and an analysis run the first and
-  the second agent program (`combinations.FULL_PROGRAMS`, the owner's decision of 2026-12-14 recorded in ADR-1027):
+  pinned: it runs on the subscriptions of an organization of its owner only (`agent_hub.models.access.pooled`), so a
+  request that names a combination for it is refused at `/agent_program`. A captured task and an analysis run the first
+  and the second agent program (`combinations.FULL_PROGRAMS`, the owner's decision of 2026-12-14 recorded in ADR-1027):
   the third program they name is refused at `/agent_program`, and a workgroup default of the third program gives them
   the creator's current access (`defaults.within`). A window of the agent tool (`start`,
   KONZEPT E-56, ADR-544: the person types into the first program's terminal) runs only the first program

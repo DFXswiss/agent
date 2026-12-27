@@ -2,9 +2,9 @@
 
 A new task that names no combination, in a workgroup without an admin-set default, and a subagent that names no model,
 of a task whose program the hub chose, take the program of the best free access of both kinds
-(`agent_hub.agents.choice`). Every rule is proven for the subscriptions of both programs with the same test (`KINDS`): the kind under test plays one
-role, the other kind the other one. The scene's device runs both programs and holds the organization's credential key;
-the other device is offline unless a test says otherwise."""
+(`agent_hub.agents.choice`). Every rule is proven for the subscriptions of both programs with the same test (`KINDS`):
+the kind under test plays one role, the other kind the other one. The scene's device runs both programs and holds the
+organization's credential key; the other device is offline unless a test says otherwise."""
 
 from __future__ import annotations
 
