@@ -1177,7 +1177,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,6.8,2026-12-27T07:10:10.206Z,
+GET /v1/platform/fleet,6.6,2026-12-27T11:19:48.720Z,
 
 GET /v1/platform/fleet/series,4.6,2026-12-27T05:25:20.683Z,
 
