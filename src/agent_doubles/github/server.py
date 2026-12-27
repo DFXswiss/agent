@@ -2228,11 +2228,11 @@ class _Handler(DoubleHandler):
     def _hub_reader(self, call: Call, query: str, variables: dict[str, Any]) -> Result:
         """The hub's pull reader (`agent_hub.pulls.graphql`, ADR-1137, ADR-1778): ``query Reconcile`` (a page of the
         open pull requests, on the first page the default branch, the open issues, the listed branches' heads and the
-        blob IDs of the lists, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull request
-        with its comments and its head) and ``query Lists`` (blobs by their IDs, ADR-2784), with ``rateLimit``. The
-        double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The repository is
-        checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV or STG hub
-        reads its synthetic repositories here with the same code as PRD."""
+        IDs of the lists and their folders, and `.github/pr-guard.json` of the default branch), ``query Pull`` (one pull
+        request with its comments and its head) and ``query Lists`` (blobs and trees by their IDs, ADR-2784), with
+        ``rateLimit``. The double keeps no check runs on a branch's rollup: it answers ``statusCheckRollup`` null. The
+        repository is checked as the REST read of a pull request: ``null`` with ``NOT_FOUND`` or ``FORBIDDEN``. So a DEV
+        or STG hub reads its synthetic repositories here with the same code as PRD."""
         owner, name = variables.get("owner"), variables.get("name")
         if not isinstance(owner, str) or not isinstance(name, str):
             self.double.fail(f"{call.route.key}: malformed hub reader query")
@@ -2257,8 +2257,22 @@ class _Handler(DoubleHandler):
             return 200, {"data": {"rateLimit": rate, "repository": {"pullRequest": node}}}, []
         if query.startswith("query Lists("):
             blobs = {key: self._hub_blob(repo, sha) for key, sha in variables.items() if key.startswith("list")}
-            return 200, {"data": {"rateLimit": rate, "repository": blobs}}, []
+            trees = {key: self._hub_tree(repo, sha) for key, sha in variables.items() if key.startswith("entries")}
+            return 200, {"data": {"rateLimit": rate, "repository": blobs | trees}}, []
         return 200, {"data": {"rateLimit": rate, "repository": self._hub_reconcile(repo, variables)}}, []
+
+    def _hub_tree(self, repo: Repo, sha: object) -> dict[str, Any] | None:
+        """A folder of ``query Lists`` with its files; null for an ID the repository does not have."""
+        try:
+            entries = repo.objects.tree(str(sha))
+        except ObjectError:
+            return None
+        return {
+            "entries": [
+                {"name": entry.name, "object": {} if entry.is_tree else self._hub_blob(repo, entry.sha)}
+                for entry in entries
+            ]
+        }
 
     def _hub_blob(self, repo: Repo, sha: object) -> dict[str, Any] | None:
         """A blob of ``query Lists``, its text null for a binary one; null for an ID the repository does not have."""
@@ -2324,6 +2338,13 @@ class _Handler(DoubleHandler):
                 found = repo.objects.files(repo.tree_of(tip)).get(path) if tip is not None else None
                 data[f"list{index}"] = None if found is None else {"oid": found.sha}
                 index += 1
+            index = 0
+            while isinstance(variables.get(f"entries{index}"), str):  # `<branch>:<folder>`, ADR-3245
+                branch, _, path = str(variables[f"entries{index}"]).removeprefix("refs/heads/").partition(":")
+                tip = repo.branch(branch)
+                tree = None if tip is None else self._tree_at(repo, repo.tree_of(tip), path)
+                data[f"entries{index}"] = None if tree is None else {"oid": tree}
+                index += 1
         if variables.get("guard") is True:
             tip = repo.branch(repo.default_branch)
             files = repo.objects.files(repo.tree_of(tip)) if tip is not None else {}
@@ -2331,6 +2352,15 @@ class _Handler(DoubleHandler):
             text = None if guard is None else repo.objects.blob(guard.sha).decode("utf-8", errors="replace")
             data["guardFile"] = None if text is None else {"text": text}
         return data
+
+    @staticmethod
+    def _tree_at(repo: Repo, tree: str, path: str) -> str | None:
+        """The ID of the folder `path` below a tree, None when it has none."""
+        found: str | None = tree
+        for part in path.split("/"):
+            entries = repo.objects.tree(found) if found is not None else ()
+            found = next((entry.sha for entry in entries if entry.name == part and entry.is_tree), None)
+        return found
 
     def _hub_pull(self, repo: Repo, pull: Pull, variables: dict[str, Any]) -> dict[str, Any]:
         node = self._hub_listed(repo, pull)
