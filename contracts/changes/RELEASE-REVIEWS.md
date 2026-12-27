@@ -4,6 +4,7 @@ Additive changes (ADR-027 section 3), except the narrower acceptance of a releas
 pull-request-records.md ("How a release is recorded"), 02-data-model.md section 2.5, 03-api.md sections 4.6 and 6.1.
 
 - New read `GET /v1/orgs/{org}/release-reviews?repo=&number=` (`org:member`, `api/org-release-reviews.*`): the state of the release review and the security review of a release pull request `staging` -> `main` at its present head, and what the next start of each reviews.
+  A result is the one that decides for the commit, also of another release pull request with the same head.
   `builds_on.task_id` is null for a caller who neither reads the workgroup of that review nor may start one.
 - `api/tasks-create.request.json`: optional `release_review {repo, number, type, head_sha, base_sha, from_sha, builds_on}`.
   The new task is that review.

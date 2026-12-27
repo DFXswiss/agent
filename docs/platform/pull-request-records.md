@@ -284,14 +284,16 @@ The kind `release` keeps the result of a review of a release pull request `stagi
 A person starts both reviews, the release review and the security review, on the page of the pull request, one button each:
 
 - `GET /v1/orgs/{org}/release-reviews` answers every member of the organization the state of each review for exactly the present head: `not_started`, `running`, `passed`, `failed`, `unfinished` or `outdated` (the newest finished review is of an older head).
+  While the newest review the pull request has at that head has no result, its state is shown.
+  Otherwise the result is the one a release gate counts for the commit, also when another release pull request with the same head has it (section "How a release gate learns the result").
   The hub reads all of it from its own rows; nothing asks GitHub.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
 - Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
-- One review of a type runs per head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
-  After a failed one a person may start another at the same head, and the newest counts.
+- One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
+  After a failed one a person may start another at the same head, and its result counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
   Starting it again ends it in the same transaction, so from then on it takes no result; it is marked `closing`, and the job `release.review_close` closes its task and stops its sessions within half a minute (`agent_hub.release.review_close`, ADR-1191).
   Until its task is closed the ended review takes no words from outside either.

@@ -3811,6 +3811,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
+  The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
   A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.
   The link to the report is the line `Report: <URL>` of the record's sealed text (`core/records/sealed.ts` `readReleaseTexts`), only for a GitHub address and only for a user whose browser opens that text; otherwise the row has no such link.
   The button stands only where the hub offers the start (a live release grant, a state that can start, a workgroup to start in, and a known commit of `main`).
