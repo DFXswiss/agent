@@ -12,7 +12,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, review_columns
 from agent_hub.automerge.rules import draft_hold
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -463,11 +463,11 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
-    assert "review" not in columns
+    assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
     assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
-    assert "review" not in off.split(" FROM ", 1)[0]
+    assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (
         on.replace(" " + review_columns.NAMED + ",", "").replace(
             ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head, k.review1_class,"

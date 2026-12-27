@@ -165,6 +165,16 @@ class OrderRequest(BaseModel):
     until: Time | None = None
 
 
+class MergeRuleRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/merge-rules`: one whole rule (`agent_hub.automerge.mergerules`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    repo: Repo
+    base: Branch
+    merge_after: Literal["review1", "both"]
+    pulls: Literal["all", "admins"]
+
+
 class LinkRequest(BaseModel):
     """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`."""
 

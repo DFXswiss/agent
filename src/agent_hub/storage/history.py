@@ -382,6 +382,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
         # the org's current unique name, overwritten by an admin's change (ADR-2813)
         "org_current_name": (Kept(ORG, ("org_id",)),),
+        # when the hub merges, per repository and base, overwritten by an admin's change (ADR-1153)
+        "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
