@@ -1,5 +1,5 @@
 // U-WEB-task-sub-pages (ADR-906 sections 9 and 10; WM-17): the full lists of the watchers and of the work logs of a
-// task - read in pages by the cursor ("Load more"), a failed first read said instead of the list and a failed further
+// task - read in pages by the cursor (as the reader comes to the end), a failed first read said instead of the list and a failed further
 // read said above it, each with "Read again"; a void on a later page applied in place, the pages read kept and the
 // focus on the row; the task of a page opened directly read first, its failure said with "Try again".
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -15,6 +15,7 @@ import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { type WorkWorld, workWorld } from '../work/world';
 import { putSealed, sealed } from '../../core/work/fixtures';
 import { chooseLogAction, named, stored, TASK } from './kit';
+import { readOn, toEnd } from '../reach';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -46,15 +47,6 @@ async function world(store = true) {
   return { t, row };
 }
 
-/** Moves the list's window to its end, where "Load more" stands. */
-function toEnd() {
-  for (let step = 0; step < 30 && screen.queryByTestId(/load-more$/) === null; step += 1) {
-    const older = screen.queryByTestId(/\.older$/);
-    if (older === null) return;
-    fireEvent.click(older);
-  }
-}
-
 describe('the full list of the watchers', () => {
   it('reads the pages by the cursor, names each person with since when and why, and says a failed page', async () => {
     const { t } = await world();
@@ -84,8 +76,8 @@ describe('the full list of the watchers', () => {
     );
     const first = await screen.findAllByTestId('task.watchers.item');
     expect(within(first[0]!).getByTestId('task.watchers.page.row')).toHaveTextContent(/Ada Lovelace.*created the task/);
-    toEnd();
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    toEnd('task.watchers.page.rows');
+    readOn('task.watchers.page.rows');
     // the failed further page: said above the list, what was read stays
     const failed = await screen.findByTestId('task.watchers.page.more-failed');
     expect(failed).toHaveTextContent('The watchers could not be read');
@@ -140,10 +132,10 @@ describe('the full list of the work logs', () => {
     }));
     mountPage(t, 'worklogs');
     await screen.findAllByTestId('task.worklogs.item');
-    toEnd();
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    toEnd('task.worklogs.page.rows');
+    readOn('task.worklogs.page.rows');
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2));
-    toEnd();
+    toEnd('task.worklogs.page.rows');
     const last = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(`[data-worklog="${id(249)}"]`);
       expect(found).not.toBeNull();
@@ -178,8 +170,8 @@ describe('the full list of the work logs', () => {
     failFirst = false;
     fireEvent.click(within(first).getByTestId('task.worklogs.page.failed.retry'));
     await screen.findAllByTestId('task.worklogs.item');
-    toEnd();
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    toEnd('task.worklogs.page.rows');
+    readOn('task.worklogs.page.rows');
     const more = await screen.findByTestId('task.worklogs.page.more-failed');
     failSecond = false;
     fireEvent.click(within(more).getByTestId('task.worklogs.page.more-failed.retry'));
@@ -251,10 +243,10 @@ describe('the full list of the work logs', () => {
 
   it('reads the notes of the rows of a further page as they come into view, each log once', async () => {
     const { t, refs, pagesOfNotes } = await notesWorld(30, 5);
-    toEnd();
-    fireEvent.click(screen.getByTestId(/load-more$/));
+    toEnd('task.worklogs.page.rows');
+    readOn('task.worklogs.page.rows');
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/worklogs`)).toHaveLength(2));
-    toEnd();
+    toEnd('task.worklogs.page.rows');
     const last = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(`[data-worklog="${id(34)}"]`);
       expect(found).not.toBeNull();

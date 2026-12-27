@@ -52,6 +52,7 @@ Proposed 2026-12-09; it amended [ADR-098](098-working-modes.md) §5 (the row `co
   `subagent.stop`, `human.question`) and the ones its brief asks of the session (`github.commit`, `github.push`,
   `github.rebase`, `github.get_job_logs`, `github.comment`).
 - Brief: the section "Working mode: coordinator" of `images/harness/RULES.md` (section 3).
+  Since #3125 its rules are the section "Working modes" of `RULES.md` and the topic `mode-coordinator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 
 ### 2. The driver and what it sees
 

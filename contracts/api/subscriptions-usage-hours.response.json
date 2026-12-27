@@ -30,6 +30,10 @@
       },
       "minItems": 0,
       "maxItems": 3
+    },
+    "prepared": {
+      "type": "boolean",
+      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an answer without it misses none"
     }
   },
   "required": ["since", "until", "minute", "hours", "lines"],

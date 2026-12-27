@@ -316,3 +316,35 @@ def test_pull_query_values(world: World, fleet: Fleet) -> None:
     assert error(response) == (404, "not_found")
     with pytest.raises(HubError, match="request_invalid"):
         routes._cursors(many)  # the contract's limit of 10000 cursors (a URL that long exceeds the test client)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_pull_reads_one_snapshot_and_hands_its_connection_back_as_it_was(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The `BEGIN` of a pull names the isolation level (ADR-1191): the whole pull reads one snapshot, and whether it
+    answers or is refused, the next borrower of its connection gets the level of the database again."""
+    scene = org_device_scene(world)
+    fill(scene)
+    level = "SELECT current_setting('transaction_isolation'), current_setting('default_transaction_isolation')"
+    lent: list[Any] = []
+    levels: list[tuple[str, str]] = []
+    page = pull.pull_page
+
+    def observed(connection: Any, *args: Any, **kwargs: Any) -> pull.PullPage:
+        lent.append(connection)
+        levels.append(connection.execute(level).fetchone())
+        if fails:
+            raise HubError("forbidden")
+        return page(connection, *args, **kwargs)
+
+    monkeypatch.setattr(pull, "pull_page", observed)
+    answer = fleet.client(scene.device).get("/v1/device/pull", params={"cursor": [f"{scene.wg}:0"]})
+    assert answer.status_code == (403 if fails else 200), answer.text
+    assert levels == [("repeatable read", "read committed")]
+    (connection,) = lent
+    assert connection.isolation_level is None
+    assert connection.autocommit is False
+    assert connection.info.transaction_status is psycopg.pq.TransactionStatus.IDLE
+    with connection.transaction():
+        assert connection.execute(level).fetchone() == ("read committed", "read committed")

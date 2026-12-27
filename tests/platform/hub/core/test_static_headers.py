@@ -314,9 +314,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests waiting for the reader (ADR-849 section 7); and the full to-do list of a task and the full list of the
     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
-    # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895); and the full list
-    # of the person's approval keys below a workgroup's pull requests page (ADR-1821)
-    assert len(SPA_ROUTES) == 141
+    # too; and the full list of the notes of tasks about a pull request (ADR-2925); and the overview page of a GitHub
+    # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below a
+    # workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its full
+    # list (ADR-1153, amendment of 2026-12-26)
+    assert len(SPA_ROUTES) == 144
     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
@@ -351,11 +353,17 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
     assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
-    assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
-    assert "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}" in SPA_ROUTES
+    pull = "/github/{owner}/{repo}/pull/{number}"
+    assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
     owner = "/github/{owner}"
     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
-    assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
+    assert {
+        "/o/{org}/open-pulls",
+        "/o/{org}/open-pulls/all",
+        "/o/{org}/settings/pull-overview",
+        "/o/{org}/settings/merge-rules",
+        "/o/{org}/settings/merge-rules/all",
+    } <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert {"/subscriptions/limits/{subscription}", "/offers"} <= set(SPA_ROUTES)
@@ -479,6 +487,8 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
         "/GITHUB/DFXswiss/agent/pull/1526/ALL/",
         # the sub-page of every start of checks in one workgroup (its route of `SPA_ROUTES`)
         "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
+        # the list page of the notes of tasks in one organization (ADR-2925)
+        "/github/DFXswiss/agent/pull/1526/notes/0193002d-0000-7000-8000-000000000002",
     ],
 )
 def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
@@ -538,6 +548,7 @@ DEEP_LINK_PATHS = (
     "/github/DFXswiss/agent/pull/1526",
     "/github/DFXswiss/agent/pull/1526/all",
     "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
+    "/github/DFXswiss/agent/pull/1526/notes/0193002d-0000-7000-8000-000000000002",
     "/GitHub/DFXswiss/agent/PULL/1526/",
     "/github/DFXswiss/agent/issues/1526",
 )

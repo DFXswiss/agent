@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["day", "date"],
+    ["task_id", "uuid"],
+    ["amount_tokens", "bigint"],
+    ["amount_vcpu", "bigint"],
+    ["amount_memory", "bigint"],
+    ["amount_disk", "bigint"],
+    ["amount_mac", "bigint"],
+    ["amount_egress", "bigint"],
+    ["quantity_tokens", "bigint"],
+    ["quantity_vcpu", "bigint"],
+    ["quantity_memory", "bigint"],
+    ["quantity_disk", "bigint"],
+    ["quantity_mac", "bigint"],
+    ["quantity_egress", "bigint"],
+    ["quantity_held", "bigint"],
+    ["unpriced_vcpu", "bigint"],
+    ["unpriced_memory", "bigint"],
+    ["unpriced_disk", "bigint"],
+    ["unpriced_mac", "bigint"],
+    ["unpriced_egress", "bigint"],
+    ["amount_spread", "bigint"]
+  ],
+  "primary_key": ["org_id", "day", "task_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the computed costs per UTC day and task, a column per type (ADR-1010 section 4a, migration 20261226115850_cost_day)"
+    ],
+    "primary_key": [
+      "ADR-1010 section 4a"
+    ]
+  }
+}

@@ -3,11 +3,12 @@
 // `/v1/me/approval-passkeys`.
 //
 // - `loadApprovalKeys`: the first keys of `GET /v1/me/approval-passkeys` (at most ten, what a page that shows more than
-//   the keys loads), checked strictly, with the hub's number of all; first the usable sign-in passkeys (most recently
-//   used first, the hub's order), then the dedicated ones, and before them the key the person chose. `loadEveryKey`
-//   reads every page of the same list, for the pages that list every key. Every key with its allowed-signers line and
-//   its SHA-256 fingerprint as `ssh-keygen -l` prints it (`core/deploy/sshsig.ts`), for the operators who allowlist it
-//   by hand on the target after comparing the fingerprint with the person outside the platform.
+//   the keys loads), checked strictly, with whether the hub has more; first the usable sign-in passkeys (most
+//   recently used first, the hub's order), then the dedicated ones, and before them the key the person chose.
+//   `loadEveryKey` reads every page of the same list, for the pages that list every key. Every key with its
+//   allowed-signers line and its SHA-256 fingerprint as `ssh-keygen -l` prints it (`core/deploy/sshsig.ts`), for the
+//   operators who allowlist it by hand on the target after comparing the fingerprint with the person outside the
+//   platform.
 // - `enrollApprovalKey`: creates a dedicated key, which nothing requires: a fresh assertion of one of the person's
 //   sign-in passkeys (`me/recovery/begin`, KOR-01: a session alone adds no key), `register/begin {assertion}`, one
 //   `create()` with personal user verification and `register/finish`. The hub's creation options are
@@ -60,7 +61,7 @@ export function opensReleaseFlow(
 }
 
 /** The address of the page of every approval key below a workgroup's pull requests page
- *  (`ui/screens/pulls/ReleaseKeysScreen.tsx`): where "Show all {n}" of the release pages leads. */
+ *  (`ui/screens/pulls/ReleaseKeysScreen.tsx`): where "Show all" of the release pages leads. */
 export const releaseKeysPath = (org: string, wg: string): string =>
   `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/pulls/release-keys`;
 
@@ -99,14 +100,16 @@ export interface ApprovalKeys {
   readonly rpId: string;
   /** Sign-in passkeys first (most recently used first), then the dedicated keys; a chosen key before all others. */
   readonly keys: readonly ApprovalKey[];
-  /** How many active sign-in passkeys the read left out because they cannot approve: their key is not ES256. */
+  /** How many sign-in passkeys the pages read left out because they cannot approve: their key is not ES256. Without a
+   *  usable key every page was read, so the number is then that of all of them. */
   readonly signInUnusable: number;
-  /** The hub's number of all keys the person can approve with, of which `keys` may be the first ones only. */
-  readonly total: number;
+  /** Whether the hub has a further page behind these keys. Nobody knows how many keys follow: only the key itself tells
+   *  whether it can approve, and the hub checks those of the page alone. */
+  readonly more: boolean;
 }
 
 /** One page of the hub's list: its keys and the cursor of the next page (null at the end). */
-export interface KeysPage extends ApprovalKeys {
+export interface KeysPage extends Omit<ApprovalKeys, 'more'> {
   readonly nextAfter: string | null;
 }
 
@@ -133,12 +136,10 @@ export async function approvalKeysOf(json: unknown, limit = KEYS_PAGE): Promise<
     'approval_passkeys',
     'sign_in_passkeys',
     'sign_in_unusable',
-    'total',
     'next_after',
   ]);
   const rpId = ascii(body.rp_id);
   const signInUnusable = count(body.sign_in_unusable);
-  const total = count(body.total);
   const nextAfter = body.next_after === null ? null : F.text(body.next_after);
   if (nextAfter !== null && !/^[A-Za-z0-9_-]{1,2048}$/.test(nextAfter)) fail('header_invalid');
   const keys: ApprovalKey[] = [];
@@ -166,8 +167,7 @@ export async function approvalKeysOf(json: unknown, limit = KEYS_PAGE): Promise<
       });
     }
   }
-  if (total < keys.length) fail('header_invalid');
-  return { rpId, keys, signInUnusable, total, nextAfter };
+  return { rpId, keys, signInUnusable, nextAfter };
 }
 
 /** One page of `GET /v1/me/approval-passkeys` (03-api.md section 4.1b). */
@@ -177,27 +177,32 @@ async function readPage(request: SignedRequest, limit: number, query: Record<str
 }
 
 /** The person's keys in the hub's order, read one page after the other until `limit` of them are found or the list
- *  ends. The hub counts a passkey that cannot approve among the rows of a page, so a page may hold fewer keys than asked for
- *  although more follow. A list that names a key or a cursor twice is malformed. */
-async function collect(request: SignedRequest, limit: number, query: Record<string, string>): Promise<ApprovalKeys> {
+ *  ends. The hub counts a passkey that cannot approve among the rows of a page, so a page may hold fewer keys than asked
+ *  for although more follow; it says how many it left out, which is added up here. A list that names a key or a cursor
+ *  twice is malformed. `onRead` gets the number of keys read whenever a further page follows. */
+async function collect(
+  request: SignedRequest,
+  limit: number,
+  query: Record<string, string>,
+  onRead?: (read: number) => void,
+): Promise<ApprovalKeys> {
   const keys: ApprovalKey[] = [];
   const passed = new Set<string>();
-  let signInUnusable = 0;
   let after: Record<string, string> = {};
+  let signInUnusable = 0;
   for (;;) {
     const page = await readPage(request, Math.min(KEYS_PAGE, limit - keys.length), { ...query, ...after });
     keys.push(...page.keys);
-    // the hub's total leaves out the unusable passkeys of its own page only
-    const total = page.total - signInUnusable;
     signInUnusable += page.signInUnusable;
     const next = page.nextAfter;
     if (next === null || keys.length >= limit) {
       if (new Set(keys.map((key) => key.credentialId)).size !== keys.length) fail('header_invalid');
-      return { rpId: page.rpId, keys, signInUnusable, total: next === null ? keys.length : total };
+      return { rpId: page.rpId, keys, signInUnusable, more: next !== null };
     }
     if (passed.has(next)) fail('header_invalid');
     passed.add(next);
     after = { after: next };
+    onRead?.(keys.length);
   }
 }
 
@@ -214,9 +219,10 @@ export async function loadApprovalKeys(
   return { ...found, keys: [...front, ...found.keys.filter((key) => key.credentialId !== first)] };
 }
 
-/** Every key of the person, for the full list. */
-export const loadEveryKey = (request: SignedRequest): Promise<ApprovalKeys> =>
-  collect(request, Number.POSITIVE_INFINITY, {});
+/** Every key of the person, for the full list. While a further page follows, `onRead` gets the number of keys read so
+ *  far, which the list says (06-web.md section 12.4). */
+export const loadEveryKey = (request: SignedRequest, onRead?: (read: number) => void): Promise<ApprovalKeys> =>
+  collect(request, Number.POSITIVE_INFINITY, {}, onRead);
 
 function descriptor(value: unknown): PublicKeyCredentialDescriptor {
   if (!isPlainObject(value)) fail('header_invalid');

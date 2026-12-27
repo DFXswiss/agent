@@ -89,7 +89,7 @@ whole lease after that (`lapsed`), so a time in which the hub was away - restart
 target's attempt; the target reports again within its interval once the hub is back (E-78: a started run goes on
 while the hub is away). None until the first such request of this hub app."""
 _SERVED_AT: float | None = None
-"""The monotonic time of the last request of placed runs (`served`)."""
+"""The monotonic time of the last sign of a device (`served`)."""
 ATTEMPT_LEASE = timedelta(seconds=90)
 """How long a target has between two reports of an attempt before the hub counts it `lost`: three of the target's
 report intervals (`agent_runner.runplace.target.REPORT_SECONDS`, 30 s)."""
@@ -136,9 +136,9 @@ def started() -> None:
 
 def served(now: datetime, *, tick: float | None = None) -> datetime:
     """Record a sign of a device at `now` (a heartbeat or a frame on its socket, a source's poll, a target's report, a
-    stream end's check) and answer `SERVING_SINCE`: the first sign of the app, or the first after a silence of more
-    than `SERVING_GAP` real seconds, begins a new time of serving. Real time decides the silence, the hub's clock the
-    times; in memory, no statement."""
+    stream end's check, a central executor's device state or push of grants) and answer `SERVING_SINCE`: the first sign
+    of the app, or the first after a silence of more than `SERVING_GAP` real seconds, begins a new time of serving. Real
+    time decides the silence, the hub's clock the times; in memory, no statement."""
     global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
     tick = time.monotonic() if tick is None else tick
     if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP:
@@ -149,15 +149,17 @@ def served(now: datetime, *, tick: float | None = None) -> datetime:
 
 def lapsed(expires_at: datetime, now: datetime) -> bool:
     """The lease ran out at `now` - and the hub has served without a gap for at least one whole lease, so a hub that was
-    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Called only
-    while serving a request of placed runs, which it records (`served`)."""
+    away (restarted or only unreachable) judges no target before it could report again (`SERVING_SINCE`). Every call
+    counts as a sign of a device (`lease_floor`), so call it only while one is served."""
     return expires_at <= lease_floor(now)
 
 
 def lease_floor(now: datetime) -> datetime:
     """The time after which a lease has to end to count as held at `now`: `now` itself, and before every lease while the
     hub has not served one whole lease without a gap yet (`lapsed`). A statement that reads many attempts compares
-    their `expires_at` with it (`agent_hub.central.runs`)."""
+    their `expires_at` with it: the device state of a central executor and its push of grants
+    (`agent_hub.central.runs`), whose requests are no requests of placed runs but record a sign of a device like one
+    (`served`)."""
     return now if now >= served(now) + ATTEMPT_LEASE else NO_LEASE
 
 
@@ -214,6 +216,17 @@ LIVE_OPERATION = ("accepted", "executing")
 """The states of a `test.run` operation whose run may be placed (`check_operation`)."""
 Ask = tuple[tuple[str, ...], int]
 """The model access a run asked for: its models and its token limit (`agent_hub.runplace.relay`)."""
+ASK_SQL = (
+    "(SELECT pg_catalog.jsonb_build_object('models', a.models, 'max_tokens', a.max_tokens)"
+    " FROM hub.run_relay_ask a WHERE a.operation_id = w.operation_id)"
+)
+"""The model access bound to the operation of the ticket `w`, as a column of the statement that reads the ticket
+(`ask_of`): one probe of the primary key, null for a ticket without an operation."""
+
+
+def ask_of(found: dict[str, Any] | None) -> Ask | None:
+    """What a statement found with `ASK_SQL`; None while nothing is bound."""
+    return None if found is None else (tuple(found["models"]), int(found["max_tokens"]))
 
 
 def check_operation(
@@ -226,7 +239,7 @@ def check_operation(
     cpus: int,
     key: tuple[Any, ...],
     ask: Ask | None,
-) -> Ask | None:
+) -> None:
     """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
     authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
     (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
@@ -234,8 +247,8 @@ def check_operation(
     read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
     the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
     `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
-    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none.
-    Answers what is bound, None while nothing is. Two statements over primary and partial indexes."""
+    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none
+    (`check_bound`). Two statements over primary and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -250,17 +263,39 @@ def check_operation(
         or row[4] not in LIVE_OPERATION
     ):
         raise HubError("not_found")
+    if row[5] is not None and (tuple(row[5]), int(row[6])) != ask:
+        raise HubError("id_conflict")
+    check_bound(connection, operation_id, session_id=session_id, cpus=cpus, key=key, ask=ask)
+
+
+def check_bound(
+    connection: Connection,
+    operation_id: UUID,
+    *,
+    session_id: UUID,
+    cpus: int,
+    key: tuple[Any, ...],
+    ask: Ask | None,
+) -> None:
+    """`409 id_conflict` when another ticket than `key` bound the operation to other cores, another session or another
+    model access than `ask`, none included (`check_operation`). A new ticket is checked again right before its row is
+    written, once no other request can write the operation's first ticket (`agent_hub.capacity.starts.opened`). One
+    statement over the index of the tickets' operations."""
     other = connection.execute(
-        "SELECT cpus, session_id FROM hub.work_start WHERE operation_id = %s"
-        " AND NOT (session_id = %s AND ticket = %s AND caller = %s AND kind = %s) ORDER BY seq LIMIT 1",
+        f"SELECT w.cpus, w.session_id, {ASK_SQL} FROM hub.work_start w WHERE w.operation_id = %s"
+        " AND NOT (w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s) ORDER BY w.seq LIMIT 1",
         (operation_id, *key),
     ).fetchone()
-    if other is not None and (other[0] != cpus or other[1] != session_id):
+    if other is not None and (other[0] != cpus or other[1] != session_id or ask_of(other[2]) != ask):
         raise HubError("id_conflict")
-    bound = None if row[5] is None else (tuple(row[5]), int(row[6]))
-    if ask != bound and (bound is not None or other is not None):
-        raise HubError("id_conflict")
-    return bound
+
+
+CARRIED_SQL = (
+    "EXISTS (SELECT 1 FROM hub.run_placement o WHERE o.operation_id = w.operation_id AND o.work_start <> w.seq"
+    " AND (o.state IN ('placed', 'accepted', 'running') OR o.started_at IS NOT NULL))"
+)
+"""Whether another ticket carries the operation of the run ticket `w` (`of_operation`): two probes of the unique
+indexes of the operation's attempts, as a column of the statement that reads the ticket."""
 
 
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:
@@ -286,10 +321,11 @@ def of_operation(connection: Connection, operation_id: UUID, work_start: int) ->
     }
 
 
-def live(connection: Connection, work_start: int) -> Attempt | None:
-    """The ticket's live attempt, locked (`FOR UPDATE`), None without one."""
+def live(connection: Connection, work_start: int, *, locked: bool = True) -> Attempt | None:
+    """The ticket's live attempt, locked (`FOR UPDATE`) unless `locked` is false, None without one."""
     row = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s) FOR UPDATE",
+        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s)"
+        f"{' FOR UPDATE' if locked else ''}",
         (work_start, list(LIVE)),
     ).fetchone()
     return None if row is None else _attempt(row)
@@ -369,16 +405,29 @@ def answer(attempt: Attempt) -> dict[str, Any]:
     }
 
 
+def of_id(connection: Connection, attempt_id: UUID) -> Attempt:
+    """The attempt `attempt_id`, which the caller found already, read without a lock (one statement by primary key)."""
+    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s", (attempt_id,)).fetchone()
+    assert row is not None  # an attempt's row stays
+    return _attempt(row)
+
+
+def overdue(attempt: Attempt, now: datetime) -> str | None:
+    """Why the live attempt is over at `now` and only waits to be settled (`settle`): its workspace did not arrive in
+    `TRANSFER_WINDOW`, or its lease ran out. None while it stands. No statement."""
+    if attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW:
+        return REASON_TRANSFER
+    return REASON_LOST if lapsed(attempt.expires_at, now) else None
+
+
 def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt | None:
     """The ticket's live attempt as it stands at `now`: one whose lease ran out before its start ends `lost` and its
     grant goes back (None: place it again); one that ran out while running ends `lost` and the ticket closes (the
     command may have run: never again). Returns the attempt while it lives."""
-    stuck = (
-        attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW
-    )
-    if not lapsed(attempt.expires_at, now) and not stuck:
+    reason = overdue(attempt, now)
+    if reason is None:
         return attempt
-    _end(connection, attempt.id, "lost", REASON_TRANSFER if stuck else REASON_LOST, now=now)
+    _end(connection, attempt.id, "lost", reason, now=now)
     if attempt.state == "running":
         connection.execute(
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",

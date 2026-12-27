@@ -23,7 +23,8 @@ as it keeps every other sealed item.
   Devices of an organization are never listed (D-538-1).
 - **Grants** (`store_grants`, `POST /v1/device/relay-grants`): an item is stored only from a valid central executor
   that announced `central.relay`, for a session the hub lists to it (`not_listed` otherwise) and for the session's
-  current boot key (`stale_key` otherwise); appended to `hub.relay_grant`, the newest per session and key counts.
+  current boot key (`stale_key` otherwise); appended to `hub.relay_grant`, the newest per session and key counts. A
+  push that holds text that is no canonical base64url is `400 request_invalid` and stores nothing (`opened`).
 - **The grant for a runner** (`grants_for`, `sessions[].relay`): the newest grant of each of the device's sessions
   sealed to the key the device reported last, only for a runner that announced `model.relay` and only while the
   grant's executor is valid.
@@ -238,18 +239,28 @@ def listed(connection: Connection, executor: UUID, root_key: bytes, online: Onli
     return out
 
 
+def opened(items: Iterable[Mapping[str, str]]) -> list[tuple[Mapping[str, str], bytes]]:
+    """Each item of a push of grants with the bytes of its ciphertext, before anything is read or written: the pattern
+    of the two grant routes admits text that is no canonical base64url. Also for the grants of placed test runs
+    (`agent_hub.central.runs`)."""
+    try:
+        return [(item, b64u_decode(item["sealed"])) for item in items]
+    except CryptoError:
+        raise HubError("request_invalid") from None
+
+
 def store_grants(
     connection: Connection, executor: UUID, root_key: bytes, items: Iterable[Mapping[str, str]], online: Online
 ) -> dict[str, Any]:
     """Store the grants a central executor issued (module docstring); `{stored, refused}`."""
-    entries, now = list(items), online.now
+    entries, now = opened(items), online.now
     if not serves(connection, executor, root_key, online):
         recorder.unchanged()
-        return {"stored": [], "refused": [{"grant_id": item["grant_id"], "reason": NOT_CENTRAL} for item in entries]}
+        return {"stored": [], "refused": [{"grant_id": item["grant_id"], "reason": NOT_CENTRAL} for item, _ in entries]}
     known = {item["session_id"]: item for item in listed(connection, executor, root_key, online)}
     stored: list[str] = []
     refused: list[dict[str, str]] = []
-    for item in entries:
+    for item, sealed in entries:
         listing = known.get(item["session_id"])
         if listing is None:
             refused.append({"grant_id": item["grant_id"], "reason": NOT_LISTED})
@@ -257,7 +268,6 @@ def store_grants(
         if listing["boot_key"] != item["boot_key"]:
             refused.append({"grant_id": item["grant_id"], "reason": STALE_KEY})
             continue
-        sealed = b64u_decode(item["sealed"])
         connection.execute(
             GRANT_INSERT,
             (item["grant_id"], item["session_id"], executor, b64u_decode(item["boot_key"], 32), sealed, now),

@@ -18,9 +18,9 @@ from uuid import UUID
 
 from agent_hub.consumption import prices
 from agent_hub.consumption.read import task_consumption
-from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import paging
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -46,12 +46,8 @@ def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
 
 def market_prices(connection: Any, now: Any) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/market-prices` (module docstring)."""
-    found = prices.entries(connection)
-    in_force: dict[str, int | None] = dict.fromkeys(prices.UNITS)
-    for entry in sorted(found, key=lambda entry: entry["valid_from"]):
-        if entry["valid_from"] <= format_time(now):
-            in_force[entry["resource"]] = entry["price_id"]
-    return {"currency": "USD", "prices": found, "in_force": in_force}
+    in_force = prices.current(connection, now)
+    return {"currency": "USD", "prices": prices.entries(connection), "in_force": in_force}
 
 
 def _window(before: str | None, limit: str | None) -> paging.Window | None:
@@ -65,13 +61,8 @@ def _window(before: str | None, limit: str | None) -> paging.Window | None:
         raise HubError("request_invalid")
     if before is not None and len(before) > CURSOR_MAX:
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
-    return paging.window(before, limit, paging.LIST_MAX, _resource)
-
-
-def _resource(text: str) -> str:
-    if text not in prices.UNITS:
-        raise ValueError("not a resource")
-    return text
+    count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
+    return paging.Window(paged=True, limit=count, before=None if before is None else prices.decode_cursor(before))
 
 
 def _prices(context: HubContext, user: UUID, org: UUID, window: paging.Window | None) -> dict[str, Any]:

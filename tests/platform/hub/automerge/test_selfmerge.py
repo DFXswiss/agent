@@ -21,7 +21,7 @@ from agent_hub.features import HUB_SELF_MERGE, Switches
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.sessions import prompts
-from tests.platform.hub.automerge.support import NUMBER, by_admin, creation
+from tests.platform.hub.automerge.support import NUMBER, by_admin, creation, merge_rule
 from tests.platform.hub.automerge.test_decision import (
     NEW_HEAD,
     events,
@@ -73,7 +73,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 AGENT = "dfxswiss/agent"
-"""The repository whose Review 2 follows a merge into `develop`, in the hub's lower case (`selfmerge.REVIEW2_AFTER`)."""
+"""The repository whose Review 2 follows a merge into `develop` by the organization's setting (`switched`)."""
 OTHER = "dfxswiss/api"
 
 
@@ -81,11 +81,12 @@ def switched(
     checkpoints: Checkpoints, found: dict[str, Any], *, task: str = "idle", on: bool = True, repo: str = OTHER
 ) -> None:
     """A link whose pull request in `repo` is finished with the facts `found`, its task in the state `task`, the switch
-    `on`."""
+    `on`; the setting names Review 1 for `AGENT` alone."""
     ready(checkpoints)
     core_repo(checkpoints, repo)
     finished(checkpoints, found)
     desk = checkpoints.outbox.desk
+    merge_rule(desk, AGENT)
     desk.execute("UPDATE hub.core_pull SET draft = %s WHERE number = %s", bool(found["draft"]), NUMBER)
     worked(checkpoints, task)
     selfmerge._BOUND[0] = on
@@ -176,7 +177,13 @@ def test_a_finished_draft_is_taken_out_of_draft(checkpoints: Checkpoints, record
 
 @pytest.mark.parametrize(
     ("ended", "attempts", "again"),
-    [("failed", 1, True), ("stale", 2, True), ("failed", readying.MAX_ATTEMPTS, False), (None, 1, False)],
+    [
+        ("failed", 1, True),
+        ("stale", 2, True),
+        ("refused:unsent_timeout", 0, True),  # it never left the hub: no attempt
+        ("failed", readying.MAX_ATTEMPTS, False),
+        (None, 1, False),
+    ],
 )
 def test_a_ready_that_ended_without_the_write_is_tried_again_without_a_device(
     checkpoints: Checkpoints,
@@ -447,22 +454,36 @@ def unreviewed(checkpoints: Checkpoints, review2: str) -> None:
     )
 
 
-def test_review_2_follows_the_merge_only_into_develop_of_the_agent_and_while_the_switch_is_on() -> None:
+def test_review_2_follows_the_merge_only_into_the_base_the_setting_names_and_while_the_switch_is_on() -> None:
     selfmerge._BOUND[0] = True
-    assert selfmerge.review2_after("DFXswiss/agent", "develop")
-    assert selfmerge.review2_after("dfxswiss/AGENT", "develop")  # GitHub's names have no case
-    for repo, base in (("DFXswiss/agent", "staging"), ("DFXswiss/agent", "main"), ("DFXswiss/api", "develop")):
-        assert not selfmerge.review2_after(repo, base)
+    named = {"review2_after": "develop"}
+    assert selfmerge.review2_after(named, "develop")
+    assert not selfmerge.review2_after(named, "next")  # retargeted since: never the rule of the old base
+    for unnamed in (None, {}, {"review2_after": None}):
+        assert not selfmerge.review2_after(unnamed, "develop")
     selfmerge._BOUND[0] = False
-    assert not selfmerge.review2_after("DFXswiss/agent", "develop")
+    assert not selfmerge.review2_after(named, "develop")
 
 
-@pytest.mark.parametrize("review2", ["missing", "defects"])
-def test_a_clean_review_1_and_green_checks_merge_where_review_2_follows(checkpoints: Checkpoints, review2: str) -> None:
-    switched(checkpoints, facts(**UNCLASSED, review2=review2), repo=AGENT)
-    unreviewed(checkpoints, review2)
+def test_a_clean_review_1_and_green_checks_merge_where_review_2_follows(checkpoints: Checkpoints) -> None:
+    switched(checkpoints, facts(**UNCLASSED, review2="missing"), repo=AGENT)
+    unreviewed(checkpoints, "missing")
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize("draft", [False, True])
+@pytest.mark.parametrize("known", [False, True])
+def test_a_review_2_with_defects_holds_ready_and_the_merge_also_where_it_follows(
+    checkpoints: Checkpoints, recorded: list[str], *, draft: bool, known: bool
+) -> None:
+    """Red before (DFXswiss/agent#3120: merged three minutes after its Review 2 had recorded a merge blocker). `known`:
+    the reader's row names the review as well, so the pass does not even take the pull request; without it the facts
+    alone hold it."""
+    switched(checkpoints, facts(**UNCLASSED, review2="defects", draft=draft), repo=AGENT)
+    unreviewed(checkpoints, "defects" if known else "missing")
+    hub_pass(checkpoints)
+    assert (recorded, requests(checkpoints)) == ([], 0)
 
 
 @pytest.mark.parametrize("held", ["elsewhere", "off", "review1", "checks"])
@@ -498,3 +519,5 @@ def test_a_reason_is_told_after_a_clean_review_1_only_where_review_2_follows() -
     assert store._told("checks", red, after)  # type: ignore[arg-type]
     assert not store._told("checks", red, conditions.Conditions())  # type: ignore[arg-type]
     assert not store._told("checks", red)  # type: ignore[arg-type]
+    red.review2 = "defects"  # such a head is not finished: its Review 2 holds it (amendment of 2026-12-27)
+    assert not store._told("checks", red, after)  # type: ignore[arg-type]

@@ -424,8 +424,9 @@ Nothing in it decides an access: the hub's access order of
    listening on `RELAY_LISTEN`, reached at
    `RELAY_URL` through the host's TLS front) takes `POST <relay>/<wire>/<path>`, finds the grant by the hash of the
    bearer token, checks that the grant is the hub's newest for a session the hub still lists, that the wire is its
-   family's and the path one of the wire's routes, resolves the provider credential of the session's **current
-   order** (section "Access kinds" below), injects it, forwards to the family's upstream, streams the answer back
+   family's and the path one of the wire's routes, takes the provider credential of the session's **current
+   order** (section "Access kinds" below) as the last pass resolved it (after each desired state and every 30
+   seconds, never inside a request), injects it, forwards to the family's upstream, streams the answer back
    unchanged and reads usage, refusals and the windows of the answer on the way.
 7. *Report.*
    The relay reports to the hub as the central executor: `access_observation {session_id, seq, status, at,

@@ -27,9 +27,10 @@ another user's record.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
   (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
-  (section 2). With more than `MAX_ROTATED` records the client uploads them in parts first (`put_rotation_records`) and
-  then switches the key and all of them at once (`finish_rotation`), so no request checks hundreds of signatures
-  (ADR-1191, ADR-1882 "Built: a limit per program"); `prune_uploads` removes what is left of an upload.
+  (section 2). With more than `MAX_ROTATED` records or `MAX_ROTATED_CHARS` of ciphertext the client uploads them in
+  parts first (`put_rotation_records`) and then switches the key and all of them at once (`finish_rotation`), so no
+  request checks hundreds of signatures or takes in megabytes of ciphertext (ADR-1191, ADR-1882 "Built: a limit per
+  program"); `prune_uploads` removes what is left of an upload.
 """
 
 from __future__ import annotations
@@ -882,10 +883,11 @@ def rotate_org(
     agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
     login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete.
     Each signature is checked once, here; the later verdicts of the records find that check kept (`verdict.keep`). At
-    most `MAX_ROTATED` records: beyond them the request is `size_exceeded` with the reason `rotation_in_parts`, and the
-    client uploads them in parts (`put_rotation_records`, `finish_rotation`)."""
+    most `MAX_ROTATED` records with `MAX_ROTATED_CHARS` of ciphertext: beyond either the request is `size_exceeded` with
+    the reason `rotation_in_parts`, before any signature is checked, and the client uploads the records in parts
+    (`put_rotation_records`, `finish_rotation`)."""
     _open_rotation(connection, org=org, user=user, epoch=epoch, session=session)
-    if len(record_list) > MAX_ROTATED:
+    if len(record_list) > MAX_ROTATED or _ct_chars(record_list) > MAX_ROTATED_CHARS:
         raise HubError("size_exceeded", detail={"reason": "rotation_in_parts"})
     _check_wraps(connection, org, epoch, wraps, root_key)
     sealed = _verified(record_list, org=org, author=author, epoch=epoch)
@@ -900,6 +902,11 @@ def rotate_org(
         connection, org=org, user=user, author=author, epoch=epoch, given=given, recipients=recipients, now=now,
         root_key=root_key,
     )  # fmt: skip
+
+
+def _ct_chars(record_list: Sequence[Mapping[str, Any]]) -> int:
+    """The characters of every ciphertext as it came; one that is no text counts nothing, `_verified` refuses it."""
+    return sum(len(ct) for record in record_list if isinstance(ct := record.get("ct"), str))
 
 
 def _columns(sealed: Mapping[UUID, tuple[str, int, records.Verified]]) -> tuple[list[Any], ...]:
@@ -918,6 +925,10 @@ def _columns(sealed: Mapping[UUID, tuple[str, int, records.Verified]]) -> tuple[
 
 MAX_ROTATED = records.MAX_SUBSCRIPTIONS + records.MAX_GITHUB_RECORDS + len(records.ORG_SINGLE_KINDS)
 """The most records of one `rotate_org`: what an organization held before each program got a limit of its own."""
+MAX_ROTATED_CHARS = 1024 * 1024
+"""The most ciphertext of all records of one `rotate_org`, in characters of base64url as they come: `MAX_ROTATED`
+records with 4 MiB took over 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point 5), and beyond this bound
+they come in parts, whose bodies hold at most as much."""
 MAX_FULL = MAX_ROTATED + records.MAX_SUBSCRIPTIONS
 """Every record an organization can hold: the further ones of the second program have a limit of their own. The most
 records the body of `rotate_org` names, so a longer list is refused before its items are read (ADR-1191)."""
@@ -926,7 +937,8 @@ MAX_PART = 100
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 """The most ciphertext of all records of one rotation in parts: `finish_rotation` copies it in one statement and the
 next rotation's first part removes it in one, each within 100 ms (ADR-1191, ADR-1882 "Built: a limit per program" point
-5). More than one `rotate_org` ever took, whose body of 4 MiB holds about 3 MiB of ciphertext in base64url."""
+5). More than one `rotate_org` ever took: its body of 4 MiB held about 3 MiB of ciphertext in base64url before
+`MAX_ROTATED_CHARS`."""
 UPLOAD_KEPT = timedelta(hours=1)
 """How long an uploaded record waits for its `finish_rotation` before `prune_uploads` removes it."""
 PRUNE_ROWS = 500

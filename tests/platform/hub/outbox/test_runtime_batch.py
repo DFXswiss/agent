@@ -306,8 +306,9 @@ def test_a_row_the_database_refuses_rejects_its_item_alone(outbox: Outbox, monke
         (3, "rejected", "request_invalid"),
         (4, "ok", None),
     ]
-    # the scope heads last, then the events first, then item by item
-    assert runs == [True, True, False]
+    # all of them in one part, then shorter: the first item, the event (tried beside the items behind it) and these,
+    # which write their rows together and then item by item
+    assert runs == [True, True, True, True, True, False]
     assert (held(outbox, session), held(outbox, other)) == (full + 5_000, 5_000)
     # the refused item left nothing in the hour rows either
     hours = "SELECT sum(quantity) FROM hub.cost_hour WHERE session_id = %s AND source = 'held'"
@@ -315,7 +316,7 @@ def test_a_row_the_database_refuses_rejects_its_item_alone(outbox: Outbox, monke
     assert outbox.desk.rows("SELECT count(*) FROM hub.event WHERE origin_seq = 2") == [(1,)]
     # the next push writes its rows together again
     assert outbox.statuses(made(5, other)) == [(5, "ok", None)]
-    assert runs == [True, True, False, True]
+    assert runs[6:] == [True]
 
 
 def test_a_failure_of_the_common_write_fails_the_push(outbox: Outbox, monkeypatch: pytest.MonkeyPatch) -> None:

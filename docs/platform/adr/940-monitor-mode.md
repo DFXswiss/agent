@@ -560,7 +560,8 @@ run:
 - Kind: route
   - Name: `GET /v1/monitors`
   - Who: `user`
-  - What: the monitors of the tasks the user may read, newest first (at most 100), each with the fields of the task page's overview; the hub's `total`, the counts per state (`by_state`) and `truncated` over all of them
+  - What: the monitors of the tasks the user may read, newest change first (at most 100, or page by page with `before` and `limit`), with `state` only those in that state; each with the fields of the task page's overview.
+    The hub's `total` (under `state`) and the counts per state (`by_state`, always over all of them) are exact; `truncated` says that more follow
 - Kind: task row
   - Name: `monitor_state`
   - Who: `task:read`
@@ -662,6 +663,8 @@ The page "Monitors" opens with the hub's figures and the newest ten rows; its fu
   `monitor.restart`, `monitor.message` and `monitor.orchestrator`.
 
 ### 10. The brief (harness section "Working mode: monitor")
+
+Since #3125 this brief is the section "Working modes" of `images/harness/RULES.md` and the topic `mode-monitor` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 
 A session of a monitor:
 

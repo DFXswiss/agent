@@ -1,5 +1,6 @@
 """Outbox item `job_memory` (JOB-TIMELINE; 03-api.md section 6.1, 08-monitoring.md section 4.1): one row
-`hub.job_memory` per ended job of a work VM, with the memory timeline its job helper sampled in the VM.
+`hub.job_memory` per ended job of a work VM, with the memory timeline its job helper sampled in the VM
+and, from a helper that measures it, what the VM's disks did meanwhile (`disk`, JOB-DISK; NULL else).
 
 The job's session is the one a work VM sample may name (`handlers_metrics.session_of_workvm`): it runs on the pushing
 device, or - for the job of a CI check, which runs on the controller's device under the session that created the pull
@@ -19,7 +20,8 @@ from agent_hub.outbox.handlers_metrics import session_of_workvm
 
 INSERT = (
     "INSERT INTO hub.job_memory (device_id, job_id, run_id, workvm_id, session_id, started_at, ended_at, interval_ms,"
-    " step_ms, peak_bytes, oom_kills, samples) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " step_ms, peak_bytes, oom_kills, samples, disk)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (device_id, job_id) DO NOTHING"
 )
 
@@ -42,5 +44,6 @@ def handle(item: ItemContext, body: JobMemoryBody) -> None:
             body.peak_bytes,
             body.oom_kills,
             Jsonb([list(point) for point in body.samples]),
+            None if body.disk is None else Jsonb(body.disk.model_dump()),
         ),
     )

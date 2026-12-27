@@ -1,4 +1,4 @@
-<!-- when: you add or change a database migration, resolve a merge, or the platform names a migration of your branch -->
+<!-- when: you add or change a migration, resolve a merge, or the platform names a migration of your branch -->
 <!-- for: op:github.push -->
 # Migrations in parallel branches
 

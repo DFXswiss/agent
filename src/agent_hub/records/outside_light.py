@@ -7,21 +7,25 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
 
 1. `mark`: a Review 1 record without a merge blocker at the row's head marks the row (`MARK`, by its primary key) in the
    transaction of the record (`agent_hub.operations.review_records.record`), once per head; a later head marks again.
-2. The job `records.outside_light` reads every `INTERVAL_SECONDS` at most `LIMIT` marked rows without an outcome, the
-   oldest first (`PENDING`, partial index `pull_record_pull_light_due`). Each row is held by its primary key without
+2. The job `records.outside_light` reads every `INTERVAL_SECONDS` the marked rows without an outcome, the oldest first,
+   in pages of `LIMIT` (`PENDING`, partial index `pull_record_pull_light_due`; `outside_write.in_pages`: rows that go on
+   waiting hold back none behind them). Each row is held by its primary key without
    waiting (`HELD`, `SKIP LOCKED`) and decided from its row and the hub's own read (`outside_read`): `expired` after
    `store.LIVE_WINDOW`, `stale` when the repository is listed since, the pull request is no longer open or the row
    names another head, `no_branch` when the head branch is not one of the repository (a fork) or does not read,
    `no_light_workflows` when the trusted `.github/pr-guard.json` names none (`lifecycle.light_workflows`) and
    `platform_ci` for a repository whose light checks the platform runs itself (`light.PLATFORM`). It waits, with no
    outcome, while the hub has not read the row yet or its read of that head is older than `outside_ready.FRESH`, while
-   the provider cannot write for the row's organization, and while GitHub has not named the installation's
-   repositories (`github_access.Scope.known`). Otherwise the outcome `claimed` is committed before the call, so a start
-   is sent at most once; a claim a stopped hub left behind is `unsettled` after `outside_write.STUCK` (`SETTLE`).
+   the provider cannot write for the row's organization, and while GitHub has not named the repositories of the
+   installation of the row's account (`github_access.Scope.decides`). Otherwise the outcome `claimed` is committed
+   before the call, so a start is sent at most once; a claim a stopped hub left behind is `unsettled` after
+   `outside_write.STUCK` (`SETTLE`).
 3. Outside every transaction, the light workflows are dispatched on the head branch with the inputs `head` and `pr`
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
-   installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>` or `failed`.
+   installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>` or `failed`. When
+   GitHub's answer stopped deciding on the repository after the claim, nothing is sent and the row waits again without
+   an outcome (`live.SCOPE_UNKNOWN`, ADR-2842).
 
 No device and no request reads or writes GitHub for it (KONZEPT E-88, E-93). Statements: `MARK` in the record's
 transaction; `SETTLE`, `PENDING`, `HELD`, `outside.LISTED` and `OUTCOME` in the job, none while GitHub is called.
@@ -48,7 +52,7 @@ from agent_hub.records import outside, outside_read, outside_ready, outside_writ
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
 LIMIT = 20
-"""The most marked rows one pass reads (`PENDING`)."""
+"""The marked rows of one page (`PENDING`) and the most one pass gives an outcome (`outside_write.in_pages`)."""
 CLAIMED, STALE, EXPIRED, WAIT = "claimed", "stale", "expired", "wait"
 NO_BRANCH, NO_LIGHT = "no_branch", dispatch.NO_LIGHT
 MARK: LiteralString = (
@@ -58,10 +62,12 @@ MARK: LiteralString = (
 """The start of the light checks a clean Review 1 record of the row's head asks for, by the row's primary key, once per
 head."""
 PENDING: LiteralString = (
-    "SELECT id FROM hub.pull_record_pull WHERE light_head IS NOT NULL AND light_outcome IS NULL"
+    "SELECT id, light_at FROM hub.pull_record_pull"
+    " WHERE light_head IS NOT NULL AND light_outcome IS NULL AND (light_at, id) > (%s, %s)"
     " ORDER BY light_at, id LIMIT %s"
 )
-"""The marked rows without an outcome, the oldest first (one range of `pull_record_pull_light_due`)."""
+"""The next page of the marked rows without an outcome after a position, the oldest first (one range of
+`pull_record_pull_light_due`)."""
 HELD: LiteralString = (
     "SELECT id, org_id, repo, number, head_sha, state, facts, read_at, light_head, light_at, light_outcome"
     " FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
@@ -110,19 +116,22 @@ class Dispatches:
         self._scope = scope
         self._source = shared.current if source is None else source
 
-    def available(self, org: UUID) -> bool:
-        """The provider is ready and acts for `org`, and GitHub has named the installation's repositories
-        (`github_access.Scope.known`), from memory only: right after a start of the hub nothing is refused on an empty
-        scope (as `outside_write._ours`)."""
+    def available(self, org: UUID, repo: str) -> bool:
+        """The provider is ready and acts for `org`, and GitHub has named the repositories of the installation of
+        `repo`'s account (`github_access.Scope.decides`), from memory only: right after a start of the hub nothing is
+        refused on an empty or incomplete scope (as `outside_write._ours`)."""
         found = self._scope()
-        if found is None or not found.known:
+        if found is None or not found.decides(repo):
             return False
         provider = self._source()
         return provider is not None and provider.ready() and str(provider.tenant).lower() == str(org).lower()
 
     def write(self, write: live.Write, names: tuple[str, ...]) -> None:
         """Dispatch `names` for `write` (step 3); `live.WriteRefused` with a code when it cannot."""
-        found = self._scope()
+        scope = self._scope()
+        found = None if scope is None else scope.seen()  # both questions of one answer of GitHub
+        if found is not None and not found.decides(write.repo):
+            raise live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
         if found is None or not found.reaches(write.repo):
             raise live.WriteRefused(github_access.NOT_FOUND)
         provider = self._source()
@@ -163,7 +172,8 @@ def _decided(connection: Any, row: Any, now: datetime, writer: Dispatches) -> st
     facts = row[6] if isinstance(row[6], Mapping) else None
     if facts is None or row[7] is None or row[7] <= now - outside_ready.FRESH or facts.get("head_sha") != row[8]:
         return WAIT
-    return _unstartable(str(row[2]), facts) or (CLAIMED if writer.available(UUID(str(row[1]))) else WAIT)
+    org, repo = UUID(str(row[1])), str(row[2])
+    return _unstartable(repo, facts) or (CLAIMED if writer.available(org, repo) else WAIT)
 
 
 def _claim(connection: Any, pending: Any, now: datetime, writer: Dispatches) -> tuple[str | None, Any]:
@@ -180,14 +190,15 @@ def _claim(connection: Any, pending: Any, now: datetime, writer: Dispatches) -> 
 
 
 def _carried_out(row: Any, writer: Dispatches) -> str:
-    """Step 3 of the module docstring, outside every transaction: the outcome of the dispatches."""
+    """Step 3 of the module docstring, outside every transaction: the outcome of the dispatches; `WAIT` when GitHub's
+    answer on the installation no longer decides on the repository, so nothing was sent and the row waits again."""
     facts = row[6]
     names = dispatch.names_of(facts.get("light_workflows"))
     write = live.Write(str(row[2]), int(row[3]), str(facts["head_ref"]), str(row[8]), "ci_dispatch", {}, org=row[1])
     try:
         writer.write(write, names)
     except live.WriteRefused as refused:
-        return f"refused:{refused.code}"[:64]
+        return WAIT if refused.code == live.SCOPE_UNKNOWN else f"refused:{refused.code}"[:64]
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("records.outside_light repo=%s number=%d failed", write.repo, write.number)
         return "failed"
@@ -201,8 +212,8 @@ def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
             outcome, row = _claim(connection, pending, now, writer)
         if row is not None:
             outcome = _carried_out(row, writer)
-            with transaction(pool) as connection:
-                connection.execute(OUTCOME, (outcome, now, row[0], row[8]))
+            with transaction(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
+                connection.execute(OUTCOME, (None if outcome == WAIT else outcome, now, row[0], row[8]))
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"
@@ -214,12 +225,9 @@ def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - outside_write.STUCK, "limit": LIMIT})
         unsettled = len(settled.fetchall())
-    with transaction(pool) as connection:
-        rows = connection.execute(PENDING, (LIMIT,)).fetchall()
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
-    for pending in rows:
-        name = _one(pool, pending, now, writer)
-        counted[name] = counted.get(name, 0) + 1
+    waits = (WAIT, "locked")
+    outside_write.in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
     if counted:
         LOG.info("records.outside_light %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

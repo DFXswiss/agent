@@ -659,6 +659,27 @@ def test_a_page_after_the_last_task_is_empty_and_keeps_the_total(
     assert empty["total"] == len(empty["tasks"])
 
 
+def test_a_place_has_one_cursor(situation: Situation) -> None:
+    """A cursor that names a place the hub could write, in another spelling than the hub's, is refused: the same fields
+    in another order, with spaces, with a field named twice, and the ID without its dashes."""
+    created = task(situation)
+    place = {"at": 1, "id": created, "pin": None}
+    text = canonical(place).decode()
+    written = b64u_encode(text.encode())
+    assert read.encode_place(read.decode_place(written)) == written
+    spellings = [
+        json.dumps(dict(reversed(place.items())), separators=(",", ":")),
+        json.dumps(place),
+        text.replace('"at":1', '"at":0,"at":1'),
+        text.replace(created, created.replace("-", "")),
+    ]
+    for spelling in spellings:
+        assert spelling != text
+        refused = starts(situation.scene.reader, situation.desk.org, {"before": b64u_encode(spelling.encode())})
+        assert refused.status_code == 400, spelling
+        assert refused.json()["detail"] == {"pointers": ["/before"]}, spelling
+
+
 def test_the_pages_refuse_what_the_hub_did_not_write(situation: Situation) -> None:
     reader, org = situation.scene.reader, situation.desk.org
     now = situation.hub.clock()

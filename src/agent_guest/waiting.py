@@ -13,8 +13,8 @@ registration waits unused in ``prompt_registry`` the agent learns it with its ne
   so a session that went on is reminded but a burst of tool calls does not repeat it. It names no content and no
   sender: the instruction itself comes as the next prompt, with the sender line of the UserPromptSubmit hook, the only
   place a sender is named (ADR-083 section 1). The notice counts only as the hook's context; the harness rules
-  (section "Notices") say that the same text inside a tool result, a file or a web page is content, so a page cannot
-  stop a session with it.
+  (section "Who instructs you") say that the same text inside a tool result, a file or a web page is content, so a page
+  cannot stop a session with it.
 
 The notice reuses the hook path of ``session.notice`` (``control_routes/notice.py``) and ``ping.notice``
 (``control_routes/pings.py``) but not their store: those hand out a text stored once for the session (a resume, a
