@@ -4,7 +4,9 @@ itself, so the statement guard counts none of them."""
 
 from __future__ import annotations
 
+import os
 import re
+import signal
 import threading
 import time
 import tracemalloc
@@ -50,6 +52,15 @@ def test_a_sample_names_the_cause_of_a_wait() -> None:
     assert cause_of({1: Process("LWLock/WALWrite"), **reader}, 1) == (
         "LWLock/WALWrite~IO/DataFileRead",
         "lock~disk",
+    )
+    # a read of the log says nothing about the lock on its write, and PostgreSQL 17 spells the names anew
+    assert cause_of({1: Process("LWLock/WALWrite"), 7: Process("IO/WALRead")}, 1) == (
+        "LWLock/WALWrite~IO/WALRead",
+        "lock~disk",
+    )
+    assert cause_of({1: Process("LWLock/WALWrite"), 7: Process("IO/WalSync")}, 1) == (
+        "LWLock/WALWrite<IO/WalSync",
+        "disk",
     )
     behind = {1: Process("Lock/tuple", (2,)), 2: Process("LWLock/XactBuffer"), **writer}
     assert cause_of(behind, 1) == ("Lock/tuple<LWLock/XactBuffer~IO/WALSync", "lock~disk")
@@ -242,6 +253,55 @@ def test_a_sampler_without_an_answer_is_ended(monkeypatch: pytest.MonkeyPatch, h
         own.stop()
 
 
+def test_a_stopped_sampler_holds_no_test(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
+    """It takes no request any more: once the pipe is full, the next one ends it after the bound."""
+    own = Watch(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    monkeypatch.setattr(server_waits, "ANSWER_SECONDS", 0.3)
+    try:
+        with hub_db.admin() as admin:
+            os.kill(own.process.pid, signal.SIGSTOP)
+            begun = time.perf_counter()
+            for _ in range(5_000):  # far more than a pipe holds
+                marked = own.mark(admin, 0.2, time.perf_counter())
+            assert time.perf_counter() - begun < 5
+            assert own.process.returncode == -9
+            assert marked is not None
+            assert marked.text() == "cause=unsampled [the sampler ended with -9]"
+    finally:
+        own.stop()
+
+
+def test_half_an_answer_ends_the_sampler(monkeypatch: pytest.MonkeyPatch) -> None:
+    half = "import sys, time; print('ready', flush=True); sys.stdin.readline(); print('half', end='', flush=True)"
+    monkeypatch.setattr(server_waits, "PROGRAM", f"{half}; time.sleep(60)")
+    own = Watch("")
+    monkeypatch.setattr(server_waits, "ANSWER_SECONDS", 0.3)
+    try:
+        assert own.read(1) == "cause=unsampled [the sampler ended with -9]"
+    finally:
+        own.stop()
+
+
+def test_a_statement_dropped_for_later_ones_says_so(hub_db: HubDatabase) -> None:
+    own = Watch(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    try:
+        with hub_db.admin() as admin:
+            marked = [own.mark(admin, 0.01, time.perf_counter()) for _ in range(server_waits.MARKS + 1)]
+        assert marked[0] is not None
+        assert marked[0].text() == "cause=unsampled [dropped for 1000 later statements]"
+        assert marked[1] is not None
+        assert "dropped" not in marked[1].text()
+    finally:
+        own.stop()
+
+
+def test_the_syncs_are_read_where_the_version_of_the_server_counts_them() -> None:
+    assert "pg_stat_get_wal()" in server_waits.look_at(160_000)
+    assert "pg_stat_get_wal()" in server_waits.look_at(170_006)
+    assert "pg_stat_get_wal()" not in server_waits.look_at(180_000)
+    assert "pg_stat_get_io()" in server_waits.look_at(180_000)
+
+
 def test_a_server_the_sampler_does_not_look_at_is_not_explained(hub_db: HubDatabase) -> None:
     own = Watch("host=127.0.0.1 port=1 user=nobody")
     try:
@@ -257,7 +317,7 @@ def test_a_sample_that_fails_ends_no_sampler(monkeypatch: pytest.MonkeyPatch, hu
     own = Sampler(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
     try:
         with monkeypatch.context() as broken:
-            broken.setattr(server_waits, "LOOK", "SELECT 1")
+            broken.setattr(server_waits, "look_at", lambda _version: "SELECT 1")
             deadline = time.monotonic() + 10
             while own.failure is None and time.monotonic() < deadline:
                 time.sleep(0.01)

@@ -70,12 +70,16 @@ RETRY_SECONDS = 1.0
 MARKS = 1_000
 """Slow statements the sampler keeps for a line that is not read yet."""
 ANSWER_SECONDS = 10.0
-"""How long the test's process waits for its sampler, at its start and for a line; then it goes on without it."""
+"""How long the test's process waits for its sampler: at its start, to hand over a statement and for a line.
+Then it goes on without it."""
 ROOT = Path(__file__).resolve().parents[3]
 PROC = Path("/proc")
 CAUSES = {"IO": "disk", "Lock": "lock", "LWLock": "lock", "Client": "client", "Timeout": "sleep"}
 """The cause a kind of wait event stands for; any other kind stands for itself."""
 SECTOR_KB = 0.5
+LOG_WRITES = frozenset({"io/walwrite", "io/walsync"})
+"""The waits of the process that writes the log or syncs it, in lower case: PostgreSQL 17 writes them `WalWrite` and
+`WalSync`. Other waits for a file of the log (`WALRead`) say nothing about the lock on its write."""
 LOOK = (
     "SELECT pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), '0/0')::bigint,"
     " w.wal_sync, CASE WHEN pg_catalog.current_setting('track_wal_io_timing')::bool THEN w.wal_sync_time END,"
@@ -84,10 +88,20 @@ LOOK = (
     " CASE WHEN a.wait_event_type = 'Lock' THEN pg_catalog.pg_blocking_pids(a.pid) END))"
     " FROM pg_catalog.pg_stat_get_activity(NULL) a WHERE a.pid <> pg_catalog.pg_backend_pid()"
     " AND a.state IS DISTINCT FROM 'idle' AND a.wait_event_type IS DISTINCT FROM 'Activity'), '[]'::json)"
-    " FROM pg_catalog.pg_stat_get_wal() w"
+    " FROM "
 )
-"""One look at the server: the WAL position in bytes, the counted WAL syncs with their ms (NULL where the server
-does not time them), and each process at work."""
+SYNCS = "pg_catalog.pg_stat_get_wal() w"
+SYNCS_18 = (
+    "(SELECT pg_catalog.sum(i.fsyncs)::bigint AS wal_sync, pg_catalog.sum(i.fsync_time) AS wal_sync_time"
+    " FROM pg_catalog.pg_stat_get_io() i WHERE i.object = 'wal' AND i.context = 'normal') w"
+)
+"""Where the server counts its WAL syncs: PostgreSQL 18 moved them from `pg_stat_wal` to `pg_stat_io`."""
+
+
+def look_at(version: int) -> str:
+    """One look at the server: the WAL position in bytes, the counted WAL syncs with their ms (NULL where the
+    server does not time them), and each process at work; for a server of `version` (`server_version_num`)."""
+    return LOOK + (SYNCS_18 if version >= 180_000 else SYNCS)
 
 
 class Disk(NamedTuple):
@@ -214,7 +228,7 @@ def _behind_a_light_lock(processes: Mapping[int, Process], wait: str) -> tuple[s
     the write of the log is held by the process that writes it (`<`). For any other one, a process that waits for the
     disk at the same moment is only seen beside it and not known as the holder (`~`)."""
     disk = sorted(other.wait for other in processes.values() if other.wait and other.wait.startswith("IO/"))
-    log = [other for other in disk if other.startswith("IO/WAL")]
+    log = [other for other in disk if other.lower() in LOG_WRITES]
     if wait == "LWLock/WALWrite" and log:
         return f"{wait}<{log[0]}", "disk"
     return (f"{wait}~{disk[0]}", "lock~disk") if disk else (wait, "lock")
@@ -341,7 +355,7 @@ class Sampler:
 
     def look(self, connection: psycopg.Connection[Any]) -> None:
         """Take one sample."""
-        row = connection.execute(LOOK).fetchone()
+        row = connection.execute(look_at(connection.info.server_version)).fetchone()
         assert row is not None
         at, (wal_bytes, number, ms, processes) = perf_counter(), row
         found = {pid: Process(wait, tuple(behind or ())) for pid, wait, behind in processes}
@@ -387,8 +401,12 @@ def serve(url: str, requests: TextIO, answers: TextIO) -> None:
                 if len(kept) > MARKS:
                     del kept[next(iter(kept))]
                 continue
-            found = kept.get(number)
-            text = found.text() if found else _nothing(f"no sample of its server; {sampler.failure or 'no failure'}")
+            if number not in kept:
+                text = _nothing(f"dropped for {MARKS} later statements")
+            elif found := kept[number]:
+                text = found.text()
+            else:
+                text = _nothing(f"no sample of its server; {sampler.failure or 'no failure'}")
             print(json.dumps(text), file=answers, flush=True)
     finally:
         sampler.stop()
@@ -398,21 +416,30 @@ def _nothing(reason: str) -> str:
     return f"cause=unsampled [{reason}]"
 
 
+PROGRAM = "from tests.platform.hub import server_waits; server_waits.main()"
+
+
 class Watch:
-    """The sampler of this test process: its process and the pipes to it. Nothing here fails a test: a sampler that is
-    gone or gives no answer is named in the line."""
+    """The sampler of this test process: its process and the pipes to it. Nothing here fails a test or holds it for
+    good: neither pipe blocks, and a sampler that takes or gives no whole line within `ANSWER_SECONDS` is ended. One
+    that is gone is named in the line."""
 
     def __init__(self, url: str) -> None:
         self.process = subprocess.Popen(
-            [sys.executable, "-c", "from tests.platform.hub import server_waits; server_waits.main()"],
+            [sys.executable, "-c", PROGRAM],
             cwd=ROOT,
             env={**os.environ, TEST_POSTGRES: url},
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             start_new_session=True,  # no signal to the group of the test's process reaches it
-            text=True,
+            bufsize=0,
         )
+        assert self.process.stdin is not None
+        assert self.process.stdout is not None
+        self._requests, self._answers = self.process.stdin.fileno(), self.process.stdout.fileno()
+        os.set_blocking(self._requests, False)
+        os.set_blocking(self._answers, False)
         self._owner = os.getpid()
         self._lock = threading.Lock()
         self._number = 0
@@ -444,29 +471,51 @@ class Watch:
         assert self.process.stdout is not None
         with contextlib.suppress(OSError):
             self.process.stdin.close()
-        try:
-            self.process.wait(timeout=ANSWER_SECONDS)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait()
+        self._end(patience=ANSWER_SECONDS)
         self.process.stdout.close()
 
     def _send(self, request: list[object]) -> None:
-        assert self.process.stdin is not None
-        with contextlib.suppress(OSError, ValueError):  # the sampler is gone, or stopped: `read` says so
-            self.process.stdin.write(json.dumps(request) + "\n")
-            self.process.stdin.flush()
+        """Write the line of a request; one that is not taken in time ends the sampler."""
+        left = json.dumps(request).encode() + b"\n"
+        deadline = perf_counter() + ANSWER_SECONDS
+        with contextlib.suppress(OSError):  # the sampler is gone, or stopped: `read` says so
+            while left:
+                if not _ready(self._requests, select.POLLOUT, deadline):
+                    self._end()
+                    return
+                left = left[os.write(self._requests, left) :]
 
     def _answer(self) -> str:
-        """The next line of the sampler; empty when it is gone. One that is late is ended, so that no later line gets
-        its answer."""
-        assert self.process.stdout is not None
-        with contextlib.suppress(OSError, ValueError):
-            if select.select([self.process.stdout], [], [], ANSWER_SECONDS)[0]:
-                return self.process.stdout.readline()
-            self.process.kill()
-            self.process.wait()
-        return ""
+        """The next line of the sampler; empty when it is gone. One that is late, or whole only in part, ends the
+        sampler, so that no later line gets its answer."""
+        found = b""
+        deadline = perf_counter() + ANSWER_SECONDS
+        with contextlib.suppress(OSError):
+            while not found.endswith(b"\n"):
+                if not _ready(self._answers, select.POLLIN, deadline):
+                    self._end()
+                    return ""
+                part = os.read(self._answers, 65_536)
+                if not part:  # it closed its end: it is about to end
+                    self._end(patience=1.0)
+                    return ""
+                found += part
+        return found.decode()
+
+    def _end(self, patience: float = 0.0) -> None:
+        """Wait for the sampler's own end for `patience` seconds, then end it."""
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.process.wait(timeout=patience)
+            return
+        self.process.kill()
+        self.process.wait()
+
+
+def _ready(descriptor: int, event: int, deadline: float) -> bool:
+    """Whether the pipe can be read or written before `deadline`; its other end closed counts as ready."""
+    poll = select.poll()
+    poll.register(descriptor, event)
+    return bool(poll.poll(max(0.0, deadline - perf_counter()) * 1000))
 
 
 @dataclass(frozen=True)
