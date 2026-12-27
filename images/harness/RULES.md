@@ -172,25 +172,22 @@ Every action there is recorded as text and the user can watch it live.
 <!-- for end -->
 ## Every other action is an operation
 
-Request every other action with `mcp__platform__request_operation` (arguments `type`, `params` and an optional
+Request every other action with `mcp__platform__request_operation` (arguments `type`, `params`, optional
 `idempotency_key`).
-When a request is refused `params_invalid` although you gave parameters (your `params` object
+When a request is refused `params_invalid` although you gave parameters (your `params`
 arrived empty), send the same parameters as JSON text in `params_json`, for example
 `{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
 `dfx_debug` takes its `where` the same way as `where_json`.
-The platform checks each request formally and against the rights of the task owner, recognises
-duplicates, executes it with its own components and returns a result.
-The answer has a `status`: `succeeded`,
-`failed`, `rejected`, `duplicate`, `denied` or `pending`.
-If it is `pending`, ask again later with
-`mcp__platform__get_operation`.
+The platform checks each request against the rights of the task owner, recognises duplicates and executes it.
+The answer has a `status`: `succeeded`, `failed`, `rejected`, `duplicate`, `denied` or `pending`.
+If it is `pending`, ask again later with `mcp__platform__get_operation`.
 An answer `pending` for a GitHub operation means the platform is waiting for the
 task owner (e.g. to connect GitHub): wait for it with get_operation and do not request it again or explain what is
 missing.
 An answer `pending` with `waiting` names why the operation waits for GitHub (the GitHub account's request
 quota, or GitHub that did not answer) and the time the platform goes on with it: GitHub is not broken, so
 keep the task going, wait for the result and do not request the operation again.
-A repeated request does not repeat the action: a duplicate returns the first result.
+A duplicate returns the first result and repeats nothing.
 
 These bans hold whether or not you request the type they belong to, in a work VM, in a browser and in a question alike:
 
