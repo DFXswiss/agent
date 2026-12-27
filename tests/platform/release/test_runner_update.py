@@ -33,6 +33,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | a work VM runs in a slot an installation would take away | nothing changed, exit 1, `workvm_slots_busy` |
 | fewer slots than installed and a work VM in any slot | the same: a failed installation would end it |
 | a work VM starts right before the stop, or the slots are unknown after a failure | no runner starts; 3 |
+| the same, and the update service or another release command looks at the runner later | none starts it |
 | a command that cannot start, or prints no text | fails like any other; the runner starts again |
 | no time is left for the health check of the new runner | it never starts, the way back, `switch_out_of_time` |
 | the runner cannot prove its boundary or start a work VM | exit 4, `workvm_proof_<cause>`, owed until proven |
@@ -77,17 +78,18 @@ NEW = "b" * 40
 OTHER = "c" * 40
 
 
-def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("runner_update", SCRIPT)
+def load(script: Path, known_as: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(known_as, script)
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules["runner_update"] = module
+    sys.modules[known_as] = module
     spec.loader.exec_module(module)
     return module
 
 
-ru = load()
+ru = load(SCRIPT, "runner_update")
+su = load(SCRIPT.with_name("self_update.py"), "self_update_beside_runner_update")
 
 
 def document(ok: bool, *items: dict[str, Any]) -> str:
@@ -791,6 +793,22 @@ def self_updating(device: FakeDevice) -> None:
     """The directory of the update service, with root's note of the work VM installation the device has."""
     device.service.mkdir(exist_ok=True)
     ru.replace_file(device.service / ru.INSTALLATION, f"{current(device)} {current(device)}\n".encode(), 0o644)
+
+
+def service_looks(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The update service still owes a look at the runner (`runner-owed`) of an earlier update and takes it now
+    (`self_update.py` `start_runner`)."""
+    device.service.mkdir(exist_ok=True)
+    place = su.Place(base=device.service, lock=device.base.parent / "release.lock", sleep=device.sleep)
+    place.owed.touch()
+
+    def command(_place: Any, argv: list[str]) -> Any:
+        words = argv[1:]
+        return device.launchctl([*words[:-1], str(device.plist)] if words[0] == "bootstrap" else words)
+
+    monkeypatch.setattr(su, "command", command)
+    su.start_runner(place, SimpleNamespace(current=device.base / "current"))
+    assert not place.owed.exists()
 
 
 def settings(device: FakeDevice) -> list[str]:
@@ -1650,8 +1668,11 @@ def test_fewer_slots_wait_until_no_work_vm_runs_at_all(device: FakeDevice, phase
 
 @pytest.mark.parametrize("phase", ["all", "images"])
 @pytest.mark.parametrize("unknown", [False, True])
-def test_no_runner_starts_that_would_end_a_work_vm(device: FakeDevice, phase: str, unknown: bool) -> None:
-    """The work VM started after the last look and before the stop; and a look without an answer is asked again."""
+def test_no_runner_starts_that_would_end_a_work_vm(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, phase: str, unknown: bool
+) -> None:
+    """The work VM started after the last look and before the stop; and a look without an answer is asked again.
+    The runner stays stopped until a person looked, whoever comes next."""
     with_workvms(device)
     if phase == "images":
         assert main(device, "all", "--commit", NEW) == 0
@@ -1678,15 +1699,21 @@ def test_no_runner_starts_that_would_end_a_work_vm(device: FakeDevice, phase: st
     assert device.ended == set()
     if unknown:
         assert (device.slots, device.counted) == (3, 3)
+        assert not (device.base / ru.SWITCH_PENDING).exists()
         return
     assert device.lines[-1] == f"release.red phase={phase} reason=workvm_slots_busy exit=3"
+    service_looks(device, monkeypatch)
+    assert main(device, "all", "--commit", OTHER) == 3
+    assert device.lines[-1] == "release.red phase=all reason=switch_unfinished exit=3"
     assert (device.vms, device.loaded, device.starts, device.installs) == ({1}, False, [], [])
-    assert not (device.base / ru.SWITCH_PENDING).exists()
 
 
 @pytest.mark.parametrize("vms", [set(), {1}])
-def test_a_restart_beside_a_half_changed_boundary_ends_no_work_vm(device: FakeDevice, vms: set[int]) -> None:
-    """More slots, and the installation failed between the wrapper and the boundary."""
+def test_a_restart_beside_a_half_changed_boundary_ends_no_work_vm(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch, vms: set[int]
+) -> None:
+    """More slots, and the installation failed between the wrapper and the boundary. The update service that looks
+    at the runner afterwards starts none beside it either."""
     with_workvms(device)
     assert main(device, "all", "--commit", NEW) == 0
     (device.base / ru.WORKVM_INSTALLED).unlink()
@@ -1695,7 +1722,9 @@ def test_a_restart_beside_a_half_changed_boundary_ends_no_work_vm(device: FakeDe
     reason, code = ("workvm_slots_busy", 3) if vms else ("workvm_install", 4)
     assert main(device, "images", "--commit", NEW) == code
     assert device.lines[-1] == f"release.red phase=images reason={reason} exit={code}"
+    service_looks(device, monkeypatch)
     assert (device.ended, device.vms, device.loaded) == (set(), vms, not vms)
+    assert (device.base / ru.SWITCH_PENDING).exists() is bool(vms)
 
 
 @pytest.mark.parametrize("vms", [set(), {1}])
@@ -1715,6 +1744,36 @@ def test_a_way_back_beside_a_boundary_of_the_new_release_ends_no_work_vm(
     reason = "workvm_slots_busy" if vms else "way_back_workvm"
     assert device.lines[-1] == f"release.red phase=all reason={reason} exit=3"
     assert (device.ended, device.vms, device.loaded) == (set(), vms, not vms)
+
+
+@pytest.mark.parametrize(("phase", "options"), [("images", []), ("all", []), ("all", ["--exact"])])
+def test_no_runner_stops_for_an_installation_without_the_record(
+    device: FakeDevice, phase: str, options: list[str]
+) -> None:
+    """It says before the stop that only a person starts the runner; when it cannot be written the runner runs on."""
+    with_workvms(device)
+    self_updating(device)
+    if phase == "images":
+        assert main(device, "all", "--commit", NEW) == 0
+        (device.base / ru.WORKVM_INSTALLED).unlink()
+    device.release_slots[NEW] = 25
+    stops, ran, launchctl = len(device.bootouts), device.started, device.launchctl
+    recorded: list[bool] = []
+
+    def looks(args: list[str]) -> Any:
+        if args[0] == "bootout" and args[-1].endswith(ru.LABEL):
+            recorded.append((device.base / ru.SWITCH_PENDING).exists())
+        return launchctl(args)
+
+    device.launchctl = looks  # type: ignore[method-assign]
+    device.fail[str(device.base / ru.SWITCH_PENDING)] = 1
+    code = 4 if phase == "images" else 1
+    assert main(device, phase, "--commit", NEW, *options) == code
+    assert device.lines[-1] == f"release.red phase={phase} reason=switch_record exit={code}"
+    assert (device.loaded, device.started, len(device.bootouts)) == (True, ran, stops)
+    assert main(device, phase, "--commit", NEW, *options) == 0
+    assert recorded == [True]
+    assert not (device.base / ru.SWITCH_PENDING).exists()
 
 
 @pytest.mark.parametrize("after", [2, 3])
@@ -1855,6 +1914,7 @@ def test_an_unexpected_fault_beside_a_stopped_runner_is_exit_3(
     monkeypatch.setattr(ru, "release_workvm", crash)
     assert main(device, "images", "--commit", NEW) == 3
     assert device.lines[-1] == "release.red phase=images reason=unexpected_KeyError exit=3"
+    assert (device.base / ru.SWITCH_PENDING).exists()  # nobody knows how far the installation came
 
 
 @pytest.mark.parametrize("run", [ru._run, lambda argv: ru._probe(argv, 10)])

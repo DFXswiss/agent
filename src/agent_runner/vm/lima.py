@@ -482,6 +482,10 @@ class Lima:
     def stop(self, name: str) -> None:
         self._call("stop", ["stop", self._own(name, "stop")])
 
+    def halt(self, name: str) -> None:
+        """`stop -f`: end the instance's processes at once, without its guest's shutdown; its disk stays."""
+        self._call("stop", ["stop", "-f", self._own(name, "stop")])
+
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
         """`delete -f`; returns False when the instance did not exist (`LimaNotFound` unless `missing_ok`).
 
