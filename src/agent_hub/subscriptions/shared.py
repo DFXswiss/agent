@@ -85,7 +85,7 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
@@ -362,6 +362,36 @@ def _unopened(connection: Connection, releases: Sequence[Release]) -> set[UUID]:
         opening = taking_further(connection, {org for release in asked for org in release.orgs()}, feature)
         found.update(release.id for release in asked if opening.isdisjoint(release.orgs()))
     return found
+
+
+STILL_USABLE = (
+    "SELECT count(*) FROM unnest(%(records)s::uuid[], %(orgs)s::text[]) s(id, org)"
+    " JOIN hub.credential c ON c.id = s.id AND c.kind = ANY(%(kinds)s::text[]) AND "
+    + RELEASABLE.format(c="c")
+    + " WHERE c.owner_id <> %(user)s"
+    " AND EXISTS (SELECT 1 FROM hub.org_member mine WHERE mine.principal_id = %(user)s AND mine.org_id::text = s.org"
+    " AND mine.removed_seq IS NULL)"
+    " AND EXISTS (SELECT 1 FROM hub.subscription_use u WHERE u.credential_id = c.id AND ((u.orgs ? s.org AND "
+    + OWNER_IN_ORG.format(owner="c.owner_id", org="s.org")
+    + ") OR (u.pool AND s.org = ANY(%(granted)s::text[]) AND c.owner_id = ANY(%(operators)s::uuid[]))))"
+)
+"""Of the named pairs of a subscription and an organization those `usable_by` lists for the caller: its conditions
+(`RELEASED`, `_releases`), one for both programs, for given pairs, each by its record's primary key and the membership's
+index. A test holds both to the same pairs."""
+
+
+def usable_names(user: UUID, pairs: Collection[tuple[UUID, str]], platform: PlatformState | None) -> dict[str, Any]:
+    """The values of `STILL_USABLE` for `pairs`, each a subscription and an organization whose sessions may use it
+    (`Shared.workspace`): `usable_by` still lists all of them for the caller when it counts as many as there are."""
+    orgs = [org for _record, org in pairs]
+    return {
+        "user": user,
+        "records": [record for record, _org in pairs],
+        "orgs": orgs,
+        "granted": [] if platform is None else [org for org in set(orgs) if platform.operator_subscribed(org)],
+        "operators": [] if platform is None else [holder for holder, role in platform.roles if role == OPERATOR],
+        "kinds": sorted(KINDS),
+    }
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:

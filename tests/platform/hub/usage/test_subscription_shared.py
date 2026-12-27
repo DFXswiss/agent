@@ -15,8 +15,12 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.db.pool import transaction
 from agent_hub.orgs import rights
+from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import history, stepcourse, store, usage
+from agent_hub.subscriptions.hours import Shown, still_shown
+from agent_hub.subscriptions.shared import usable_by
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -25,7 +29,7 @@ from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _
 TOKENS = sum(COUNTS.values())
 
 
-def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = True) -> None:
+def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = True) -> PlatformLog:
     """The verified platform log: the operator's subscriptions granted to the scene's org, `operator` its holder."""
     log = PlatformLog()
     log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
@@ -33,6 +37,7 @@ def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = Tr
         log.add("role_grant", subject=operator.id, role="operator")
     log.add("org_operator_subscriptions", org=meter.desk.org, granted=granted)
     insert_platform_entries(meter.hub.pool, log.entries, meter.hub.clock())
+    return log
 
 
 def _signed(meter: Meter, owner: Actor, *, forged: bool = False) -> str:
@@ -53,6 +58,67 @@ def _later(meter: Meter, record: str) -> None:
     meter.execute(
         "UPDATE hub.credential SET updated_at = %s WHERE id = %s", meter.hub.clock() + timedelta(seconds=1), record
     )
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter, kind: str) -> None:
+    """`still_shown` says of every subscription and organization what the list (`usable_by`) says, in each state the
+    rule knows, before and after a membership, a release or the grant of the pool ended, for either program."""
+    writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
+    stranger, elsewhere = meter.scene.stranger, new_id()
+    log = _platform(meter, operator=admin)
+    records = [_record(meter, reader, primary=True, kind=kind), _record(meter, reader, primary=False, kind=kind)]
+    uses: tuple[tuple[Actor, bool, list[str]], ...] = (
+        (writer, True, [org]),
+        (reader, False, [org]),
+        (reader, False, [elsewhere, org]),
+        (reader, False, [elsewhere]),
+        (reader, True, []),
+        (admin, True, []),
+        (admin, True, [org]),
+        (stranger, True, [org]),
+    )
+    for owner, pool, orgs in uses:
+        records.append(_record(meter, owner, primary=False, kind=kind))
+        _use(meter, records[-1], owner, pool=pool, orgs=orgs)
+    records.append(_record(meter, admin, primary=False, kind=kind))
+    meter.execute(
+        "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org' WHERE id = %s",
+        org,
+        records[-1],
+    )
+    pairs = [(UUID(record), place) for record in records for place in (org, elsewhere)]
+
+    def usable() -> int:
+        found = 0
+        with transaction(meter.hub.pool) as connection:
+            platform = platform_state(connection, meter.hub.app.state.hub.config.platform_root_key)
+            for person in (writer, reader, admin, stranger):
+                caller = UUID(str(person.id))
+                items = usable_by(connection, caller, platform)
+                listed = {(item.id, place) for item in items for place in item.workspace()}
+
+                def still(shown: set[tuple[UUID, str]], caller: UUID = caller) -> bool:
+                    return still_shown(connection, caller, Shown(shared=frozenset(shown)), platform)
+
+                assert {pair for pair in pairs if still({pair})} == listed, person
+                assert still(listed)
+                assert still(set(pairs)) is (listed == set(pairs))
+                if person is writer:
+                    found = len(listed)
+        return found
+
+    assert usable() == 5  # two of the reader's, two of the admin's, the organization's
+    log.add("org_operator_subscriptions", org=org, granted=False)
+    insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock(), first=len(log.entries) - 1)
+    assert usable() == 4
+    meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", records[3])
+    assert usable() == 3
+    left = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
+    meter.execute(left, org, reader.id)
+    assert usable() == 2
+    meter.execute(left, org, writer.id)
+    assert usable() == 0
 
 
 def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: Meter) -> None:
@@ -203,6 +269,7 @@ def test_a_member_sees_the_use_of_the_pool_by_the_sessions_of_the_own_organizati
             slot,
             tokens,
         )
+    meter.sum_hours()
     [entry] = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()["subscriptions"]
     assert (entry["subscription_id"], entry["workspace"], entry["total"]["tokens"]) == (pooled, True, 101)
     assert sorted((p["user_id"], p["tokens"]) for p in entry["people"]) == sorted([(reader.id, 100), (writer.id, 1)])
@@ -233,6 +300,7 @@ def test_a_pool_without_the_grant_shows_the_callers_own_use_only(meter: Meter) -
             slot,
             tokens,
         )
+    meter.sum_hours()
     [entry] = writer.browser.get("/v1/me/subscriptions/usage", params={"period": "week"}).json()["subscriptions"]
     assert (entry["workspace"], entry["total"], [p["user_id"] for p in entry["people"]]) == (False, None, [writer.id])
     since = format_time(meter.hub.clock() - timedelta(hours=2))

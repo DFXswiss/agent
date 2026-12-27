@@ -4001,14 +4001,18 @@ class WorkVms:
         not, or a condition of the deletion was lost during the mark, and the row goes back to `stopped`: a call began
         to wait for the VM (its start still waits for this lock, so it finds the row stopped), a round of the guard
         began, or the clock moved back before the end of the keep time. The guard renews the keep time only of rows
-        that are `stopped`, so it is renewed here once the row is back when a round began meanwhile."""
+        that are `stopped`, so it is renewed here: with the way back, and again when a round runs or ran during it."""
         guard = (self.guarding, self.guard_rounds)
         if not await records.claim_stopped(self.deps.db, vm, reason):
             return None
         if not (self._guarded(guard) or self.resuming[vm.id] or (claim == "age" and not self._expired(vm))):
             return True
-        await records.update(self.deps.db, vm.id, expect=("deleting",), state="stopped", delete_reason=None)
+        seen = (self.guarding, self.guard_rounds)
+        back: dict[str, Any] = {"state": "stopped", "delete_reason": None}
         if self._guarded(guard):
+            back["stopped_at"] = self.deps.now()
+        await records.update(self.deps.db, vm.id, expect=("deleting",), **back)
+        if self._guarded(seen):
             await records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now())
         return None
 
