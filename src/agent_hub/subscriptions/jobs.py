@@ -27,8 +27,9 @@ programs full find them made, ADR-1882). It only fills the kept checks, so a fai
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
 `at_start`: it begins after the start window of the jobs (`OFFSET_MAX_SECONDS`), and the hub serves meanwhile.
-`subscriptions.check_newest` goes once after each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
-that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
+`subscriptions.check_newest` goes once after each start over the rows of the newest samples
+(`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
+rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
 
