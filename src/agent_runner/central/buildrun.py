@@ -61,6 +61,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 TARGET = "/v1/device/central-builds/steps"
 SPOOL = "central-builds"
 """The executor's spool below its home; the building device's is another one (`agent_runner.ci.central_build.SPOOL`)."""
+IMAGES = "vm-images"
+"""The executor's images of the VMs below its home (`agent_runner.central.imagerun`), never in the spool, whose
+`builds.Spool.keep` removes every file of a build no longer ordered in `central.builds`."""
 API_URL, WEB_URL = "https://api.github.com", "https://github.com"
 CONTENTS_READ = {"contents": "read"}
 KIND = "central_build"
@@ -233,6 +236,11 @@ def state_of(context: Any) -> State:
     return found
 
 
+def existing(context: Any) -> State | None:
+    """The executor's state if a pass made it already, without making one."""
+    return _state.get(id(context))
+
+
 def spool_of(context: Any) -> Path:
     """The executor's spool directory, made on first use."""
     root = Path(context.config.home) / SPOOL
@@ -297,13 +305,20 @@ def steps_of(context: Any, kept: State, build: str) -> builds.Steps:
     )
 
 
-def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
-    """The archive channel of this executor (module docstring, **The channel**): started once, then handed the orders
-    of every pass."""
+def images_of(context: Any) -> Path:
+    """The executor's directory of the images of the VMs (`archive.ImageStore`), beside the spool, made on first use."""
+    root = Path(context.config.home) / IMAGES
+    root.mkdir(mode=0o700, exist_ok=True)
+    return root
+
+
+def channel_of(context: Any, kept: State) -> archive.Channel | None:
+    """The archive channel of this executor (module docstring, **The channel**), started on its first use; None while
+    it is not set up (`ARCHIVE_LISTEN`, `ARCHIVE_TLS`)."""
     config = context.config
     if kept.channel is None:
         if getattr(config, "archive_listen", None) is None or getattr(config, "archive_tls", None) is None:
-            return  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
+            return None  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
         identity = context.identity
         devices = device_keys(context)
 
@@ -318,6 +333,8 @@ def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
             devices=keys,
             spool=builds.Spool(spool_of(context)),
             verify_rule=functools.partial(buildseams.verify, context),
+            images=archive.ImageStore(images_of(context)),
+            host=archive.signed_host(getattr(config, "archive_url", None)),
         )
         host, port = config.archive_listen
         server = archive.Server(channel, host, port, archive.tls_context(Path(config.archive_tls)))
@@ -325,7 +342,14 @@ def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
         kept.channel, kept.server = channel, server
         context.log.write(f"runner.central archive_listening port={server.port}\n")
         context.log.flush()
-    kept.channel.update(orders)
+    return kept.channel
+
+
+def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
+    """The archive channel of this executor (`channel_of`), handed the orders of every pass."""
+    channel = channel_of(context, kept)
+    if channel is not None:
+        channel.update(orders)
 
 
 async def builds_step(run: Run) -> None:

@@ -59,6 +59,7 @@
     "central_builds": "credential",
     "central_channel": "credential",
     "central_device_builds": "execution:CI",
+    "central_images": "credential",
     "central_minted": "credential",
     "central_operations": "credential",
     "ci_measuring": "execution:CI",
