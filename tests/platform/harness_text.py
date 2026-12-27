@@ -20,10 +20,15 @@ AFTER_THE_LIST = "\nIf the task needs GitHub, request the operation"
 """The paragraph behind the list of the operation types: the entries stand before it."""
 
 
+REFUSED = ("human.question", "human.approval")
+"""The types every session is refused (ADR-2911): the contract keeps them for older runners, and the rules offer them
+to nobody, so they have no entry."""
+
+
 def operation_types() -> list[str]:
-    """Every operation type in the order of the contract's index."""
+    """Every operation type a session is offered, in the order of the contract's index."""
     index = json.loads((ROOT / "contracts" / "ops" / "INDEX.json").read_text(encoding="utf-8"))
-    return [entry["type"] for entry in index["types"]]
+    return [entry["type"] for entry in index["types"] if entry["type"] not in REFUSED]
 
 
 def unmarked(text: str) -> str:

@@ -85,7 +85,9 @@ def agreed(account: Account, orgs: list[str]) -> frozenset[str]:
     """The organizations among `orgs` - all of the user's - the user agreed to: it joined by its own entry, not by
     `admit` (ADR-060), signed by itself or by an agent that is not revoked, or confirmed since (`wraps.anchored`), the
     rule of `wraps.cred_readers`. An organization whose log this account does not trust (`founder_untrusted`) is none of
-    them; any other failed read of a log is the caller's failure, never an answer about the organization."""
+    them, and its log may be the one that revokes an agent: then only what the user itself signed counts, its own
+    joining entry or its own confirmation. Any other failed read of a log is the caller's failure, never an answer about
+    the organization."""
     states: dict[str, OrgState] = {}
     for org in orgs:
         try:
@@ -93,10 +95,14 @@ def agreed(account: Account, orgs: list[str]) -> frozenset[str]:
         except LogUnverifiable as error:
             if error.fields.get("reason") != "founder_untrusted":
                 raise
+    user, complete = account.user_id, len(states) == len(set(orgs))
     revoked = revoked_agents(states.values())
-    members = {org: state.member(account.user_id) for org, state in states.items()}
+    found = {org: state.member(user) for org, state in states.items()}
+    members = {org: member for org, member in found.items() if member is not None and member.consented}
     return frozenset(
-        org for org, member in members.items() if member is not None and member.consented and anchored(member, revoked)
+        org
+        for org, member in members.items()
+        if anchored(member, revoked) and (complete or member.join_agent is None or user in member.anchors)
     )
 
 

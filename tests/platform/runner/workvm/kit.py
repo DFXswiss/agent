@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import tarfile
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -16,6 +17,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, BinaryIO
+
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import sealfile
 from agent_runner.ci.area import FETCH_SCRIPT
@@ -28,7 +31,7 @@ from agent_runner.vm import diskfit
 from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
 from agent_runner.workvm import browser_helper, jobs, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
-from agent_runner.workvm.manager import Deps, GuestGrant, GuestState, Settings, WorkVms
+from agent_runner.workvm.manager import OWNED_SCOPES, Deps, GuestGrant, GuestState, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 TASK = "0193000a-0000-7000-8000-0000000000a1"
@@ -40,6 +43,8 @@ WG = "0193000a-0000-7000-8000-0000000000a5"
 OWNER = "0193000a-0000-7000-8000-0000000000a6"
 VM_ID = "vm-0000000a"
 START = datetime(2026, 11, 23, 10, 0, tzinfo=UTC)
+VM_LINE = re.compile(r"runner\.workvm (created|resumed|stopped|deleted) workvm_id=(\S+)")
+"""The runner's log lines of what happened to a work VM (`World.vm_changes`)."""
 
 
 async def operation(
@@ -185,6 +190,12 @@ class FakeLima:
 
     def stop(self, name: str) -> None:
         self._check("stop")
+        self.world.instances[name] = "Stopped"
+
+    def halt(self, name: str) -> None:
+        self._check("halt")
+        if name not in self.world.instances:
+            raise LimaNotFound("stop")
         self.world.instances[name] = "Stopped"
 
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
@@ -343,6 +354,7 @@ class FakeHelper:
         self.jobs: dict[str, Job] = {}
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
+        self.relay_key = X25519PrivateKey.generate()
 
     async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
@@ -424,6 +436,9 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "relaykey":  # the key of the VM for a run's model access (ADR-2970)
+            public = self.relay_key.public_key().public_bytes_raw()
+            return ShellResult(0, base64.urlsafe_b64encode(public).rstrip(b"=") + b"\n", False)
         if command == "crypt":  # the task volume (ADR-776 section 4): idempotent in the VM
             assert isinstance(stdin, bytes)
             assert len(stdin) == 64
@@ -742,6 +757,28 @@ class World:
     on_copy: Callable[[], Awaitable[None]] | None = None
     """Awaited before that copy answers (a copy that is still running)."""
     helper: FakeHelper = field(init=False)
+
+    def vm_changes(self) -> list[tuple[str, int, str | None]]:
+        """What happened to the work VMs, from the runner's log lines - no event names it (ADR-3022): `(state, cores,
+        reason)` with the states `created` (also a stopped VM that started again), `stopped` and `deleted`. The VMs of
+        an owned scope (a run, a browser, a login, a CI job) are left out."""
+        cores: dict[str, int] = {}
+        found: list[tuple[str, int, str | None]] = []
+        for line in self.logs:
+            match = VM_LINE.match(line)
+            if match is None:
+                continue
+            what, vm_id = match.group(1), match.group(2)
+            fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+            if "scope" in fields and fields["scope"] not in OWNED_SCOPES:
+                cores[vm_id] = int(fields["cpus"])  # `created`, and `deleted` also of a start that never came up
+            if vm_id in cores:
+                found.append(("created" if what == "resumed" else what, cores[vm_id], fields.get("reason")))
+        return found
+
+    def vm_states(self) -> list[tuple[str, str | None]]:
+        """`vm_changes` without the cores."""
+        return [(state, reason) for state, _cores, reason in self.vm_changes()]
 
     @property
     def report_memory(self) -> Any:

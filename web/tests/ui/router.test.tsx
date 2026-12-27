@@ -82,6 +82,13 @@ describe('router registration (src/ui/screens/<area>/routes.tsx)', () => {
     router.dispose();
   });
 
+  it('reads an organization by its unique name from the profile it is given', () => {
+    window.history.replaceState(null, '', '/o/dfx/pulls');
+    const router = createAppRouter(undefined, () => ({ orgs: [{ org_id: 'o1', unique_name: 'dfx' }] }));
+    expect(router.state.location.pathname).toBe('/o/o1/pulls');
+    router.dispose();
+  });
+
   it('creates a browser router from the routes it is given', () => {
     window.history.replaceState(null, '', '/demo');
     const router = createAppRouter(appRoutes(fixtureScreens, {}));

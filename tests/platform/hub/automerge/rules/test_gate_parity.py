@@ -75,7 +75,7 @@ DEFINITIONS: list[bytes | None] = [
     definition(check("lint", extra=1)),
     definition("not a check"),
 ]
-CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci", "agent/hub")
+CONTEXTS = ("agent/lint", "agent/e2e", "agent/ci", "agent/migrations", "other/ci", "agent/hub", "agent/light-checks")
 STATES = ("success", "failure", "pending", "error")
 CREATORS = (LOGIN, "someone", None)
 RUN_FORMS = (("completed", "success"), ("completed", "failure"), ("completed", "timed_out"), ("completed", "cancelled"),
@@ -255,8 +255,9 @@ def test_odd_run_ids_and_stamps_agree() -> None:
 
 
 def test_the_refusal_without_the_app_names_its_reason_alike() -> None:
-    """ADR-2194: the refusal sends a session to a person only with the reason `missing_access`, in the same words on the
-    hub and on the device."""
+    """ADR-2911: the refusal names an open step with the reason `missing_access` and no question, in the same words on
+    the hub and on the device."""
     assert gate.GATE_NO_APP == device_merge.GATE_NO_APP
-    assert "human.question and the reason missing_access" in gate.GATE_NO_APP
+    assert "person.request and the reason missing_access" in gate.GATE_NO_APP
+    assert "human." not in gate.GATE_NO_APP
     assert "ask the operator" not in gate.GATE_NO_APP

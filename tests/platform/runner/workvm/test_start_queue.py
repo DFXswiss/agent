@@ -69,7 +69,7 @@ async def vm_of(vms: WorkVms, task_id: str) -> WorkVm:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 def waits(world: World) -> int:

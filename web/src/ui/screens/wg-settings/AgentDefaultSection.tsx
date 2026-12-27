@@ -122,7 +122,6 @@ function Editor({
         }}
         testId="wg-settings.agent-default.model"
       />
-      <p className="text-xs text-gray-600">{t('combination.wg.model.hint')}</p>
       {status.kind === 'failed' && (
         <p
           role="alert"

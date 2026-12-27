@@ -11,9 +11,11 @@ every main session of a VM that is about to be stopped, deleted or replaced (`fl
 **Export** (`take`, `round`): up to `EXPORTS_AT_ONCE` due checkpoints are taken at the same time, each under its
 session's lock (`ContextEnv.session_lock`) - one checkpoint per session at a time. Under the lock, right before the
 export, the take reads the request again (`store.current`): one taken or dropped meanwhile (`round` and `flush_vm`
-may list the same session) ends the take (`settled`), and a request marked while the take waited is coalesced into it
-(the export holds it). A request marked after that read, while the export runs (the end of a turn during a periodic
-export), has a later number (`store.DueSession.due_seq`) and stays due, so the next round takes the turn's end:
+may list the same session) ends the take (`settled`), one that failed meanwhile keeps its backoff (`postponed`; only
+`flush_vm`, the last chance before the VM goes, tries it all the same), and a request marked while the take waited is
+coalesced into it (the export holds it). A request marked after that read, while the export runs (the end of a turn
+during a periodic export), has a later number (`store.DueSession.due_seq`) and stays due, so the next round
+takes the turn's end:
 
 1. the session's VM must run. A VM that exists but does not run (stopped, stopping) keeps the request due without
    counting an attempt until it runs again or is deleted (`store.due` leaves such requests out); a session that is
@@ -307,16 +309,15 @@ class Checkpointer:
 
     # -- one checkpoint ------------------------------------------------------------------------------------------
 
-    async def take(self, due: DueSession) -> str:
+    async def take(self, due: DueSession, *, last: bool = False) -> str:
         """`taken`, `identical`, `postponed`, `dropped` or `waiting` (see the module docstring); `settled` when the
-        request was taken or dropped while this take waited (`round` and `flush_vm` may list the same session)."""
+        request was taken or dropped while this take waited (`round` and `flush_vm` may list the same session). A
+        request that failed while this take waited is not tried before its next time, unless this is its `last` chance
+        (`flush_vm`)."""
         async with self.env.session_lock(due.session_id):
-            # the request as it is now, under the lock and right before the export: a request marked since `due` was
-            # listed is coalesced into this take (the export holds it), not left due for a second export
-            async with self.env.sessions.transaction() as conn:
-                fresh = await store.current(conn, due.session_id)
-            if fresh is None:
-                return "settled"
+            fresh = await self._as_now(due, last=last)
+            if isinstance(fresh, str):
+                return fresh
             due = fresh
             try:
                 stored = await self._checkpoint(due)
@@ -330,6 +331,17 @@ class Checkpointer:
             return "identical"
         self.env.upload_wake.set()
         return "taken"
+
+    async def _as_now(self, due: DueSession, *, last: bool) -> DueSession | str:
+        """The request as it is now, under the lock and right before the export: a request marked since `due` was listed
+        is coalesced into this take (the export holds it), not left due for a second export. `settled` or `postponed`
+        when nothing is to be taken now (`take`)."""
+        async with self.env.sessions.transaction() as conn:
+            fresh = await store.current(conn, due.session_id)
+            waits = not last and await store.postponed(conn, due.session_id, self.env.now())
+        if fresh is None:
+            return "settled"
+        return "postponed" if waits else fresh
 
     async def _checkpoint(self, due: DueSession) -> StoredObject | None:
         """The new object, None for an unchanged archive; `_Stop` when no checkpoint is taken now."""
@@ -666,22 +678,22 @@ class Checkpointer:
         self.env.line(f"checkpoint_postponed session_id={due.session_id} {why}")
         return "postponed"
 
-    async def _take_safely(self, item: DueSession) -> str:
+    async def _take_safely(self, item: DueSession, *, last: bool = False) -> str:
         try:
-            return await self.take(item)
+            return await self.take(item, last=last)
         except Exception as exc:
             self.env.line(f"checkpoint_error session_id={item.session_id} error={type(exc).__name__}")
             with contextlib.suppress(Exception):
                 await self._postpone(item, "error")
             return "error"
 
-    async def take_all(self, dues: list[DueSession]) -> list[str]:
-        """Take the checkpoints, at most `EXPORTS_AT_ONCE` at the same time; their results in order."""
+    async def take_all(self, dues: list[DueSession], *, last: bool = False) -> list[str]:
+        """Take the checkpoints, at most `EXPORTS_AT_ONCE` at the same time; their results in order (`last`: `take`)."""
         gate = asyncio.Semaphore(EXPORTS_AT_ONCE)
 
         async def one(item: DueSession) -> str:
             async with gate:
-                return await self._take_safely(item)
+                return await self._take_safely(item, last=last)
 
         return list(await asyncio.gather(*(one(item) for item in dues)))
 
@@ -694,7 +706,7 @@ class Checkpointer:
         async with env.sessions.transaction() as conn:
             await store.mark_vm_due(conn, vm_id, env.now())
             dues = await store.due_on_vm(conn, vm_id)
-        results = await self.take_all(dues)
+        results = await self.take_all(dues, last=True)
         env.line(f"vm_flushed vm_id={vm_id} checkpoints={len(dues)}")
         return results
 

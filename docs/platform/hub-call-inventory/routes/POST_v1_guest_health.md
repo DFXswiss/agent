@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/guest/health` | anon | plain | partly measured [P-PR2817](../P-PR2817.md) |
+| POST | `/v1/guest/health` | anon | plain | holds [M-PR2885](../M-PR2885.md) |

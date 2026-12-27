@@ -39,6 +39,9 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await freshUser(page, baseURL!);
   await settings(page);
   await expect(page.getByTestId('model.access.auto')).toBeChecked();
+  await page.getByTestId('model.access.info').click();
+  await expect(page.getByTestId('model.access.info.text')).toContainText('else the DFX platform');
+  await page.getByTestId('model.access.info.close').click();
   await expect(page.getByTestId('model.platform-note')).toContainText('only on DFX execution devices');
   // automatic: no model is allowed for every access kind of the example catalog
   await expect(page.getByTestId('model.model.none')).toBeVisible();
@@ -51,7 +54,7 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   await pick(page, 'model.model', 'claude-sonnet-5-5');
   // the subagents' model (ADR-1032): directly under the main agent's, "Like the main agent" by default, the same list
   await expect(page.getByLabel('Main agent')).toHaveValue('claude-sonnet-5-5');
-  const subagents = page.getByLabel('Subagents');
+  const subagents = page.getByLabel('Subagents', { exact: true });
   await expect(subagents).toHaveValue('Like the main agent');
   const offered = async (testId: string): Promise<string[]> => {
     await page.getByTestId(testId).click();
@@ -60,9 +63,11 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
     return names;
   };
   expect(await offered('model.subagents')).toEqual(['Like the main agent', ...(await offered('model.model')).slice(1)]);
-  await expect(page.getByTestId('model.subagents.hint')).toHaveText(
+  await page.getByTestId('model.subagents.info').click();
+  await expect(page.getByTestId('model.subagents.info.text')).toHaveText(
     'Applies to every subagent for which the main agent names no model of its own at the start.',
   );
+  await page.getByTestId('model.subagents.info.close').click();
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
   await settings(page);
