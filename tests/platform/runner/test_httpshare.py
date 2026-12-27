@@ -13,6 +13,7 @@ import time
 import tomllib
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,13 +22,18 @@ import certifi
 import httpx
 import pytest
 
-from agent_runner import httpshare
+from agent_runner import bulkio, httpshare
 from agent_runner.dfxdebug import client as dfxdebug_client
 from agent_runner.dfxdebug.access import SignIn
+from agent_runner.github import a38, access, ops, pull_text, watch
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.guestlink.client import GuestClient
+from agent_runner.loki import executors as loki
+from agent_runner.operations import pipeline, records
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orchestrator.journal import Relay, forward
 from agent_runner.quota import reader
+from agent_runner.sync.http import HubTransportError
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -147,9 +153,9 @@ class Body(httpx.AsyncByteStream, httpx.SyncByteStream):
 def answer(request: httpx.Request) -> httpx.Response:
     """The answer the path of `request` asks for."""
     path = request.url.path
-    return httpx.Response(
-        422 if path == "/refused" else 200, stream=Body(fails=path == "/broken", hangs=path == "/hangs")
-    )
+    status = {"/refused": 422, "/repos/o/closed": 403}.get(path, 200)
+    headers = {"x-github-sso": "required"} if status == 403 else {}  # the runner answers it with a next step of its own
+    return httpx.Response(status, headers=headers, stream=Body(fails=path == "/broken", hangs=path == "/hangs"))
 
 
 def stream_of(response: httpx.Response) -> httpx.AsyncByteStream:
@@ -272,6 +278,265 @@ def test_a_refused_github_download_leaves_nothing(download: str) -> None:
         await client.aclose()
 
     asyncio.run(body())
+
+
+@pytest.mark.parametrize("path", ["/refused", "/repos/o/closed"])
+def test_a_refused_operation_leaves_nothing(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The executor's own failure keeps GitHub's as its context, with the frames that hold both bodies: a name of it in
+    the frame of the executor or of the pipeline that called it would keep them all."""
+    client = GitHubClient(
+        api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+        gate=RateGate(), transport=httpx.MockTransport(answer),
+    )  # fmt: skip
+
+    @contextlib.asynccontextmanager
+    async def opened(*_args: object) -> AsyncIterator[GitHubClient]:
+        yield client
+
+    async def write(_ctx: object, github: GitHubClient) -> dict[str, Any]:
+        await github.request("POST", path, body={"content": "sent"})
+        raise AssertionError("the refusal passed")
+
+    async def stored(*_args: object, **_fields: object) -> None: ...
+
+    monkeypatch.setattr(ops, "data_client", opened)
+    monkeypatch.setattr(records, "update", stored)
+    context = SimpleNamespace(log=SimpleNamespace(write=lambda _line: None))
+    env = SimpleNamespace(context=context, transaction=contextlib.nullcontext)
+    op: Any = SimpleNamespace(id="o1", type="github.comment", session_id="s1", params={"repo": "o/closed"}, checked={})
+    owner: Any = SimpleNamespace(env=env, line=lambda _line: None)
+    session: Any = SimpleNamespace(id="s1")
+    run = ops.executor(write)
+
+    async def call() -> None:
+        result, failure = await pipeline.Pipeline._attempts(owner, op, session, run)
+        assert result is None
+        assert failure is not None
+        assert not failure.retryable
+
+    async def body() -> None:
+        await call()
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call()
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_refused_read_of_a_precheck_leaves_nothing() -> None:
+    async def call(client: GitHubClient) -> None:
+        with contextlib.suppress(CheckFailed):
+            await access.repository(client, "o/closed")
+            raise AssertionError("the refusal passed")
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        await call(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_log_query_answered_after_an_unreached_hub_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loki, "ASK_SECONDS", 0)
+    asked = 0
+
+    async def request(*_args: object) -> dict[str, Any]:
+        nonlocal asked
+        asked += 1
+        sent = httpx.Request("POST", "https://hub.example/")
+        if asked % 2:
+            raise HubTransportError(f"{sent.method} broken off")
+        return {"outcome": "ok"}
+
+    async def body() -> None:
+        sync = SimpleNamespace(client=SimpleNamespace(request=request))
+        with nothing_kept():
+            for _ in range(CALLS):
+                assert await loki._asked_again(sync, {}) == {"outcome": "ok"}
+        assert asked == 2 * CALLS
+
+    asyncio.run(body())
+
+
+@pytest.mark.parametrize("path", ["/refused", "/broken"])
+def test_a_refused_read_of_a_rule_leaves_nothing(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = 0
+
+    async def read(client: GitHubClient, _repo: str, _ref: str) -> tuple[Any, str]:
+        nonlocal reads
+        reads += 1
+        await asyncio.sleep(0)  # the other rounds start and wait for this read
+        await client.request("GET", path)
+        raise AssertionError("the refusal passed")
+
+    monkeypatch.setattr(pull_text, "rule_with_digest", read)
+    kept: Any = SimpleNamespace(rules={}, rules_asked=set())
+
+    async def call(client: GitHubClient) -> None:
+        before = reads
+        rounds = [watch._rule_of(kept, client, "o/r", "develop", "tip") for _ in range(3)]
+        kinds = {type(answer) for answer in await asyncio.gather(*rounds, return_exceptions=True)}
+        assert kinds == {GitHubError}
+        assert reads == before + 1  # one round read, two waited
+        await asyncio.sleep(0.001)  # the loop ends the futures of the rounds
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        await call(client)
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_failed_read_of_the_guard_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard's code runs in a thread and gets GitHub's failure as `Transient`, whose failure is raised again."""
+    monkeypatch.setattr(a38, "check_comment", lambda api, **_named: api.request("GET", "/broken"))
+    ctx: Any = SimpleNamespace(operation=SimpleNamespace(id="o1", created_at=datetime.now(UTC)))
+
+    async def call(client: GitHubClient) -> None:
+        with contextlib.suppress(GitHubError):
+            await a38.check(ctx, client, "o/r", 1, "text")
+            raise AssertionError("the failure passed")
+
+    async def body() -> None:
+        client = GitHubClient(
+            api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
+            gate=RateGate(), transport=httpx.MockTransport(answer),
+        )  # fmt: skip
+        client.bot_id = 1
+        await call(client)
+        await asyncio.sleep(0.01)  # the thread lets its last work go, here and below
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call(client)
+            await asyncio.sleep(0.01)
+        await client.aclose()
+
+    asyncio.run(body())
+
+
+def test_a_failed_file_work_leaves_nothing() -> None:
+    def work(_sent: httpx.Request) -> None:
+        raise OSError("disk full")
+
+    async def call() -> None:
+        with contextlib.suppress(OSError):
+            await bulkio.run(work, httpx.Request("POST", "https://x.example/", content=b"sent"))
+            raise AssertionError("the failure passed")
+
+    async def body() -> None:
+        await call()
+        await asyncio.sleep(0.01)  # the thread lets its last work go, here and below
+        with nothing_kept():
+            for _ in range(CALLS):
+                await call()
+            await asyncio.sleep(0.01)
+
+    asyncio.run(body())
+
+
+def may_be(value: ast.expr | None) -> set[str]:
+    """The names whose object `value` may be itself."""
+    if isinstance(value, ast.IfExp):
+        return may_be(value.body) | may_be(value.orelse)
+    if isinstance(value, ast.BoolOp):
+        return {name for part in value.values for name in may_be(part)}
+    return {value.id} if isinstance(value, ast.Name) else set()
+
+
+def kept_names(source: str) -> list[int]:
+    """The lines of `source` that keep a failure in the function's frame: they raise one the function named by an
+    assignment, or give the one of an `except` clause a second name or a future, and no `finally` around a `raise`
+    drops the name; or they raise a failure another one still holds. The name of an `except` clause Python drops
+    itself."""
+    found: list[int] = []
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        nodes = list(ast.walk(function))
+        named = {
+            name.id
+            for node in nodes
+            if isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr)
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+            for name in ast.walk(target)
+            if isinstance(name, ast.Name)
+        }
+        dropped = {
+            (inner, target.id)
+            for node in nodes
+            if isinstance(node, ast.Try)
+            for last in node.finalbody
+            if isinstance(last, ast.Delete)
+            for target in last.targets
+            if isinstance(target, ast.Name)
+            for statement in node.body
+            for inner in ast.walk(statement)
+        }
+        found += [
+            node.lineno
+            for node in nodes
+            if isinstance(node, ast.Raise)
+            and isinstance(node.exc, ast.Name)
+            and node.exc.id in named
+            and (node, node.exc.id) not in dropped
+        ]
+        gone = {name for _, name in dropped}
+        for handler in nodes:
+            if not isinstance(handler, ast.ExceptHandler) or handler.name is None:
+                continue
+            for node in ast.walk(handler):
+                holders: list[ast.expr] = []
+                if isinstance(node, ast.Assign) and handler.name in may_be(node.value):
+                    holders = node.targets
+                elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and handler.name in may_be(node.value):
+                    holders = [node.target]
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                    given = node.func.attr == "set_exception" and handler.name in may_be(node.args[0])
+                    holders = [node.func.value] if given else []
+                found += [item.lineno for item in holders if isinstance(item, ast.Name) and item.id not in gone]
+                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Attribute):
+                    found += [node.lineno] if may_be(node.exc.value) == {handler.name} else []
+    return found
+
+
+@pytest.mark.parametrize(
+    "package", ["cfpages", "ci", "dfxdebug", "github", "loki", "mail", "operations", "telegram", "vaultuse"]
+)
+def test_no_module_that_calls_out_keeps_the_name_of_a_failure(package: str) -> None:
+    kept_one = "def f():\n    code, e = 1, E()\n    raise e\n"
+    typed = "def f():\n    e: E = E()\n    raise e\n"
+    inline = "def f():\n    if e := g():\n        raise e\n"
+    saved = "def f():\n    try:\n        g()\n    except E as e:\n        last = e\n"
+    chosen = saved.replace("last = e", "last = e if e.x else E()")
+    given = saved.replace("last = e", "future.set_exception(e)")
+    inner = saved.replace("last = e", "raise e.error from None")
+    dropped = "def f():\n    e = E()\n    try:\n        raise e\n    finally:\n        del e\n"
+    caught = "def f():\n    try:\n        g()\n    except E as e:\n        raise e\n"
+    assert [kept_names(source) for source in (kept_one, typed, inline)] == [[3], [3], [3]]
+    assert [kept_names(source) for source in (saved, chosen, given, inner)] == [[5], [5], [5], [5]]
+    assert [kept_names(source) for source in (dropped, caught)] == [[], []]
+    folder = ROOT / "src" / "agent_runner" / package
+    found = {
+        f"{path.relative_to(folder)}:{line}"
+        for path in folder.rglob("*.py")
+        for line in kept_names(path.read_text(encoding="utf-8"))
+    }
+    assert found == set(), "`try: raise <name>` with `finally: del <name>`: its traceback holds the frame (HOT-63)"
 
 
 def test_a_guest_call_leaves_nothing_over_its_socket() -> None:

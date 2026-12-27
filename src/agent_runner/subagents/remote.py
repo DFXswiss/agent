@@ -17,7 +17,8 @@ never stop, suspend, read or report it.
   device state); then it counts as handed over and the result is `{session_id, instruction_id}` - once. When the
   child's device refuses it (step `refused` with its code, listed in `remote_children[].refused`), the operation fails
   with that code and the text of a refusal of a local child (`REFUSED` of `texts`, shared with `turns`); a child that
-  ended meanwhile fails it `not_found`.
+  ended meanwhile fails it `not_found`. After a restart of the daemon it goes on in the same way (`resumed`), once the
+  first device state arrived.
 - `subagent.stop` (`stop`): routed the same way; the hub stops the child; the result is `{session_id, state}` once the
   hub lists it `stopping` or ended.
 - The state of each child comes from `remote_children` (`reconcile`); a child no longer listed is ended (`stopped`: the
@@ -618,8 +619,11 @@ class Remote:
     def line(self, text: str) -> None:
         self.c.line(f"remote {text}")
 
-    def _require_move(self) -> None:
-        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`."""
+    async def _require_move(self) -> None:
+        """An instruction or stop of a parent here to its child elsewhere needs a hub that takes `child_prompt`. A
+        daemon that just started has no device state yet and cannot tell: it waits for the first one (PR 3021)."""
+        while self.env.desired is None:
+            await self.c.sleep(self.wait_s)
         if not moving(self.env.desired):
             raise OperationFailed("upstream_error", message=NO_MOVE)
 
@@ -685,10 +689,19 @@ class Remote:
         return found
 
     async def instruct(self, ctx: OperationContext, child: RemoteChild, prompt: str) -> dict[str, Any]:
-        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params."""
+        """`subagent.instruct` of a remote child (module docstring); `prompt` travels in the operation's params. One
+        recorded before a restart of the daemon (`resumed`) passed the check of its child then: the hub's listing
+        answers it, also for a child that ended since, and the hub keeps a repeated step `routed` once (PR 3021)."""
         op = ctx.operation
-        self._own(child, ctx.session)
-        self._require_move()
+        recorded = None
+        if ctx.resumed:
+            async with store_session(self.env.db) as conn:
+                recorded = await instructions.get(conn, op.id)
+        if recorded is not None and recorded.delivered_at is not None:
+            return {"session_id": child.session_id, "instruction_id": op.id}
+        if recorded is None:
+            self._own(child, ctx.session)
+        await self._require_move()
         async with self.env.transaction() as conn:
             await instructions.add(
                 conn,
@@ -721,7 +734,7 @@ class Remote:
             return {"session_id": child.session_id, "state": child.state}
         if child.parent_id != ctx.session.id or child.task_id != ctx.session.task_id:
             raise OperationFailed("not_found", message=NOT_CHILD)
-        self._require_move()
+        await self._require_move()
         await self._route(ctx.operation.id, child.session_id, ROUTED)
         while (found := await self._current(child.session_id)).state not in ENDING:
             await self.c.sleep(self.wait_s)
