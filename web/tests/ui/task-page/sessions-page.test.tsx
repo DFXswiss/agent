@@ -79,6 +79,18 @@ describe('the full list of the sessions of a task', () => {
     expect(within(sheet).getByTestId('sessions.started-count')).toHaveAttribute('data-count', '1');
   });
 
+  it('shows only what one session started and leads back to it', async () => {
+    const t = await world();
+    t.client.on(SESSIONS, () => ({ sessions: [listed(t, 1)], next_before: null, total: 1 }));
+    show(t, '?parent=s-0');
+    await waitFor(() => expect(nodes()).toHaveLength(1));
+    expect(t.client.of(SESSIONS)[0]!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=100&parent=s-0`);
+    expect(screen.getByTestId('task.sessions.page.title')).toHaveTextContent(
+      'Sessions one session of #7 Own task started',
+    );
+    expect(screen.getByTestId('task.sessions.page.back')).toHaveAttribute('href', `/o/${t.org}/s/s-0?tab=children`);
+  });
+
   it('says a failed first read instead of the list, then that there is none', async () => {
     const t = await world();
     let fail = true;

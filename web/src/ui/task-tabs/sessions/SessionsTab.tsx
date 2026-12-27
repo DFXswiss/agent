@@ -440,12 +440,14 @@ const LIVE = {
   order: newestFirst,
 };
 
-/** The newest sessions of a task with what their rows show, `limit` per page of the hub; `current` is marked. */
+/** The newest sessions of a task with what their rows show, `limit` per page of the hub; `current` is marked, `parent`
+ *  leaves only the ones that session started itself. */
 export function useSessionItems(
   orgId: string,
   taskId: string,
   limit: number,
   current: string | null = null,
+  parent: string | null = null,
 ): { readonly live: LiveList<SessionRow, SessionEntry>; readonly items: readonly SessionItem[] } {
   const { app } = useAppEnv();
   const own = useStore(
@@ -465,16 +467,22 @@ export function useSessionItems(
   useEffect(() => {
     if (wg !== null) pullOnce(app.tasks, orgId, wg, { kinds: OPERATION_KINDS, task: taskId }).catch(() => 0);
   }, [app, orgId, wg, taskId]);
-  const stored = useMemo(() => Object.values(own.sessions).sort((a, b) => newestFirst(a.row, b.row)), [own.sessions]);
+  const stored = useMemo(
+    () =>
+      Object.values(own.sessions)
+        .filter((entry) => parent === null || sessionMeta(entry).parent === parent)
+        .sort((a, b) => newestFirst(a.row, b.row)),
+    [own.sessions, parent],
+  );
   // the hub's number of sessions each one started, kept over the pages read
   const [started, setStarted] = useState<ReadonlyMap<string, number>>(new Map());
   const read = useCallback(
     async (before: string | null) => {
-      const page = await loadTaskSessions(app.tasks, taskId, limit, before);
-      setStarted((before) => new Map([...before, ...page.started]));
+      const page = await loadTaskSessions(app.tasks, taskId, limit, before, parent);
+      setStarted((known) => new Map([...known, ...page.started]));
       return page;
     },
-    [app, taskId, limit],
+    [app, taskId, limit, parent],
   );
   const live = useLiveList(read, stored, LIVE);
   const { shown } = live;

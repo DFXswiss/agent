@@ -108,6 +108,8 @@
   "sessions.failed": "The sessions could not be read: {reason}",
   "sessions.loading": "Loading the sessions …",
   "sessions.page.title": "Sessions of {task}",
+  "sessions.page.children": "Sessions one session of {task} started",
+  "sessions.page.back": "Back to the session",
   "sessions.page.search": "Search the sessions",
   "sessions.empty": "No sessions yet.",
   "sessions.main": "Main session",

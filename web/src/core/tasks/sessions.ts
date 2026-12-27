@@ -33,14 +33,16 @@ const isCount = (value: unknown): value is number => Number.isSafeInteger(value)
 const isListed = (value: unknown): value is Listed =>
   isRecord(value) && isSessionRow(value.session) && isCount(value.children);
 
-/** One page of the task's sessions (older than `before`). */
+/** One page of the task's sessions (older than `before`); with `parent` only the ones that session started itself. */
 export async function loadTaskSessions(
   context: TasksContext,
   task: string,
   limit: number,
   before: string | null = null,
+  parent: string | null = null,
 ): Promise<SessionsPage> {
   const params = new URLSearchParams({ limit: String(limit) });
+  if (parent !== null) params.set('parent', parent);
   if (before !== null) params.set('before', before);
   const generation = context.store.generation;
   const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/sessions?${params}`);

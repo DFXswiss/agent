@@ -3461,6 +3461,7 @@ The Browser tab of the session detail (§5.5) shows:
 
 
 - Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44).
+  Children shows the ten newest sessions this session started itself (`GET /v1/tasks/{task}/sessions?parent=<session>&limit=10`), each with how many it started in turn, and "Show all {n}" with the hub's `total` leads to the list page of the task's sessions with only these (`?parent=<session>`, §5.3).
   The Terminal
   tab of a recorded terminal is gone with [E-46](../KONZEPT.md#e-46) (the session view shows the text log); the
   description below is kept as it was built, and its read-only rules (no input, the label) are removed by

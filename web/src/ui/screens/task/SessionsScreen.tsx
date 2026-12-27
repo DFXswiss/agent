@@ -1,9 +1,10 @@
 // The full list of the sessions of a task (06-web.md section 5.3; calm pages C4): route `/o/:org/t/:task/sessions`, the
 // sub-page of the task page, whose tab "Sessions" shows the ten newest and "Show all {n}" to here, as does the card
-// "Sessions" of a session's page, whose session is then marked (`?session=<id>`). Every session newest first, read in
-// pages of 100 as the list is scrolled, new ones live, each in the columns of the tab's table (Session, Id, Model,
-// Started, Status, the row menu). A failed read of a further page is said above the list with "Read again", a failed
-// first read instead of the list.
+// "Sessions" of a session's page, whose session is then marked (`?session=<id>`), and its tab "Children", whose link
+// leaves only the sessions that session started itself (`?parent=<id>`). Every session newest first, read in pages of
+// 100 as the list is scrolled, new ones live, each in the columns of the tab's table (Session, Id, Model, Started,
+// Status, the row menu). A failed read of a further page is said above the list with "Read again", a failed first read
+// instead of the list.
 import { createContext, useContext } from 'react';
 import { useLocation } from 'react-router-dom';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -80,19 +81,22 @@ function Head() {
 function SessionsPage({ row }: { readonly row: TaskRow }) {
   const { t } = useI18n();
   const task = useTaskWords(row);
-  const current = new URLSearchParams(useLocation().search).get('session');
-  const { live, items } = useSessionItems(row.org_id, row.task_id, SESSIONS_READ, current);
+  const query = new URLSearchParams(useLocation().search);
+  const parent = query.get('parent');
+  const { live, items } = useSessionItems(row.org_id, row.task_id, SESSIONS_READ, query.get('session'), parent);
+  const own = `/o/${encodeURIComponent(row.org_id)}`;
   const { rows, sheet } = useSessionRows(items);
   const { list, again } = live;
   const failedFirst = list.rows === null && list.code !== null;
   return (
     <RowsContext.Provider value={rows}>
       <FullListPage<SessionItem>
-        title={t('task.sessions.page.title', { task })}
-        back={{
-          to: `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=sessions`,
-          label: t('watching.page.back'),
-        }}
+        title={t(parent === null ? 'task.sessions.page.title' : 'task.sessions.page.children', { task })}
+        back={
+          parent === null
+            ? { to: `${own}/t/${encodeURIComponent(row.task_id)}?tab=sessions`, label: t('watching.page.back') }
+            : { to: `${own}/s/${encodeURIComponent(parent)}?tab=children`, label: t('task.sessions.page.back') }
+        }
         searchLabel={t('task.sessions.page.search')}
         searchPlaceholder={t('task.sessions.page.search')}
         listId="task.sessions"
