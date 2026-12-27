@@ -1,0 +1,28 @@
+{
+  "since": "2026-12-11T12:00:00.000Z",
+  "until": "2026-12-12T12:00:00.000Z",
+  "minute": 0,
+  "total": null,
+  "hours": [
+    {
+      "start": "2026-12-12T09:00:00.000Z",
+      "tokens": 1000
+    },
+    {
+      "start": "2026-12-12T10:00:00.000Z",
+      "tokens": 0
+    },
+    {
+      "start": "2026-12-12T11:00:00.000Z",
+      "tokens": 600
+    }
+  ],
+  "people": null,
+  "categories": null,
+  "people_rest": null,
+  "categories_rest": null,
+  "order": {
+    "id": "d29ya3NwYWNlLW9yZGVyLg",
+    "state": "waiting"
+  }
+}
