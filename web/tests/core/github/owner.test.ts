@@ -1,10 +1,10 @@
 // The two reads of a GitHub owner's overview page (ADR-2895, `core/github/owner.ts`): every field of an answer, the
 // organizations asked and what of them is shown, the query, and a refused answer out of form.
 import { describe, expect, it } from 'vitest';
-import { entryParams, findOwner, loadEntries, loadOwner, OwnerError } from '../../../src/core/github/owner';
+import { entryParams, loadEntries, loadOwner, OwnerError, readOwner } from '../../../src/core/github/owner';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { taskWorld } from '../tasks/world';
-import { counts, entries, entry, file, type Json, page, repo } from './answers';
+import { counts, entries, entry, file, type Json, NOW, page, repo } from './answers';
 
 const OTHER = '0190f000-0000-7000-8000-00000000cafe';
 
@@ -48,7 +48,7 @@ describe('the page', () => {
     expect(found.repos[0]).toMatchObject({
       private: null,
       pulls: null,
-      branches: [{ name: 'develop', ci: 'success' }],
+      branches: [{ name: 'develop', ci: 'success', readAt: NOW }],
     });
     expect(found.repos[0]!.releases[0]!.holds).toEqual(holds);
     expect(found.repos[0]!.lists.staging['response-times']).toMatchObject({ state: 'current', counts: counts() });
@@ -65,9 +65,9 @@ describe('the page', () => {
         throw new HubError('unavailable', 503);
       })
       .on(`GET /v1/orgs/${t.org}/github/invented`, () => page());
-    const found = await findOwner(t.context, [OTHER, third, t.org], 'invented');
-    expect(found.pages.map((item) => item.org)).toEqual([t.org]);
-    expect(found.failed).toEqual([{ org: third, code: 'unavailable' }]);
+    expect(await readOwner(t.context, OTHER, 'invented')).toEqual({ page: null });
+    expect(await readOwner(t.context, third, 'invented')).toEqual({ code: 'unavailable' });
+    expect(await readOwner(t.context, t.org, 'invented')).toMatchObject({ page: { org: t.org } });
   });
 
   it.each<[string, Json]>([

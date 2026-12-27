@@ -20,7 +20,18 @@ from agent_runner.crypto.kdf import LABEL_CREDENTIAL_SIG, SALT_BYTES, credential
 VERSION = 1
 ALG = "A256GCM-HKDF"
 HEADER_KEYS = frozenset({"v", "alg", "id", "owner", "kind", "version", "epoch", "author", "ts", "salt", "nonce"})
-KINDS = frozenset(
+ORCHESTRATOR_KINDS = frozenset(
+    {
+        "orchestrator_mission",
+        "orchestrator_repositories",
+        "orchestrator_instructions",
+        "orchestrator_state",
+    }
+)
+"""The four documents of the mission of a user's orchestrators, records of the user's own words that every
+orchestrator of the user shares (04-crypto.md section 4.4). No device reads or caches them and no session of a task
+does: only the user, the user's own agents and the user's hosted orchestrator."""
+KINDS = ORCHESTRATOR_KINDS | frozenset(
     {
         "github",
         "anthropic_api_key",

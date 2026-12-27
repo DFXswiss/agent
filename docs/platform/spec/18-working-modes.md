@@ -8,7 +8,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 - `contracts/modes/INDEX.json` lists the modes in order, one data file each (`contracts/modes/<name>.json`), every
   entry valid against `contracts/modes/mode.json#/$defs/mode`: `name` (stable identifier), `version`, `title` and
-  `summary` (de, en), `brief` (the heading `Working mode: <name>` of its section in `images/harness/RULES.md`),
+  `summary` (de, en), `brief` (`Working mode: <name>`, the name of its rules in the line of section 5),
   `operations`, `drivers`, `settings` (a JSON schema; catalogue v1 admits only the empty closed object), `needs`
   (`modes`, `prerequisites` of [15-prerequisites.md](15-prerequisites.md)), `accesses` (D1–D9 of ADR-098 §7),
   `passes_on` (a session of a task with the mode may pass it on to the tasks it creates), `test`.
@@ -118,9 +118,9 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 
 ## 5. Brief
 
-- `images/harness/RULES.md` has the section "Working modes" (how a mode is chosen, quoted, refused and switched off)
-  and one section per catalogue entry ("Working mode: test", "Working mode: auto_merge"); a test checks every entry
-  has its section.
+- `images/harness/RULES.md` has the section "Working modes", which maps every mode of the catalogue to its rules: the topics `mode-coordinator`, `mode-monitor` and, for `test`, `working-modes` of the reference (`05-runner.md` §8), and the section "Working mode: auto_merge"; a test checks every entry.
+  How a mode is chosen, quoted, refused and switched off says the topic `working-modes`.
+  The section of `auto_merge` names the topic `merge` (`images/harness/topics/merge.md`), which holds its rules.
 - The runner adds to the context block of a session start the line "Working modes of this task: …" naming the
   sections (request amender `modes.brief`).
   Without a mode nothing is added.

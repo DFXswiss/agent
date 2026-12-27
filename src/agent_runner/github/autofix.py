@@ -46,9 +46,10 @@ from agent_runner.errors import RunnerError
 from agent_runner.github import events, fix_instruction
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.rules import branch_valid
+from agent_runner.orchestrator import gate
 from agent_runner.prompts import speaker
 from agent_runner.prompts.deliver import deliverer_for
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import session_event
@@ -281,7 +282,8 @@ async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None
             current = await records.get(conn, session_id)
         if current is None or current.state not in HELD | ACTIVE:
             return None
-        if current.state == "suspended" and await deliverer.resumer.resume(current) != RESUMED:
+        # a prompt of the platform: a resumed session whose agent does not take it is `idle`, never left `resuming`
+        if current.state == "suspended" and await deliverer.resumer.wake(current, reason=PLATFORM_WAKE) != RESUMED:
             return None
         async with env.transaction() as conn:
             current = await records.get(conn, session_id)
@@ -296,7 +298,9 @@ async def _hand(deliverer: Any, order: Order, *, first_time: bool) -> str | None
             return REUSED
         try:
             async with await env.client(vm) as guest:
-                line = speaker.platform_line(LINE, order.text)
+                own = speaker.platform_line(LINE, order.text)
+                # held like every prompt while a hosted orchestrator's tools are not back in its VM: a later round
+                line = await gate.passed(env, session_id, vm.id, order.prompt_id, own, limit=speaker.MAX_LENGTH)
                 await guest.register_prompt(session_id, order.prompt_id, order.text, line, first=True)
         except GuestRefused as refused:
             code = UNSUPPORTED if speaker.refused_by_older_guest(refused) else str(refused.error)

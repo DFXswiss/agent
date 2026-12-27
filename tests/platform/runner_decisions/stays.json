@@ -289,7 +289,15 @@
     "agent_runner.workvm.tasks": {
       "DISK_INTERVAL": "WV-45",
       "HEALTH_INTERVAL": "WV-45",
-      "INTERVAL": "WV-45"
+      "INTERVAL": "WV-45",
+      "PROOF_INTERVAL": "WV-45"
+    },
+    "agent_runner.workvm.proof": {
+      "GONE_S": "WV-52",
+      "POLL_S": "WV-52",
+      "RETRY_S": "WV-52",
+      "SETTLE_S": "WV-52",
+      "WAIT_S": "WV-52"
     },
     "agent_runner.login.container": {
       "CONNECT_TIMEOUT_S": "MI-43",

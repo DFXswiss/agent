@@ -55,7 +55,8 @@
 // ever read: a task only by its ID (behind its copy control), beside the check names and work images the hub sends.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
-// a page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
+// a page is visible (`useFleet.ts`: an answer the hub is still building is no failure, one it marks outdated is read
+// again soon and shown as not live, `LiveLine.tsx`); values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
 // own cells. The groups and their counts, every share (CPU, memory, disk), the network rates and the summary are the
 // hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/monitoring';
@@ -66,7 +67,6 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
-import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
@@ -83,7 +83,6 @@ import {
   type HardwareTotal,
   type KnownNames,
   orgName,
-  readFleet,
   readRetired,
   type Retired,
   retireDevice,
@@ -158,9 +157,11 @@ import {
 } from './WorkStarts';
 import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
+import { LiveLine } from './LiveLine';
+import { POLL_MS, useFleet } from './useFleet';
 
-/** The overview is read again this often while the page is visible (the runners sample every 15 s). */
-export const POLL_MS = 15_000;
+/** The overview is read again this often while the page is visible (`useFleet.ts`). */
+export { POLL_MS };
 
 /** The VMs of one group shown at first – few, so a device whose groups need attention still fits the height of a
  *  calm page (ADR-796) –, added per move, and the most rendered (ADR-086 section 1). */
@@ -194,37 +195,6 @@ function useKnownNames(): { readonly orgs: readonly string[]; readonly names: Kn
   const orgs = useMemo(() => (key === '' ? [] : key.split(' ')), [key]);
   const select = useMemo(() => selectKnownNames(orgs), [orgs]);
   return { orgs, names: useStore(select, app.store) };
-}
-
-interface Loaded {
-  readonly fleet: Fleet | null;
-  readonly code: string | null;
-}
-
-/** The overview, read now and every `POLL_MS` while the page is visible. */
-function useFleet(enabled: boolean): Loaded {
-  const { app } = useAppEnv();
-  const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null });
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const load = () => {
-      if (document.visibilityState === 'hidden') return;
-      readFleet(app.client).then(
-        (next) => alive && setLoaded({ fleet: next, code: null }),
-        (failure: unknown) => alive && setLoaded((before) => ({ ...before, code: actionErrorCode(failure) })),
-      );
-    };
-    load();
-    const timer = setInterval(load, POLL_MS);
-    document.addEventListener('visibilitychange', load);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', load);
-    };
-  }, [app, enabled]);
-  return loaded;
 }
 
 /** What every page of the overview reads: the admin right (null while the platform log is not verified yet), the
@@ -267,9 +237,7 @@ function Status({ page }: { readonly page: FleetPage }) {
       {page.orgs.map((org) => (
         <NameSource key={org} org={org} />
       ))}
-      <p className="text-xs text-gray-600" data-testid="platform-fleet.live">
-        {t('platform-fleet.live', { seconds: String(POLL_MS / 1000) })}
-      </p>
+      <LiveLine fleet={fleet} />
       {code !== null && (
         <div
           role="alert"
@@ -513,9 +481,9 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
 function HostSource() {
   const { t } = useI18n();
   return (
-    <p className="text-sm text-gray-700" data-testid="platform-fleet.devices.source">
+    <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
-    </p>
+    </Info>
   );
 }
 
@@ -1268,7 +1236,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             label={t('platform-fleet.figure.vms')}
             value={counts.vms}
             hint={hints(
-              t('platform-fleet.figure.vms.hint'),
               // FLEET-ASSIGNMENT: the ready warm pool VMs of the online devices with a fresh report
               fleet.hardware_total?.pool_ready == null
                 ? null
@@ -1312,7 +1279,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
           hub's total is the tile "Devices". The filters stand in the card of the table they filter, below its head (a
           card of their own above it made the page higher than ADR-796 C2 allows) */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
+      <Card title={t('platform-fleet.devices')} info={<HostSource />} testId="platform-fleet.devices.section">
         <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
@@ -1416,9 +1383,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               {t('platform-fleet.filter.reset')}
             </button>
           )}
-        </div>
-        <div className="px-4 pb-2">
-          <HostSource />
         </div>
         <ResponsiveTable
           label={t('platform-fleet.devices')}
@@ -1745,6 +1709,7 @@ export function PlatformFleetAllScreen() {
   return (
     <FullListPage<DeviceItem>
       title={t('platform-fleet.all.title')}
+      info={<HostSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet"
       items={items}
@@ -1761,7 +1726,6 @@ export function PlatformFleetAllScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
-          {fleet !== null && <HostSource />}
         </>
       }
       empty={
@@ -1819,6 +1783,7 @@ export function PlatformFleetWorkStartsScreen() {
   return (
     <FullListPage<WorkStartsRow>
       title={t('platform-fleet.work-starts.title')}
+      info={<WorkStartsSource />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet.work-starts"
       items={rows}
@@ -1833,7 +1798,6 @@ export function PlatformFleetWorkStartsScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
-          {fleet !== null && <WorkStartsSource />}
           {fleet !== null && <Unreported view={view} />}
         </>
       }
@@ -2339,11 +2303,13 @@ function DeviceDetail({
           heading={2}
           attention={deviceNeedsAttention(device)}
           lockId={deviceSection(device.device_id, 'values')}
+          aside={
+            <Info topic={t('platform-fleet.device.values')} testId="platform-fleet.device.values.info">
+              {t('platform-fleet.host.note')}
+            </Info>
+          }
           testId="platform-fleet.device.values"
         >
-          <p className="text-sm text-gray-700" data-testid="platform-fleet.device.host-note">
-            {t('platform-fleet.host.note')}
-          </p>
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />

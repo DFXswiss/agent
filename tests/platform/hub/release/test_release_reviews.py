@@ -22,10 +22,12 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import features
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.handling import settings as handling_settings
 from agent_hub.release import review_close, review_page, review_runs
 from agent_hub.release.jobs import JOBS
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import (
@@ -403,20 +405,11 @@ def test_an_unfinished_review_is_never_passed_and_a_person_starts_it_again(
     page.desk.hub.clock.advance(1)
     second, again = page.start()
     assert page.runs() == [(task, RELEASE, HEAD, "ended", reason), (second, RELEASE, HEAD, "running", None)]
-    assert page.desk.task(task)["state"] == "closed"
+    assert closing(page) == ([] if reason == review_page.TASK_CLOSED else [task])
+    close_job(page)
+    assert (closing(page), page.desk.task(task)["state"]) == ([], "closed")
     page.result(again)
     assert page.shown()["state"] == "passed"
-
-
-class _Lost:
-    """A notification worker that stops before the work queued on it runs: the hub restarts right after the answer."""
-
-    def __init__(self) -> None:
-        self.queued = 0
-
-    def queue(self, work: Callable[[Any], None]) -> None:
-        del work
-        self.queued += 1
 
 
 def closing(page: Page) -> list[str]:
@@ -425,17 +418,20 @@ def closing(page: Page) -> list[str]:
     return [str(task) for (task,) in found]
 
 
-def test_a_replaced_review_is_over_with_the_answer_and_its_task_closes_after_it(
-    page: Page, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The start only ends the review: from its commit on the old session gives no result and takes no words. A hub
-    that stops before it closed the task finds it again with the job `release.review_close`, which closes it once."""
+def close_job(page: Page) -> object:
+    """One pass of the job `release.review_close`: how many tasks it closed."""
+    [job] = [item for item in JOBS if item.name == "release.review_close"]
+    return job.run(page.desk.hub.app.state.hub)
+
+
+def test_a_replaced_review_is_over_with_the_answer_and_the_job_closes_its_task(page: Page) -> None:
+    """The start only ends the review: from its commit on the old session gives no result and takes no words. Its mark
+    outlives a restart of the hub, and the job `release.review_close`, which runs at once after one, closes the task
+    once."""
     task, session = page.start()
     resting(page, task, session)
-    lost = _Lost()
-    monkeypatch.setattr(review_close, "worker", lost)
     second, _again = page.start()
-    assert (lost.queued, closing(page), page.desk.task(task)["state"]) == (1, [task], "idle")
+    assert (closing(page), page.desk.task(task)["state"]) == ([task], "idle")
     assert page.runs() == [(task, RELEASE, HEAD, "ended", "session_idle"), (second, RELEASE, HEAD, "running", None)]
     device = page.device(session)
     late = page.ops.request(session, "github.comment", device=device)
@@ -448,20 +444,55 @@ def test_a_replaced_review_is_over_with_the_answer_and_its_task_closes_after_it(
     assert error(page.desk.prompt(page.writer, task)) == running
     assert error(page.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={})) == running
 
-    [job] = [item for item in JOBS if item.name == "release.review_close"]
-    assert job.run(page.desk.hub.app.state.hub) == 1
+    assert close_job(page) == 1
     assert (closing(page), page.desk.task(task)["state"]) == ([], "closed")
     closes = [row[3] for row in audit_rows(page.desk, "task.close")]
     assert closes == [{"by": "hub"}]
-    assert job.run(page.desk.hub.app.state.hub) == 0
+    assert close_job(page) == 0
     assert len(audit_rows(page.desk, "task.close")) == 1
     assert page.runs()[1] == (second, RELEASE, HEAD, "running", None)
+
+
+def test_a_second_start_while_a_replaced_review_is_closing(page: Page) -> None:
+    """The mark of the replaced review holds nobody back: while the new one runs a second start is refused as always,
+    and once that one is unfinished as well, a person replaces it although the first task is still to be closed. The
+    job then closes both, and the running one goes on."""
+    first, session = page.start()
+    page.session_state(session, "failed")
+    page.desk.hub.clock.advance(1)
+    second, again = page.start()
+    assert closing(page) == [first]
+    assert page.refused(page.body(page.asked())) == conflict("exists")
+    page.session_state(again, "failed")
+    page.desk.hub.clock.advance(1)
+    third, last = page.start()
+    assert sorted(closing(page)) == sorted([first, second])
+    assert [row[3] for row in page.runs()] == ["ended", "ended", "running"]
+    assert close_job(page) == 2
+    assert closing(page) == []
+    assert [page.desk.task(task)["state"] for task in (first, second)] == ["closed", "closed"]
+    page.result(last)
+    assert (page.shown()["state"], page.shown()["task"]["id"]) == ("passed", third)
+
+
+def test_a_task_a_person_closed_meanwhile_only_loses_its_mark(page: Page) -> None:
+    """The job closes no task twice: neither one a person closed before it ran nor one another pass has done."""
+    task, session = page.start()
+    page.session_state(session, "failed")
+    page.desk.hub.clock.advance(1)
+    page.start()
+    closed(page, task, session)
+    before = len(audit_rows(page.desk, "task.close"))
+    assert (closing(page), close_job(page), closing(page)) == ([task], 1, [])
+    context, effects = page.desk.hub.app.state.hub, Effects()
+    with transaction(context.pool) as connection:
+        assert not review_close.close(connection, UUID(task), context.clock(), effects)
+    assert len(audit_rows(page.desk, "task.close")) == before
 
 
 def test_one_task_that_does_not_close_keeps_its_mark_and_stops_no_other(
     page: Page, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(review_close, "worker", _Lost())
     tasks = []
     for kind in (RELEASE, SECURITY):
         task, session = page.start(kind)
@@ -515,7 +546,8 @@ def test_two_starts_at_once_replace_an_unfinished_review_once(page: Page) -> Non
     assert sorted(status for status, _body in answers) == [200, 409]
     assert [body for status, body in answers if status == 409] == [conflict("exists")[1]]
     assert sorted(row[3] for row in page.runs()) == ["ended", "running"]
-    assert (closing(page), page.desk.task(task)["state"]) == ([], "closed")
+    assert (closing(page), close_job(page), closing(page)) == ([task], 1, [])
+    assert page.desk.task(task)["state"] == "closed"
     assert len(audit_rows(page.desk, "task.close")) == 1
 
 

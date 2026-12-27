@@ -20,6 +20,7 @@ from agent_runner.credentials import acting
 from agent_runner.errors import RunnerError
 from agent_runner.modes import drivers, state
 from agent_runner.modes.drivers import Budget, Current, Step, TestDriver
+from agent_runner.orchestrator import gate
 from agent_runner.pings.send import stable_ping_id
 from agent_runner.prompts import wake as prompts_wake
 from agent_runner.prompts.resume import RESUMED
@@ -344,6 +345,7 @@ def test_the_rate_budget_per_identity(store_dsn: str, rig_factory: Any, monkeypa
 class Env:
     def __init__(self, pool: AsyncConnectionPool[Any]) -> None:
         self.pool = pool
+        self.desired: dict[str, Any] = {}
         self.prompts: list[tuple[str, str, str]] = []
         self.speakers: list[str | None] = []  # the sender line of each prompt the guest took, beside `prompts`
         self.failure: Exception | None = None
@@ -445,6 +447,82 @@ def test_an_instruction_of_a_person_goes_before_the_wake(store_dsn: str, monkeyp
         assert await drivers.wake(None, MAIN, ref, CHOOSER)  # the instruction first, then the wake
         assert deliverer.advanced == [MAIN, MAIN, MAIN]
         assert [prompt_id for _sid, prompt_id, _text in env.prompts] == [stable_ping_id("mode.wake", ref)]
+
+    _run(store_dsn, body)
+
+
+def test_a_wake_waits_while_the_orchestrators_tools_are_not_back(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`orchestrator.gate`: nothing is bound and nothing handed over while the session's VM serves no orchestrator; the
+    next pass hands the same wake over once."""
+    ref = "0193000c-0000-7000-8000-000000000035"
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        asked: list[tuple[str, str | None]] = []
+        answers = [True, False]
+
+        async def holds(_env: Any, session_id: str, vm_id: str | None = None) -> bool:
+            asked.append((session_id, vm_id))
+            return answers.pop(0)
+
+        async def vm_running(_env: Any, _session: Any) -> Any:
+            return SimpleNamespace(id="vm-00000001")
+
+        monkeypatch.setattr(gate, "holds", holds)
+        monkeypatch.setattr(prompts_wake, "vm_running", vm_running)
+        monkeypatch.setattr(drivers, "deliverer_for", lambda _c: Deliverer(env))
+        async with pool.connection() as conn:
+            await session(conn)
+        assert not await drivers.wake(None, MAIN, ref, CHOOSER)
+        assert env.prompts == []
+        assert await drivers.wake(None, MAIN, ref, CHOOSER)
+        assert [prompt_id for _sid, prompt_id, _text in env.prompts] == [stable_ping_id("mode.wake", ref)]
+        assert asked == [(MAIN, "vm-00000001")] * 2
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize(("code", "handed"), [(gate.RESTORING, False), ("guest_unreachable", True)])
+def test_a_prompt_the_gate_refuses_after_its_binding_is_not_handed_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, code: str, handed: bool
+) -> None:
+    """The hold began after `deliver` asked for it: the gate's refusal sends nothing, so a bound continuation is
+    refused and tried again; a failure that leaves the guest's answer unknown still counts as handed over."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        bound: list[str] = []
+
+        async def bind(_conn: Any, vm_id: str) -> bool:
+            bound.append(vm_id)
+            return True
+
+        async def holds(*_args: Any) -> bool:
+            return False
+
+        async def passed(*_args: Any, **_limit: Any) -> str | None:
+            raise RunnerError(code)
+
+        async def current_guest(*_args: Any) -> bool:
+            return True
+
+        async def vm_running(_env: Any, _session: Any) -> Any:
+            return SimpleNamespace(id="vm-00000001")
+
+        monkeypatch.setattr(gate, "holds", holds)
+        monkeypatch.setattr(gate, "passed", passed)
+        monkeypatch.setattr(drivers, "current_guest", current_guest)
+        monkeypatch.setattr(prompts_wake, "vm_running", vm_running)
+        monkeypatch.setattr(drivers, "deliverer_for", lambda _c: Deliverer(env))
+        async with pool.connection() as conn:
+            await session(conn)
+        prompt_id = "0193000c-0000-7000-8000-000000000036"
+        line = "agent.dfx.swiss instruction from: the platform (not a person): test."
+        assert await drivers.deliver(None, MAIN, prompt_id, "Go on.", line=line, turn=3, bind=bind) is handed
+        assert bound == ["vm-00000001"]
+        assert env.prompts == []
 
     _run(store_dsn, body)
 

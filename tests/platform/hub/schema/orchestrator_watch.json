@@ -1,0 +1,29 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["task_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["event", "text"],
+    ["event_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["user_id", "task_id"],
+  "indexes": [
+    "(task_id, user_id) WHERE (ended_at IS NULL)",
+    "(user_id, event_at, task_id) WHERE ((ended_at IS NULL) AND (event_at IS NOT NULL))",
+    "(user_id, since DESC, task_id) WHERE (ended_at IS NULL)"
+  ],
+  "closed": [
+    ["event", ["idle", "question", "failed", "stopped"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the tasks the user's orchestrators watch (migration 20261226100731_orchestrator_claim_and_leads)",
+      "event: the newest event no pass has named yet (migration 20261226180220_orchestrator_passes)"
+    ],
+    "writer": [
+      "ended, never deleted (E-66, migration 20261226100731_orchestrator_claim_and_leads)"
+    ]
+  }
+}

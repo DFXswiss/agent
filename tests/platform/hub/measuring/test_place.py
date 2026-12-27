@@ -15,7 +15,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub import vm_size
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import disk
 from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -39,7 +41,7 @@ def scene(world: World, fleet: Fleet) -> Moves:
     scene = Moves(desk, fleet)
     desk.online(scene.short, ROOM)
     desk.online(scene.room, ROOM)
-    task, _session = scene.task(state="working")
+    task = working(scene)
     desk.execute(
         "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
         " features = array_append(coalesce(features, '{}'::text[]), %s)",
@@ -53,6 +55,15 @@ def scene(world: World, fleet: Fleet) -> Moves:
         scene.now(),
     )
     return scene
+
+
+def working(scene: Moves) -> Any:
+    """A task whose session runs since an hour: one placed just now would still wait for its VM and hold its room."""
+    task, _session = scene.task(state="working")
+    scene.desk.execute(
+        "UPDATE hub.session SET placed_at = %s WHERE task_id = %s", scene.now() - timedelta(hours=1), task
+    )
+    return task
 
 
 def written[T](scene: Moves, work: Callable[[store.Connection], T]) -> T:
@@ -191,6 +202,7 @@ def test_a_vm_that_measures_endpoints_is_alone_on_a_quiet_device(scene: Moves) -
     assert placed(scene) == 2 - len(held)  # beside no other measuring VM
     for device in (scene.short, scene.room):
         for job in listed(scene, device):
+            assert start(scene, device, job) is not None
             assert end(scene, device, job, rows=[line(UNIT), line(OTHER)])
     run_of(scene, vm(1, UNIT), name="invented-org/second")
     assert placed(scene) == 2  # the test first, then endpoints on the other device alone
@@ -200,6 +212,21 @@ def test_a_vm_that_measures_endpoints_is_alone_on_a_quiet_device(scene: Moves) -
 
 
 TIMES_OF_ANOTHER = store.Planned(rules.TIME, 2, 50, (("response-times", "GET /v1/tasks"),))
+
+
+def test_no_test_joins_a_vm_that_measures_endpoints(scene: Moves) -> None:
+    run_of(scene, TIMES)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    scene.desk.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id <> %s", place.FEATURE, device.id
+    )
+    run_of(scene, vm(1, UNIT), name="invented-org/second")
+    assert placed(scene) == 0
+    assert start(scene, device, job) is not None
+    assert end(scene, device, job)
+    assert placed(scene) == 1
+    assert [found["job_id"] == job["job_id"] for found in listed(scene, device)] == [False]
 
 
 def test_the_free_share_of_a_device_stays_free(scene: Moves) -> None:
@@ -229,8 +256,24 @@ def test_the_memory_of_a_vm_is_that_of_its_class(
 ) -> None:
     job = store.Job(UUID(uuid7()), UUID(uuid7()), UUID(uuid7()), rules.TEST, size[0], (), None)
     capacity = SimpleNamespace(vm_memory_budget_mib=budget, vm_memory_used_mib=used)
-    candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None)]
+    candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=disk.NONE)]
     assert place._admits(job, free, {}, {"a": size[1]})(candidates, {}) == (candidates if admitted else [])
+
+
+@pytest.mark.parametrize(
+    ("promised", "fresh", "admitted"), [(0, (), True), (1, (), False), (0, (4,), True), (1, (4,), False)]
+)
+def test_memory_promised_since_the_last_report_is_no_free_share(
+    promised: int, fresh: tuple[int, ...], admitted: bool
+) -> None:
+    budget = 98304
+    used = budget // 2 - vm_size.memory_mib(4, "M5", budget) * (1 + len(fresh))
+    capacity = SimpleNamespace(vm_memory_budget_mib=budget, vm_memory_used_mib=used)
+    job = store.Job(UUID(uuid7()), UUID(uuid7()), UUID(uuid7()), rules.TEST, 4, (), None)
+    hosted = {"a": place.Hosted((rules.TEST,) * len(fresh), fresh, fresh)}
+    reserved = disk.Reserved(work_memory_mib=promised)
+    candidates = [SimpleNamespace(device_id="a", capacity=capacity, load=None, reserved=reserved)]
+    assert place._admits(job, 50, hosted, {"a": "M5"})(candidates, {}) == (candidates if admitted else [])
 
 
 def test_at_most_one_device_is_taken_whole(scene: Moves) -> None:
@@ -238,6 +281,8 @@ def test_at_most_one_device_is_taken_whole(scene: Moves) -> None:
     assert placed(scene) == 1  # the small one; each device holds a VM
     for device in (scene.short, scene.room):
         for job in listed(scene, device):
+            assert not end(scene, device, job)  # it never started
+            assert start(scene, device, job) is not None
             assert end(scene, device, job)
         scene.desk.online(device, {**ROOM, "vm_memory_used_mib": 0})
     assert placed(scene) == 1
@@ -282,8 +327,9 @@ def test_refused_vms_without_a_device_cost_one_try(scene: Moves, monkeypatch: py
 def test_one_pass_places_a_bounded_number_and_the_next_one_goes_on(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The bound holds for the whole pass, also over VMs of two sizes, which `store.waiting` counts apart."""
     monkeypatch.setattr(place, "PER_PASS", 1)
-    run_of(scene, vm(4, UNIT), vm(4, OTHER))
+    run_of(scene, vm(4, UNIT), vm(2, OTHER))
     assert [placed(scene), placed(scene), placed(scene)] == [1, 1, 0]
 
 
@@ -362,7 +408,7 @@ def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
     run_of(scene, vm(4, UNIT))
     assert placed(scene) == 1
     device, job = host(scene)
-    other, _session = scene.task(state="working")
+    other = working(scene)
     scene.desk.execute("UPDATE hub.measuring_setting SET task_id = %s", other)
     assert start(scene, device, job) is None
     assert jobs(scene) == [("test", "waiting", "no_order")]
@@ -371,7 +417,7 @@ def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
     claim = uuid7()
     order = start(scene, device, job, claim)
     assert order["task_id"] == str(other)
-    third, _session = scene.task(state="working")
+    third = working(scene)
     scene.desk.execute("UPDATE hub.measuring_setting SET task_id = %s", third)
     assert start(scene, device, job, claim) == order  # its answer was lost; the VM may run already
 
@@ -427,8 +473,13 @@ def test_a_stop_takes_the_vm_from_its_device(scene: Moves) -> None:
     assert not end(scene, device, job, rows=[line(UNIT)])
 
 
+def change(row: tuple[str, str]) -> dict[str, str]:
+    return {"list": row[0], "entry": row[1], "was": f"{row[1]},1", "becomes": f"{row[1]},2"}
+
+
 def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
-    """A run of 2,000 rows, as many per VM as one may have; a statement over 100 ms fails every hub test."""
+    """A run of 2,000 rows, as many per VM as one may have, measured and entered; a statement over
+    100 ms fails every hub test."""
     rows = [("response-times", f"GET /v1/{number}") for number in range(2000)]
     batches = [rows[at : at + rules.MAX_ROWS] for at in range(0, len(rows), rules.MAX_ROWS)]
     run_of(scene, *(store.Planned(rules.TIME, 2, 60, tuple(batch)) for batch in batches))
@@ -439,7 +490,15 @@ def test_the_largest_reports_and_orders_fit(scene: Moves) -> None:
             measured = [(row["list"], row["entry"]) for row in start(scene, device, job)["rows"]]
             assert len(measured) == rules.MAX_ROWS
             assert end(scene, device, job, rows=[line(row) for row in measured])
-    assert placed(scene) == 1
-    device, job = host(scene)
-    assert len(start(scene, device, job)["results"]) == 2000
-    assert end(scene, device, job)
+    left = set(rows)
+    while placed(scene):
+        for device in (scene.short, scene.room):
+            for job in listed(scene, device):
+                entered = [
+                    (row["list"], row["line"].removeprefix("line of ")) for row in start(scene, device, job)["results"]
+                ]
+                assert len(entered) == rules.MAX_ROWS
+                assert end(scene, device, job, changes=[change(row) for row in entered])
+                left -= set(entered)
+    assert not left
+    assert scene.desk.rows("SELECT count(*) FROM hub.measuring_row WHERE was IS NOT NULL") == [(2000,)]

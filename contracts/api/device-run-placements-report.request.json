@@ -56,6 +56,17 @@
           ]
         }
       ]
+    },
+    "run_key": {
+      "description": "ADR-2970: only with alive - the public X25519 key the run's VM made for the grant of the central model relay; the target names it with every alive until it holds the grant",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "../common.json#/$defs/b64u_32"
+        }
+      ]
     }
   },
   "required": [

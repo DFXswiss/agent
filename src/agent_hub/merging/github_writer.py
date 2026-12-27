@@ -30,8 +30,9 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
   of another organization or outside the scope is refused `not_found` before any token is asked.
 
-- **The hub's meter** (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names the token
-  source's installation (`meter_identity`), so ADR-2032 S0's counter counts it under that credential and the exit
+- **The hub's meter** (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names the
+  installation whose token serves its repository (`meter_identity_on` of the token source, ADR-2842; `meter_identity` of
+  a source with one installation), so ADR-2032 S0's counter counts it under that credential and the exit
   `merge_writer`, the lane `write` (`hub_meter.LANE_OF_EXIT`); the meter takes every answer's rate headers, GitHub's
   word, and an answer of GitHub's rate limit (a `403` or `429` naming it, a GraphQL `RATE_LIMITED`) as a held write, so
   the writer's credential appears in the capacity view and each such wait is a recorded defect.
@@ -104,7 +105,7 @@ class AppWriter:
         tokens: TokenSource,
         *,
         access: Callable[[str, str], bool],
-        known: Callable[[], bool] = lambda: True,
+        known: Callable[[str], bool] = lambda repo: True,
         transport: httpx.BaseTransport | None = None,
         api_url: str = API_URL,
     ) -> None:
@@ -115,7 +116,8 @@ class AppWriter:
         token is asked - its merge `refused`, its reads `WriterError` - so another organization's repository and one
         outside the scope look alike."""
         self._known = known
-        """Whether the scope is known (`Scope.known`): GitHub has answered which repositories the installation reaches.
+        """Whether the scope decides on a repository (`Scope.decides`): GitHub has answered what the installation of its
+        account reaches.
         Before that a request outside `access` is no refusal: its merge and its reads raise `WriterError`
         `scope_unknown`, so the executor puts it back and asks again, and ends nothing for good."""
         from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
@@ -174,28 +176,30 @@ class AppWriter:
         from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
 
         token = self._token(request, scope)
-        named = github_calls.identified(self._identity())  # S0 counts the request under its credential
+        named = github_calls.identified(self._identity(request.repo))  # S0 counts it under its credential
         answer = self._client.request(
             method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
         )
-        self._measure(path, answer)
+        self._measure(path, answer, request.repo)
         if answer.status_code == 401:
             self._tokens.drop(request.repo, scope, token, org=request.org)
             token = self._token(request, scope)
             answer = self._client.request(
                 method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
             )
-            self._measure(path, answer)
+            self._measure(path, answer, request.repo)
         return answer
 
-    def _identity(self) -> str | None:
-        return getattr(self._tokens, "meter_identity", None)
+    def _identity(self, repo: str) -> str | None:
+        """The installation of `repo` as the hub's meter names it (module docstring); None for a source without one."""
+        of_repo = getattr(self._tokens, "meter_identity_on", None)
+        return of_repo(repo) if callable(of_repo) else getattr(self._tokens, "meter_identity", None)
 
-    def _measure(self, path: str, answer: httpx.Response) -> None:
+    def _measure(self, path: str, answer: httpx.Response, repo: str) -> None:
         """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): GitHub's rate headers, and a
         held request when GitHub refused it for its rate limit; the request itself ADR-2032 S0 counts (`_call`)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
-        identity, now = self._identity(), time.time()
+        identity, now = self._identity(repo), time.time()
         hub_meter.measure(
             identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=now
         )
@@ -221,7 +225,7 @@ class AppWriter:
         """`WriterError` for a request outside the organization's scope (`access`): `not_found` once the scope is
         known, `scope_unknown` before (`known`)."""
         if not self._permitted(request):
-            raise WriterError(SCOPE_REFUSED if self._known() else SCOPE_UNKNOWN)
+            raise WriterError(SCOPE_REFUSED if self._known(request.repo) else SCOPE_UNKNOWN)
 
     def merged_at(self, request: Pinned) -> str | None:
         self._scoped(request)
@@ -250,7 +254,8 @@ class AppWriter:
             isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors
         ):
             wait = hub_meter.wait_of(answer.headers, time.time())
-            hub_meter.METER.held(self._identity(), hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=wait)
+            identity = self._identity(request.repo)
+            hub_meter.METER.held(identity, hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=wait)
             raise WriterError("rate_limited")
         return found
 
@@ -294,7 +299,7 @@ class AppWriter:
         did), False when that is not known (the executor then keeps the request alive) - also while the scope is not
         known. A request outside a known scope raises `WriterError` `not_found`: the hub cannot take it out, and the
         executor settles it (`executor._out_of_queue`)."""
-        if not self._permitted(request) and self._known():
+        if not self._permitted(request) and self._known(request.repo):
             raise WriterError(SCOPE_REFUSED)
         try:
             self._scoped(request)
@@ -313,7 +318,7 @@ class AppWriter:
 
     def merge(self, request: Pinned, method: str) -> Written:
         if not self._permitted(request):  # outside the organization's scope: nothing asked (ADR-1778)
-            if not self._known():  # not known yet: no refusal, the executor puts it back unwritten
+            if not self._known(request.repo):  # not known yet: no refusal, the executor puts it back unwritten
                 raise WriterError(SCOPE_UNKNOWN)
             return Written("refused", code=SCOPE_REFUSED)
         return self._merge(request, method)

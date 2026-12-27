@@ -134,8 +134,12 @@ registration runs in one transaction:
      names at most one record, its kind's decision is made once and refused after the dedupe slot, and its outcome is
      kept in the audit detail under the record's field, which a repetition answers;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
-     main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
-     `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
+     main session may turn to a person or book its task as done: `human.question` / `human.approval` /
+     `person.request` / `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3,
+     HOT-53);
+   - H4a no session asks a question (ADR-2911): `human.question` and `human.approval` of a main session are `rejected`
+     (`question_needs_reason`, a code every published runner knows), with or without a reason and whatever the switch
+     `work_through`; what only a person can do is an open step, a `person.request`;
    - H5/H6 with a dedupe slot: a held slot makes the operation a `duplicate` of its holder, otherwise the operation
      takes the slot for the type's window (`agent_hub.operations.dedupe`); without a slot it is accepted directly.
    - Routing (rule E-62, ADR-538 section 4b point 1, `limits.api` 6; `agent_hub.central.store.route_operation`): an
@@ -302,6 +306,8 @@ from agent_hub.operations.types import (
     MAIN_ONLY,
     OPERATION_TYPES,
     PERSON_REQUEST,
+    QUESTION_REFUSED,
+    QUESTIONS,
     SUBAGENT_REQUEST,
     TASK_CAPTURE,
     window,
@@ -364,7 +370,8 @@ CHILD_CAPACITY_REFUSAL = "workvm_unavailable"
 """The error code of a `subagent.request` denied because no usable eligible device has room for the child now and the
 child cannot wait for a device: the parent's runner has not announced `capacity.move` or no other active device of the
 workgroup did (rule E-92, `agent_hub.operations.placement.Waits`, only while the hub switch `child_anywhere` is on; a
-reviewer of its own program, ADR-1882, falls back in `_review_fallback` instead): the same existing code of the closed
+reviewer of its own program, ADR-1882, that no device could ever start falls back in `_review_fallback` instead): the
+same existing code of the closed
 list as `CHILD_VERSION_REFUSAL`, read by every runner, and what is true - no place for a work VM of the child now, ask
 again later. No full or ineligible device is named instead."""
 TASK_LIVE_REFUSAL = "limit_exceeded"
@@ -1011,12 +1018,16 @@ def _refusal(
 def _person_refusal(
     connection: Connection, request: RegistrationRequest, task: TaskRow, entry: repairs.Entry | None
 ) -> tuple[str, str] | None:
-    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
+    """H4a: a question (`human.question`, `human.approval`) is `rejected` `question_needs_reason`, whatever its reason
+    and whatever the switch `work_through` (ADR-2911), and so is, `params_invalid`, a `person.request` without its
+    request or for nobody it may reach (ADR-351); H4b: a
     `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
     (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`); so is a `task.todo_*` type, and a `task.todo_drop`
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
     `agent_hub.tasks.repairs.refusal`, which judges the `entry` the registration read once."""
+    if request.type in QUESTIONS:
+        return "rejected", QUESTION_REFUSED
     refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
     if refused_milestone is not None:
         return "rejected", refused_milestone
@@ -1027,7 +1038,7 @@ def _person_refusal(
         return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type != PERSON_REQUEST:
         return None
-    refused = requests.refusal(connection, request.person_request, task, _asker(task))
+    refused = requests.refusal(connection, request.person_request, task)
     return None if refused is None else ("rejected", refused)
 
 
@@ -1331,9 +1342,11 @@ def _review_fallback(
 ) -> RegistrationRequest:
     """The request as the hub decides it (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): a
     review subagent whose preferred model cannot be used for the task - one of the reasons of `review_child.decide`,
-    or no device that takes the reviewer of its program now (`no_device`, the placement of `_place`, kept for
-    `_child_placement`) - asks for the base's `review2_model` instead, so every check of `_decide`, the placement and
-    the child take that model under the task's own pin; every other request unchanged. A parent's device that has not
+    or no device that could ever start the reviewer of its program (`no_device`, `placement.startable` of the placement
+    of `_place`, kept for `_child_placement`) - asks for the base's `review2_model` instead, so every check of
+    `_decide`, the placement and the child take that model under the task's own pin; every other request unchanged. A
+    reviewer whose devices are closed for new sessions, offline or full now keeps the preferred model and waits as any
+    child. A parent's device that has not
     announced `model.access_order` would start a child it keeps on the request's own model rather than on the hub's
     (`_answer`, `child_model`), so such a fallback is refused `combination_unavailable` instead, as before the
     amendment."""
@@ -1344,9 +1357,9 @@ def _review_fallback(
     found = _review_decision(connection, request, task, held, known.features, now=now)
     if isinstance(found, combinations.Combination):
         device = _place(connection, task, parent, request, now=now, reviewer=found)
-        # a reviewer of its own program never waits for a device (`placement.Waits`, never routable for it): no device
-        # now is `no_device`, as without the hub switch `child_anywhere`
-        if isinstance(device, UUID):
+        # a state of the moment (closed for new sessions, offline, full) never decides the model: the reviewer keeps
+        # its own and waits, or is denied at a bound on waiting children, as any child (`_child_placement`)
+        if device is not None and placement.startable(device):
             _placed()[request.operation_id] = device
             return request
         found = _no_device(request)
@@ -1356,8 +1369,8 @@ def _review_fallback(
 
 
 def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
-    """The fallback of a reviewer of the preferred model that no device takes now (reason `no_device`); only for a
-    request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
+    """The fallback of a reviewer of the preferred model that no device could ever start (reason `no_device`); only for
+    a request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
     model = str(request.child_model)
     program, base_model = cast(tuple[str, str], review_child.preferred_of(model))
     return review2_fallback.Fallback(
@@ -1365,9 +1378,9 @@ def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
     )
 
 
-_PLACED: ContextVar[dict[str, UUID] | None] = ContextVar("placed", default=None)
-"""The device `_review_fallback` found for the reviewer of the registration under way, by operation: the placement of
-`_child_placement` reuses it, so a reviewer is placed once per registration."""
+_PLACED: ContextVar[dict[str, UUID | placement.Waits] | None] = ContextVar("placed", default=None)
+"""The device `_review_fallback` found for the reviewer of the registration under way, or its wait for one, by
+operation: `_child_placement` reuses it, so a reviewer is placed once per registration."""
 
 
 def _fresh_review() -> None:
@@ -1376,9 +1389,9 @@ def _fresh_review() -> None:
     _PLACED.set({})
 
 
-def _placed() -> dict[str, UUID]:
+def _placed() -> dict[str, UUID | placement.Waits]:
     """The reviewers placed in the registration under way (`_PLACED`, set by `register` through `_fresh_review`)."""
-    return cast(dict[str, UUID], _PLACED.get())
+    return cast(dict[str, UUID | placement.Waits], _PLACED.get())
 
 
 def _fall_back(
@@ -1652,8 +1665,8 @@ def _child_placement(
     hub switch `child_anywhere` is on: the parent's runner cannot follow a child elsewhere or no other device could
     take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
     version), a routable one is accepted and waits without a device; every other decision unchanged, without a
-    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it (one that runs
-    its program, else it fell back before the checks)."""
+    device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it, one that runs
+    its program, or waits for one as any child; it fell back before the checks where no device could ever start it."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None

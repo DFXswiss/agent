@@ -7,6 +7,8 @@ r"""`agent-runner workvm install|status` and `workvm firewall render|check` (doc
 | `workvm unquota [--run \| --rollback]` | the homes from a volume with a quota to one without (`unquota`, root) |
 | `workvm firewall render [--egress utunN] [--bandwidth-mbit M]` | print the anchor text for the slot accounts |
 | `workvm firewall check` | compare the live filter with the rendered anchor; exit 1 on a problem |
+| `workvm idle --from N` | read-only: `workvm_slots_busy` while a slot account beyond the first N runs a VM (root) |
+| `workvm prove` | the running daemon proves its boundary and starts a real work VM (`proof`, runner account) |
 | `workvm status` | slots, self mode and the boundary as in `check` (read-only) |
 | `workvm image build [--name NAME]` | build and register the work image (`image.Builder`, runner account) |
 | `workvm image list` | one fact per row of `runner.workvm_image` |
@@ -57,7 +59,7 @@ device with work VMs), then `runner.workvm.image name=<name> state=<state> built
 `runner.workvm.images count=<n>`.
 
 A device that updates itself runs `install` through `main`, as root and from the approved commit's own source tree
-(`scripts/release/runner_update.py` `workvm_install`): this module and what `install` needs import only the standard
+(`scripts/release/runner_update.py` `own_workvm`): this module and what `install` needs import only the standard
 library and the runner's own modules, never a package of the runner account's environment.
 
 Commands and file writes go through `Machine` (`default_machine()`, replaced by tests; legacy injection style,
@@ -205,6 +207,11 @@ def register(subparsers: Any) -> None:
     unq.set_defaults(handler=cmd_unquota)
     status = actions.add_parser("status", help="slots, self mode and the boundary (read-only)")
     status.set_defaults(handler=cmd_status)
+    prove = actions.add_parser("prove", help="let the running daemon check the boundary and start a real work VM")
+    prove.set_defaults(handler=cmd_prove)
+    idle = actions.add_parser("idle", help="whether the slot accounts beyond the first N run no VM (root, read-only)")
+    idle.add_argument("--from", dest="first", type=int, required=True, metavar="N", help="the slots that stay")
+    idle.set_defaults(handler=cmd_idle)
     fw = actions.add_parser("firewall", help="render or check the pf anchor com.apple/000.agent.workvm")
     fw_actions = fw.add_subparsers(dest="workvm_firewall_command", metavar="ACTION", required=True)
     render = fw_actions.add_parser("render", help="print the anchor text for the slot accounts")
@@ -406,15 +413,22 @@ def _install_group(run: firewall.Run, prefix: str, used: set[int]) -> tuple[str,
 
 
 def _install_accounts(
-    machine: Machine, planned: Sequence[tuple[int, str, int]], group: str, gid: int, used: set[int]
+    machine: Machine,
+    planned: Sequence[tuple[int, str, int]],
+    group: str,
+    gid: int,
+    used: set[int],
+    *,
+    known: Mapping[str, int],
 ) -> tuple[list[firewall.Slot], int]:
-    """The slots (present accounts kept, missing ones created) and the number created. A present account's
+    """The slots (present accounts kept, missing ones created) and the number created. An account of `known` is there
+    with that UID (`_proven`) and never looked up again, so no lookup that fails makes it anew. A present account's
     `lima/_config` is given to the account again (`accounts.give_lima_config`, installations before HOT-18)."""
     run = machine.run
     slots: list[firewall.Slot] = []
     created = 0
     for index, account, port in planned:
-        uid = _uid(run, account)
+        uid = known[account] if account in known else _uid(run, account)
         home = f"{accounts.HOME_ROOT}/{account}"
         if uid is None:
             uid = accounts.free_uid(used)
@@ -495,7 +509,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     _require_slots(config)
     machine = default_machine()
     run, out = machine.run, ctx.out
-    planned = _proven(machine, config) if args.keep_running else _slot_accounts(config)
+    planned, known = _proven(machine, config) if args.keep_running else (_slot_accounts(config), {})
     names = [account for _, account, _ in planned]
     sudoers_text = accounts.sudoers(args.runner_account, names)
     firewall.render([], None, args.bandwidth_mbit)  # validates the bandwidth before anything changes
@@ -532,7 +546,7 @@ def cmd_install(args: argparse.Namespace, ctx: Any) -> int:
     used.add(gid)
     out.fact("workvm.install", {"step": "group", "action": action, "name": group, "gid": gid})
 
-    slots, created = _install_accounts(machine, planned, group, gid, used)
+    slots, created = _install_accounts(machine, planned, group, gid, used, known=known)
     out.fact("workvm.install", {"step": "accounts", "count": len(slots), "created": created})
 
     if not accounts.sudoers_check(machine.run_input, sudoers_text):
@@ -592,25 +606,33 @@ def _refuse_running(machine: Machine, retired: Sequence[str]) -> None:
         raise RunnerError("workvm_slots_busy", busy[0])
 
 
-def _served(machine: Machine, planned: Sequence[tuple[int, str, int]]) -> Sequence[tuple[int, str, int]]:
-    """The slots an installation no person started keeps: those of `planned` a runner counts at its start
-    (`service.installed_slots`: from the first one on, as the installed wrapper names them). A slot more would load an
-    anchor the runner that just started does not know (`anchor_mismatch`), and it would end every work VM; so more slots
-    come only with `agent-runner workvm install`, before a restart. Without a wrapper those whose account exists, or all
-    of `planned` on a device where none is installed yet. Beside a wrapper that names none of them (another `vm_prefix`)
-    or that has no table (an older installation), nobody can tell which slots serve: `workvm_slots_busy unknown`."""
+def _served(
+    machine: Machine, planned: Sequence[tuple[int, str, int]]
+) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
+    """The slots an installation no person started keeps, and the UIDs it saw while it looked, which are never looked up
+    again: a later lookup without an answer would make the account anew. The slots are those of `planned` a runner
+    counts at its start (`service.installed_slots`: from the first one on, as the installed wrapper names them). A
+    slot more would load an anchor the runner that just started does not know (`anchor_mismatch`), and it would end
+    every work VM; so more slots come only with `agent-runner workvm install`, before a restart. Without a wrapper
+    those whose account exists, or all of `planned` on a device where none is installed yet. Beside a wrapper that
+    names none of them (another `vm_prefix`) or that has no table (an older installation), or beside an installed
+    boundary whose wrapper is gone, nobody can tell which slots serve: `workvm_slots_busy unknown`."""
     wrapper = _read_or_none(machine, accounts.WRAPPER_PATH)
     named = accounts.wrapper_accounts(wrapper or "")
-    if wrapper is not None and named is None:
+    if named is None and (wrapper is not None or machine.exists(firewall.ANCHOR_PATH)):
         raise RunnerError("workvm_slots_busy", "unknown")
     kept: list[tuple[int, str, int]] = []
+    seen: dict[str, int] = {}
     for slot in planned:
-        if not (slot[1] in named if named is not None else _uid(machine.run, slot[1]) is not None):
+        account = slot[1]
+        if named is None and (uid := _uid(machine.run, account)) is not None:
+            seen[account] = uid
+        if account not in (seen if named is None else named):
             break
         kept.append(slot)
     if not kept and wrapper is not None:
         raise RunnerError("workvm_slots_busy", "unknown")
-    return kept or planned
+    return kept or planned, seen
 
 
 def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
@@ -624,21 +646,23 @@ def _require_known(machine: Machine, found: Mapping[str, int]) -> None:
 
 
 def _there(
-    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]]
+    machine: Machine, config: Config, planned: Sequence[tuple[int, str, int]], seen: Mapping[str, int]
 ) -> tuple[list[tuple[str, int]], list[tuple[str, int]]]:
-    """The accounts (account, UID) that exist of `planned` and beyond it (`_retired`), proven (`_require_known`)."""
-    slots = [(account, uid) for _, account, _ in planned if (uid := _uid(machine.run, account)) is not None]
+    """The accounts (account, UID) that exist of `planned`, those of `seen` (`_served`) without another lookup, and
+    beyond it (`_retired`), proven (`_require_known`)."""
+    looked = [(account, seen.get(account) or _uid(machine.run, account)) for _, account, _ in planned]
+    slots = [(account, uid) for account, uid in looked if uid is not None]
     retired = _retired(config, machine.run, len(planned))
     _require_known(machine, dict([*slots, *retired]))
     return slots, retired
 
 
-def _proven(machine: Machine, config: Config) -> Sequence[tuple[int, str, int]]:
-    """The slots of an installation no person started (`_served`), before it changes anything: a slot whose lookup gave
-    no answer would be made anew."""
-    planned = _served(machine, _slot_accounts(config))
-    _there(machine, config, planned)
-    return planned
+def _proven(machine: Machine, config: Config) -> tuple[Sequence[tuple[int, str, int]], dict[str, int]]:
+    """The slots of an installation no person started (`_served`) and the UIDs of those that are there, before it
+    changes anything: a slot whose lookup gave no answer would be made anew."""
+    planned, seen = _served(machine, _slot_accounts(config))
+    slots, _ = _there(machine, config, planned, seen)
+    return planned, dict(slots)
 
 
 def _refuse_retiring(machine: Machine, slots: Mapping[str, int], retired: Sequence[tuple[str, int]]) -> None:
@@ -662,7 +686,7 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     config: Config = ctx.config(require=frozenset())
     _require_slots(config)
     machine = default_machine()
-    slots, retired = _there(machine, config, _served(machine, _slot_accounts(config)))
+    slots, retired = _there(machine, config, *_served(machine, _slot_accounts(config)))
     blocked = firewall.retired_uids(_read_or_none(machine, firewall.ANCHOR_PATH) or "")
     leaving = [account for account, uid in retired if uid not in blocked]
     changed = [*leaving, *(account for account, uid in slots if uid in blocked)]
@@ -671,6 +695,22 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     if changed:
         _refuse_running(machine, [*(account for account, _ in slots), *leaving])
     ctx.out.fact("workvm.check", {"result": "ok", "slots": len(slots), "leaving": len(leaving)})
+    return EXIT_OK
+
+
+def cmd_idle(args: argparse.Namespace, ctx: Any) -> int:
+    """Read-only, before the release command installs with `--from` slots: `install` ends whatever runs in the slot
+    accounts beyond them (`_retired`), so `workvm_slots_busy` while one of them runs a VM, also when that cannot be
+    told (`_require_known`, `_refuse_running`)."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    kept = accounts.slot_accounts(config.vm_prefix, args.first, config.workvm_ssh_port_base)
+    _, retired = _there(machine, config, kept, {})
+    _refuse_running(machine, [account for account, _ in retired])
+    ctx.out.fact("workvm.idle", {"result": "ok", "slots": args.first, "beyond": len(retired)})
     return EXIT_OK
 
 
@@ -848,6 +888,23 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
     return left
 
 
+def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
+    """`runner.workvm.proof state=proven|occupied|failed cause=<proof.CAUSES|proof.OCCUPIED|-> seconds=<n>`; exit 1 when
+    failed. `occupied`: running test runs hold the room (`proof.OCCUPIED`)."""
+    from agent_runner.operations.cli import connect  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
+    from agent_runner.workvm import proof  # noqa: PLC0415 - as above
+
+    config: Config = ctx.config(require=frozenset())
+    started = time.monotonic()
+    with vm_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
+        cause = proof.ask(conn, time.monotonic, time.sleep)
+    state = {None: "proven", proof.OCCUPIED: "occupied"}.get(cause, "failed")
+    fact = {"state": state, "cause": cause or "-", "seconds": int(time.monotonic() - started)}
+    ctx.out.fact("workvm.proof", fact)
+    return EXIT_FAILURE if state == "failed" else EXIT_OK
+
+
 def _image_log(config: Config) -> Callable[[str], None]:
     from agent_runner.identity import ensure_private_dir  # noqa: PLC0415 - `main` runs without the runner's packages
     from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
@@ -939,11 +996,12 @@ def main(argv: Sequence[str]) -> int:
     """`install` alone, without the runner's command line and its packages (module docstring): the facts on stdout, a
     refusal as `runner.error code=<code> [name=<name>]` on stderr with exit 1. No person started it, so it ends no
     running VM (`_refuse_running`) and adds no slot (`_served`). With `--check`, or `--check-running` when the
-    runner is not restarted, it changes nothing (`check_slots`)."""
+    runner is not restarted, it changes nothing (`check_slots`), nor with `--idle`: no slot runs a VM (`cmd_idle`)."""
     parser = argparse.ArgumentParser(prog="workvm-install")
     parser.add_argument("--runner-account", required=True)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--check-running", action="store_true")
+    parser.add_argument("--idle", action="store_true")
     given = parser.parse_args(argv)
     args = argparse.Namespace(
         runner_account=given.runner_account,
@@ -964,6 +1022,8 @@ def main(argv: Sequence[str]) -> int:
     try:
         if given.check or given.check_running:
             return check_slots(ctx, restarts=not given.check_running)
+        if given.idle:
+            return cmd_idle(argparse.Namespace(first=0), ctx)
         return cmd_install(args, ctx)
     except RunnerError as error:
         print(f"runner.error code={error.code}" + (f" name={error.name}" if error.name else ""), file=sys.stderr)

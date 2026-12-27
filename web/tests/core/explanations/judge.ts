@@ -29,7 +29,7 @@ export const KINDS = [
 export interface Area {
   /** The catalogs of `src/core/i18n` the area answers for. */
   readonly catalogs: readonly string[];
-  /** The number of its texts of the kind `open`: it only goes down. */
+  /** The exact number of its texts of the kind `open`: a change stands in the diff, and a review refuses a rise. */
   readonly open: number;
   /** The kind of each text, by its key. */
   readonly texts: Readonly<Record<string, string>>;

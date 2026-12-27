@@ -64,7 +64,7 @@ import httpx
 from agent_guest import profiler
 from agent_runner.bulkio import in_turn
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
-from agent_runner.httpshare import guest_transport
+from agent_runner.httpshare import AsyncClient, guest_transport
 
 DEFAULT_TIMEOUT_S = 10.0
 # Long poll: the guest waits at most 25 s (03-api.md section 7.1); the read limit adds a margin for the answer.
@@ -225,7 +225,7 @@ class GuestClient:
         self.socket_path = socket_path
         # The socket's shared transport (HOT-63, `httpshare`): a client per call builds no TLS context and no
         # connection pool. No environment: no proxy transport (with a TLS context of its own) for a Unix socket.
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=transport if transport is not None else guest_transport(socket_path),
             base_url=BASE_URL,
             headers={"Authorization": f"Bearer {token}"},
@@ -292,6 +292,13 @@ class GuestClient:
         extra = {} if timeout is None else {"timeout": timeout}
         body = {"vm_id": vm_id, "org_id": org_id, "wg_id": wg_id}
         await self._json("assign", "POST", "/v1/assign", json=body, **extra)
+
+    async def hub_link(self, code: str, hub: str, expires_at: str, *, timeout: float | None = None) -> None:
+        """`POST /v1/hub-link` (guest/hub-link.request.json, ML-06 second part): the hub's single-use code of the
+        session VM's own link; the guest answers at once and signs in at the hub in the background."""
+        extra = {} if timeout is None else {"timeout": timeout}
+        body = {"code": code, "hub": hub, "expires_at": expires_at}
+        await self._json("hub_link", "POST", "/v1/hub-link", json=body, **extra)
 
     async def create_session(self, request: Mapping[str, Any]) -> dict[str, Any]:
         extra = {"timeout": RESTORE_CREATE_TIMEOUT_S} if request.get("restore") is not None else {}

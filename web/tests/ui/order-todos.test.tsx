@@ -13,6 +13,7 @@ import basic from '../../../contracts/fixtures/api/config.response/valid/basic.j
 import { MODELS } from '../core/tasks/models-fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { infoTexts } from './explained';
 
 const ON = { ...basic, features: { task_todos: true } } as unknown as PlatformConfig;
 const OFF = { ...basic, features: { task_todos: false } } as unknown as PlatformConfig;
@@ -93,9 +94,8 @@ describe('the to-dos of the form "New task"', () => {
     const t = await composer(ON);
     const field = screen.getByTestId('composer.todos');
     expect(field).toHaveAccessibleName('To-dos');
-    expect(screen.getByTestId('composer.todos.hint')).toHaveTextContent(
-      "Optional: the task's first to-dos, at most 20. Each is sealed in your browser before it is sent.",
-    );
+    expect(infoTexts('composer.todos.info')).toEqual(["Optional: the task's first to-dos, at most 20."]);
+    expect(screen.getByTestId('composer.todos.sealed')).toHaveTextContent('sealed in your browser before it is sent');
     // an empty text is not added
     type('   ');
     expect(screen.getByTestId('composer.todos.add')).toBeDisabled();

@@ -9,6 +9,9 @@ Agent and commands run as two different users without rights, each in a mount, a
 the directories in `hidden` (the checkout with the cases, the results) are covered by an empty file system, and what a
 command starts ends with it. Every place of the machine each user may write to (`SHARED`) is an empty file system of its
 own for the agent and for each command, so nothing passes there between them, to a check or to a later trial.
+
+Root builds these surroundings, so what builds them starts with the runner's own environment (`LAUNCHER`). The
+environment of a command, which a session chooses, is an argument that `env` sets once the user has no rights.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ import shutil
 import socket
 import subprocess
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple, Protocol
 
@@ -30,6 +33,8 @@ SETTINGS_DIR = "/etc/claude-code"
 WORKSPACE = "/workspace"
 SHARED = ("/var/tmp", "/dev/shm", "/dev/mqueue", "/run/lock", "/var/crash")
 """Where every user may write besides /tmp, which each has of its own anyway."""
+LAUNCHER = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"}
+"""The whole environment of a command line of `Isolation.command` until the command has its own."""
 ENTER = """
 while [ "$1" != -- ]; do
   case "$1" in
@@ -60,8 +65,9 @@ class Isolation(Protocol):
     def agent(self, argv: Sequence[str], *, cwd: Path, settings: Path) -> list[str]:
         """The command line that starts the agent program in `cwd` with the managed settings of `settings`."""
 
-    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str) -> list[str]:
-        """The command line that runs `shell` with `workspace` at /workspace."""
+    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str, env: Mapping[str, str]) -> list[str]:
+        """The command line that runs `shell` with `workspace` at /workspace and with `env` as its whole environment;
+        it is started with `LAUNCHER`, never with `env`."""
 
     def owner(self, *, to_agent: bool) -> int | None:
         """The user the trees of the agent or of the commands belong to; None when that is this process's own."""
@@ -97,6 +103,11 @@ def ensure(user: User) -> None:
     """The user exists; it has no home, no password and no shell."""
     if subprocess.run(["id", "-u", user.name], capture_output=True, check=False).returncode:
         _run("useradd", "--no-create-home", "--shell", "/usr/sbin/nologin", "--uid", str(user.uid), user.name)
+
+
+def with_env(env: Mapping[str, str]) -> list[str]:
+    """The start of a command line whose program gets `env` and nothing else."""
+    return ["/usr/bin/env", "-i", *(f"{name}={value}" for name, value in env.items())]
 
 
 class Namespaces:
@@ -144,12 +155,12 @@ class Namespaces:
         steps += [part for path in (*SHARED, *self.hidden) for part in ("hide", path)]
         return self._enter(self.agent_space, steps, str(cwd), AGENT, argv)
 
-    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str) -> list[str]:
+    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str, env: Mapping[str, str]) -> list[str]:
         # the binds first: their sources may lie below a directory that is hidden afterwards
         steps = ["bind", str(workspace), "/mnt", "bind", str(tmp), "/tmp"]
         steps += [part for path in (*SHARED, *self.hidden, *self.sessions) for part in ("hide", path)]
         steps += ["bind", "/mnt", WORKSPACE, "hide", "/mnt"]
-        return self._enter(self.command_space, steps, cwd, COMMAND, ["/bin/bash", "-lc", shell])
+        return self._enter(self.command_space, steps, cwd, COMMAND, [*with_env(env), "/bin/bash", "-lc", shell])
 
     def owner(self, *, to_agent: bool) -> int:
         return (AGENT if to_agent else COMMAND).uid

@@ -1,0 +1,12 @@
+-- 20261226200500_work_start_rollout: When a waiting work start was last judged while a rollout held its device closed
+-- requires: 20261217193407_work_start_queue
+-- requires: 20261224111851_device_release_pause
+--
+-- PR 3021: a start that waits for room while a release request holds its device closed
+-- (`hub.device.placement_paused_release`) is not ended by the backstop of the hub; the backstop counts from the last
+-- judgement of that kind (`agent_hub.capacity.starts._rollout`). NULL for a ticket never judged so (also for every
+-- ticket of before this migration). Like `retry_at` it is a moving mark of the running wait, not a decision, so its
+-- former values need no history (rule E-66).
+--
+-- The previous hub code runs on this schema unchanged: it never names the column.
+ALTER TABLE hub.work_start ADD COLUMN rollout_at timestamptz;

@@ -41,7 +41,7 @@ import pytest
 import yaml
 
 from agent_runner.ci.definition import HEAVY, LIGHT, parse
-from tests.platform import dispatch_status
+from tests.platform import dispatch_status, harness_text
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -169,10 +169,10 @@ CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "3b66ba85ecc28d398036d1a0412872154b772cdb6808aa2087f5c258f42ce41a",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "138a7eb941c4bb2b06f7af515e95a35bc11f64684774f7fe62c9b181a367beba",
-    "scripts/measure_response_time.py": "5ad4b0a397794c5129a13d604234d27929a83f9a4711831bf4f873bc11d39705",
-    "scripts/response_times.py": "5af0417e1414d5b45ab2b358e61939ec21ab983fc9bf02bf9272e01510f9fdbf",
-    "scripts/response_times_check.py": "641a06286f68c06a41cd4a7f47b3a887c579fb296c59a75bcf3bbdbb175e812e",
+    "scripts/last_test_results.py": "770755bf605d973c3de63eb50ee550302f6189c49f32d9e3dc3ad113f20b167e",
+    "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
+    "scripts/response_times.py": "9de03fdaefbe24185c8a11ef821324c046ad93e4f5d9cc4443f2987ef2d4c7b3",
+    "scripts/response_times_check.py": "46a7f3ce88e9e9f63d36f8e608c0761b79c9285441602b0e4b68dd9f542a7d3d",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
 }
@@ -5491,7 +5491,6 @@ ORDER_DOCS = (
     "CONTRIBUTING.md",
     "docs/a38.md",
     "docs/pull-request-lifecycle.md",
-    "images/harness/RULES.md",
 )
 FALLBACK_DOCS = (
     "docs/platform/adr/902-no-ci-before-review-1.md",
@@ -5504,6 +5503,9 @@ OLD_ORDER = ("Review 1 -> label `ci`", "set `ci` before posting Review 1", "by h
 
 
 def _doc(relative: str) -> str:
+    """The text on one line; the session rules together with their reference, which a session reads on demand."""
+    if relative == "images/harness/RULES.md":
+        return normal(harness_text.whole())
     return normal((ROOT / relative).read_text(encoding="utf-8"))
 
 
@@ -5543,6 +5545,7 @@ def test_no_text_tells_to_post_the_review_1_comment_again() -> None:
     [
         *ORDER_DOCS,
         "docs/a38-guard.md",
+        "images/harness/RULES.md",
         "docs/platform/adr/889-one-ci-start-rule.md",  # Review 2 of #1145: its consequences named the old way out
         "docs/platform/adr/983-label-ci-only-after-a-defect-free-review-1.md",
         "docs/platform/adr/1145-one-review-comment-per-head.md",
