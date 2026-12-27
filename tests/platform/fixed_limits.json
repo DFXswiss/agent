@@ -1204,6 +1204,7 @@
    "COMMAND_MAX": "size",
    "MAX_BYTES": "size",
    "MAX_CHECKS": "answer",
+   "TIMEOUT_FORMER_MAX": "time",
    "TIMEOUT_MAX": "time"
   },
   "src/agent_runner/ci/github.py": {
@@ -2819,6 +2820,7 @@
    "COMMAND_MAX": "size",
    "MAX_BYTES": "size",
    "MAX_CHECKS": "answer",
+   "TIMEOUT_FORMER_MAX": "time",
    "TIMEOUT_MAX": "time"
   },
   "src/agent_hub/automerge/rules/guard_config.py": {
