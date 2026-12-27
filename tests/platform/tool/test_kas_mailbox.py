@@ -208,6 +208,7 @@ def test_the_dry_run_lists_every_match_and_changes_nothing(
     assert (answer["dry_run"], answer["kas_login"]) == (True, LOGIN)
     assert rows[ada] == {
         "subscription_id": ada,
+        "provider": "claude",
         "name": "Ada",
         "email": "ada@example.org",
         "result": "planned",
