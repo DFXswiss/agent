@@ -103,7 +103,7 @@ Since 2026-12-27 (#3345) `PUT /v1/tasks/{task}/model` leaves the end of a waitin
    The prompt of a new task (`POST /v1/tasks`) notifies nobody, as before (follow-up of #2763 after its Review 2).
    When the hub process ends between the answer and the worker, the waiting session is the durable mark: the job `scheduler.reschedule` places it within 15 s.
    `PUT /v1/tasks/{task}/model` ends no start and creates no session in the request either (amended 2026-12-27, #3345; [ADR-641](641-choose-the-model-of-every-task.md) section 2).
-   With the placement in the request single calls took up to 185.0 ms, and with the placement alone moved out still up to 118.1 ms on a cold database connection ([V25](../hub-call-inventory/V25.md)).
+   With the placement in the request single calls took up to 208.0 ms, and with the placement alone moved out still up to 118.1 ms on a cold database connection ([V25](../hub-call-inventory/V25.md)).
    The request stores the model with its audit row and the open row of the choice in `hub.access_pending`, which it wrote before as well; that row is the durable mark, and `GET /v1/me` counts it under `access_decisions`.
    Right after the answer the notification worker ends the starts on devices without `task.model` and creates their successors waiting in one transaction (`models.choice.after_choice`), and the scheduler's worker places them for the model it reads from the task (`load.task_model`).
    When the hub process ends before that, the job `models.access_pending` does it with its next run, every 30 s for rows older than 10 s, and a failed try is repeated by the rule of that row.
