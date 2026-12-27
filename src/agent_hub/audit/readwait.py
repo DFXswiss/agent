@@ -114,6 +114,12 @@ So do the write log's first rows of a device's asks for the answer of a log quer
 `20261227081000_audit_wait_loki`). Only the asks wait here: the admission of a query and its outcome write their
 own rows `loki.read` as before.
 
+So do the write log's first rows of a report of the pull request watch (ADR-1191 V17; `PR_WATCH_ROUTE`:
+`POST /v1/device/pr-watch`, the check widened in migration `20261227153000_audit_wait_pr_watch`): the row of a report
+that audits nothing is stored in the report's own transaction (`agent_hub.http.writelog.append_first`), the row of a
+refused one in a transaction of its own as before. The rows `pr.conflict` and `pr.auto_merge` of a report are appended
+as before.
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
 (`agent_hub.audit.pieces.unwritten`).
@@ -124,7 +130,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, LiteralString
 
@@ -224,6 +230,9 @@ WORK_START_ROUTES = (
 LOKI_ROUTE = ("POST", "/v1/device/loki/query")
 """The route of a log query, whose write log rows - a device's asks for the answer - wait here (ADR-1191,
 `agent_hub.loki.routes`, migration `20261227081000_audit_wait_loki`)."""
+PR_WATCH_ROUTE = ("POST", "/v1/device/pr-watch")
+"""The report of the pull request watch, whose write log rows wait here (ADR-1191 V17,
+`agent_hub.contexts.routes.post_pr_watch`, migration `20261227153000_audit_wait_pr_watch`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -240,6 +249,7 @@ ROUTES = (
     *MEASURING_ROUTES,
     *WORK_START_ROUTES,
     LOKI_ROUTE,
+    PR_WATCH_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""
@@ -313,6 +323,15 @@ def store(connection: Connection, row: AuditRow) -> int:
     found = connection.execute(_STORE, _values(row)).fetchone()
     assert found is not None
     return int(found[0])
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A prepared row stored here to wait for its place, with its `id`; `agent_hub.audit.chain.StoredAudit` is
+    an appended one."""
+
+    id: int
+    row: AuditRow
 
 
 _EARLIER: LiteralString = (
