@@ -142,8 +142,9 @@ takes builds now) and, while
 the calling device serves images itself, the builds whose image it keeps; `listing` (`GET /v1/platform/images`) - the
 newest builds and images for the operator. Each is a handful of index probes with a fixed bound; `device_view` reads
 all of them in one statement (`_VIEW`, `view_read`), and the images and their states of `listing` come from one. An
-image has an address, and `start_image` names it, only while its executor is one of `serving`: the image of an executor that ended is served nowhere and named in no start order; moving an image to
-another executor is part 2 of ML-05.
+image has an address, and `start_image` names it, only while its executor is one of `serving`: the image of an
+executor that ended is served nowhere and named in no start order; moving an image to another executor is part 2 of
+ML-05.
 
 **Switched off** (`central_images`): no route exists, the job runs nothing, and the occupancy counts no image build;
 the rows stay as they are. Switched on again, the job's loss check reaches every live build in turn and sends back or

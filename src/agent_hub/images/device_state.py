@@ -18,7 +18,8 @@ For a device that gets the field it costs one statement: `device_view` reads eve
 `store._VIEW`), each of its parts bounded on its own (`store.LISTED_BUILDS`, `store.KEPT`, `store.RETIRED_LISTED`,
 `store.EXECUTORS_MAX`; module docstring of `agent_hub.images.store`, **Reads**), and it goes out ahead with the reads of
 the other areas (`agent_hub.device.state.Section.ahead`), so the request waits for no round trip of its own for it, in
-the device state's one transaction with one plan per statement for all values (`agent_hub.device.routes.STATE_SNAPSHOT`).
+the device state's one transaction with one plan per statement for all values
+(`agent_hub.device.routes.STATE_SNAPSHOT`).
 `tests/platform/hub/images/test_device_state_images_timing.py` measures it at a production volume. No device announces
 either feature yet: the runner of the second part announces them.
 """
