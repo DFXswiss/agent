@@ -1314,7 +1314,14 @@ class Pipeline:
             try:
                 result: object = await executor(ctx)
             except OperationFailed as failed:
-                failure = failed
+                # a copy: the traceback of `failed` holds this frame and those of the refused call with both its bodies
+                failure = OperationFailed(
+                    failed.code,
+                    retryable=failed.retryable,
+                    retry_after=failed.retry_after,
+                    message=failed.message,
+                    cause=failed.cause,
+                )
             except github_app.NotInstalled as missing:  # the company account's App does not reach the repository
                 message = ops.not_installed(self.env.context, missing).message
                 return None, OperationFailed("repo_not_accessible", message=message)

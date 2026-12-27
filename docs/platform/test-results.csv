@@ -293,7 +293,7 @@ repository/images and migrations,2026-12-26T22:24:30Z,121.636,2,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
-runner/basics,2026-12-27T00:05:52Z,52.394,2,pass,
+runner/basics,2026-12-27T00:26:42Z,54.006,2,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
@@ -329,7 +329,7 @@ runner/install and metrics,2026-12-26T22:25:49Z,73.987,2,pass,
 
 runner/login,2026-12-26T22:37:46Z,206.063,4,pass,
 
-runner/logs and mail,2026-12-26T23:54:35Z,64.062,2,pass,
+runner/logs and mail,2026-12-27T00:22:12Z,59.099,2,pass,
 
 runner/mac,2026-12-26T10:43:59Z,22.206,2,pass,
 
@@ -337,7 +337,7 @@ runner/model,2026-12-26T10:20:12Z,300.260,2,pass,
 
 runner/modes and profiles,2026-12-26T22:14:12Z,42.805,2,pass,
 
-runner/operations,2026-12-26T19:36:54Z,225.031,2,pass,
+runner/operations,2026-12-27T00:22:50Z,90.395,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 

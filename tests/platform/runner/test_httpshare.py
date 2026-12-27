@@ -27,9 +27,12 @@ from agent_runner.dfxdebug.access import SignIn
 from agent_runner.github import access, ops
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.operations.extensions import CheckFailed, OperationFailed
+from agent_runner.loki import executors as loki
+from agent_runner.operations import pipeline, records
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orchestrator.journal import Relay, forward
 from agent_runner.quota import reader
+from agent_runner.sync.http import HubTransportError
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -279,7 +282,7 @@ def test_a_refused_github_download_leaves_nothing(download: str) -> None:
 @pytest.mark.parametrize("path", ["/refused", "/repos/o/closed"])
 def test_a_refused_operation_leaves_nothing(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The executor's own failure keeps GitHub's as its context, with the frames that hold both bodies: a name of it in
-    the executor's frame would keep them all."""
+    the frame of the executor or of the pipeline that called it would keep them all."""
     client = GitHubClient(
         api_url="https://api.example", web_url="https://example", token="t", wall=time.time, sleep=asyncio.sleep,
         gate=RateGate(), transport=httpx.MockTransport(answer),
@@ -293,16 +296,22 @@ def test_a_refused_operation_leaves_nothing(path: str, monkeypatch: pytest.Monke
         await github.request("POST", path, body={"content": "sent"})
         raise AssertionError("the refusal passed")
 
+    async def stored(*_args: object, **_fields: object) -> None: ...
+
     monkeypatch.setattr(ops, "data_client", opened)
-    log = SimpleNamespace(write=lambda _line: None)
-    ctx: Any = SimpleNamespace(
-        context=SimpleNamespace(log=log), operation=SimpleNamespace(id="o1"), data={}, params={"repo": "o/closed"}
-    )
+    monkeypatch.setattr(records, "update", stored)
+    context = SimpleNamespace(log=SimpleNamespace(write=lambda _line: None))
+    env = SimpleNamespace(context=context, transaction=contextlib.nullcontext)
+    op: Any = SimpleNamespace(id="o1", type="github.comment", session_id="s1", params={"repo": "o/closed"}, checked={})
+    owner: Any = SimpleNamespace(env=env, line=lambda _line: None)
+    session: Any = SimpleNamespace(id="s1")
     run = ops.executor(write)
 
     async def call() -> None:
-        with contextlib.suppress(OperationFailed):
-            await run(ctx)
+        result, failure = await pipeline.Pipeline._attempts(owner, op, session, run)
+        assert result is None
+        assert failure is not None
+        assert not failure.retryable
 
     async def body() -> None:
         await call()
@@ -334,9 +343,32 @@ def test_a_refused_read_of_a_precheck_leaves_nothing() -> None:
     asyncio.run(body())
 
 
+def test_a_log_query_answered_after_an_unreached_hub_leaves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loki, "ASK_SECONDS", 0)
+    asked = 0
+
+    async def request(*_args: object) -> dict[str, Any]:
+        nonlocal asked
+        asked += 1
+        sent = httpx.Request("POST", "https://hub.example/")
+        if asked % 2:
+            raise HubTransportError(f"{sent.method} broken off")
+        return {"outcome": "ok"}
+
+    async def body() -> None:
+        sync = SimpleNamespace(client=SimpleNamespace(request=request))
+        with nothing_kept():
+            for _ in range(CALLS):
+                assert await loki._asked_again(sync, {}) == {"outcome": "ok"}
+        assert asked == 2 * CALLS
+
+    asyncio.run(body())
+
+
 def kept_names(source: str) -> list[int]:
-    """The lines of `source` that raise a failure the function named by an assignment and does not drop in a `finally`
-    around the `raise`; the name of an `except` clause Python drops itself."""
+    """The lines of `source` that keep a failure in the function's frame: they raise one the function named by an
+    assignment, or give the one of an `except` clause a second name, and no `finally` around a `raise` drops the name.
+    The name of an `except` clause Python drops itself."""
     found: list[int] = []
     for function in ast.walk(ast.parse(source)):
         if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -345,8 +377,8 @@ def kept_names(source: str) -> list[int]:
         named = {
             name.id
             for node in nodes
-            if isinstance(node, ast.Assign)
-            for target in node.targets
+            if isinstance(node, ast.Assign | ast.AnnAssign | ast.NamedExpr)
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
             for name in ast.walk(target)
             if isinstance(name, ast.Name)
         }
@@ -369,15 +401,30 @@ def kept_names(source: str) -> list[int]:
             and node.exc.id in named
             and (node, node.exc.id) not in dropped
         ]
+        found += [
+            node.lineno
+            for handler in nodes
+            if isinstance(handler, ast.ExceptHandler) and handler.name is not None
+            for node in ast.walk(handler)
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id == handler.name
+            for target in node.targets
+            if isinstance(target, ast.Name) and target.id not in {name for _, name in dropped}
+        ]
     return found
 
 
-@pytest.mark.parametrize("package", ["cfpages", "dfxdebug", "github", "loki", "mail", "telegram", "vaultuse"])
-def test_no_module_that_calls_out_keeps_the_name_of_a_failure_it_raises(package: str) -> None:
+@pytest.mark.parametrize(
+    "package", ["cfpages", "dfxdebug", "github", "loki", "mail", "operations", "telegram", "vaultuse"]
+)
+def test_no_module_that_calls_out_keeps_the_name_of_a_failure(package: str) -> None:
     kept_one = "def f():\n    code, e = 1, E()\n    raise e\n"
+    typed = "def f():\n    e: E = E()\n    raise e\n"
+    inline = "def f():\n    if e := g():\n        raise e\n"
+    saved = "def f():\n    try:\n        g()\n    except E as e:\n        last = e\n"
     dropped = "def f():\n    e = E()\n    try:\n        raise e\n    finally:\n        del e\n"
     caught = "def f():\n    try:\n        g()\n    except E as e:\n        raise e\n"
-    assert [kept_names(source) for source in (kept_one, dropped, caught)] == [[3], [], []]
+    assert [kept_names(source) for source in (kept_one, typed, inline, saved)] == [[3], [3], [3], [5]]
+    assert [kept_names(source) for source in (dropped, caught)] == [[], []]
     folder = ROOT / "src" / "agent_runner" / package
     found = {
         f"{path.relative_to(folder)}:{line}"

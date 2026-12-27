@@ -79,8 +79,7 @@ async def _ask(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
 
 async def _asked_again(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
     """The answer of an admitted query (module docstring)."""
-    unreached: OperationFailed | None = None
-    answered = False
+    unreached = answered = False  # never the failure itself: its traceback holds this frame
     try:
         async with asyncio.timeout(WAIT_SECONDS):
             while True:
@@ -90,17 +89,14 @@ async def _asked_again(sync: Any, body: Mapping[str, Any]) -> Mapping[str, Any]:
                 except OperationFailed as unanswered:
                     if not unanswered.retryable:
                         raise
-                    unreached = unanswered
+                    unreached = True
                     continue
                 if answer.get("outcome") != "pending":
                     return answer
                 answered = True
     except TimeoutError:
-        if unreached is not None and not answered:
-            try:
-                raise unreached from None
-            finally:  # no cycle with its traceback (`GitHubClient._ask`)
-                del unreached
+        if unreached and not answered:  # `_ask` has one retryable failure
+            raise OperationFailed("hub_unreachable", retryable=True, message=UNREACHABLE) from None
         raise OperationFailed("timeout", retryable=True, message=SLOW) from None
 
 
