@@ -207,7 +207,8 @@ def _placed_party(context: Any) -> Party | None:
 
 
 def _work_placed_announced(context: Any) -> bool:
-    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`)."""
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`): only then it reports
+    the placements it holds (`PlacedSource.announced`) and asks for another device (`manager.Deps.asks_elsewhere`)."""
     from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
 
     found = runtime(context)
@@ -1556,7 +1557,7 @@ def workvms_for(context: Any) -> WorkVms | None:
     deps = Deps(
         start_request=HubLink(context).start_request,
         placed=placed,
-        asks_elsewhere=functools.partial(asks_elsewhere, context),
+        asks_elsewhere=functools.partial(_work_placed_announced, context),
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_links_unreadable=lambda: guest_links_unreadable(service.env.desired),
         guest_link=HubLink(context).guest_link,
@@ -1624,19 +1625,6 @@ def workvms_for(context: Any) -> WorkVms | None:
         checkpointed=checkpointed_of(db),
     )
     return install(context, WorkVms(deps))
-
-
-WORK_PLACED = "work.placed"
-"""The feature a runner announces once it takes part in the hub's placements of work VMs (ML-18); none does yet."""
-
-
-def asks_elsewhere(context: Any) -> bool:
-    """Whether the daemon's current connection announced `WORK_PLACED` (`manager.Deps.asks_elsewhere`): the hub places
-    no work VM of a session of another device, and one before the feature refuses the field `unready`."""
-    from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
-
-    found = runtime(context)
-    return found is not None and WORK_PLACED in found.ws.announced
 
 
 def runtime_client(context: Any) -> HubClient | None:

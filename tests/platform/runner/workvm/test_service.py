@@ -1676,7 +1676,7 @@ def test_a_start_asks_for_another_device_only_once_the_connection_announced_the_
     ws = SimpleNamespace(announced=("run.placed",))
     found[0] = SimpleNamespace(ws=ws)
     assert workvms.deps.asks_elsewhere() is False
-    ws.announced = ("run.placed", service.WORK_PLACED)
+    ws.announced = ("run.placed", "work.placed")
     assert workvms.deps.asks_elsewhere() is True
 
 

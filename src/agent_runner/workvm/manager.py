@@ -896,8 +896,8 @@ class Deps:
     """The work VMs of this device's sessions on other devices (ML-18, `placed_source`); None (a standalone harness):
     an answer `PLACED` ends the start like every unknown one."""
     asks_elsewhere: Callable[[], bool] = field(default_factory=lambda: _asks_nowhere)
-    """Whether this runner's connection announced `work.placed` (`service.asks_elsewhere`): only then does a start this
-    device cannot take now ask the hub for another device (`WorkVms._elsewhere`, ML-18). Default: no."""
+    """Whether this runner's connection announced `work.placed` (`service._work_placed_announced`): only then does a
+    start this device cannot take now ask the hub for another device (`WorkVms._elsewhere`, ML-18). Default: no."""
     emit: Callable[[Any, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
     """Writes an event of the session (`Identity`, kind, body); default: none."""
     real_free_memory_mib: Callable[[], Awaitable[int]] | None = None
