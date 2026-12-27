@@ -55,14 +55,14 @@ def _get(actor: Actor, org: str, suffix: str = "", **params: str) -> httpx.Respo
     return actor.browser.get(f"/v1/orgs/{org}/attention{suffix}", params=params)
 
 
-def _page(situation: Situation, actor: Actor, **params: str) -> dict[str, Any]:
+def _page(situation: Situation, actor: Actor, /, **params: str) -> dict[str, Any]:
     response = _get(actor, situation.desk.org, **params)
     assert response.status_code == 200, response.text
     return dict(response.json())
 
 
-def _all(situation: Situation, actor: Actor, **params: str) -> list[str]:
-    """Every task ID of a category, page by page."""
+def _all(situation: Situation, actor: Actor, /, **params: str) -> list[str]:
+    """Every task ID of a list, page by page; `params` may hold the query parameter `situation` too."""
     found: list[str] = []
     query = dict(params)
     while True:
