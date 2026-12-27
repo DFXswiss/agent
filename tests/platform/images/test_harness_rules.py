@@ -741,8 +741,8 @@ ORCHESTRATOR_MISSION = [
     "A standing order of your user to merge finished pull requests is such an order for every pull request it covers",
     "every operation but those of points 3 and 13",
     "`github.comment`, `github.create_issue`, `github.update_issue` and `github.update_pull_request`.",
-    "A merge blocker is a note of `pull.note` that names the blocker, the head SHA and what resolves it; write a new one"
-    " only when one of the three changed.",
+    "A merge blocker is a note of `pull.note` that names the blocker, the head SHA and what resolves it; write a new"
+    " one only when one of the three changed.",
     "Set the label `ci` on a draft only after Review 1 stands at the current head",
     "never two tasks on one pull request.",
     "Leave a task or pull request alone that another session of your user leads",
