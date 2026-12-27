@@ -628,6 +628,8 @@ class Subagents:
                 self._full(child, now, await survey())
             elif child.state == "idle" and now - self.idle_since.setdefault(child.id, now) >= GRACE_S:
                 self._spawn_end(child.id, self._finish(child))
+        resuming = [child for child in found if child.state == "resuming" and child.id not in self.ending]
+        await self.turns.rest(resuming, (await survey())[0] if resuming else {})
         await self.turns.ping_earlier(
             [child for child in found if child.state not in FINAL and await self.turns.current(child)]
         )
@@ -648,7 +650,8 @@ class Subagents:
                 self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
         elif self.turns.ended_unhandled(child, newest.get(child.id)):
             # a person typed into its pane right after the instruction's turn ended (KONZEPT E-56): the parent is
-            # told of its instruction's end now, not when the typed turn ends
+            # told of its instruction's end now, not when the typed turn ends; or its VM stopped before the end of an
+            # instruction its agent did not take was handled
             self._spawn_end(child.id, self.turns.work(child, newest.get(child.id)))
 
     def _prune(self, watched: set[str]) -> None:
