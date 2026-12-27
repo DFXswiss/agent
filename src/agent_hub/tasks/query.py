@@ -143,6 +143,49 @@ class Reader:
     now: datetime
     zone: tzinfo = UTC
     readable: Callable[[], list[UUID]] = list
+    lists: Lists | None = None
+    """Where a statement reads the lists of its list functions once (`Lists`); without it each clause reads its own."""
+
+
+class Lists:
+    """The list functions of one statement, each distinct call read once however many clauses and places of the
+    statement ask for it: `select` is a table of the call's number and its members, which the statement holds as the
+    `WITH` table `NAME`, and a clause asks for the members of its number (`_members`, `_selects`). A sub-select in its
+    place is planned and run again wherever its clause stands (ADR-1191: the pairs of fifteen `linkedTasks` with
+    another clause took the database more time to plan than to run)."""
+
+    NAME = "query_lists"
+
+    def __init__(self) -> None:
+        self._calls: list[tuple[str, QueryFunction, tuple[Any, ...]]] = []
+
+    def number(self, name: str, function: QueryFunction, given: tuple[Any, ...]) -> int:
+        """The number of a call, the same one for the same function with the same arguments."""
+        call = (name, function, given)
+        if call not in self._calls:
+            self._calls.append(call)
+        return self._calls.index(call)
+
+    def select(self, reader: Reader) -> tuple[str, list[Any]] | None:
+        """The select of `(n, member)` over every call asked for, without NULL members; None without a call."""
+        found: list[tuple[str, list[Any]]] = []
+        batched: dict[str, tuple[QueryFunction, list[tuple[Any, ...]], list[int]]] = {}
+        for number, (name, function, given) in enumerate(self._calls):
+            if function.batch is None:
+                members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], function.members)
+                sql, params = _listed(name, *members(reader, given))
+                found.append((f"SELECT %s::int, member FROM ({sql}) AS one", [number, *params]))
+                continue
+            _function, calls, numbers = batched.setdefault(name, (function, [], []))
+            calls.append(given)
+            numbers.append(number)
+        for name, (function, calls, numbers) in batched.items():
+            batch = cast(Callable[..., tuple[str, list[Any]]], function.batch)
+            found.append(_listed(name, *batch(reader, calls, numbers), numbered=True))
+        if not found:
+            return None
+        values = [value for _sql_text, params in found for value in params]
+        return " UNION ALL ".join(f"({sql})" for sql, _params in found), values
 
 
 @dataclass(frozen=True)
@@ -208,11 +251,13 @@ class QueryFunction:
     per request (`ROW_RE`, asked of every sub-select before it is used). It may answer NULL among its values: the
     writer of the statement leaves a NULL out of the list (`_leaf_sql`), because `NOT IN` over a list that holds one
     is true for no row."""
-    batch: Callable[[Reader, list[tuple[Any, ...]]], tuple[str, list[Any]]] | None = None
+    batch: Callable[..., tuple[str, list[Any]]] | None = None
     """Optional for a list function: one sub-select (with its parameters) of the values of several of its calls at
     once - the union of what `members` answers for each argument tuple -, under the same rules. A group that merges
     calls of the function into one membership test (`_merged_lists`) then plans one sub-select, not one per call
-    (ADR-1191: forty-nine calls of `linkedTasks` took the database 8 ms to plan as a union)."""
+    (ADR-1191: forty-nine calls of `linkedTasks` took the database 8 ms to plan as a union). It is asked with the
+    reader and the calls and, for `Lists`, with a number for each of them as well: every member then stands behind the
+    number of its call, in two columns."""
 
     @property
     def is_list(self) -> bool:
@@ -783,20 +828,30 @@ def _members(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
     """The select of the members of a leaf's list function, without NULL: a NULL among the members is no member
     (`x NOT IN (…, NULL)` would be true for no row)."""
     call = cast(Call, leaf.call)
+    if reader.lists is not None:
+        number = reader.lists.number(call.name, call.function, _given(call, reader))
+        return f"SELECT member FROM {Lists.NAME} WHERE n = %s", [number]
     members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], call.function.members)
     return _listed(call.name, *members(reader, _given(call, reader)))
 
 
-def _listed(name: str, sql: str, params: list[Any]) -> tuple[str, list[Any]]:
-    """The select of a list function's sub-select, without NULL; refused when it refers to the task of the row."""
+def _listed(name: str, sql: str, params: list[Any], *, numbered: bool = False) -> tuple[str, list[Any]]:
+    """The select of a list function's sub-select, without NULL; refused when it refers to the task of the row.
+    `numbered`: with the number of the call before each member (`QueryFunction.batch`)."""
     if ROW_RE.search(sql) is not None:
         raise RegistryError(f"query_fields.py FUNCTIONS: the list of {name} refers to the task of the row")
-    return f"SELECT member FROM ({sql}) AS listed(member) WHERE member IS NOT NULL", params
+    columns = "n, member" if numbered else "member"
+    return f"SELECT {columns} FROM ({sql}) AS listed({columns}) WHERE member IS NOT NULL", params
 
 
 def _selects(leaves: list[Leaf], reader: Reader) -> list[tuple[str, list[Any]]]:
     """The selects of the members of `leaves`, each once: the calls of a function with a batch (`QueryFunction.batch`)
-    as one select of all their distinct arguments, the others one select per call."""
+    as one select of all their distinct arguments, the others one select per call. A statement that reads its lists
+    once (`Reader.lists`) has them all in one table already."""
+    if reader.lists is not None:
+        calls_of = [cast(Call, leaf.call) for leaf in leaves]
+        numbers = {reader.lists.number(call.name, call.function, _given(call, reader)) for call in calls_of}
+        return [(f"SELECT member FROM {Lists.NAME} WHERE n = ANY(%s::int[])", [sorted(numbers)])]
     found: list[tuple[str, list[Any]]] = []
     batched: dict[str, tuple[QueryFunction, list[tuple[Any, ...]]]] = {}
     for leaf in leaves:
@@ -932,7 +987,11 @@ def _sql(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
             parts.append(part)
     if len(parts) == 1:
         return parts[0]
-    joined = f" {node.op.upper()} ".join(sql for sql, _params in parts)
+    if reader.lists is not None:
+        # the database checks the parts of a group in their order and stops at the first that decides: a comparison of
+        # the task's own column before a look into a list
+        parts.sort(key=lambda part: Lists.NAME in part[0])
+    joined =f" {node.op.upper()} ".join(sql for sql, _params in parts)
     return f"({joined})", [value for _sql_text, params in parts for value in params]
 
 

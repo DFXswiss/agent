@@ -23,6 +23,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.attention.derive import SITUATIONS
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.errors import HubError
@@ -1599,6 +1600,91 @@ def test_pairs_of_a_list_and_a_clause_stand_behind_one_test_of_their_lists(desk:
     assert required is not None
     assert required.beside is not None
     assert (required.beside[0].count("t.id IN ("), required.beside[0].count("t.status")) == (1, 0)
+
+
+def test_the_organization_s_list_reads_every_list_function_once(desk: Desk) -> None:
+    """The statement of the organization's list holds its list functions as one table (`query.Lists`): a call has one
+    number however often the query and what it requires ask for it, a function with a batch is one select of its
+    distinct calls and one without is a select per call, and a group looks at the task's own columns before a list.
+    The route answers what the counters answer, which read each list where it stands."""
+    first, second, third, fourth, child = (_capture(desk) for _index in range(5))
+    for source, target, kind in ((first, second, "blocks"), (third, fourth, "relates")):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": kind}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    _set(desk, fourth, status="inProgress")
+    number = desk.rows("SELECT number FROM hub.task WHERE id = %s", third)[0][0]
+
+    def linked(*args: Any, op: str = "in") -> Json:
+        return _leaf("task", op, list={"fn": "linkedTasks", "args": list(args)})
+
+    todo, doing = _leaf("status", "=", value="todo"), _leaf("status", "=", value="inProgress")
+    empty = _leaf("situation", "empty")
+    none = _leaf("situation", "not_in", values=list(SITUATIONS))
+    children = _leaf("task", "in", list={"fn": "childrenOf", "args": [child]})
+    pairs = [{"and": [linked(first), todo]}, {"and": [linked({"number": number}), doing]}]
+    for tree, expected in (
+        ({"or": [*pairs, none]}, {second, fourth}),
+        ({"or": [*pairs, children, none]}, {second, fourth}),
+        ({"or": [linked(first), linked({"number": number}, "blocks"), none]}, {second}),
+        ({"and": [linked(first, op="not_in"), linked({"number": number}, op="not_in")]}, {first, third, child}),
+        ({"or": [{"and": [linked(first), doing]}, {"and": [linked(first), todo]}]}, {second}),
+        ({"not": {"or": [linked(first), linked(third, "relates")]}}, {first, third, child}),
+        ({"or": [linked(child), children]}, set()),
+    ):
+        listed = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks", query=json.dumps({"where": tree}))
+        assert listed.status_code == 200, listed.text
+        assert {row["task_id"] for row in listed.json()["tasks"]} == expected, tree
+        assert listed.json()["total"] == len(expected) == _counted(desk, {"where": tree}), tree
+    lists = query.Lists()
+    reader = Reader(UUID(desk.scene.writer.id), NOW, UTC, lambda: [UUID(desk.wg)], lists)
+    parsed = query.parse(json.dumps({"where": {"or": [*pairs, *pairs, children, linked(first), empty]}}))
+    clauses, _params, _joins = query.joined_condition(parsed, reader, read.COUNTED_SOURCES)
+    query.required_of(parsed, reader, read.COUNTED_SOURCES)
+    assert "hub.task_link" not in clauses[0]
+    assert clauses[0].index("t.status") < clauses[0].index(f"FROM {query.Lists.NAME} WHERE n = %s")
+    selected = lists.select(reader)
+    assert selected is not None
+    sql, params = selected
+    assert sql.count("unnest(") == 2  # the batch: its part by ID and its part by handle
+    with desk.hub.pool.connection() as connection:
+        members = connection.execute(cast(Any, sql), params).fetchall()
+    calls = lists._calls
+    assert [name for name, _function, _given in calls].count("linkedTasks") == 2
+    assert len(calls) == 3
+    of = {str(member): calls[n][2][0] for n, member in members}
+    assert {task: ref.number or str(ref.id) for task, ref in of.items()} == {second: first, fourth: number}
+    assert query.Lists().select(reader) is None
+
+
+def test_a_later_page_of_the_organization_s_list_follows_the_one_before(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page behind a cursor is the same with every matching task counted, where the walk of the total holds it, and
+    with more tasks than the total counts, where a walk of its own starts at the cursor."""
+    tasks = {_capture(desk) for _index in range(7)}
+    path = f"/v1/orgs/{desk.org}/tasks"
+    todo = json.dumps({"where": _leaf("status", "=", value="todo")})
+
+    def pages(**params: str) -> tuple[list[str], set[int]]:
+        found: list[str] = []
+        totals: set[int] = set()
+        before: dict[str, str] = {}
+        while True:
+            response = _get(desk.scene.writer, path, limit="2", **params, **before)
+            assert response.status_code == 200, response.text
+            body = response.json()
+            found += _ids(body)
+            totals.add(body["total"])
+            if body["next_before"] is None:
+                return found, totals
+            before = {"before": body["next_before"]}
+
+    whole = {name: pages(**params) for name, params in (("all", {}), ("query", {"query": todo}))}
+    monkeypatch.setattr(read, "ORG_TOTAL_MAX", 3)
+    for name, params in (("all", {}), ("query", {"query": todo})):
+        found, totals = whole[name]
+        assert (len(found), set(found), totals) == (7, tasks, {7}), name
+        assert pages(**params) == (found, {4}), name
 
 
 def test_what_a_query_requires_beside_the_record_checks_its_lists_together() -> None:

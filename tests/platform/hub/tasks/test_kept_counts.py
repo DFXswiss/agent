@@ -10,10 +10,11 @@ owner and person are both the reader's."""
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -1200,21 +1201,46 @@ def test_a_fold_round_as_long_as_a_pass_holds_no_backfill_up(
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+@contextlib.contextmanager
+def _held_open(context: Any) -> Iterator[None]:
+    """A transaction that stays open, as one of a test beside this one on the same server: it holds back the oldest
+    running transaction, which the job's watermark and its catch-ups wait for."""
+    with context.pool.connection() as pin, pin.transaction():
+        pin.execute("SELECT txid_current()")
+        yield
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["alone", "beside an open transaction"])
 def test_a_failed_step_is_rolled_back_counted_and_resumed(
-    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool], held: bool
 ) -> None:
     """A step that fails in the middle (here the write of its counts) changes nothing; the job counts it and waits;
-    the next pass after the wait resumes at the cursor, and the counts are exact."""
+    the next pass after the wait resumes at the cursor, and the counts are exact. The same beside a transaction that is
+    open until the failure: the first pass then ends in the middle of a catch-up."""
+    context = _context(scene)
+    with _held_open(context) if held else contextlib.nullcontext():
+        _fail_the_second_write(scene, monkeypatch)
+    assert kept.run(context) == 0  # it waits after the failure
+    scene.execute("UPDATE hub.task_count_job SET failed_at = failed_at - interval '1 hour'")
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+    with context.pool.connection() as connection:
+        assert kept.status(connection, [UUID(scene.wg)])["job"]["attempts"] == 0
+
+
+def _fail_the_second_write(scene: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new backfill of the scene's workgroup in steps of 100 tasks whose second step fails while it writes."""
     monkeypatch.setattr(kept, "BUILD_STEP", 100)
     context = _context(scene)
     kept.run(context)  # registers, and builds until the failure below is armed
     with transaction(context.pool) as connection:
-        # a new backfill of the one workgroup, written as this release's job writes it (its drift check)
+        # written as this release's job writes it (its drift check), with every cursor at its start: a cursor of the
+        # catch-up the pass above may have ended in would continue that instead of counting from the start
         connection.execute("SELECT set_config('agent_hub.task_counts', 'by', true)")
         connection.execute(
-            "UPDATE hub.task_count_wg SET state = 'building', generation = generation + 1, cursor_at = NULL,"
-            " cursor_id = NULL, since_xmin = NULL, built = 0 WHERE wg_id = %s",
-            (scene.wg,),
+            f"UPDATE hub.task_count_wg SET {kept._NEW_GENERATION} WHERE wg_id = %s",
+            (kept.BUILDING, context.clock(), scene.wg),
         )
     original = kept._write_counts
     calls = {"n": 0}
@@ -1233,13 +1259,6 @@ def test_a_failed_step_is_rolled_back_counted_and_resumed(
     assert job["job"]["error"] == "QueryCanceled"
     assert job["workgroups"][0]["state"] == "building"
     assert job["workgroups"][0]["built"] == 100
-    assert kept.run(context) == 0  # it waits after the failure
-    scene.execute("UPDATE hub.task_count_job SET failed_at = failed_at - interval '1 hour'")
-    _settle(scene)
-    _exact(scene)
-    _same(scene, monkeypatch, used, kept_used=True)
-    with context.pool.connection() as connection:
-        assert kept.status(connection, [UUID(scene.wg)])["job"]["attempts"] == 0
 
 
 def test_a_count_that_would_fall_below_zero_starts_the_counts_again(
