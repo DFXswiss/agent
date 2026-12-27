@@ -458,10 +458,8 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 `POST /v1/me/recovery/begin` (starts a WebAuthn assertion; an agent replaces the recovery code with
 `PUT /v1/me/bundles/recovery` and its signed request as the proof).
 The client end of a VNC tunnel
-(`GET /v1/vnc/{request}`) is admitted and decided by its handler: only the user's own identity holds it (a browser
-session, or the agent tool that signs with the user's identity, ADR-106 section 1); an agent with its own identity -
-also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39),
-unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a).
+(`GET /v1/vnc/{request}`) is admitted and decided by its handler: the key that acts as the signer of the request holds it, so an agent with its own identity holds the screens it asked for itself for its user (ADR-106 section 3b).
+Every other key of the user is closed before anything is relayed unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a), and an agent paired to a platform session, also the hosted orchestrator's, gets none (`human_only`).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
@@ -708,7 +706,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a record without the run's reservation - deleted, stored anew, or taken over by another run after it ran out - is a lost reservation: no further subscription is taken over and every one left is `failed` `takeover_lost`, `password_replaced` false;
     a read or renewal of the reservation that fails itself (the hub refuses or does not answer, the record does not open) stops the run the same way: every one left is `failed` `reservation_check_failed` (`error`, `hub_error`, `error_reason` as given, `password_replaced` false), the ones before keep their results, and the run ends as `kas_incomplete`;
     the provider is called with the login of the body the reservation was written into, never with one read before it.
-    The mailbox password is read from stdin (or the `add-many` file), never printed; `list` shows the mailbox's address only; `add`/`login --vnc` (ADR-106, only with a device that announced `vnc`, only the user's own identity): when the device answers `needs_human` with `vnc_available`, the tool opens the screen by VNC itself (`vnc`) and then follows the login again.
+    The mailbox password is read from stdin (or the `add-many` file), never printed; `list` shows the mailbox's address only; `add`/`login --vnc` (ADR-106, only with a device that announced `vnc`): when the device answers `needs_human` with `vnc_available`, the tool opens the screen by VNC itself (`vnc`) and then follows the login again.
     KOR-75 (ADR-103): `usage` gives tokens, sessions and the estimated share of the quota per person and subscription (`GET /v1/me/subscriptions/usage`; the owner sees everybody, a member of a workspace everybody of the member's organizations on the workspace's subscriptions with the total and their names, ADR-896, rule E-75;
     everybody else their own use) and per person every session (`by_session`: session and task ID, first and last use, requests and tokens, the task's `title` where the user reads its workgroup, else null; ADR-103 §5), narrowed by `--session` and `--task`; an own subscription that does not verify carries `status` `unverifiable`, its `code` and `next` as in `list` (ADR-082 §9.14).
     SUB-SUMMARY (ADR-091 §3e): `summary` prints the figures of "My subscriptions" exactly as the hub computes them for the page (`GET /v1/me/subscriptions/summary`;
@@ -783,11 +781,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`;
     so an admin who stays runs `org-rotate` before the admin who made the current epoch is removed or demoted (the error's `next` says so);
     in a session the hub sends no KAS login and refuses the rotation of an organization that holds one (`403` `human_only`), which the tool answers `not_in_session` (nothing changes; without a KAS login it runs there as before)
-- Command: `vnc (--login R | --session S | --task T) [--wait S]`
-  - Effect: ADR-106: the user takes over the screen of a check for humans (a login's sandbox) or of an open platform browser: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool with the port only (Screen Sharing on macOS with `open vnc://127.0.0.1:<port>`, else `vncviewer`;
-    the one-time password on stderr for the person, never in another program's arguments), only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
-    Only the user's own identity takes a screen over.
-    A tool with an identity of its own (every pairing since ADR-082) opens for `--session` and `--task` the page of the session's browser in the person's web browser, where the person presses "Bildschirm übernehmen" (`opened: web_page`, `url`; ADR-106 section 3a); `--login` and `--mac` are `invalid_argument` `human_only` for it
+- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S]`
+  - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
+    the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts), only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
+    A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
     `--subagent-model` is the model of the person's subagents (ADR-1032, `settings.subagent_model_id`): a child session a main agent starts without naming a model runs it, before the task's model - `default` clears it (like the main agent), without the option the body names no such field and the hub keeps the stored one,

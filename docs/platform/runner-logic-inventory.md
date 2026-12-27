@@ -4636,7 +4636,7 @@ covers that.
   - Verdict: stays
   - Kind: policy-check
   - Where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
-  - Decides: that only the owner's own identity (never an agent) and only the owner of the session's task gets a screen.
+  - Decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.
   - Package: -
 - ID: WV-11
   - Risk: low

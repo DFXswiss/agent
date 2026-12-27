@@ -2585,13 +2585,13 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
-agent-platform subscriptions add --name "Ada" --automatic --vnc   # only a tool signed in as the user itself (a pairing from before ADR-082): a check for humans opens its screen
-agent-platform vnc --session <session_id>   # or --task <task_id>: opens the page of an open platform browser, where its task owner presses "Bildschirm übernehmen" (Screen Sharing on macOS; never a model)
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
+agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --session <session_id>, --login <request_id>, --mac <session_id>
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
 agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
-agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
+agent-platform credentials reveal-kas   # its password, never for an agent of a person (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
@@ -2814,15 +2814,15 @@ A member that is no admin sees none of it.
 A subscription logs in again by itself (`subscriptions login --automatic`) only
 with its own mailbox.
 When the subscriptions' addresses are mail accounts of one KAS account at the mail provider,
-`subscriptions mailbox --from-kas` sets them up at once, with this tool signed in as your user (an agent identity of its
-own is refused, `owner_only`): your user stores the KAS login once with `credentials set-kas` (password on stdin,
-sealed like every credential; `credentials list` shows the login only).
+`subscriptions mailbox --from-kas` sets them up at once, only where the tool holds the account's own identity (an
+account of an agent alone; the agent of a person is refused, `owner_only`): your user stores the KAS login once
+with `credentials set-kas` (password on stdin, sealed like every credential; `credentials list` shows the login only).
 On a hub whose `GET /v1/config` names both `org_kas` and `org_subscriptions` on, the KAS login belongs to the
 organization instead (ADR-418 as amended on 2026-12-23; with either switch off everything is as with `org_kas` off,
 and "with `org_kas` on" below means both): an admin stores it once with `credentials set-kas` (password on stdin, sealed under the organization's
 key; `--org <org_id>` names the organization, see below), and every active admin reads it alike -
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
-panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
+panel (only for the agent of an account without a person, never for an agent of a person or in a session; each reveal is in the
 organization's audit, never the value), `credentials delete-kas` removes the login it read (`version_conflict` when
 another admin stored one meanwhile: look with `show-kas`, then delete again; `kas_takeover_running` while a
 `--from-kas` run holds it).
