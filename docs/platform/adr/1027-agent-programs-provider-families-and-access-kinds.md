@@ -229,6 +229,8 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 - **A child its parent's device starts** begins before the next device state lists it.
   The answer of its registration therefore names its program (`child_program`) to a runner that announced the feature `child.program`.
   A child of another program than the first one stays on its parent's device only where the runner announced that feature; from an older runner it goes to another device, waits for one or is denied.
+  The next attempt of a refused child whose program the hub chose keeps that program and starts from the device state, which names it: on another device that runs the program, or on its parent's once that runner takes a child placed later (`subagent.beside`, [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+  Where no such device could ever start it, the attempt is an ordinary child of the task.
 - **Placement rule.**
   A session of a task whose program is not `claude-code` is placed only on a device that announces
   the runtime feature of that program (`agent.codex-app-server`, `agent.antigravity-cli`).
