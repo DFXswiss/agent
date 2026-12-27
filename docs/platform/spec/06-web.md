@@ -1323,7 +1323,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     the locale.
   - Below the landing page's list, the usage through DFX access as the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
-    What the usage through DFX access is stands behind the i symbol beside the link (C15).
+    What the usage through DFX access is stands behind the i symbol of its heading (`subusage.dfx.info`, C15).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
   The sub-page of the situations shows every entry of it (the subscriptions above the tasks of "Needs a
   decision" are no entries of the list and lead to "My subscriptions") in the shared windowed list of §12.4 (`attention.list`), paged by
