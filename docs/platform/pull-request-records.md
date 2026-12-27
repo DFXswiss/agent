@@ -340,7 +340,7 @@ It also stays valid when the merge conflicted in nothing but CSV files and each 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
   Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
-- `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, and the proof or the reason of the lapse.
+- `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, the proof or the reason of the lapse, and the tip of the base it read (`kept_base`) where GitHub's history names no change of the base ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
 - A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
   Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.

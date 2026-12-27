@@ -50,6 +50,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
 - Switching off: `DELETE /v1/tasks/{task}/modes/{mode}` (every writer and every agent of a writer, also a session's
   agent) or `task.mode {on: false}` (any session, no quote).
+  One exception: no session switches `coordinator` off while the task has an open pull request, by neither way (`403 mode_stays_on`, `modes.routes.stays_on`; [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A session leaves the mode on").
   Off takes effect at once: the device state no longer
   lists the mode, the driver stops at its next step boundary, the brief is gone from the session's next start or
   resume (as a session notice of a resumed conversation).
@@ -80,7 +81,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   accepts it only for an `accepted`/`executing` `task.mode` of that task registered by the calling device; switching
   on needs the operation's `triggered_by` to hold `wg:write` (`403`), who becomes `chosen_by`.
   Refusals become the
-  operation's error (`not_found`, `rights_denied`, `mode_needs`).
+  operation's error (`not_found`, `rights_denied`, `mode_needs`); `mode_stays_on` is `rights_denied` with the text "work on" (`agent_runner.modes.executors.STAYS_ON`).
   The quote never reaches the hub.
 
 ## 4. Record, audit, visibility
