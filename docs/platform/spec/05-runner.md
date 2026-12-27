@@ -418,6 +418,13 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
   the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
   cursor's page counts toward the page's first row only, not toward the row that carries it.
+- And only while an HTTP call leaves nothing behind.
+  An answer of `httpx` and its stream hold each other, so the whole body of the request and of the answer stayed in
+  memory until a full garbage collection, which counts objects (about 60 per call), not bytes: gigabytes could gather
+  between two of them on a runner with many long-lived objects.
+  Every module of the runner therefore takes `AsyncClient` or `Client` of `agent_runner.httpshare`, whose answers let
+  their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
+  that is still held without a garbage collection.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -5357,6 +5364,7 @@ Pipeline for every `request_operation`:
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
     - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
     - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
+    - A generated list whose lines conflict is merged by its rows (`merge_lists`, ADR-3037); `github.rebase` does the same.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
     - Then one Git fetch brings the missing blobs without a counted request (`objects.fetch`, ADR-370 addendum of 2026-12-26).
     - The tarballs are read only while more than 20 contents are missing after it (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.

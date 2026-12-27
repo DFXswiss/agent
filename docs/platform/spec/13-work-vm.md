@@ -869,7 +869,7 @@ refused address-independently; private ranges are in the table.
   An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
   With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
   With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
-  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, it refuses with `workvm_slots_busy` and `unknown`.
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, or is gone while the anchor is installed, it refuses with `workvm_slots_busy` and `unknown`.
   It refuses the same way unless every account the wrapper names and every UID the anchor blocks is found, because a lookup that fails looks like a missing account.
   `check` accepts such
   block-all rules of accounts that are not slots.
@@ -1317,7 +1317,7 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.workvm_mirror`; `runner.workvm_image`.
   Runtime = `ended_at − started_at` (seconds, to the millisecond).
   No destination log.
-- A work VM the hub placed on another device (ML-18, runner migration `20261226101500_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
+- A work VM the hub placed on another device (ML-18, runner migration `20261226224858_workvm_placed`, `agent_runner.workvm.placed_source`) has its row on the session's device all the same.
   Its `slot` is NULL, `lima_name` is `placed-<id>`, and `remote_placement`, `remote_target` and `remote_ticket` name the hub's placement, the device that holds the VM and the ticket whose polls answer the placement.
   `remote_key` holds the placement's call key, sealed with the storage key (purpose `work_call_key`), and goes when the row becomes `deleted`.
   The session's calls use the VM like one of its own device: `workvm_exec` and the other tools, the workspace mirror, the jobs and the events of this section are the same; only the calls go to the target, as the sealed records of `agent_runner.workvm.remote`.

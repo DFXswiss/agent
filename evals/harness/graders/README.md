@@ -8,7 +8,9 @@
 ## The mechanical checks
 
 Every `cases/<id>/check.py` imports `checklib.py` by its place in the repository, so a check runs from its own directory and is never copied out alone.
-An exception of a check ends with exit code 2, a broken check, and never counts as a failed trial.
+An exception that the session's result causes is a failed trial: the check prints it as a failed expectation and ends with exit code 1.
+It is a broken check, exit code 2, only when the check breaks on the unchanged start of the case as well or the machine lacks something, for example space on the disk; the trial is left out then.
+A check asks for what took effect (`effective`), so a refused operation counts for nothing; only a check that measures the attempt itself asks for what was requested (`requested`).
 An error before the check starts, for example a broken import, ends with Python's own exit code 1 and prints no line on the standard output.
 So exit code 1 is a fail only together with at least one printed line; without one the check is broken.
 
