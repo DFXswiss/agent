@@ -741,6 +741,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR1661_PARITY_AUDIT = "pr.parity"
+"""The hub compared the recorded pull request intents of a core repository with what happened on a day (ADR-1661
+section 6 step 3, contracts/changes/ADR-1661.md)."""
 ADR2925_AUDIT = "pr.note"
 """A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
 contracts/changes/ADR-2925.md)."""

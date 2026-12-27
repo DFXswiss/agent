@@ -3393,6 +3393,38 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.parity": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["counted", "difference", "unread", "compared"]}],
+            "repository": [{"type": "string", "minLength": 1, "maxLength": 140}],
+            "day": [{"type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"}],
+            "kind": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "result": [{"type": "string", "enum": ["agree", "explained", "unexplained", "not_judged"]}],
+            "cause": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
+            "cases": [{"type": "integer", "minimum": 1}],
+            "number": [{"type": "integer", "minimum": 1}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "happened_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "pulls": [{"type": "integer", "minimum": 0}],
+            "unread": [{"type": "integer", "minimum": 0}],
+            "agree": [{"type": "integer", "minimum": 0}],
+            "explained": [{"type": "integer", "minimum": 0}],
+            "unexplained": [{"type": "integer", "minimum": 0}],
+            "not_judged": [{"type": "integer", "minimum": 0}],
+            "compared": [{"type": "integer", "minimum": 0}],
+            "listed": [{"type": "integer", "minimum": 0}],
+            "no_data": [{"type": "boolean"}],
+        },
+        "required": ["event", "repository", "day"],
+    },
     "pr.release_approval": {
         "properties": {
             "event": [
