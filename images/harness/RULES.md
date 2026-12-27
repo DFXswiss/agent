@@ -739,7 +739,7 @@ Records decide only together with the switch `pull_records`, which the activatio
   review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
   is the `duplicate` of its first.
 - A record counts only for exactly its head: in case (a) a later head gets its own Review 1 and Review 2 records,
-  except one that only takes the base branch in: the hub carries them over (topic `review-carry`).
+  unless it only takes the base branch in (topic `review-carry`).
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->
