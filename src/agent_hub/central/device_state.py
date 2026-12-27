@@ -86,6 +86,7 @@ from agent_hub.central.transfer import KEEP
 from agent_hub.central.transfers import GONE_AFTER
 from agent_hub.centralbuilds import store as builds
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.db import kept
 from agent_hub.device import row as device_row
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.orgs.logs import platform_head
@@ -234,9 +235,13 @@ def _redeliveries(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
+def _transfers_read(request: StateRequest) -> kept.Read:
+    return kept.Read(TRANSFERS, (request.device_id, request.now - KEEP, PAGE))
+
+
 def _transfers(request: StateRequest) -> list[dict[str, Any]]:
     """`transfers` of a session's device (module docstring)."""
-    rows = request.connection.execute(TRANSFERS, (request.device_id, request.now - KEEP, PAGE)).fetchall()
+    rows = kept.rows(request.connection, _transfers_read(request))
     return [
         {
             "operation_id": str(row[0]),
@@ -249,10 +254,13 @@ def _transfers(request: StateRequest) -> list[dict[str, Any]]:
     ]
 
 
-def _routed(request: StateRequest) -> list[dict[str, Any]]:
+def _routed_read(request: StateRequest) -> kept.Read:
     since, until = request.now - ROUTED_WINDOW, request.now + ROUTED_WINDOW
-    params = (request.device_id, PAGE, request.device_id, since, until, PAGE, PAGE)
-    rows = request.connection.execute(ROUTED, params).fetchall()
+    return kept.Read(ROUTED, (request.device_id, PAGE, request.device_id, since, until, PAGE, PAGE))
+
+
+def _routed(request: StateRequest) -> list[dict[str, Any]]:
+    rows = kept.rows(request.connection, _routed_read(request))
     return [
         {
             "operation_id": str(row[0]),
@@ -311,4 +319,15 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(fields=("central", "central_builds"), provide=provide)
+def lists(request: StateRequest) -> tuple[kept.Read, ...]:
+    """The reads of `routed` and `transfers`, for the devices that have the fields."""
+    row = request.device()
+    if row is None or row.kind != "platform":
+        return ()
+    routed = _routed_read(request)
+    return (routed, _transfers_read(request)) if store.HANDOVER in row.features else (routed,)
+
+
+SECTION = Section(
+    fields=("central", "central_builds"), provide=provide, lists=lists, ahead=lambda _request: (store.FACTS_READ,)
+)

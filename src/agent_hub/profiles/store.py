@@ -29,6 +29,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
+from agent_hub.db.kept import Read
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import (
     ANALYSIS,
@@ -73,15 +74,19 @@ def definitions(connection: Connection, org_id: UUID | str, wg_id: UUID | str) -
     return kept.once_registered(connection, (_DEFINITIONS, pair), lambda: definitions_many(connection, [pair])[pair[1]])
 
 
+def definitions_read(workgroups: Sequence[tuple[str, str]]) -> Read:
+    """The read of `definitions_many`."""
+    organizations, named = {org for org, _wg in workgroups}, {wg for _org, wg in workgroups}
+    return Read(_DEFINITIONS, (uuid_array(organizations), uuid_array(named)))
+
+
 def definitions_many(connection: Connection, workgroups: Sequence[tuple[str, str]]) -> dict[str, dict[str, Definition]]:
     """`definitions` of many workgroups, `(organization, workgroup)` each, by workgroup, in one statement (ADR-1191:
     `GET /v1/device/state` read them once per workgroup the device is assigned to)."""
     if not workgroups:
         return {}
     stored: dict[tuple[str, str], list[tuple[str, Definition]]] = {}
-    for scope, scope_id, name, operations, reads, updated_at in connection.execute(
-        _DEFINITIONS, (uuid_array({org for org, _wg in workgroups}), uuid_array({wg for _org, wg in workgroups}))
-    ).fetchall():
+    for scope, scope_id, name, operations, reads, updated_at in kept.rows(connection, definitions_read(workgroups)):
         found = Definition(scope, Profile(name, frozenset(operations), reads), updated_at)
         stored.setdefault((scope, str(scope_id)), []).append((name, found))
     builtin = {name: Definition(SCOPE_BUILTIN, profile, None) for name, profile in BUILTIN.items()}
@@ -131,6 +136,8 @@ def effective_many(
 
     The registration of a `subagent.request` reads the chains of the same sessions once (`kept.once_registered`): its
     parent's with and without the computed profile, and its new child's for the frame and for the answer."""
+    if not session_ids:
+        return {}
     starts, ancestors = kept.once_registered(
         connection, (_STARTS, tuple(map(str, session_ids))), lambda: _chains(connection, session_ids)
     )

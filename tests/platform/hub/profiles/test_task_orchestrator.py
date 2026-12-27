@@ -112,12 +112,11 @@ def test_the_main_session_of_an_orchestrator_task_is_refused_every_code_operatio
         # a subagent: the tests below; a merge and a question: their answers below
         if op_type not in (SUBAGENT, "github.merge", "human.question"):
             assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    # the profile keeps the question, the hub refuses it to every session (ADR-2911)
+    assert ops.decide(session, "human.question")[1] == {"state": "rejected", "error_code": "question_needs_reason"}
     # the profile keeps `github.merge`: the hub's merge request of the task owner (ADR-1905), here of a pull request the
     # scene's hub does not keep
     assert ops.decide(session, "github.merge")[1] == {"state": "accepted", "merge_request": {"error": "not_found"}}
-    # the profile keeps `human.question` as well: only the rule that a session asks nothing refuses it (ADR-2911)
-    refused = {"state": "rejected", "error_code": "question_needs_reason"}
-    assert ops.decide(session, "human.question")[1] == refused
     with ops.hub.pool.connection() as connection:
         found = store.effective(connection, session)
     assert found is not None

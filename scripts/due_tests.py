@@ -8,7 +8,7 @@
     python3 scripts/due_tests.py select --base origin/develop --runs "<run>; <run>"   what due-tests.yml starts
 
 `tests/platform/heavy-suites.json` defines the runs and what touches them (`scripts/heavy_tests.py`); the rule itself is
-in `images/harness/RULES.md`, "What a pull request tests and measures".
+in `images/harness/topics/tests.md`.
 
 `list` starts nothing. Without `--base` it names every run whose row holds back a release (`reason_of` of
 `scripts/heavy_results_check.py`) and every endpoint whose measurement does (`scripts/response_times_check.py`). With
