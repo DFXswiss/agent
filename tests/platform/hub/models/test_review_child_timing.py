@@ -34,10 +34,11 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access
+from agent_hub.notifications import signals as notifications
 from agent_hub.operations import placement
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.images.occupancy_switch import Switched
@@ -64,8 +65,6 @@ LOG_QUERIES = 50_000
 RUNTIME = "agent.codex-app-server"
 ROOM = {
     **CAPACITY,
-    "vm_slots_total": 128,
-    "vm_slots_free": 128,
     "vm_memory_budget_mib": 128 * placement.CHILD_MIB,
     "memory_free_mib": 128 * placement.CHILD_MIB,
 }
@@ -89,8 +88,11 @@ FROM (SELECT x.*, row_number() OVER (ORDER BY x.id) AS i FROM hub.session x WHER
 
 @pytest.fixture(autouse=True)
 def bound(keys: Keys) -> Iterator[None]:
+    """The hub's settings bound, and the work a call leaves for after its answer on the real notification worker
+    (`real_decisions`), as in production, not inline in the call as the test hub's default runs it."""
     settings.bind(keys.hub.config)
-    yield
+    with real_decisions(keys.hub):
+        yield
     settings.unbind()
 
 
@@ -108,13 +110,15 @@ def _other_device(keys: Keys, *features: str) -> None:
 
 
 def _slowest(call: Callable[[], object]) -> list[float]:
-    """The durations of `TRIES` calls in seconds, each measured on its own (ADR-1191 section 2: every single call)."""
+    """The durations of `TRIES` calls in seconds, each measured on its own (ADR-1191 section 2: every single call); the
+    work a call left for after its answer is done before the next one starts, outside the measure."""
     found = []
     for _ in range(TRIES):
         with contracts_after():
             started = time.perf_counter()
             call()
             found.append(time.perf_counter() - started)
+        notifications.wait()
     return found
 
 

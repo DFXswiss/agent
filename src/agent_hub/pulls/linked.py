@@ -180,8 +180,8 @@ from agent_hub import github_access
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audits
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.pulls import held
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import etag_figures, held
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 from agent_hub.pulls.metrics import FAILURE_CODES
 from agent_hub.pulls.tasks import NAMED_RE
 from agent_hub.sessions.effects import Effects
@@ -1034,7 +1034,7 @@ def app_of(context: Any) -> GitHubApp | None:
     """The read client of this process (`github_access.linked_client_for`), made once; while the one App's key has not
     arrived there is none yet, and the next pass asks again (as `agent_hub.glance.check.app_of`)."""
     if not STATE.made or (STATE.app is None and getattr(context.config, "dfx_app", None) is not None):
-        STATE.app = github_access.linked_client_for(context.config)
+        STATE.app = named(github_access.linked_client_for(context.config), etag_figures.LINKED)
         STATE.scope = github_access.scope_of(context)
         STATE.made = True
     return STATE.app
