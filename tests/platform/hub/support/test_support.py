@@ -680,30 +680,42 @@ def test_the_support_of_an_organization_is_read_by_pages(
     reader, path = desk.scene.writer.browser, f"/v1/orgs/{desk.org}/support"
     empty = {"releases": [], "releases_total": 0, "people": [], "people_total": 0}
     assert reader.get(path, params={"limit": "2"}).json() == empty
-    for name in ("Ann", "Bo", "Cy"):
+    for name in ("cy", "Ann", "Bo", "Ann", "nameless"):
         roots.support(world.user(), name)
-    for _ in range(5):
+    desk.execute("UPDATE hub.support_person SET name = NULL WHERE name = 'nameless'")
+    for age in (3, 0, 2, 0, 1):  # two of one time: the order of their workgroups decides
         desk.execute(
             "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
-            " VALUES (%s, %s, 'read', 1, %s)",
+            " VALUES (%s, %s, 'read', 1, %s::timestamptz - make_interval(days => %s))",
             new_id(),
             desk.org,
             desk.hub.clock(),
+            age,
         )
     whole = reader.get(path).json()
-    assert (len(whole["releases"]), len(whole["people"]), sorted(whole)) == (5, 3, ["people", "releases"])
+    assert (len(whole["releases"]), len(whole["people"]), sorted(whole)) == (5, 5, ["people", "releases"])
+    # the whole lists stay in the order of their IDs; a page has the latest grant first and the people by name
+    releases = sorted(whole["releases"], key=lambda row: str(row["granted_at"]), reverse=True)
+    people = sorted(whole["people"], key=lambda row: (row["name"] is None, str(row["name"]).lower()))
+    assert [row["name"] for row in people] == ["Ann", "Ann", "Bo", "cy", None]
     assert reader.get(path, params={"limit": "2"}).json() == {
-        "releases": whole["releases"][:2],
+        "releases": releases[:2],
         "releases_total": 5,
-        "people": whole["people"][:2],
-        "people_total": 3,
+        "people": people[:2],
+        "people_total": 5,
     }
     for limit in (1, 2, 5):
-        assert walk(reader, path, "releases", limit=limit, part="releases") == (whole["releases"], {5})
-        assert walk(reader, path, "people", limit=limit, part="people") == (whole["people"], {3})
+        assert walk(reader, path, "releases", limit=limit, part="releases") == (releases, {5})
+        assert walk(reader, path, "people", limit=limit, part="people") == (people, {5})
+    one = reader.get(path, params={"part": "releases", "wg": releases[3]["wg_id"]}).json()
+    assert (one["releases"], one["total"], one["next_before"]) == ([releases[3]], 1, None)
+    assert reader.get(path, params={"part": "releases", "wg": new_id()}).json()["total"] == 0
     monkeypatch.setattr(support_routes, "RELEASES_TOTAL_MAX", 3)
     assert reader.get(path, params={"limit": "1"}).json()["releases_total"] == 4  # more than 3
     assert refused(reader, path, part="nobody") == ["/part"]
     assert refused(reader, path, before="x") == ["/before"]
     assert refused(reader, path, part="people", before="x") == ["/before"]
+    assert refused(reader, path, part="releases", wg="x") == ["/wg"]
+    for params in ({"wg": new_id()}, {"wg": new_id(), "part": "people"}, {"wg": new_id(), "limit": "2"}):
+        assert refused(reader, path, **params) == ["/wg"]
     assert desk.scene.stranger.browser.get(path, params={"limit": "2"}).status_code == 404

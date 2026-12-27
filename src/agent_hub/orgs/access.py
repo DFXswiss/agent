@@ -125,7 +125,8 @@ _AGENTS_INACTIVE = (
 )
 
 
-def _time(value: datetime | None, shown: bool) -> str | None:
+def shown_time(value: datetime | None, shown: bool) -> str | None:
+    """A time as the answer gives it: null where it is withheld (module docstring, "Privacy") or there is none."""
     return format_time(value) if shown and value is not None else None
 
 
@@ -230,7 +231,7 @@ def _base_json(member: _Member, viewer: UUID) -> dict[str, Any]:
         "own": own,
         "enabled": member.enabled,
         "joined_at": format_time(member.joined),
-        "registered_at": _time(member.registered, registered),
+        "registered_at": shown_time(member.registered, registered),
         "restricted": restricted,
     }
 
@@ -245,11 +246,11 @@ def _member_json(member: _Member, viewer: UUID) -> dict[str, Any]:
         passkeys.append(
             {
                 "number": number,
-                "created_at": _time(passkey.created, own),
-                "last_used_at": _time(passkey.used, own),
+                "created_at": shown_time(passkey.created, own),
+                "last_used_at": shown_time(passkey.used, own),
                 "sessions": len(passkey.sessions),
                 "session_list": [
-                    {"started_at": _time(started, own), "expires_at": _time(expires, own)}
+                    {"started_at": shown_time(started, own), "expires_at": shown_time(expires, own)}
                     for started, expires in passkey.sessions[:SESSIONS_LISTED]
                 ],
             }
@@ -258,9 +259,9 @@ def _member_json(member: _Member, viewer: UUID) -> dict[str, Any]:
         {
             "number": number,
             "kind": agent_kind(remote, hosted),
-            "created_at": _time(created, own),
-            "activated_at": _time(claimed, own),
-            "last_used_at": _time(used, own),
+            "created_at": shown_time(created, own),
+            "activated_at": shown_time(claimed, own),
+            "last_used_at": shown_time(used, own),
         }
         for number, (remote, hosted, created, claimed, used) in enumerate(member.agents, start=1)
     ]

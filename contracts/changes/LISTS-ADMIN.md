@@ -5,13 +5,16 @@ A request without the new parameters gets the answer of before; only the monitor
 
 ## New
 - `GET /v1/me/passkeys?before=&limit=`: the active passkeys of the account, newest first, with `next_before` and `total`.
-- Audit `read.me.passkeys`.
+- `GET /v1/orgs/{org}/access/{user}/entries?kind=&before=&limit=` (admins): one list of a member's access page by page: `kind` is `passkey`, `agent` or `session`.
+  Passkeys and agents come in the order of their number, sessions newest first, each with the number of its passkey.
+- `GET /v1/orgs/{org}/members/count`: `total`, `admins` and `members`, for every member of the organization.
+- Audit `read.me.passkeys`, `read.org.access_entries` and `read.org.members_count`.
 
 ## Changed
 - `api/me.request.json`: optional `passkeys` (1 to 200), the newest passkeys only; `api/me.response.json`: with it `passkeys_total`.
 - `api/me-step-confirmations.request.json`, `api/me-devices.request.json`, `api/me-quotas.request.json`: optional `before` and `limit`; their responses: with one of them `next_before` and `total`.
 - `api/org-access.response.json`: `total`, the members, on a page (`after`, `limit` or `members`).
-- `api/org-support.request.json`: optional `limit`, `part` (`releases`, `people`) and `before`; the response: `releases_total` and `people_total`, or the page of the part.
+- `api/org-support.request.json`: optional `limit`, `part` (`releases`, `people`), `before` and, with `releases`, `wg`; the response: `releases_total` and `people_total`, or the page of the part, the releases latest grant first and the people by name.
 - `api/org-quotas.request.json`: optional `limit`, `part` (`subscriptions`) and `before`; the response: `own.windows_total` and `operator.subscriptions_total`, or the page of the part.
 - `api/org-subscriptions.request.json`: optional `limit`, `part` (`subscriptions`, `program_records`) and `before`; the response: `subscriptions_total` and `program_records_total`, or the page of the part.
 - `api/subscriptions-list.request.json`: optional `limit`, `part` (`subscriptions`, `shared`) and `before`; the response: `subscriptions_total` and `shared_total`, or the page of the part.
@@ -24,11 +27,11 @@ A request without the new parameters gets the answer of before; only the monitor
 
 ## What a client must know
 - `limit` alone gives at most that many rows of each list with its number; `part` gives one page of one list as `next_before`, `total` and the list, and `before` is the `next_before` of the page before.
-- `total` of the members, of the confirmations, of the support releases and people and of the limits is counted up to 10001, which means that many or more; `total` of the audit rows of a task up to 1001.
+- `total` of the members (also of `members/count`, whose other two numbers are null then), of the confirmations, of the support releases and people and of the limits is counted up to 10001, which means that many or more; `total` of the audit rows of a task up to 1001.
 - Every other number of this change is exact.
 - `total` of the audit rows is absent when the newest rows do not settle it within the bound: a client then shows no number, never a zero.
 - A page and its number come from one snapshot of the database.
-- A name is sealed, so the hub pages by time or ID and never by name.
+- A name the clients seal is unknown to the hub, so no list is ordered or searched by it; only the names of the support people are the hub's own.
 - `least_free` and `usable_again` read the limits of now: a subscription can change its place between two pages.
 - The lists inside a row of the usage end at `limit`, and their numbers say how many there are; they have no pages of their own.
 
@@ -37,5 +40,5 @@ A request without the new parameters gets the answer of before; only the monitor
 - An older hub answers the new route with `404` and the new parameters with `400 request_invalid`; the web client ships with its hub.
 
 ## Fixtures
-- Request and response of `me-passkeys` and the audit detail `read.me.passkeys`.
+- Request and response of `me-passkeys`, `org-access-entries` and `org-members-count` and the audit details of their reads.
 - Each changed request and response: valid examples with the new parameters and fields, and their invalid counterparts.

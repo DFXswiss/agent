@@ -821,6 +821,8 @@ GET /v1/orgs/{org},3.4,2026-12-26T10:21:56.336Z,
 
 GET /v1/orgs/{org}/access,8.5,2026-12-26T09:29:45.079Z,
 
+GET /v1/orgs/{org}/access/{user}/entries,0,0,
+
 DELETE /v1/orgs/{org}/agent-profiles/{name},2.7,2026-12-26T09:29:48.471Z,
 
 PUT /v1/orgs/{org}/agent-profiles/{name},2.2,2026-12-26T09:29:48.460Z,
@@ -928,6 +930,8 @@ POST /v1/orgs/{org}/measuring-runs,3.3,2026-12-27T08:48:25.680Z,
 POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
 
 PUT /v1/orgs/{org}/measuring-setting,7.5,2026-12-26T19:20:49.936Z,
+
+GET /v1/orgs/{org}/members/count,0,0,
 
 GET /v1/orgs/{org}/merge-freeze,1.3,2026-12-26T09:28:46.658Z,
 

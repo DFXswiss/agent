@@ -224,6 +224,8 @@ BOUNDS: dict[str, str] = {
     "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/passkeys": "paged",  # contracts/changes/LISTS-ADMIN.md
+    "/v1/orgs/{org}/members/count": ONE,  # contracts/changes/LISTS-ADMIN.md
+    "/v1/orgs/{org}/access/{user}/entries": "paged",  # contracts/changes/LISTS-ADMIN.md
     "/v1/me/agents": (
         "structural: the user's agents (each one a confirmed pairing); with `state`, `before` or `limit` one page"
         " (contracts/changes/LISTS-ACCOUNT.md)"

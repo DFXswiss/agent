@@ -607,6 +607,15 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`.
     No credential, key, session or pairing ID, no address and no token is in the answer; the items are numbered per member in the order they were set up.
   - Number of the members (contracts/changes/LISTS-ADMIN.md): a request with `after`, `limit` or `members` also gets `total`, every current user member, a disabled account included, bounded: 10001 means more than 10000; it comes from the snapshot of the page.
+- Endpoint: `GET /v1/orgs/{org}/access/{user}/entries`
+  - Right: org:admin
+  - Rights check: as `GET /v1/orgs/{org}/access`, in the snapshot of the read; anybody who is no current user member of this organization is `404 not_found`; read log `read.org.access_entries`
+  - Request → Response: `?kind=passkey|agent|session&before=&limit=` (`kind` is required, `limit` 1 to 200, default 50) → `{user_id,kind,restricted,entries,next_before,total}` (contracts/changes/LISTS-ADMIN.md): one of the member's lists page by page, `total` exact.
+    Passkeys (`{number,created_at,last_used_at,sessions}`) and agents (`{number,kind,created_at,activated_at,last_used_at}`) come in the order of their number, sessions (`{passkey,started_at,expires_at}`, `passkey` the number of its passkey) newest first.
+  - Privacy: as above, the times only for the reader's own account, no ID, and the cursor names a place alone.
+- Endpoint: `GET /v1/orgs/{org}/members/count`
+  - Right: org:member
+  - Request → Response: → `{total,admins,members}`: the current user members, disabled accounts included; `total` is counted up to 10001, which means that many or more, and then `admins` and `members` are null, else exact; read log `read.org.members_count`
 - Endpoint: `PUT /v1/orgs/{org}/unique-name` **([ADR-2813](../adr/2813-unique-name-of-an-organization.md))**
   - Right: org:admin, checked in the transaction of the change, and again once the name's row is locked; an agent of an admin like the admin
     A right that ended while the request waited for another change of the name is `403 forbidden`, and nothing of the request is kept.
@@ -4721,7 +4730,8 @@ a task handled by an orchestrator session gets them; an older device gets the pr
 - Method and path: `GET /v1/orgs/{org}/support`
   - Auth, right: browser, `org:member`
   - Answer: `{releases: [{wg_id, access, granted_seq, granted_at}], people: [{user_id, name}]}` (the current roster)
-  - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives at most that many rows of each list with `releases_total` and `people_total`; `?part=releases|people&before=&limit=` gives one page `{part,<list>,next_before,total}`; each number is bounded: 10001 means more than 10000
+  - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives at most that many rows of each list with `releases_total` and `people_total`; `?part=releases|people&before=&limit=` gives one page `{part,<list>,next_before,total}`; each number is bounded: 10001 means more than 10000.
+    The releases come latest grant first, `&wg=` with `part=releases` names one workgroup; the people come by name, those without one last
 - Method and path: `PUT /v1/platform/support/{user}`
   - Auth, right: root
   - Answer: body `{name}` (1–64 characters, no control characters); `{user_id, name, active}`; `404 not_found` for a user that never held the role; audit `support.name` without the name

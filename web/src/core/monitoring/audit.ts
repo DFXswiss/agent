@@ -331,6 +331,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.me.orchestrator',
   'read.me.personal_rules',
   'read.me.passkeys',
+  'read.org.members_count',
+  'read.org.access_entries',
   'read.me.pr_involvement',
   'read.me.push_subscriptions',
   'read.me.quotas',

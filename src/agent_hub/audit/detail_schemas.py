@@ -3583,6 +3583,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.passkeys": {"properties": {}, "required": []},
+    "read.org.members_count": {"properties": {}, "required": []},
+    "read.org.access_entries": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
