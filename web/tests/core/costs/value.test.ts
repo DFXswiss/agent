@@ -36,6 +36,8 @@ const RESPONSE = 'api/org-costs-value.response.json';
 function schema(path: string) {
   const ajv = new Ajv2020({ strict: false });
   ajv.addSchema(json('common.json'));
+  // the provider of a subscription (SUB-PROVIDER)
+  ajv.addSchema(json('api/objects.json'));
   // the settings name the tiers of the answer's schema
   if (path !== RESPONSE) ajv.addSchema(json(RESPONSE));
   return ajv.compile(json(path));
