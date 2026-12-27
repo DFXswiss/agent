@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-subscription-addresses-list.response.json",
   "title": "GET /v1/device/subscription-addresses response",
-  "description": "Every subscription record of the owner with its stored sealed addresses and the organizations one is due in, for the device that measures the owner (ADR-1892 section 6c): of an organization's record that organization; of a person's record the person's organizations and, for a record in the operator's pool, every organization the pool reaches. An address ended as absent is due here, because the device can ask the provider for it.",
+  "description": "Every subscription record of the owner with its stored sealed addresses and the organizations one is due in, for the device that measures the owner (ADR-1892 section 6c): of an organization's record that organization; of a person's record the person's organizations and, for a record in the operator's pool, every organization the pool reaches.",
   "type": "object",
   "properties": {
     "addresses": {

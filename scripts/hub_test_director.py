@@ -179,6 +179,7 @@ FEATURES = (
     "vm.choice",
     "github.identities",
     "subscriptions",
+    "subscriptions.addresses",
     "subscriptions.parallel",
     "task.model",
 )

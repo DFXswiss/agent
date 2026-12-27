@@ -1953,7 +1953,7 @@
               },
               "address": {
                 "$ref": "#/$defs/subscription_address",
-                "description": "ADR-1892 section 6c: the record's address sealed for the members of the session's organization, or why there is none; absent from an older hub"
+                "description": "ADR-1892 section 6c: the record's address sealed for the members of the session's organization; absent from an older hub"
               }
             },
             "required": [
@@ -6308,7 +6308,7 @@
         "fable_state"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them); address - its e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or why there is none (ADR-1892 section 6c; absent from an older hub). The owner only as owner_id of an organization share (ADR-754); no name, no plain address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them); address - its e-mail address sealed for the members of one of the caller's organizations through which the caller sees it (ADR-1892 section 6e; absent from an older hub). The owner only as owner_id of an organization share (ADR-754); no name, no plain address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
     },
     "owner_subscription_address": {
       "type": "object",
