@@ -3043,11 +3043,13 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - AI tokens (input, output, cache read, cache write; thinking) and requests.
   - The comparison value with its bases ("provider price", "list price", "subscription equivalent"); that it is not charged stands behind the i symbol of the card.
   - The runtime of the sessions, of the work VMs and of the dedicated Macs.
-    The last two come from their sealed `workvm.state` and `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
+    The runtime of the work VMs is the one the hub measured (`workvm_measured_ms` of the task's consumption, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+    The one of the Macs comes from their sealed `mac.state` events, which the tab pulls for the task (`core/consumption/runtime.ts`): "loading" until they are read, never 0, ticking while one runs.
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
-  - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
-  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs and unmeasured work VMs; that a reservation is not use stands behind the i symbol of the card.
+  - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
+    Work VM jobs are not listed since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); those stored before are in the chat of their session.
+  - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
@@ -3060,13 +3062,13 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
-- **Per work VM, test run and job** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run and a job by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run and per job requested at (the log time), waiting, run time, result and reserved size.
-  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it; "dedicated Mac" only for a job of a Mac).
+- **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
+  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
   The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
 - When the hub cut the list (1000 rows) a line says so; the figures cover all.
 
-The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs, the jobs and the work VM and Mac runtime miss them.
-While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs and jobs reach it and the event store keeps them before everything else.
+The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
+While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.
 When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
 Each opening, "Reload" and a resync read anew.
 A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
@@ -3376,6 +3378,7 @@ shows them once, in the run's card (ADR-642 §3).
 an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM writes no events: the panel shows the work VM the hub measured last for the session with its measured runtime, CPU and memory, or that none was measured, and says that commands in a work VM are not logged; the chat still shows the runs and states stored before.
 The log viewer reads
 the log's manifest and its chunks on demand (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 256 KiB of
 output each), checks that the manifest's `ref` and object are those of the event that named it, opens each chunk
@@ -3819,7 +3822,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The section reads again every 30 seconds while the page is visible, on a reconnect and after a start; a failed read drops the older answer.
   The page says so where it knows that the pull request is a release, from an earlier answer or from the row of the records above (`staging` -> `main`); otherwise it shows nothing and tries again.
   While the hub does not know the commit of `main`, one sentence says that no review can start.
-  One sentence says that the release gate does not count these results yet and that a listed person still posts the two record comments.
+  One sentence says that the release gate of some repositories does not count these results yet and that a listed person still posts the two record comments there.
+  A gate that reads the commit statuses `release record / …` of the hub counts them (pull-request-records.md, "How a release gate learns the result").
   A message, an answer, a whiteboard entry or its edit, a new to-do or a working mode the hub refuses because the task is a running review (`409 conflict`, `release_review_running`) is said in a sentence of its own: in the chat, in the input of "Claude Code", at the next step of the situation view, in the editor of the whiteboard, in the form of the to-dos and at the working modes.
 - Test IDs of the release reviews: `release.reviews` (`.org` with `data-org`, `.list`, `.unread`, `.no_base`, `.gate`), `release.reviews.row` (`data-type`, `data-state`), `release.reviews.state`, `release.reviews.findings` (`data-count`), `release.reviews.at`, `release.reviews.head`,
   `release.reviews.task`, `release.reviews.report`, `release.reviews.start` (`data-step`), `release.reviews.failed` (`data-code`, `data-reason`).

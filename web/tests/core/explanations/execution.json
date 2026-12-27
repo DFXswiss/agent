@@ -42,7 +42,7 @@
     "whiteboard",
     "workvm"
   ],
-  "open": 54,
+  "open": 53,
   "texts": {
     "agents.dialog.all-body": "warning",
     "agents.dialog.body": "warning",
@@ -713,7 +713,6 @@
     "workvm.panel.release": "open",
     "workvm.panel.starting": "state",
     "workvm.run.output.not_stored": "state",
-    "workvm.runtime": "open",
     "workvm.size.session.note": "open"
   }
 }
