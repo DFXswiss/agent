@@ -18,8 +18,9 @@ and their plans. The registration asks for these plans (`KEEP_PLANS`): one plan 
   requests plan for themselves there until psycopg prepares the statements again.
 - Only the reads whose planning is a measurable part of the request are here. `test_registration_rehearsal.py` fails
   when a request sends one of these texts with other types, which would plan it anew, and when it no longer sends one
-  of them - but for the reads of `access.rehearse`, which decide among an organization's subscriptions: the test's
-  organization has none, so another text of theirs goes unnoticed there.
+  of them - but for the reads of `access.rehearse`, which the test leaves out of this second check, because most of
+  them decide among an organization's subscriptions and the test's organization has none: another text of theirs goes
+  unnoticed there.
 """
 
 from __future__ import annotations

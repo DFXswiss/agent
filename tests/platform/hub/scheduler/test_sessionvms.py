@@ -247,12 +247,10 @@ def test_the_plan_for_all_values_reads_the_fresh_samples_by_their_index(
     with desk.hub.pool.connection() as connection:
         connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
         connection.execute(f"PREPARE probe (uuid, uuid, timestamptz, timestamptz, timestamptz) AS {text}")
-        try:
-            run = sql.SQL("EXECUTE probe ({})").format(sql.SQL(", ").join(map(sql.Literal, values.values())))
-            plan = "\n".join(row[0] for row in connection.execute(sql.SQL("EXPLAIN (ANALYZE) ") + run))
-            found = [row[1] for row in connection.execute(run) if row[1] is not None]
-        finally:
-            connection.execute("DEALLOCATE probe")
+        run = sql.SQL("EXECUTE probe ({})").format(sql.SQL(", ").join(map(sql.Literal, values.values())))
+        plan = "\n".join(row[0] for row in connection.execute(sql.SQL("EXPLAIN (ANALYZE) ") + run))
+        found = [row[1] for row in connection.execute(run) if row[1] is not None]
+        connection.execute("DEALLOCATE probe")
     assert found == [vm]
     assert "metric_latest_recent" in plan, plan
     assert "Seq Scan on metric_latest" not in plan, plan
