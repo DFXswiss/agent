@@ -630,21 +630,22 @@ def test_a_check_the_person_saw_running_is_not_excepted_once_it_failed(release: 
     assert release.reason(release.give(exception=given)) == exception.MISMATCH
 
 
-def test_a_red_agent_hub_is_named_when_github_requires_it(release: Release) -> None:
+@pytest.mark.parametrize("name", ["agent/hub", "agent/light-checks"])
+def test_a_red_status_of_the_hub_is_named_when_github_requires_it(release: Release, name: str) -> None:
     """The hub's own status explains the head and is no check of it - unless GitHub requires it on `main`."""
     checkpoints = release.checkpoints
     _green(checkpoints)
-    check(checkpoints, "agent/hub", "failure", kind="status", workflow="", status="failure", id=11)
+    check(checkpoints, name, "failure", kind="status", workflow="", status="failure", id=11)
     pull_facts(checkpoints, github=(True, "unstable"))
     page = release.page()
     assert (page["open"], page["lock"]) == ([], None)
-    overview_row(checkpoints, required=("agent/hub",))
+    overview_row(checkpoints, required=(name,))
     pull_facts(checkpoints, github=(True, "blocked"))
     page = release.page()
-    assert (page["open"], page["lock"]) == (["agent/hub"], "checks_red")
-    assert page["exception"] == {"reason": exception.REQUIRED, "checks": ["agent/hub"]}
-    status, body = release.give(exception=["agent/hub"])
-    assert (status, body["detail"]) == (409, {"reason": exception.REQUIRED, "checks": ["agent/hub"]})
+    assert (page["open"], page["lock"]) == ([name], "checks_red")
+    assert page["exception"] == {"reason": exception.REQUIRED, "checks": [name]}
+    status, body = release.give(exception=[name])
+    assert (status, body["detail"]) == (409, {"reason": exception.REQUIRED, "checks": [name]})
 
 
 def test_a_name_given_twice_counts_with_its_better_state() -> None:

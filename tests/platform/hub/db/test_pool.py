@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 import pytest
@@ -12,7 +12,7 @@ from psycopg_pool import PoolTimeout
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
 from agent_hub.db.opener import Opener
-from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, open_pool, transaction
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, left_unchanged, open_pool, single, transaction
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 
@@ -83,6 +83,81 @@ def test_a_returned_connection_is_reset(migrated_db: HubDatabase) -> None:
         with pool.connection() as connection:
             row = connection.execute("SELECT current_setting('search_path'), current_setting('TimeZone')").fetchone()
         assert row == ("pg_catalog, hub, pg_temp", "UTC")
+    finally:
+        pool.close()
+
+
+def _count_resets(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The settings the pool sends for returned connections (`reset`) from now on."""
+    sent: list[str] = []
+    session = pool_module._session
+
+    def counted(connection: psycopg.Connection[Any], query: LiteralString) -> None:
+        sent.append(query)
+        session(connection, query)
+
+    monkeypatch.setattr(pool_module, "_session", counted)
+    return sent
+
+
+def test_a_connection_left_unchanged_is_lent_again_at_once_without_a_reset(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: a request that changes no setting pays neither the round trip nor a thread of the pool for its
+    connection; the next borrower still finds the settings of the hub."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        sent = _count_resets(monkeypatch)
+        for _ in range(3):
+            with single(pool) as connection:
+                assert connection.autocommit
+                assert connection.execute("SELECT 1").fetchone() == (1,)
+                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+            assert pool.get_stats()["pool_available"] == 1  # back before the borrower goes on
+        assert sent == []
+        with pool.connection() as connection:
+            assert not connection.autocommit
+            row = connection.execute(
+                "SELECT current_user, current_setting('search_path'), current_setting('TimeZone')"
+            ).fetchone()
+        assert row == (migrated_db.writer_role, "pg_catalog, hub, pg_temp", "UTC")
+    finally:
+        pool.close()
+
+
+def test_left_unchanged_holds_for_one_lending_only(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        sent = _count_resets(monkeypatch)
+        with pool.connection() as connection:
+            connection.execute("SELECT 1")
+            left_unchanged(connection)
+        with pool.connection() as connection:
+            connection.execute("SET search_path = public")
+        with pool.connection() as connection:
+            assert connection.execute("SELECT current_setting('search_path')").fetchone() == (
+                "pg_catalog, hub, pg_temp",
+            )
+        assert len(sent) == 1
+    finally:
+        pool.close()
+
+
+def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        sent = _count_resets(monkeypatch)
+        with pytest.raises(psycopg.errors.DivisionByZero), single(pool) as connection:
+            connection.execute("SELECT 1 / 0")
+        with pool.connection() as connection:
+            assert not connection.autocommit
+        assert sent  # the failed borrower said nothing of the session, so it is set up again
+        with pytest.raises(psycopg.OperationalError), single(pool) as connection:
+            connection.execute("SELECT pg_terminate_backend(pg_backend_pid())")
+        with single(pool) as connection:
+            assert connection.execute("SELECT 1").fetchone() == (1,)
     finally:
         pool.close()
 

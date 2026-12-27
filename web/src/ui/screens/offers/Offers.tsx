@@ -11,6 +11,7 @@
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { formatMoney, formatNumber } from '../../../core/i18n/format';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info, InfoRow } from '../../calm/Info';
 import { Overview } from '../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useI18n } from '../../i18n';
@@ -135,12 +136,19 @@ function Calculator({ offers, onQuery }: { readonly offers: Offers; readonly onQ
   };
   return (
     <section className={PANEL} aria-labelledby={`${id}-title`} data-testid="offers.calc">
-      <h3 id={`${id}-title`} className="text-lg font-semibold">
-        {t('offers.calc.title')}
-      </h3>
+      <InfoRow
+        info={
+          <Info topic={t('offers.calc.title')} testId="offers.calc.info">
+            {t('offers.calc.lead')}
+          </Info>
+        }
+      >
+        <h3 id={`${id}-title`} className="text-lg font-semibold">
+          {t('offers.calc.title')}
+        </h3>
+      </InfoRow>
       <Disclosure summary={t('offers.calc.open')} testId="offers.calc.disclosure">
         <div className="flex flex-col gap-4">
-          <p className="text-gray-700">{t('offers.calc.lead')}</p>
           <form className="flex flex-wrap items-end gap-4" onSubmit={submit} noValidate>
             <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-ram`}>
               {t('offers.calc.ram')}

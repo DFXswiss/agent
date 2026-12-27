@@ -315,6 +315,25 @@ describe('a repository', () => {
     expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('lists exactly the pull requests of a count of the overview page, without the switches that contradict it', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend?counted=review&release=1`);
+    await screen.findAllByTestId('repos.pull');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review');
+    const filter = screen.getByTestId('calm.filter.chip');
+    expect(filter).toHaveTextContent('Counts on the GitHub overview as: in review');
+    for (const id of ['release', 'ignored']) expect(screen.queryByTestId(`repos.repo.${id}`)).toBeNull();
+    // the count of the summary leaves the ignored ones out, this list does not: never both
+    expect(await screen.findByTestId('repos.repo.facts')).not.toHaveTextContent('Open');
+    // without the count, the switches are back
+    fireEvent.click(filter);
+    await waitFor(() => expect(queries.at(-1)!.get('counted_as')).toBeNull());
+    expect(screen.getByTestId('repos.repo.ignored')).toBeInTheDocument();
+    expect(screen.getByTestId('repos.repo.facts')).toHaveTextContent('Open');
+  });
+
   it('drops the failure of a first page a newer read replaced', async () => {
     const t = await taskWorld();
     serveSummary(t);
@@ -435,22 +454,98 @@ describe('a repository', () => {
     });
     mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
     await screen.findAllByTestId('repos.pull');
-    // the new filter's first page is still on its way when "Load more" is clicked on the old list
+    // while the new filter's first page is on its way, neither the old rows nor a way to more of them stand under it
     fireEvent.click(screen.getByTestId('repos.repo.ignored'));
     await waitFor(() => expect(held.first).toBeDefined());
-    // the old list's cursor belongs to the old filter: in either order of the answers it would mix the two lists
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /load more/i }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    expect(further).toHaveLength(0);
-    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1', '2']);
+    expect(screen.queryAllByTestId('repos.pull')).toEqual([]);
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+    expect(screen.getByTestId('repos.repo.empty')).toHaveTextContent('Reading the pull requests…');
     await act(async () => {
       held.first!();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['50']);
     expect(further).toHaveLength(0);
+  });
+
+  it('brings the rows of a filter back only with a new answer, and keeps the authors to choose from', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const held: Record<string, () => void> = {};
+    let first = true;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
+      const ignored = new URLSearchParams(target.split('?')[1] ?? '').get('ignored') === '1';
+      if (first) {
+        first = false;
+        return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
+      }
+      await new Promise<void>((resolve) => (held[ignored ? 'between' : 'back'] = resolve));
+      return { pulls: [pullRow(ignored ? 50 : 7, { ignored })], more: false, next: null };
+    });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findByTestId('repos.pull');
+    const { author } = pullRow(1);
+    fireEvent.click(screen.getByTestId('calm.filter.more')); // the authors stand behind "More filters"
+    const names = () => screen.queryAllByRole('option', { hidden: true }).map((option) => option.textContent);
+    expect(names()).toContain(author);
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(held.between).toBeDefined());
+    expect(names()).toContain(author);
+    // back at the first filter before the one between is answered: its old rows stay away until it is read again
+    fireEvent.click(screen.getByTestId('repos.repo.ignored'));
+    await waitFor(() => expect(held.back).toBeDefined());
+    expect(screen.queryAllByTestId('repos.pull')).toEqual([]);
+    expect(screen.getByTestId('repos.repo.empty')).toHaveTextContent('Reading the pull requests…');
+    await act(async () => {
+      held.between!();
+      held.back!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['7']);
+  });
+
+  it('keeps the rows while a live frame reads them again, and reads no further page after their old end', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const cursor = (n: number) => `0190f000-0000-7000-8000-0000000b000${n}`;
+    const held: { frame?: () => void } = {};
+    const further: (string | null)[] = [];
+    let first = true;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, async (_body, target) => {
+      const after = new URLSearchParams(target.split('?')[1] ?? '').get('after');
+      if (after !== null) {
+        further.push(after);
+        return { pulls: [pullRow(4)], more: false, next: null };
+      }
+      if (first) {
+        first = false;
+        return { pulls: [pullRow(1), pullRow(2)], more: true, next: cursor(2) };
+      }
+      await new Promise<void>((resolve) => (held.frame = resolve));
+      return { pulls: [pullRow(1), pullRow(3)], more: true, next: cursor(3) };
+    });
+    const numbers = () => screen.getAllByTestId('repos.pull').map((row) => row.dataset.number);
+    const more = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findAllByTestId('repos.pull');
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(held.frame).toBeDefined());
+    expect(numbers()).toEqual(['1', '2']);
+    await more();
+    expect(further).toEqual([]);
+    expect(numbers()).toEqual(['1', '2']);
+    await act(async () => {
+      held.frame!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(numbers()).toEqual(['1', '3']);
+    await more();
+    expect(further).toEqual([cursor(3)]);
+    expect(numbers()).toEqual(['1', '3', '4']);
   });
 
   it('reads further pages again once the first page of a live frame arrived', async () => {

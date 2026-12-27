@@ -589,7 +589,7 @@ def test_settling_waits_for_an_older_transaction_of_another_database_and_fails_w
 ) -> None:
     """The helper of these tests: a transaction open in another database of the server holds the job back, named when
     the time is over; once it ended the job settles; a job that does nothing fails without any such transaction."""
-    write = "UPDATE hub.task SET urgency = 'urgent' WHERE number %% 19 = 2"
+    write = "UPDATE hub.task SET urgency = CASE urgency WHEN 'low' THEN 'high' ELSE 'low' END WHERE number %% 19 = 2"
     with psycopg.connect(**{**migrated_db.admin_params, "dbname": "postgres"}) as other:
         other.execute("SELECT pg_current_xact_id()")
         scene.execute(write)

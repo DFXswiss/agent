@@ -2682,6 +2682,35 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["step", "forced"],
     },
+    "orchestration.pass": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["ordered", "delivered", "cancelled", "paused", "resumed"]}],
+            "pass_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["schedule", "event"]}],
+            "events": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "led": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "paused",
+                        "claim_held",
+                        "claim_expired",
+                        "task_closed",
+                        "stopped_by_person",
+                        "no_watched_task",
+                        "none",
+                    ],
+                }
+            ],
+        },
+        "required": ["step"],
+    },
     "orchestration.watch": {
         "properties": {
             "step": [{"type": "string", "enum": ["add", "remove"]}],
@@ -2799,6 +2828,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "orchestrator_claim",
                         "relay_key",
                         "central_channel",
+                        "run_usage",
                     ],
                 }
             ],
@@ -3514,6 +3544,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.model_credentials": {"properties": {}, "required": []},
     "read.me.open_steps": {"properties": {}, "required": []},
     "read.me.orchestration": {"properties": {}, "required": []},
+    "read.me.orchestration_passes": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},

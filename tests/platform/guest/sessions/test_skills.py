@@ -115,7 +115,7 @@ def test_a_resume_of_the_second_program_installs_the_set_of_its_start(
     assert (tmp_path / "srv" / SESSION / "skills" / "review-rules" / "SKILL.md").read_bytes() == SKILL_MD
     told = manager.take_notice(SESSION)
     assert told is not None
-    assert told.endswith(f"{harness.SKILLS_REPLACED_SENTENCE}\n- review-rules: How we review.")
+    assert f"{harness.SKILLS_REPLACED_SENTENCE}\n- review-rules: How we review.\n\n" in told  # the rules follow
 
 
 def test_without_skills_the_harness_has_no_skills_block(

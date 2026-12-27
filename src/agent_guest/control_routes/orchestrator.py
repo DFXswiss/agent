@@ -32,6 +32,8 @@
   kind, ``state_conflict`` for a second, different answer); bodies up to ``RELAY_ANSWER_MAX_BODY`` (the hub's answer
   of at most 8 MiB as b64u)
 * op ``orchestrator.mcp {session_id} -> {socket}`` on ``api.sock`` - for the API process's ``/mcp-orchestrator``
+* op ``orchestrator.tools_listed {session_id, token_sha256} -> {}`` on ``api.sock`` - the session's agent listed the
+  orchestrator's tools with that token (``Orchestrator.tools_listed``)
 * ``orch.sock`` (``root:<ORCH_GROUP> 0660``, bound at the start of the control process): JSON lines like ``api.sock``
   with the single op ``relay {method, target, headers, body} -> {status, headers, body}``
 * ``SESSION_EVENTS["agent_ended"]``: the orchestrator ends with its session's agent run when the session is stopped or
@@ -181,6 +183,14 @@ def mcp(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
         raise StateError("not_found") from None
 
 
+def tools_listed(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
+    session_id, token = args.get("session_id"), args.get("token_sha256")
+    if set(args) != {"session_id", "token_sha256"} or not isinstance(session_id, str) or not isinstance(token, str):
+        raise StateError("request_invalid")
+    orchestrator.orchestrator(context).tools_listed(session_id, token)
+    return {}
+
+
 def relay(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:
     return orchestrator.orchestrator(context).relay(args)
 
@@ -280,6 +290,6 @@ ROUTES = [
         max_body=RELAY_ANSWER_MAX_BODY,
     ),
 ]
-API_OPS = {"orchestrator.mcp": mcp}
+API_OPS = {"orchestrator.mcp": mcp, "orchestrator.tools_listed": tools_listed}
 STARTUP = startup
 SESSION_EVENTS = {"agent_ended": ended}

@@ -16,6 +16,7 @@ environment's own organizations and fixtures hold. A pass:
    (`assessor_failed`), so the planner plans only what needs none -
    the cancellation of a head the pull request left or of a closed one, and the explaining status
    (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one);
+   the pull request with the results of a measuring run needs no review and gets its light checks alone (`measured`);
 4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
    records the planned intents; deferred intents are planned again by a later pass.
 
@@ -44,7 +45,8 @@ plans the dispatch of the head's light checks at once, as the planner's own tran
 `hub_pr_live`; every other intent keeps the mode above. The start waits for no fresh facts (`start`): a pass plans it on
 the kept ones, takes the heads with a clean Review 1 and no planned start first, whatever the position of the cycle
 (`store.unstarted`), and records a start still missing two minutes after it became possible as an error
-(`start.overdue`).
+(`start.overdue`). The job `prflow.ci_status` shows the state of those light checks on the page of each pull request
+(`cistatus`).
 """
 
 from __future__ import annotations
@@ -66,7 +68,7 @@ from agent_hub.features import (
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import dispatch, handoff, live, plan, ready, routes, start, store
+from . import cistatus, dispatch, handoff, live, measured, plan, ready, routes, start, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -147,12 +149,16 @@ def decide(
         assessment, outcome = None, "assessor_failed"
     if assessment is not None and assessment.head_sha != pull.view.head_sha:
         assessment, outcome = None, "stale_assessment"
+    if pull.measured and assessment is not None:
+        assessment = measured.assessed(assessment)
     writing = mode == store.LIVE
     done = store.read_done(connection, pull, now, records=records, leads=leads, live=writing)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
     intents = planned.intents
     if records:
         intents = (*intents, *_start(connection, pull, chain, assessment, planned=intents, done=done, now=now))
+    if pull.measured:
+        intents = measured.kept(intents)
     if writing and waits is not None and waits(pull.org_id):
         intents = tuple(intent for intent in intents if not _waiting(intent))
     added = store.record_new(connection, pull, intents, now, mode)
@@ -325,7 +331,13 @@ def sweep(context: Any) -> dict[str, int]:
     return counted
 
 
-JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS, *ready.JOBS, *dispatch.JOBS)
+JOBS = (
+    Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep),
+    *live.JOBS,
+    *ready.JOBS,
+    *dispatch.JOBS,
+    *cistatus.JOBS,
+)
 """The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
-ADR-1932) and its own start of the light checks while the records decide (`dispatch`); the hub discovers jobs only
-here."""
+ADR-1932), its own start of the light checks while the records decide (`dispatch`) and the entry that shows their state
+on the page of a pull request (`cistatus`); the hub discovers jobs only here."""

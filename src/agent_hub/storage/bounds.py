@@ -68,6 +68,8 @@ GROWING = frozenset(
         "operator_sample",
         "subscription_step",
         "operator_step",
+        "subscription_course",
+        "operator_course",
     }
 )
 """The tables that grow with time, not with use: each needs a `retention` rule."""
@@ -224,14 +226,27 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step": (
             "retention",
-            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
-            " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
-            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
+            "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step, as the previous hub code"
+            " keeps it; empty since 20261226203500_subscription_course moved its rows to subscription_course, and"
+            " written only by that code after a rollback, which removes them as before"
+            " (20261224091001_subscription_step)",
         ),
         "operator_step": (
             "retention",
             "one row per device, token file, step length and step, kept as subscription_step"
             " (20261224091001_subscription_step)",
+        ),
+        "subscription_course": (
+            "retention",
+            "one row per record, step length (300, 1800, 7200, 21600 s) and owner, one element per step; each length"
+            " keeps its range and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next"
+            " sample and the sweep subscriptions.prune_steps, a row without a kept step as a whole"
+            " (20261226203500_subscription_course)",
+        ),
+        "operator_course": (
+            "retention",
+            "one row per device, token file and step length, kept as subscription_course"
+            " (20261226203500_subscription_course)",
         ),
         "subscription_step_gap": (
             "retention",
@@ -330,6 +345,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per source (two): which hours of the token use are in the day sums (20261226115432_usage_day)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
+        "audit_count": (
+            "latest",
+            "one row per workgroup, organization, ten minutes and UTC day, action and result with audit rows: their"
+            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+        ),
+        "audit_prefix_count": (
+            "latest",
+            "one row per workgroup, organization, prefix of an action, ten minutes and UTC day with audit rows: their"
+            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+        ),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
@@ -662,6 +688,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -914,6 +941,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per user and task or pull request an orchestrator of the user led, its last lead (E-66)",
         ),
+        "orchestrator_passes": ("latest", "one per user: the schedule and the open pass of the hosted orchestrator"),
         "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
         "release_request": (
             "entity",
@@ -981,6 +1009,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
+        "run_relay_ask": ("record", "one per test run that asked for model access, never deleted (ADR-2970)"),
+        "run_relay_key": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
+        "run_relay_grant": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"

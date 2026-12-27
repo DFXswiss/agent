@@ -439,12 +439,18 @@ def _subscribed(owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
 
 
 @pytest.fixture
-def many(ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> Value:
+def many(
+    ai: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> Value:
     """`VOLUME_TASKS` (18,400) tasks of 31 people and `VOLUME_CHARGES` charges, beside as many tasks without a cost. A
     session hour has its five rows: the tokens and what `record.add_reserved` writes for a VM the session held in that
     hour (`held`, `vcpu`, `memory`, `disk`) - 55,200 session hours and 276,000 rows in 92 days, 90,000 of them in the
     last 30. The rows are stored as a migration or a restore leaves them, and the job sums them (`costs.days`). The
-    subscriptions of the AI value stand beside them (`_subscribed`)."""
+    subscriptions of the AI value stand beside them (`_subscribed`).
+
+    The hub's limit of 600 requests a minute per person is lifted: a test here sends more of them by one person while
+    the test's clock stands still, and it is not what these tests are about."""
+    monkeypatch.setattr(ai.costs.hub.app.state.hub.limiter, "hit", lambda _kind, _identity: None)
     values = {
         "org": ai.org,
         "wg": ai.scene.wg,

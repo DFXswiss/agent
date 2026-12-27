@@ -96,6 +96,8 @@ OTHER_BRACES = {
     "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",
     # the same check widened again for the work start and the report and cancel of a placed test run (ADR-1191 V23, V66)
     "20261226103900_audit_wait_work_start": "'/v1/device/image-builds/{id}/report'",
+    # the closed form of a work VM's or a session VM's ID of the guest's own link (ML-06, second part, #2885)
+    "20261226120245_guest_link_session": "'^w?vm-[0-9a-f]{8}$'",
     # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment
     # (ADR-1316 P9b), the quantifiers of the hook ledger and of the redelivery identity (ADR-2032 S1, S1c), routes named
     # in comments, and the JSON of a queue entry named in a comment (#2046)
@@ -128,6 +130,8 @@ OTHER_BRACES = {
     # commit (ADR-1661, #2801)
     "20261226095416_github_mirror_run_origin": "'^[a-z][a-z0-9_]{0,63}$'",
     "20261226095417_core_branch_linear": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the empty arrays a merge of the packed course rows starts from (ADR-3046, #3046)
+    "20261226203500_subscription_course": "at := '{}';",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

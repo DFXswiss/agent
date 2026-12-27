@@ -28,7 +28,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.model import hosted, operator
 from agent_runner.registry import TaskSpec
-from agent_runner.relay import loop, resolver, secrets, server
+from agent_runner.relay import loop, resolver, runs, secrets, server
 
 FLUSH_S = 2.0
 ATTRIBUTE = "relay_loop"
@@ -93,6 +93,15 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
         clock=env.clock,
         log=lambda text: _line(context, text),
     )
+    found.runs = runs.Runs(
+        executor=found.executor,
+        relay_url=found.relay_url,
+        hub=hub,
+        store=env,
+        enqueue=found.enqueue,
+        cost=lambda model, counts: int(env.catalog.list_cost_micro_usd(model, counts)),
+        log=found.log,
+    )
     setattr(context, ATTRIBUTE, found)
     return found
 
@@ -131,7 +140,9 @@ async def run(context: Any) -> None:
                 named = now_named
                 _line(context, f"central_executor named={str(named).lower()}")
                 if not named and relay is not None:
-                    relay.book.replace({}, {})  # no certificate names this device (any more): nothing is served
+                    # no certificate names this device (any more): nothing is served, and no entry of a run comes back
+                    relay.run_entries = ({}, {})
+                    relay.book.replace({}, {})
             if service is not None and sync is not None and named:
                 if relay is None:
                     relay = build(context, service.env, sync.client)

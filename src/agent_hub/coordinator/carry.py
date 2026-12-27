@@ -353,11 +353,17 @@ class Reads:
         """Every pass lane of the Review 2 record names the policy's model of the base, or the fallback of a pull
         request whose task fell back (`models_named` of the clear facts: the review row's `model` is the lanes' one
         model, None for lanes of several); no policy model counts every record."""
-        model = _model(self.item.repo, self.item.base)
-        if model is None or found.model == model:
-            return True
-        fallback = _fallback(self.item.repo, self.item.base) if self.item.fell_back else None
-        return fallback is not None and found.model == fallback
+        return record_counts(self.item.repo, self.item.base, found.model, lambda: self.item.fell_back)
+
+
+def record_counts(repo: str, base: str, named: str | None, fell_back: Callable[[], bool]) -> bool:
+    """Whether a Review 2 record of the model `named` counts for the base (`Reads._record_counts`; `store.reviewed_of`,
+    ADR-3099); `fell_back`, whether a task of the pull request fell back, is asked only for the fallback's model."""
+    model = _model(repo, base)
+    if model is None or named == model:
+        return True
+    fallback = _fallback(repo, base)
+    return fallback is not None and named == fallback and fell_back()
 
 
 def _model(repo: str, base: str) -> str | None:

@@ -284,7 +284,7 @@ def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
     assert manual == MANUAL_CLEANUP
     # the scan finds the known places (a scan that finds nothing would pass as well)
     found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
-    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("operator_step", "delete")}
+    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("operator_course", "delete")}
     assert known <= found
 
 
@@ -1012,6 +1012,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # E-93, ADR-1869 part 1: a pass that changes nothing but the times of a stored decision
         # (20261222132748_e93_pull_decision)
         "core_pull_decision",
+        # PR-2915: a failed post of a head's CI entry that changes only its retry (20261226132046_core_head_light)
+        "core_head_light",
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",
