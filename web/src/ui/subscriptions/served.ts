@@ -1,11 +1,11 @@
-// Which Claude subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
+// Which subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
 // "Consumption" and the session detail. Each subscription is named by its e-mail address (owner order of 2026-12-23,
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address the hub returned with the entry,
 // sealed for the session's organization and opened here (another person's own one too: its owner seals it for the
 // organizations it is a member of), never by its owner's name (ADR-703 §6, ADR-754 §9), one without an address by why,
 // its ID and the repair - with its tokens
-// (and the four counts), requests, its share of the session's tokens and its first and last use; the one in
+// (and the four counts), requests, provider, its share of the session's tokens and its first and last use; the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
 // tokens no subscription holds; an older hub's answer "not reported".
 import '../../core/i18n/lazy/notifications';
@@ -15,7 +15,7 @@ import { relativeTime } from '../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../core/i18n';
 import '../../core/i18n/lazy/consumption';
 import { openAddressOf, type RowAddress } from '../../core/subscriptions/addresses';
-import { loadSubscriptions, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { loadSubscriptions, providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { useStore } from '../hooks/useStore';
 import type { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -52,6 +52,8 @@ export function servedText(
       read: number(served.cacheReadTokens),
       write: number(served.cacheWriteTokens),
       requests: number(served.requests),
+      provider:
+        served.provider === null ? t('consumption.subscriptions.provider.unknown') : providerName(served.provider),
       share: new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(served.tokenShare),
       first: when(served.firstAt),
       last: when(served.lastAt),

@@ -9,7 +9,8 @@ kind fails. No row holds anything of the sealed content.
 `OPEN` holds the paths one program does not take like the other yet, each with the pull request or the part of the
 order that closes it. Until then each is a strict expected failure that names the exact step, answer and rows of the
 hub, so it turns red once anything of them changes: the change that closes it removes its entry from `OPEN` and is held
-to the same rows. The next attempt of a task after a stored login exists for both programs;
+to the same rows. `UNCONTRACTED` holds the path whose request the contract does not allow for the second program yet, as
+strictly. The next attempt of a task after a stored login exists for both programs;
 `tests/platform/hub/scheduler/test_model_retry.py` holds its rows for every kind.
 """
 
@@ -24,6 +25,7 @@ from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
+from jsonschema import ValidationError
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import renewals
@@ -33,7 +35,7 @@ from agent_hub.http.writelog import UNAUDITED
 from agent_hub.requests import jobs
 from tests.platform.hub.central.test_central import central_state, join
 from tests.platform.hub.central.test_renewals import HANDOVERS, hand, name, sealed
-from tests.platform.hub.conftest import unaudited_since
+from tests.platform.hub.conftest import contracts_registry, unaudited_since
 from tests.platform.hub.credentials.support import CANARY, Desk, Json
 from tests.platform.hub.credentials.test_rotate import _rotate, _wraps
 from tests.platform.hub.github.support import Studio
@@ -365,10 +367,12 @@ def login_expiry(stage: Stage) -> None:
 
 def credential_check(stage: Stage) -> None:
     """The request that checks a stored credential: sent, delivered and answered. The hub sees only its sealed body, so
-    the kind in it never reaches a row; the contract of that body names the first program's kinds only."""
+    the kind in it never reaches a row, and the hub cannot refuse a body its contract does not allow. The path holds
+    the body against the contract itself, before it sends anything (`UNCONTRACTED`)."""
     desk, scene = stage.desk, stage.studio.scene
-    check, client = "credential.check", desk.client(scene.device)
-    envelope = desk.request(scene.writer, scene.device, check, body={"kind": stage.kind})
+    check, client, body = "credential.check", desk.client(scene.device), {"kind": stage.kind}
+    contracts_registry().validate(f"requests/{check}.request.json", body)
+    envelope = desk.request(scene.writer, scene.device, check, body=body)
     request_id = str(envelope["header"]["id"])
     stage.names[request_id] = "<request>"
     stage.check(desk.send(scene.writer, envelope), _asked("pending", "<writer>", kind=check))
@@ -633,7 +637,7 @@ OPEN: dict[tuple[Path, str], Gap] = {
         _refused(f"PUT {BY_ID}", RECORD, "<writer>", _pointing("/org_id"), INVALID),
     ),
     (use_and_release, SECOND): Gap(
-        "part B",
+        "#3378",
         _refused(f"PUT {BY_ID}", RECORD, "<writer>", _pointing("/use"), INVALID),
     ),
     (duplicate_account, SECOND): Gap(
@@ -661,12 +665,15 @@ second one is refused, which is right for both: a login never brings back what a
 records are managed by ID" point 4). For the second program a person's new record needs an organization, `use` and
 `account_ref` are the first program's, a login relays no picture, and a renewal is not handed over (an unchanged
 request, `handed` false)."""
+UNCONTRACTED: dict[tuple[Path, str], str] = {(credential_check, SECOND): "#3378"}
+"""The paths whose sealed body the contract does not allow for one program yet, each with the pull request that closes
+it: the hub cannot read such a body, so the gap is in the contract and not in an answer of the hub."""
 
 
 def _paths() -> Iterator[Any]:
     for path in (*SHARED, *PART_B):
         for kind in LOGIN:
-            if (path, kind) not in OPEN:
+            if (path, kind) not in OPEN and (path, kind) not in UNCONTRACTED:
                 yield pytest.param(path, kind, id=f"{path.__name__}-{kind}")
 
 
@@ -678,7 +685,7 @@ def test_a_write_path_leaves_the_same_audit_rows_for_both_programs(desk: Desk, p
 def _alike(path: Path, stage: Stage, closes: str) -> None:
     """Fails with what to do once both programs take `path` alike."""
     path(stage)
-    pytest.fail(f"{closes}: both programs take this path alike now, remove {path.__name__} from OPEN")
+    pytest.fail(f"{closes}: both programs take this path alike now, remove the entry of {path.__name__}")
 
 
 @pytest.mark.parametrize(("path", "kind"), [pytest.param(*key, id=f"{key[0].__name__}-{key[1]}") for key in OPEN])
@@ -690,6 +697,17 @@ def test_an_open_path_stops_exactly_where_its_pull_request_closes_it(desk: Desk,
     with pytest.raises(Unlike) as stopped:
         _alike(path, stage, gap.closes)
     assert stopped.value.found == gap.found
+
+
+def test_the_contract_of_a_credential_check_does_not_allow_the_second_program_yet(desk: Desk) -> None:
+    """The strict expected failure of the path of `UNCONTRACTED`: the contract refuses the kind and nothing else of the
+    body, and nothing was sent. Once #3378 allows the kind, the path runs through the hub and this test turns red."""
+    stage = Stage.of(desk, SECOND)
+    with pytest.raises(ValidationError) as refused:
+        _alike(credential_check, stage, UNCONTRACTED[credential_check, SECOND])
+    found = refused.value
+    assert (list(found.path), found.validator, found.instance) == (["kind"], "enum", SECOND)
+    assert (stage.steps, stage.rows()) == (0, [])
 
 
 @pytest.mark.parametrize("event", [True, False], ids=["with_its_event", "without_its_event"])
