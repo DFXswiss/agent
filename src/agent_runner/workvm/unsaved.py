@@ -64,8 +64,8 @@ wrote, and the volumes."""
 HOME = "/(root|home/[^/]+)"
 HOME_CACHES = (
     HOME
-    + r"/\.(bun|cache|cargo|deno|docker|dotnet|gem|gradle|java|m2|mypy_cache|npm|nuget|nvm|oh-my-zsh|pki|pnpm-store"
-    r"|pub-cache|pyenv|rbenv|rustup|sdkman|yarn)|" + HOME + r"/go/pkg/(mod|sumdb)"
+    + r"/(\.(bun|cache|cargo|deno|docker|dotnet|gem|gradle|java|m2|mypy_cache|npm|nuget|nvm|oh-my-zsh|pki|pnpm-store"
+    r"|pub-cache|pyenv|rbenv|rustup|sdkman|yarn)|go/pkg/(mod|sumdb))"
 )
 """Not entered: what tools fetch or build there again, with the repositories some of them install themselves from."""
 HOME_FILES = (

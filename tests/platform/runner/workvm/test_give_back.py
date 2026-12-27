@@ -253,7 +253,7 @@ def test_a_deletion_the_workspace_did_not_take_is_not_saved(world: World) -> Non
         vm = await worked(world, vms)
         for pack in ({"a.txt": b"changed", "b.txt": b"b"}, {"b.txt": b"b"}):
             world.helper.pack = pack_tar(pack, executable=[])
-            world.workspace = {"a.txt": b"changed", "b.txt": b"b"}
+            world.workspace = {"out/a.txt": b"changed", "out/b.txt": b"b"}
             await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
         assert vms.baselines[vm.id].gone == set()
         _pack(FILES | {"out/b.txt": b"b"})(world)
@@ -771,7 +771,7 @@ def test_only_what_a_tool_makes_anew_is_left_out_of_the_comparison() -> None:
     assert left("dist/", ".env", "node_modules/") == ["dist", ".env"]
     for lost in ("build/", "coverage/", "dist/report.html", "link"):
         assert left(lost) is None, lost
-    many = {f"{number:05}" + "a" * 200: "x" for number in range(400)}
+    many = {f"{number:05}" + "a" * 200: "x" for number in range(500)}
     assert unsaved.left_to_compare(sync.Packed({}, list(many), frozenset()), many) is None  # too long a command
     short = {f"{number:010}": "x" for number in range(6000)}
     assert unsaved.left_to_compare(sync.Packed({}, list(short), frozenset()), short) is None  # each with its place
