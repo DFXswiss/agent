@@ -101,7 +101,9 @@ With write rights such a text could do harm, so the bound does not rest on the m
   The prompt of the pass (`agent_hub.orchestration.delivery`) and the topic `hosted-orchestrator` say so.
 - The hub does not take the claim for a working session: the sweep only renews one that has not expired (`agent_hub.orchestration.passes`), and it takes the claim only with a new pass, which it never orders while the session works.
 - This is a rule for the session, and the hub does not enforce it: a session that ignores it can write on a task or a pull request nobody leads.
-- The hub does enforce the lead of a task and of a pull request, before the write and again in its transaction, so a write on what another orchestrator leads is refused in this case too.
+- The hub does enforce the lead of a task and of a pull request on every write whose target it sees in the clear, before the write and again in its transaction, so such a write on what another orchestrator leads is refused in this case too.
+- What remains: the parameters of a GitHub operation of the hosted orchestrator's session, such as a comment or a change of a pull request, are sealed for the hub.
+  It cannot tell which pull request they name and refuses none of them for a lead; there only the session's rules hold, which tell it to leave alone what another orchestrator leads.
 - Why the hub does not refuse by the claim: it cannot tell a person's turn from the turn of a pass reliably.
   A Telegram text of the user is signed with the key of the orchestrator's agent, a prompt over the relay can arrive before the device's report of that turn, and text typed while the session works makes no transition.
   A refusal would therefore also hit what the person has just ordered, which weighs more than a rare second write of a pass.

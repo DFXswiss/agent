@@ -46,6 +46,7 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - The Telegram mirror sends the fixed answer `Nothing new in this pass.` to no chat; every other text goes out as before.
 - Device state: `platform_prompt_reports: true` - this hub reads `platform_prompt_id` of a `session_transition`; a hub of this change always sends it.
 - Outbox `session_transition`: optional `platform_prompt_id`, only with the state `working` and the reason `platform_prompt`, only to a hub that sends `platform_prompt_reports`; a `resync` of such a refused transition keeps it only while the session is still `working`, and only for the last refused one of the session in a push.
+- Before that `resync` the runner reads the device state again and leaves the field out when the hub does not send `platform_prompt_reports` or does not answer, so a hub rolled back to an older release takes the full state.
 - Roll-out: hub first; a runner names no prompt to an older hub, and an older runner names none to this one, so both keep the report alone.
 - Fixtures: `valid/working-platform-prompt.json`, `valid/resync-platform-prompt.json`, `invalid/platform-prompt-on-idle.json`.
 
