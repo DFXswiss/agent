@@ -1,14 +1,15 @@
 // Every measuring run of an organization (ADR-2852): `/o/:org/repos/measuring/runs/all`, the list page of
-// `MeasuringScreen.tsx`. The newest first, the further ones come while scrolling; the search and the filters narrow the
-// runs read so far. An administrator of the organization stops a run here as well.
+// `MeasuringScreen.tsx`. The newest first or by repository, the further ones come while scrolling; the search, the
+// filters and the order are over the runs read so far. An administrator of the organization stops a run here as well.
 import '../../../core/i18n/lazy/measuring';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { nameOf, RUN_STATES } from '../../../core/measuring/runs';
 import type { FilterDef } from '../../calm/FilterBar';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { Failure, type Item, measuringPath, RunLine, useMeasuring } from './measuringRuns';
+import { Failure, type Item, RunLine, useMeasuring } from './measuringRuns';
+import { measuringPath } from './parts';
 
 /** What the search looks through: the repository, who started or stopped the run, its commit and its pull request. */
 const text = (item: Item): string =>
@@ -39,6 +40,14 @@ function AllMeasuring({ org }: { readonly org: string }) {
       },
     ];
   }, [page, t]);
+  const sorts = useMemo<SortDef<Item>[]>(
+    () => [
+      { id: 'newest', label: t('measuring.sort.newest'), compare: () => 0 },
+      // the runs of one repository stay in their order, the newest first
+      { id: 'repo', label: t('measuring.sort.repo'), compare: (a, b) => nameOf(a).localeCompare(nameOf(b)) },
+    ],
+    [t],
+  );
   return (
     <>
       <FullListPage<Item>
@@ -52,6 +61,7 @@ function AllMeasuring({ org }: { readonly org: string }) {
         searchPlaceholder={t('measuring.all.search')}
         filters={filters}
         matches={matches}
+        sorts={sorts}
         ready={page !== null}
         hasMore={page !== null && page.next !== null}
         loading={runs.more === 'reading'}

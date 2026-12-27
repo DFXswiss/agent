@@ -103,7 +103,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
-from agent_hub.pulls import derive, lists, overview
+from agent_hub.pulls import derive, lists, overview, skips
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -434,6 +434,7 @@ FEATURES = (
     "log.policy",
     "log.support",
     "log.trust",
+    "log.capacity",
     "vm.choice",
     "github.identities",
 )
@@ -1207,8 +1208,8 @@ class Seeder:
 
     def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> list[str]:
         """`count` further subscriptions of the members, each released for the organization (rows without content: the
-        list of "My subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
-        more than one window of `subscriptions.shared` (ADR-788 section 2 l). Their IDs, oldest first."""
+        list "All subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
+        more than one window of `subscriptions.all` (ADR-788 section 2 l). Their IDs, oldest first."""
         at = now()
         records = [(str(uuid7()), members[index % len(members)].id) for index in range(count)]
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
@@ -1988,8 +1989,8 @@ class Seeder:
 
     def core_lists(self, org: Org, count: int) -> None:
         """The branches of the core repository of `core_pulls` and on `develop` its two lists with `count` rows each, as
-        the pull reader writes them (ADR-2784) - every tenth row red, every ninth never run, every eighth ignored. A
-        shrunken data set of 0 writes nothing."""
+        the pull reader writes them (ADR-2784) - every tenth row red, every ninth never run, every eighth ignored -, and
+        a tenth as many tests its code skips (ADR-3234). A shrunken data set of 0 writes nothing."""
         if count <= 0:
             return
         at = now()
@@ -2017,6 +2018,12 @@ class Seeder:
             found = {spec: sha * 40 for spec, sha in zip(lists.specs("dfxswiss/agent", ["develop"]), "bc", strict=True)}
             for wanted in lists.see(connection, repo, tuple(found), found, at)[1]:
                 lists.write(connection, repo, wanted, [entry(index) for index in range(count)], at)
+            read = skips.reserve(connection, at)
+            assert read is not None
+            kinds = {
+                (f"tests/volume-{index % 7}.test.ts", index + 1): skips.KINDS[index % 4] for index in range(count // 10)
+            }
+            skips.write(connection, read, kinds, at)
 
     def measuring_runs(self, org: Org, count: int) -> None:
         """`count` nightly measuring runs of the core repository of `core_pulls` (ADR-2852), the newest last night,

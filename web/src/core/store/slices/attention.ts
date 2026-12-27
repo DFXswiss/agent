@@ -262,6 +262,9 @@ export interface AttentionAcross {
   /** How many of the user's subscriptions ask their owner to act, counted by the hub (owner rule 2026-12-10); absent
    *  from an older hub. */
   readonly subscription_requests?: number;
+  /** The part of `subscription_requests` that belongs to the organizations the user is an admin of (ADR-1892), as the
+   *  hub counts it (SUB-OVERVIEW-COUNTS); absent from an older hub: then it is not known, and nothing derives it. */
+  readonly org_subscription_requests?: number;
 }
 
 export type GroupStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -300,6 +303,8 @@ export interface AttentionState {
   readonly summaries: Readonly<Record<string, AttentionSummary>>;
   /** The counters over every org of the user (null until the first answer). */
   readonly across: AttentionAcross | null;
+  /** The newest read of `across` failed, so it holds the counters of an earlier one (false again with the next answer). */
+  readonly acrossFailed: boolean;
   /** Counts the applied batches of live frames (the counters follow it). */
   readonly changes: number;
 }
@@ -312,7 +317,7 @@ declare module '../store' {
 
 export const slice: Slice<'attention'> = {
   name: 'attention',
-  initial: () => ({ rows: {}, orgs: {}, groups: {}, summaries: {}, across: null, changes: 0 }),
+  initial: () => ({ rows: {}, orgs: {}, groups: {}, summaries: {}, across: null, acrossFailed: false, changes: 0 }),
 };
 
 // --- validation (malformed rows are ignored, never half-applied) ---
@@ -395,7 +400,8 @@ export function isAcross(value: unknown): value is AttentionAcross {
     isSummary(value.total) &&
     Array.isArray(value.orgs) &&
     value.orgs.every(isAcrossEntry) &&
-    (value.subscription_requests === undefined || isCount(value.subscription_requests))
+    (value.subscription_requests === undefined || isCount(value.subscription_requests)) &&
+    (value.org_subscription_requests === undefined || isCount(value.org_subscription_requests))
   );
 }
 
@@ -598,8 +604,14 @@ export function putAcross(store: Store, across: AttentionAcross): void {
   store.update('attention', (state) => ({
     ...state,
     across,
+    acrossFailed: false,
     summaries: { ...state.summaries, ...Object.fromEntries(across.orgs.map((entry) => [entry.org_id, entry.summary])) },
   }));
+}
+
+/** A read of the counters over every org failed: they stay as they were, marked as those of an earlier read. */
+export function failAcross(store: Store): void {
+  store.update('attention', (state) => (state.acrossFailed ? state : { ...state, acrossFailed: true }));
 }
 
 // --- live frames, batched ---

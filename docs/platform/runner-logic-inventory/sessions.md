@@ -222,9 +222,9 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/sessions/start.py` `Starter._ensure_vm` (392-421), `Starter._origin_vm` (383)
 - names: agent_runner.sessions.start:Starter._ensure_vm, agent_runner.sessions.start:Starter._origin_vm, agent_runner.sessions.desired:vm_choice, agent_runner.sessions.start:VM_REASONS
 - kind: choose, fallback
-- decides: on which VM the session runs: the hub's `vm_id_pref`, then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone).
-- inputs: `vm_id_pref` of the desired state (only a preference), local VM rows, room per VM (`vm.lifecycle.ensure_vm`, other group), `vm_dedicated`.
-- hub knows today: its own preference (`src/agent_hub/sessions/device_state.py`) and the outcome (`vm_id` from `vm_ready` on); the hub does not make the final choice.
+- decides: on which VM the session runs: the hub's `vm_id_pref` (an operator's choice, else the running VM the hub named with the placement, ADR-3028), then the VM of the parent or `resume_from` session, then the VM manager's order (running VM with room, stopped one, pool, clone).
+- inputs: `vm_id_pref` of the desired state (only a preference), the session's agent program, local VM rows, room per VM (`vm.lifecycle.ensure_vm`, other group), `vm_dedicated`.
+- hub knows today: its own preference (`src/agent_hub/sessions/device_state.py`; `hub.session.join_vm_id`, judged by the same room formula) and the outcome (`vm_id` from `vm_ready` on); the hub does not make the final choice.
 - two devices differ: the hub's chosen VM is overridden silently; sessions of one task end up on VMs the hub did not expect, and its picture of room per VM is wrong.
 - verdict: moves
 - why: the hub should name the VM (or "new VM of size X") as an instruction; the device creates or starts exactly that and reports when it cannot.

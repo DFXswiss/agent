@@ -5,6 +5,7 @@
 // series. Every run's start estimate is the warm-pool value (AUD-01 A-30, PFM-01).
 import { expect, test } from '../fixtures/test.ts';
 import { onboard, openComposer, platformDevice, poolReady, poolSize, sendPrompt } from '../fixtures/platform.ts';
+import { pick } from '../../../web/e2e/helpers/picker.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { evaluate, firstTaskInNewOrg, POOL_ESTIMATE_MS, PROMPT, RUNS, scenario, SHORT_RUNS } from './measure.ts';
 import { navTo } from '../fixtures/nav.ts';
@@ -47,17 +48,18 @@ test('@PERF-01 @R-3.10 @needs-vm warm pool: the first task of a new workgroup in
   const user = await PageUser.open(page, recoveryCode);
   // All workgroups are created before the first one gets the platform device (the test helper builds log batches
   // without the platform state, which an org with a platform device needs); each is new when its run starts.
-  const workgroups: string[] = [];
-  for (let run = 0; run < SHORT_RUNS; run += 1)
-    workgroups.push(await user.createWorkgroup(org, `Perf workgroup ${run + 1}`));
+  const workgroups = Array.from({ length: SHORT_RUNS }, (_, run) => `Perf workgroup ${run + 1}`);
+  for (const name of workgroups) await user.createWorkgroup(org, name);
+  // with the default workgroup of the organization; more than ten options are a searched field (`PickerSelect`)
+  const choice = SHORT_RUNS + 1 > 10 ? 'INPUT' : 'SELECT';
   const tasks: string[] = [];
-  for (const wg of workgroups) {
+  for (const name of workgroups) {
     await poolReady(orchestrator, size);
     // from the second run on the organization has a task: "New task" is closed until it is opened
     await expect(page.getByTestId('home.new.toggle')).toBeVisible({ timeout: 30_000 });
     await openComposer(page);
-    await expect(page.getByTestId('home.wg').locator(`option[value="${wg}"]`)).toHaveCount(1, { timeout: 30_000 });
-    await page.getByTestId('home.wg').selectOption(wg);
+    await expect(page.getByTestId('home.wg')).toHaveJSProperty('tagName', choice, { timeout: 30_000 });
+    await pick(page, 'home.wg', name);
     tasks.push(await sendPrompt(page, PROMPT));
     await expect(page.getByTestId('countdown.summary')).toContainText('Ready in', { timeout: 60_000 });
     await navTo(page, 'home');
