@@ -154,7 +154,7 @@ index 489df2edc834ef6bb83270c30b5f4a05ebfa8c42..b9b970e11136b2ad3b2554bfdea49c33
 +  "total": 0
  }
 diff --git a/docs/platform/agent-parity.md b/docs/platform/agent-parity.md
-index accd5fa71ad6c44454e7ac49316cc8c2bc373cd9..b35d8aa1d4f1cdaf0a5f1f829bbc78cd6cecdfa2 100644
+index cb62dc53dcdf22d0d14cfc87919347d362b47c17..bae117ab69c79758c9bc790e6f802136c67efa6d 100644
 --- a/docs/platform/agent-parity.md
 +++ b/docs/platform/agent-parity.md
 @@ -682,7 +682,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
@@ -242,7 +242,7 @@ index 6b1f964ef848cc4e168b9d81a4e1fad3d9ef11c1..98a979c67d1e5b363fdf5fcb97093e63
  The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
  The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the open requests from the entries of the targets the person reads and store a signature through `POST /v1/deploy-targets/{id}/signatures`.
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..3b78e06324d8403b665a814529f842b058dad92e 100644
+index cc7da575b64cc0a34b4740eb8c016b907f5f5323..8f5903e6d3e0c5616be288c4b10263263b2812cc 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -197,6 +197,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -267,7 +267,17 @@ index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..3b78e06324d8403b665a814529f842b0
  6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
  
  Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
-@@ -858,13 +864,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -846,7 +852,8 @@ The list is read again on a new `task.attention` notification, when the hub's nu
+ A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps the rows of the last good one, so a failure never looks like "nothing waits".
+ 
+ The page's opening summary is the five tiles of the organization card, five figures (C14).
+-A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
++A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list, which are all it reads of a workgroup.
++Beside it one link leads to the Tasks page with the same filter (`/o/:org/tasks?work_state=<state>`, for "Finished today" `?done_today=1`): "Show all {n}" with the number of the tile when there are more than ten, else "All tasks".
+ "Model availability" is a card of its own, not part of the summary.
+ The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
+ An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
+@@ -858,13 +865,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
    Its introduction holds, in this order, the overview (`overview`) and the numbers of the shown situation (`home.situation.scope`); what that situation means stands behind the i symbol of the heading (`home.situation.info`, C15).
    The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
    The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
@@ -284,7 +294,7 @@ index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..3b78e06324d8403b665a814529f842b0
  
  - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
    contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
-@@ -1565,8 +1573,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -1565,8 +1574,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
    the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
    the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), which
    reads the hub's next page while scrolling.
@@ -296,7 +306,7 @@ index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..3b78e06324d8403b665a814529f842b0
    (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
    rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
    Works on a phone (single column,
-@@ -1854,7 +1863,7 @@ While that feature is on, the pages around it also keep what the start page offe
+@@ -1854,7 +1864,7 @@ While that feature is on, the pages around it also keep what the start page offe
  - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
  - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
  - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
@@ -305,7 +315,15 @@ index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..3b78e06324d8403b665a814529f842b0
  
  The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
  The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
-@@ -3638,7 +3647,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -2064,6 +2074,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
+ A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
+ Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
+ The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
++The task overview takes the same filter from its address (`/o/:org/tasks?done_today=1`, in the hub's UTC day), names it in words above "More filters and counts" and clears it there or with "Reset"; its counters leave the filter out.
+ "More filters" of the filter bar contains those counters and the remaining
+ filters.
+ Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
+@@ -3638,7 +3649,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
    the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
    sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
    (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -1853,6 +1871,86 @@ index e4bee34cb0c86ccbebd8c0f5b73c3a7675c5b597..f93c526ce619136075ede4a84b8945e4
  /** The quiet link of a page line (06-web.md section 12.3a). */
  const QUIET_LINK = 'flex min-h-11 items-center text-sm text-blue-800 hover:underline';
  
+diff --git a/web/src/ui/screens/home/OrgCard.tsx b/web/src/ui/screens/home/OrgCard.tsx
+index a6d39f90551f8f67afc315b0af6c20f55bf2471e..81e8071f97a84d030f0c50d2269e1f6e292482d9 100644
+--- a/web/src/ui/screens/home/OrgCard.tsx
++++ b/web/src/ui/screens/home/OrgCard.tsx
+@@ -7,9 +7,12 @@
+ // While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
+ // tasks are being counted (`CountingNote`), never an earlier figure.
+ // A tile is a switch: pressed, the tasks of that state stand below the tiles in the same card (the hub's filter
+-// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
+-// table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
+-// in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
++// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it): the ten with the newest activity, all
++// the card reads of each workgroup, as the card table of the task list; "Finished today" lists exactly the tasks
++// `done_today` counts (the hub's filter `done_today` in the zone the counters were read in, `withDoneToday`). The way to
++// the Tasks page filtered by the same state names the hub's number while there are more than the ten. A second click on
++// the tile or "Clear" hides them.
++import '../../../core/i18n/lazy/calm';
+ import '../../../core/i18n/lazy/home';
+ import { useId, useMemo, useState } from 'react';
+ import { Link } from 'react-router-dom';
+@@ -18,6 +21,7 @@ import type { OrgState } from '../../../core/log/state';
+ import type { Directory } from '../../../core/tasks/directory';
+ import { readableWorkgroups } from '../../../core/tasks/overview';
+ import { WORK_STATES, type WorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
++import { OVERVIEW_LIMIT } from '../../calm/Overview';
+ import { RingMark } from '../../calm/ring';
+ import { useI18n } from '../../i18n';
+ import { CountingNote, useTaskCounts } from '../tasks/TaskCounters';
+@@ -39,6 +43,10 @@ const tileLabel = (t: (key: string) => string, state: WorkState): string =>
+ const tileFilter = (state: WorkState): string | null =>
+   state === 'done' ? withDoneToday(null, null) : withWorkState(null, state);
+ 
++/** The Tasks page filtered as the list of a tile is (`tileFilter`). */
++const tilePath = (org: string, state: WorkState): string =>
++  `/o/${encodeURIComponent(org)}/tasks?${state === 'done' ? 'done_today=1' : `work_state=${state}`}`;
++
+ export interface OrgCardProps {
+   readonly org: string;
+   /** The organization's verified state and the user, as the page read them (`useOrgView`). */
+@@ -61,6 +69,8 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
+   const count = (name: WorkState): number | null =>
+     states === null ? null : name === 'done' ? states.doneToday : states.byWorkState[name];
+   const shownNumber = (value: number | null) => (value === null ? '–' : formatNumber(value, locale));
++  // of the shown list, as its tile names it
++  const total = shown === null ? null : count(shown);
+   // the hub's number of the organization's open tasks (its attention summary), never a sum of the tiles
+   const open = across?.orgs.find((entry) => entry.org_id === org)?.summary.open_total ?? null;
+   const name = directory.orgName ?? t('home.org.unnamed');
+@@ -137,8 +147,20 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
+         >
+           <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-4">
+             <h2 className="min-w-0 text-lg font-bold tracking-tight">{tileLabel(t, shown)}</h2>
+-            <span className="font-mono text-xs text-gray-500">{shownNumber(count(shown))}</span>
+-            <span className="ml-auto flex items-center gap-2">{clear}</span>
++            <span className="font-mono text-xs text-gray-500">{shownNumber(total)}</span>
++            <span className="ml-auto flex items-center gap-2">
++              <Link
++                className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 md:min-h-8"
++                to={tilePath(org, shown)}
++                data-testid="home.org-card.all"
++                data-total={total ?? ''}
++              >
++                {total !== null && total > OVERVIEW_LIMIT
++                  ? t('calm.overview.show-all', { count: formatNumber(total, locale) })
++                  : t('home.all-tasks')}
++              </Link>
++              {clear}
++            </span>
+           </div>
+           {/* at most 480 px high from `md`, the rows scroll inside (the prototype's `scroll: true`); on a phone the page
+               scrolls as a whole */}
+@@ -155,7 +177,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
+               taskKeys={false}
+               layout="list"
+               card={false}
+-              byHand
++              limit={OVERVIEW_LIMIT}
+               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}
+             />
+           </div>
 diff --git a/web/src/ui/screens/home/Overview.tsx b/web/src/ui/screens/home/Overview.tsx
 index 3fe98f2e21f989be02110c9c34402d1d80624c27..bc3b5c57a968edd59b3aa058a93ddc805337e51d 100644
 --- a/web/src/ui/screens/home/Overview.tsx
@@ -2719,6 +2817,158 @@ index 13248b2dd935fd8ff562449257dec7050fc7b19b..f7a8b1a0dfbe3da42f289f7eb22e2663
  import { INDENT_LEVELS, type SessionNode, selectSessionIndex } from '../../../../core/sessions/tree';
  import type { SessionEntry } from '../../../../core/store/slices/tasks';
  import { pullOnce } from '../../../../core/tasks/pull';
+diff --git a/web/src/ui/screens/tasks/OverviewScreen.tsx b/web/src/ui/screens/tasks/OverviewScreen.tsx
+index f4388add696e6b0c05b32c3423860459835e8e75..7ca63b807a6146b0ef6714817e38136fb8c38745 100644
+--- a/web/src/ui/screens/tasks/OverviewScreen.tsx
++++ b/web/src/ui/screens/tasks/OverviewScreen.tsx
+@@ -41,7 +41,7 @@ import { Link, useParams } from 'react-router-dom';
+ import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
+ import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
+ import { countsScope } from '../../../core/tasks/counts';
+-import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
++import { isWorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
+ import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
+ import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
+ import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
+@@ -174,11 +174,25 @@ const VIEW_KEYS = [
+ ] as const;
+ /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
+ const WORK_STATE = 'work_state';
++/** "Finished today" (`?done_today=1`): the tasks the tile of the organization's card counts, in the hub's UTC day
++ *  (`withDoneToday`). It has no field of its own: the page names it in words with what clears it (`active`). */
++const DONE_TODAY = 'done_today';
+ /** The text of a query of the query language (`#query=`, ADR-906 section 6, WM-11): in the fragment, like the search
+  *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
+  *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
+ const QUERY = QUERY_TEXT_KEY;
+-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
++const KEYS: readonly string[] = [
++  ...VIEW_KEYS,
++  SITUATION,
++  OPEN,
++  CAPTURE,
++  VIEW,
++  GROUP,
++  KEPT,
++  WORK_STATE,
++  DONE_TODAY,
++  QUERY,
++];
+ /** A button among the tools of the page's head (the design's quiet button). */
+ const HEAD_BUTTON =
+   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
+@@ -384,6 +398,8 @@ export function OverviewScreen() {
+   // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
+   // hold exactly the tasks of that state (`withWorkState`)
+   const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
++  // "Finished today" is a filter of the list alone: the counters leave it out (`countsTarget`)
++  const doneToday = address[DONE_TODAY] === YES;
+   // the query of the query language (ADR-906 section 6, WM-11): its hub part joins the list key, its browser part
+   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
+   const queryText = personOn ? address[QUERY]! : '';
+@@ -393,8 +409,9 @@ export function OverviewScreen() {
+   // the browser's own (`useRangeMode`), else it stays the browser's and the counters count without it, as before;
+   // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
+   const rangeMode = useRangeMode();
++  const states = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
+   const key = withQuery(
+-    withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
++    withDoneToday(states, doneToday ? null : false),
+     withTableQuery(query.hub, table.filters, rangeMode, openOnly),
+   );
+   // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
+@@ -539,6 +556,7 @@ export function OverviewScreen() {
+     labels.length > 0 ||
+     table.filters.length > 0 ||
+     table.notUnique ||
++    doneToday ||
+     ticketFiltered(activeTickets);
+   const filtered =
+     others || mine || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
+@@ -554,6 +572,7 @@ export function OverviewScreen() {
+     [MINE]: null,
+     [SITUATION]: null,
+     [WORK_STATE]: null,
++    [DONE_TODAY]: null,
+     [SORT_KEY]: null,
+     [QUERY]: null,
+     ...ticketChanges(NO_FILTERS),
+@@ -634,10 +653,20 @@ export function OverviewScreen() {
+     if (field === null) return t(`ticketing.column.${column}`);
+     return fieldNames.get(field) ?? t('ticketing.field.unknown');
+   };
+-  // the filters without a field of their own on the page - of a column the table does not show (a saved view's, or of
+-  // a column taken out of the table), and "Only not unique" without its column: each named in words with what clears
+-  // it, below "More filters and counts" (no chips: the design has none)
++  // the filters without a field of their own on the page - "Finished today", a filter of a column the table does not
++  // show (a saved view's, or of a column taken out of the table), and "Only not unique" without its column: each named
++  // in words with what clears it, above "More filters and counts" (no chips: the design has none)
+   const active: readonly ActiveFilter[] = [
++    ...(doneToday
++      ? [
++          {
++            key: DONE_TODAY,
++            label: t('attention.overview.done'),
++            value: t('ticketing.bool.yes'),
++            onRemove: () => write({ [DONE_TODAY]: null }),
++          },
++        ]
++      : []),
+     ...table.filters
+       .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
+       .map((item) => ({
+diff --git a/web/src/ui/screens/tasks/TaskTable.tsx b/web/src/ui/screens/tasks/TaskTable.tsx
+index 2b08fd92f16bab2b4f021e95df4d92fe5b61928c..bd57894e4dc061dd38125bbebae8fdfaf4bb5d41 100644
+--- a/web/src/ui/screens/tasks/TaskTable.tsx
++++ b/web/src/ui/screens/tasks/TaskTable.tsx
+@@ -4,10 +4,10 @@
+ // task overview of the organization (the situation view shares the row's columns, `TaskEntry`, KOR-39).
+ //
+ // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window, which brings further rows
+-// by itself while the reader scrolls; only the grouped list, and a page that shows something below the list (`byHand`),
+-// still have controls for them (`tests/scripts/ten-entries/`). Titles, owners and attention records come from one
+-// selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title
+-// search loads at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`);
++// by itself while the reader scrolls; only the grouped list still has controls for them (`tests/scripts/ten-entries/`).
++// Titles, owners and attention records come from one selector each for the list (`useRowInfo` plus the attention map);
++// rows are memoized on their content. The title search loads at most `SCAN_PAGES` further pages per request and then
++// says how many tasks were searched (`scan.ts`);
+ // "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
+ import '../../../core/i18n/lazy/home';
+ import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+@@ -141,8 +141,6 @@ export interface TaskTableProps {
+   readonly preview?: boolean;
+   /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
+   readonly since?: boolean;
+-  /** The page shows something below the list: rows come on request only (`WindowedList`, an open place). */
+-  readonly byHand?: boolean;
+   /** The task's key before its title (`#n`, work management on); Home's cards leave it out, as the prototype. */
+   readonly taskKeys?: boolean;
+ }
+@@ -444,7 +442,6 @@ export function TaskTable({
+   preview = false,
+   since = false,
+   taskKeys = true,
+-  byHand = false,
+ }: TaskTableProps) {
+   const { app } = useAppEnv();
+   const { t, error } = useI18n();
+@@ -705,7 +702,6 @@ export function TaskTable({
+             newest="start"
+             page={PAGE_SIZE}
+             maxRows={LIST_MAX_ROWS}
+-            byHand={byHand}
+             testId="tasks.list"
+             hasMore={hasMore}
+             loading={view.busy}
+@@ -738,7 +734,6 @@ export function TaskTable({
+           newest="start"
+           page={PAGE_SIZE}
+           maxRows={LIST_MAX_ROWS}
+-          byHand={byHand}
+           testId="tasks.list"
+           rowAttributes={taskRowAttributes}
+           hasMore={hasMore}
 diff --git a/web/src/ui/task-tabs/operations/OperationsTab.tsx b/web/src/ui/task-tabs/operations/OperationsTab.tsx
 index 0b0a261abc3d2d190a1d6caec6d4dc59c3db65ab..f13b840c7306bb95e28556b07814f237aab39180 100644
 --- a/web/src/ui/task-tabs/operations/OperationsTab.tsx
@@ -3184,10 +3434,10 @@ index e8505f00e20cd394af1de46dcd54398d6792681e..5083ffeb20c96edc7e30d03227fefefa
    'src/ui/merges/ConditionTree.tsx': {
      count: 2,
 diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
-index 1b6a829c14b02d814bf0eab62618615346ca1659..649109104a8306056c193621daf1c4e479e945b1 100644
+index 1b6a829c14b02d814bf0eab62618615346ca1659..39504dfe6a507a9c8cefd44e0b16a9e86c6c91d2 100644
 --- a/web/tests/scripts/ten-entries/open-a.json
 +++ b/web/tests/scripts/ten-entries/open-a.json
-@@ -25,45 +25,13 @@
+@@ -25,45 +25,12 @@
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "request.lines.length", "count": 1 },
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/deploy/targets.ts", "count": 1 },
    { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/merges/api.ts", "count": 1 },
@@ -3210,7 +3460,7 @@ index 1b6a829c14b02d814bf0eab62618615346ca1659..649109104a8306056c193621daf1c4e4
 -    "what": "src/core/deploy/attention.ts",
 -    "count": 1
 -  },
-   { "file": "src/ui/screens/home/OrgCard.tsx", "kind": "form", "what": "TaskTable", "count": 1 },
+-  { "file": "src/ui/screens/home/OrgCard.tsx", "kind": "form", "what": "TaskTable", "count": 1 },
 -  {
 -    "file": "src/ui/screens/home/people/AgentList.tsx",
 -    "kind": "control",
@@ -3233,6 +3483,18 @@ index 1b6a829c14b02d814bf0eab62618615346ca1659..649109104a8306056c193621daf1c4e4
    {
      "file": "src/ui/screens/open-pulls/EveryOpenPull.tsx",
      "kind": "control",
+diff --git a/web/tests/scripts/ten-entries/open-b.json b/web/tests/scripts/ten-entries/open-b.json
+index 5dd2f6f9308e79c8350142cfb24246767ba2c721..e089959661f962b40bc1003c2c7131ce59276bac 100644
+--- a/web/tests/scripts/ten-entries/open-b.json
++++ b/web/tests/scripts/ten-entries/open-b.json
+@@ -45,7 +45,6 @@
+   { "file": "src/ui/screens/tasks/TaskCardTable.tsx", "kind": "limit", "what": "items.length", "count": 1 },
+   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
+   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "control", "what": "tasks.search.further", "count": 2 },
+-  { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "form", "what": "WindowedList", "count": 2 },
+   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "limit", "what": "limit", "count": 1 },
+   { "file": "src/ui/screens/tasks/TaskTable.tsx", "kind": "list", "what": "WindowedList", "count": 3 },
+   { "file": "src/ui/screens/timeline/TimelineScreen.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
 diff --git a/web/tests/scripts/ten-entries/scan.ts b/web/tests/scripts/ten-entries/scan.ts
 index fd24cc2ec0d837d6fca9ac885dd593b06a66cd78..e29a4306b1b8f693a179737ea57fa3263f3bb049 100644
 --- a/web/tests/scripts/ten-entries/scan.ts
@@ -3873,10 +4135,39 @@ index 14e6fa948f2da703e37212e3818b768e0314dd24..f74bd1146ee8fc0b4b41d971b4eb54ca
      landing: '/o/:org',
      // every open deploy request that waits for the user (ADR-849 section 7): the rows Home shows the first ten of
 diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
-index 4a14d8653ef1e8eb17fd85eae83c26ee00752725..b0380d924cc7f111c8120dabb8bffd47b77fa86f 100644
+index 4a14d8653ef1e8eb17fd85eae83c26ee00752725..82a6248abd5aa40aa6f3c5158232a5561f5f9926 100644
 --- a/web/tests/ui/overview.test.tsx
 +++ b/web/tests/ui/overview.test.tsx
-@@ -1252,7 +1252,11 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
+@@ -733,6 +733,28 @@ describe('task overview', () => {
+     expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
+   });
+ 
++  it('lists the tasks finished today for its address, names that filter and clears it', async () => {
++    const { t } = await world();
++    const router = mount(t, 'en', '?done_today=1');
++    const asked = () => t.client.calls.filter((call) => call.target.includes('done_today=UTC'));
++    await waitFor(() => expect(asked().some((call) => call.target.includes(`${t.wg}/tasks?`))).toBe(true));
++    // the counters name the figure themselves and take no such filter
++    expect(asked().some((call) => call.target.includes('/tasks/counts'))).toBe(false);
++    const named = screen.getByTestId('tasks.filter.active');
++    expect(named).toHaveTextContent('Finished today');
++    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
++    fireEvent.click(named);
++    await waitFor(() => expect(router.state.location.search).toBe(''));
++    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
++    // another value is no filter
++    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=2`));
++    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
++    // "Reset" clears it with every other filter
++    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=1`));
++    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
++    await waitFor(() => expect(router.state.location.search).toBe(''));
++  });
++
+   it('falls back to all workgroups when the chosen one is no longer readable', async () => {
+     const { t, research, before } = await world();
+     mount(t);
+@@ -1252,7 +1274,11 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
    it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
      const t = await taskWorld();
      t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
@@ -3926,10 +4217,29 @@ index ecf22b28ad6966f0fe079ed9e4caa3a6d7b88ae3..5edfad8fd84b975e2a52487a3583b0d9
    });
  
 diff --git a/web/tests/ui/start-net-free.test.tsx b/web/tests/ui/start-net-free.test.tsx
-index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..270891f21b8261bfcdc2f1766001e07ecb4c1c6d 100644
+index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..a5243bab6eedcf45c21de22dcd0e54b7f106c682 100644
 --- a/web/tests/ui/start-net-free.test.tsx
 +++ b/web/tests/ui/start-net-free.test.tsx
-@@ -616,7 +616,7 @@ describe('the card "My tasks" of the start page', () => {
+@@ -574,10 +574,18 @@ describe('the organization card of the start page', () => {
+     fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
+     expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
+     await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
++    expect(screen.getByTestId('home.org-card.all')).toHaveAttribute('href', `/o/${t.org}/tasks?work_state=waiting`);
+     // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
+     fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
+     await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
++    // the first ten rows are all the card asks a workgroup for
++    const asked = t.client.calls
++      .map((call) => call.target)
++      .filter((target) => /\/tasks\?(?:work_state=waiting|done_today=UTC)/.test(target));
++    expect(asked.length).toBeGreaterThanOrEqual(2);
++    for (const target of asked) expect(new URLSearchParams(target.split('?')[1]).get('limit')).toBe('10');
+     expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
++    expect(screen.getByTestId('home.org-card.all')).toHaveAttribute('href', `/o/${t.org}/tasks?done_today=1`);
+     expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
+     fireEvent.click(screen.getByTestId('home.org-card.clear'));
+     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+@@ -616,7 +624,7 @@ describe('the card "My tasks" of the start page', () => {
      const asked: string[] = [];
      t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
        asked.push(target);
@@ -3938,7 +4248,7 @@ index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..270891f21b8261bfcdc2f1766001e07e
      });
      start(t);
      const count = await screen.findByTestId('home.card.mine.count');
-@@ -631,7 +631,11 @@ describe('the card "My tasks" of the start page', () => {
+@@ -631,7 +639,11 @@ describe('the card "My tasks" of the start page', () => {
          ),
        ).toBe(true),
      );
@@ -3951,7 +4261,7 @@ index edde6e01cfcb5c0fa45c24d6cf076d8fb90766b2..270891f21b8261bfcdc2f1766001e07e
    });
  
    it('shows in "Waiting for you" the reader\'s tasks that wait or wait for the merge, with "Since"', async () => {
-@@ -1120,6 +1124,7 @@ describe('the switch of the start page', () => {
+@@ -1120,6 +1132,7 @@ describe('the switch of the start page', () => {
        t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
          items: [{ ...item, wg: t.wg }],
          next_before: null,

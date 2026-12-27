@@ -85,7 +85,7 @@ index a09aaf63f32e95d4c921c27a42e9782c047dbde3..aa3813d29a553b44a92958526d3a3d15
  ## Shapes
  
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247f9f64f8a 100644
+index 8f5903e6d3e0c5616be288c4b10263263b2812cc..8d3e39018d776fedd770257e00244a40441bf64a 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -190,7 +190,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -110,7 +110,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
  - Route: `/github/:owner`
    - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
    - Right: user (every repository: org:member)
-@@ -866,13 +872,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -867,13 +873,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
    The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
    The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there: the first ten, and with more "Show all {n}" (`overview.elsewhere.all.show-all`) to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`).
    The switch "By person" leads to `/o/:org/people` (§4.0a).
@@ -129,7 +129,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
  
  - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
    contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
-@@ -1239,13 +1247,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -1240,13 +1248,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
       `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
       notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
       The
@@ -148,7 +148,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
       The page is the
       overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
       subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
-@@ -1368,8 +1374,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
+@@ -1369,8 +1375,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page
      of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
      What the usage through DFX access is stands behind the i symbol of its heading (`subusage.dfx.info`, C15).
  - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
@@ -159,7 +159,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
    the hub (50 per page, the next one while scrolling; at most 50 entries in the DOM, moved by 25);
    an empty list shows one short line.
    It carries no number of its own: the tile does.
-@@ -1863,6 +1869,7 @@ While that feature is on, the pages around it also keep what the start page offe
+@@ -1864,6 +1870,7 @@ While that feature is on, the pages around it also keep what the start page offe
  - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
  - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
  - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
@@ -167,7 +167,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
  - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did: the first ten, and with more "Show all {n}" to `/o/:org/situation/organizations?by=person`;
  
  The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
-@@ -2004,8 +2011,10 @@ one overview (§4.0) lists a tile's tasks itself
+@@ -2005,8 +2012,10 @@ one overview (§4.0) lists a tile's tasks itself
  While the feature `start_net_free` is on, the start page shows the tiles' numbers without their lists: the lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from those numbers (ADR-1189 §9).
  Chosen, the list shows exactly the tasks of that situation: the
  hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
@@ -179,7 +179,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
  "All" of the choice, the chip of the situation or "Reset" returns to the full list.
  This situation view keeps its row entries and has no view switch.
  
-@@ -3815,9 +3824,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -3817,9 +3826,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
    `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
    The first ten blockers stand on the page, the others folded ("The other {n} reasons").
    Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
@@ -192,7 +192,7 @@ index 3b78e06324d8403b665a814529f842b058dad92e..8683fcf3e1cbe58b275f2923b793e247
    With `task_todos` on, each task that links the pull request shows its compact to-do list (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
    At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
    With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
-@@ -3833,9 +3843,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+@@ -3835,9 +3845,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
    The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record, a new head or a new stored decision (its verdict, blockers or `assessed_at`) is offered as one line with "Show" (`records.fresh`).
    The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
  - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.rest`, `.blockers.more`, `.note`).
@@ -2948,7 +2948,7 @@ index 254d9a5180c2b8db28fb2ca674c3eab449d47103..be5dfddc09d500554f7fe4a6312ef90a
  import { keyedWords, useLabeler } from '../../work/TaskName';
  import { useSearchScan } from '../tasks/scan';
 diff --git a/web/src/ui/screens/tasks/OverviewScreen.tsx b/web/src/ui/screens/tasks/OverviewScreen.tsx
-index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73faad6344 100644
+index 7ca63b807a6146b0ef6714817e38136fb8c38745..e3ba870df2ea58c55d9254ce748fff9dcf110981 100644
 --- a/web/src/ui/screens/tasks/OverviewScreen.tsx
 +++ b/web/src/ui/screens/tasks/OverviewScreen.tsx
 @@ -39,7 +39,7 @@ import '../../../core/i18n/lazy/home';
@@ -2958,7 +2958,7 @@ index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73
 -import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 +import { isSituation, SITUATION_FIELD, SITUATIONS, situationList } from '../../../core/attention/situation';
  import { countsScope } from '../../../core/tasks/counts';
- import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
+ import { isWorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
  import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
 @@ -81,6 +81,8 @@ import { ToggleGroup } from '../../responsive/ToggleGroup';
  import { useAppEnv } from '../../shell/context';
@@ -2969,7 +2969,7 @@ index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73
  import { CaptureForm } from './CaptureForm';
  import { FirstTask, workgroupLabel } from './FirstTask';
  import { useDirectories, useDirectory, useOrgView } from './hooks';
-@@ -271,6 +273,8 @@ export function OverviewScreen() {
+@@ -285,6 +287,8 @@ export function OverviewScreen() {
    const now = useNow(true, 30_000);
    // the open deploy requests that lead "Waiting for me" (ADR-849 section 7), as `DeployApprovalList` read them
    const [deploys, setDeploys] = useState(0);
@@ -2978,7 +2978,7 @@ index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73
    // the state of the list in its address (module comment)
    const { values: keyed, write } = useUrlFilters(KEYS);
    const columnParams = useColumnParams();
-@@ -862,6 +866,10 @@ export function OverviewScreen() {
+@@ -891,6 +895,10 @@ export function OverviewScreen() {
      <FirstTask org={org} state={state} userId={userId} directory={directory} />
    );
    const list = situation === null ? null : situationList(situation, userId, now);
@@ -2989,7 +2989,7 @@ index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73
    return (
      // the Tasks page of the DFX Work design (the prototype's `pages/tasks.js`; `/o/:org/tasks` and `/o/:org/tasks/all`
      // are this one page): the head with "Capture task" and the view switch, the capture form, the filter card, "More
-@@ -932,8 +940,8 @@ export function OverviewScreen() {
+@@ -961,8 +969,8 @@ export function OverviewScreen() {
        {/* above the tasks: their list reads on while it is scrolled, so nothing stands below it */}
        {startViews}
        {list !== null && situation !== null ? (
@@ -3000,7 +3000,7 @@ index f4388add696e6b0c05b32c3423860459835e8e75..f4cb73dcbd8aaeb161a7a157d3a53d73
          <AttentionGroup
            org={org}
            category={list.category}
-@@ -945,9 +953,12 @@ export function OverviewScreen() {
+@@ -974,9 +982,12 @@ export function OverviewScreen() {
            directory={directory}
            now={now}
            query={search}
@@ -3508,7 +3508,7 @@ index 5083ffeb20c96edc7e30d03227fefefa3daa7336..60af43b0e2c214f671ef2cff501c85a0
      count: 2,
      reason:
 diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
-index 649109104a8306056c193621daf1c4e479e945b1..b6b8151f6c8724d7ed59fb52a40897360adbbe8c 100644
+index 39504dfe6a507a9c8cefd44e0b16a9e86c6c91d2..0d6f0148de3386027f93ae8f8dd497ab1d7416b9 100644
 --- a/web/tests/scripts/ten-entries/open-a.json
 +++ b/web/tests/scripts/ten-entries/open-a.json
 @@ -5,9 +5,6 @@
@@ -4304,10 +4304,10 @@ index f74bd1146ee8fc0b4b41d971b4eb54ca0ab3cf5b..2683b210a3684bdafc2ee23491452c77
  
  /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section
 diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
-index b0380d924cc7f111c8120dabb8bffd47b77fa86f..db35e49b38130c51f2b5fb6fd7aa06f38af5c58c 100644
+index 82a6248abd5aa40aa6f3c5158232a5561f5f9926..c45ab85b325f93849e25c694eff6605abee9db84 100644
 --- a/web/tests/ui/overview.test.tsx
 +++ b/web/tests/ui/overview.test.tsx
-@@ -1263,4 +1263,45 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
+@@ -1285,4 +1285,45 @@ describe('the open deploy requests at the head of "Waiting for me" (ADR-849 sect
      await waitFor(() => expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument());
      expect(screen.queryByTestId('attention.empty')).toBeNull();
    });

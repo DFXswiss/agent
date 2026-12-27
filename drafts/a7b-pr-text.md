@@ -1,12 +1,14 @@
-# A7b – Home, situations, people, deploy requests (draft; needs #2819)
+# A7b – Home, situations, people, deploy requests (draft; needs #2819 and #2888)
 
 EN: Home, the situations, the view by person and the deploy pages show at most ten entries of a list and read no more.
 One link names the total and leads to the list's own page.
 Two pages are new: a person's agents and the other organizations of a situation.
+The tasks page can list the tasks finished today by its address.
 
 DE: Start, die Situationen, die Ansicht nach Person und die Freigabeseiten zeigen höchstens zehn Einträge einer Liste und lesen nicht mehr.
 Ein Link nennt die Gesamtzahl und führt zur eigenen Seite der Liste.
 Zwei Seiten sind neu: die Agenten einer Person und die anderen Organisationen einer Situation.
+Die Aufgabenseite kann über ihre Adresse die heute fertigen Aufgaben zeigen.
 
 ## Production impact
 
@@ -14,13 +16,15 @@ Zwei Seiten sind neu: die Agenten einer Person und die anderen Organisationen ei
 
 ## Depends on
 
-- Depends on: #2819 (merge order: after #2819)
+- Depends on: #2819 for the shared parts and the scan, #2888 for the limit of `loadTasks` and `loadOverview` (merge order: after both)
 
 ## Details
 
 - **New pages:** `/o/:org/people/:person`, `/o/:org/situation/organizations`.
 - **Hub:** `GET /v1/orgs/{org}/deploy-attention` answers `total` (`contracts/changes/LISTS-DEPLOY-ATTENTION.md`); no new statement or index.
-- **The scan:** `open-a.json` goes from 41 to 34 entries.
+- **Task cards of Home:** with a limit the table reads ten rows of a workgroup (#2888). The card "Waiting for you", the card "My tasks" and the organization card take their figures from the hub's counts.
+- **Organization card:** ten rows and one link with the hub's number to `/o/:org/tasks?work_state=<state>`, for "Finished today" to `?done_today=1`. The table's form `byHand` has no caller left and is removed.
+- **The scan:** `open-a.json` goes from 41 to 33 entries, `open-b.json` from 60 to 59.
 
 ### Decisions
 
@@ -30,13 +34,14 @@ Zwei Seiten sind neu: die Agenten einer Person und die anderen Organisationen ei
 4. The agent tree reads the ten newest agents of `GET /v1/tasks/{task}/sessions?limit=10`; an agent whose parent is not among them stands at the top with its own handle. The link leads to the task's tab "Sessions".
 5. The deploy approval page shows two keys and one link: the folded rest counted as shown, and the page must keep its height.
 6. The deploy approval page's card itself is not touched (#2749).
+7. `/o/:org/tasks?done_today=1` lists the tasks the tile "Finished today" counts, in the hub's UTC day. The page names the filter in words with what clears it; its counters leave it out.
 
 ### Not part of it, and why
 
-- The two cards of tasks on Home show ten rows, but their table still reads the 50 of `loadTasks`; the organization card reads the same way. Both wait until `loadTasks` and `loadOverview` take a limit.
+- The task cards read ten rows of each workgroup the reader can open and show the ten newest of them. One read of ten needs a hub route that lists the tasks of an organization across its workgroups, with the filters `work_state`, `done_today`, `mine`, `overview` and `query`; there is none.
 - `PullLine` shows three pull requests with "Show all {n}"; the limit of its read comes with A3, which changes `loadLinks`.
 
 ### State
 
 Written without a run: lint, types, format, tests and the measurement of the two new addresses and of the deploy route are still to do; the two new rows of `response-times.csv` stand at 0.
-Run without tests: the places script (160 found, 160 listed, no silent read) and `git diff --check`.
+Run without tests: the places script (158 found, 158 listed, no silent read), names imported against names exported, texts used against texts defined and `git diff --check`.

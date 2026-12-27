@@ -33,7 +33,7 @@ index d4c18297847c19f18454726b7f8516b83bd6f407..cbf56926a8df06e15e55fbb8e4dedd94
  
  GET /o/{org}/pulls/repos,0.6,2026-12-26T10:15:18.505Z,
 diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
-index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..46e43a769c0a9d303d5d8eb069ced13a19c9fca4 100644
+index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..1c518eafba37209e0325c7eb8087a376e9c67f5f 100644
 --- a/docs/platform/spec/06-web.md
 +++ b/docs/platform/spec/06-web.md
 @@ -279,7 +279,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
@@ -71,14 +71,6 @@ index 5549acf72c7f4de8cc13c5d0759d76ae98e7de54..46e43a769c0a9d303d5d8eb069ced13a
      - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
      - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
      - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`, `all`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
-@@ -2064,6 +2063,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
- A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
- Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
- The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
-+The task overview takes the same filter from its address (`/o/:org/tasks?done_today=1`, in the hub's UTC day), names it in words above "More filters and counts" and clears it there or with "Reset"; its counters leave the filter out.
- "More filters" of the filter bar contains those counters and the remaining
- filters.
- Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
 index 14d3eff57eae21eefe1e7ab00022ad3ccadf77a2..c5dbe946a437068fe5c7ddc0721d004174643dcd 100644
 --- a/src/agent_hub/static_routes.py
@@ -3293,106 +3285,6 @@ index 0b619d13eb3d8e2914a87ce2eb6b64841e2adb2e..331fd36e4e5b14deb5d3a669c873b488
 +  { path: '/o/:org/w/:wg/pulls/obligations', element: <PullsObligationsScreen /> },
    { path: '/o/:org/w/:wg/pulls/release-keys', element: <ReleaseKeysScreen /> },
  ];
-diff --git a/web/src/ui/screens/tasks/OverviewScreen.tsx b/web/src/ui/screens/tasks/OverviewScreen.tsx
-index f4388add696e6b0c05b32c3423860459835e8e75..7ca63b807a6146b0ef6714817e38136fb8c38745 100644
---- a/web/src/ui/screens/tasks/OverviewScreen.tsx
-+++ b/web/src/ui/screens/tasks/OverviewScreen.tsx
-@@ -41,7 +41,7 @@ import { Link, useParams } from 'react-router-dom';
- import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
- import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
- import { countsScope } from '../../../core/tasks/counts';
--import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
-+import { isWorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
- import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
- import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
- import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
-@@ -174,11 +174,25 @@ const VIEW_KEYS = [
- ] as const;
- /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
- const WORK_STATE = 'work_state';
-+/** "Finished today" (`?done_today=1`): the tasks the tile of the organization's card counts, in the hub's UTC day
-+ *  (`withDoneToday`). It has no field of its own: the page names it in words with what clears it (`active`). */
-+const DONE_TODAY = 'done_today';
- /** The text of a query of the query language (`#query=`, ADR-906 section 6, WM-11): in the fragment, like the search
-  *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
-  *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
- const QUERY = QUERY_TEXT_KEY;
--const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
-+const KEYS: readonly string[] = [
-+  ...VIEW_KEYS,
-+  SITUATION,
-+  OPEN,
-+  CAPTURE,
-+  VIEW,
-+  GROUP,
-+  KEPT,
-+  WORK_STATE,
-+  DONE_TODAY,
-+  QUERY,
-+];
- /** A button among the tools of the page's head (the design's quiet button). */
- const HEAD_BUTTON =
-   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
-@@ -384,6 +398,8 @@ export function OverviewScreen() {
-   // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
-   // hold exactly the tasks of that state (`withWorkState`)
-   const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
-+  // "Finished today" is a filter of the list alone: the counters leave it out (`countsTarget`)
-+  const doneToday = address[DONE_TODAY] === YES;
-   // the query of the query language (ADR-906 section 6, WM-11): its hub part joins the list key, its browser part
-   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
-   const queryText = personOn ? address[QUERY]! : '';
-@@ -393,8 +409,9 @@ export function OverviewScreen() {
-   // the browser's own (`useRangeMode`), else it stays the browser's and the counters count without it, as before;
-   // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
-   const rangeMode = useRangeMode();
-+  const states = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
-   const key = withQuery(
--    withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
-+    withDoneToday(states, doneToday ? null : false),
-     withTableQuery(query.hub, table.filters, rangeMode, openOnly),
-   );
-   // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
-@@ -539,6 +556,7 @@ export function OverviewScreen() {
-     labels.length > 0 ||
-     table.filters.length > 0 ||
-     table.notUnique ||
-+    doneToday ||
-     ticketFiltered(activeTickets);
-   const filtered =
-     others || mine || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
-@@ -554,6 +572,7 @@ export function OverviewScreen() {
-     [MINE]: null,
-     [SITUATION]: null,
-     [WORK_STATE]: null,
-+    [DONE_TODAY]: null,
-     [SORT_KEY]: null,
-     [QUERY]: null,
-     ...ticketChanges(NO_FILTERS),
-@@ -634,10 +653,20 @@ export function OverviewScreen() {
-     if (field === null) return t(`ticketing.column.${column}`);
-     return fieldNames.get(field) ?? t('ticketing.field.unknown');
-   };
--  // the filters without a field of their own on the page - of a column the table does not show (a saved view's, or of
--  // a column taken out of the table), and "Only not unique" without its column: each named in words with what clears
--  // it, below "More filters and counts" (no chips: the design has none)
-+  // the filters without a field of their own on the page - "Finished today", a filter of a column the table does not
-+  // show (a saved view's, or of a column taken out of the table), and "Only not unique" without its column: each named
-+  // in words with what clears it, above "More filters and counts" (no chips: the design has none)
-   const active: readonly ActiveFilter[] = [
-+    ...(doneToday
-+      ? [
-+          {
-+            key: DONE_TODAY,
-+            label: t('attention.overview.done'),
-+            value: t('ticketing.bool.yes'),
-+            onRemove: () => write({ [DONE_TODAY]: null }),
-+          },
-+        ]
-+      : []),
-     ...table.filters
-       .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
-       .map((item) => ({
 diff --git a/web/tests/core/pulls/queries.test.ts b/web/tests/core/pulls/queries.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..cd9f1e48109eb92c3de03258826d28801f86e1fd
@@ -5021,39 +4913,6 @@ index 5077daf6a05f7eba4278613a27fecc346a73756f..b48bb3b6c2659266d154d22fcc1adb60
          total: app + lib,
          uncounted: 0,
        };
-diff --git a/web/tests/ui/overview.test.tsx b/web/tests/ui/overview.test.tsx
-index 4a14d8653ef1e8eb17fd85eae83c26ee00752725..1077f56eef21ea0c0f935d241307ff61ae1e75db 100644
---- a/web/tests/ui/overview.test.tsx
-+++ b/web/tests/ui/overview.test.tsx
-@@ -733,6 +733,28 @@ describe('task overview', () => {
-     expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
-   });
- 
-+  it('lists the tasks finished today for its address, names that filter and clears it', async () => {
-+    const { t } = await world();
-+    const router = mount(t, 'en', '?done_today=1');
-+    const asked = () => t.client.calls.filter((call) => call.target.includes('done_today=UTC'));
-+    await waitFor(() => expect(asked().some((call) => call.target.includes(`${t.wg}/tasks?`))).toBe(true));
-+    // the counters name the figure themselves and take no such filter
-+    expect(asked().some((call) => call.target.includes('/tasks/counts'))).toBe(false);
-+    const named = screen.getByTestId('tasks.filter.active');
-+    expect(named).toHaveTextContent('Finished today');
-+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
-+    fireEvent.click(named);
-+    await waitFor(() => expect(router.state.location.search).toBe(''));
-+    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
-+    // another value is no filter
-+    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=2`));
-+    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
-+    // "Reset" clears it with every other filter
-+    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=1`));
-+    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
-+    await waitFor(() => expect(router.state.location.search).toBe(''));
-+  });
-+
-   it('falls back to all workgroups when the chosen one is no longer readable', async () => {
-     const { t, research, before } = await world();
-     mount(t);
 diff --git a/web/tests/ui/pulls-default-filters.test.tsx b/web/tests/ui/pulls-default-filters.test.tsx
 index 46c88c1dd9674f1812d2aa384daa4cce145a458b..77242d19cab9c6d10a9e21b491f835d0ce481bd6 100644
 --- a/web/tests/ui/pulls-default-filters.test.tsx
