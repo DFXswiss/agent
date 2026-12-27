@@ -19,14 +19,16 @@ statement of the route (`agent_hub.http.timing.TIMINGS`, per statement shape: th
 - `build device`: the measured device, which announced `vm.image_build`; its answer names its `PLACED` builds;
 - `executor`: the bench's serving executor (`central.images`); its answer names the `PLACED` builds whose image it
   keeps;
+- `build device before`, `executor before`: the same two devices on the sections of the hub before the field (without
+  `agent_hub.images.device_state.SECTION`);
 - `neither`: the measured device with `vm.image_build` taken back; its answer has no field;
-- `before`: the same device as `neither` on the sections of the hub before the field (without
-  `agent_hub.images.device_state.SECTION`).
+- `before`: the same device as `neither` on the sections of the hub before the field.
 
-Asserted: every request of every run within 100 ms and no statement over 100 ms; `neither` and `before` answer the same
-bytes and ran the same statements the same number of times. Printed: every figure of every run, and the statements the
-field adds for the build device and the executor. Marked `timing`, it runs in the heavy test run `hub/deploy and
-release` (`tests/platform/heavy-suites.json`).
+Asserted: every request of every run within 100 ms and no statement over 100 ms; the field adds exactly one statement to
+each request of the build device and of the executor, the one of `agent_hub.images.store.view_read`, and changes no
+other; `neither` and `before` answer the same bytes and ran the same statements the same number of times. Printed: every
+figure of every run, the statements of every request, and the statements the field adds. Marked `timing`, it runs in the
+heavy test run `hub/deploy and release` (`tests/platform/heavy-suites.json`).
 """
 
 from __future__ import annotations
@@ -70,14 +72,18 @@ from tests.platform.hub.tasks.support import Desk
 CURRENT = "UPDATE hub.device SET runner_version = %s WHERE id = ANY(%s::uuid[])"
 """The runners of the workgroup meet the minimum version: a placed build is named only to a device that may take it."""
 TAKE_BACK = "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s"
+VIEW = "WITH s AS (SELECT e.executor_id"
+"""How the one statement of the field begins (`agent_hub.images.store._VIEW`), in the hub's timing of its shape."""
 
 
 class Run:
-    """One run of the module docstring: the seconds of its requests, the statements it ran (and those over 100 ms) per
-    statement shape, and its last answer."""
+    """One run of the module docstring: the seconds of its requests, the statements of each request, the statements it
+    ran (and those over 100 ms) per statement shape, and its last answer."""
 
-    def __init__(self, seconds: list[float], ran: dict[str, tuple[int, int, float]], answer: Any) -> None:
-        self.seconds, self.ran, self.answer = seconds, ran, answer
+    def __init__(
+        self, seconds: list[float], each: list[int], ran: dict[str, tuple[int, int, float]], answer: Any
+    ) -> None:
+        self.seconds, self.each, self.ran, self.answer = seconds, each, ran, answer
 
     def counts(self) -> dict[str, int]:
         return {shape: count for shape, (count, _, _) in self.ran.items()}
@@ -89,8 +95,8 @@ class Run:
         found = [
             f"{name}: slowest {max(self.seconds) * 1000:.1f} ms, cold {self.seconds[0] * 1000:.1f} ms,"
             f" {sum(value > BOUND for value in self.seconds)} over 100 ms, every request ms"
-            f" {[round(value * 1000, 1) for value in self.seconds]}, {sum(self.counts().values())} statements,"
-            f" {self.over()} over 100 ms"
+            f" {[round(value * 1000, 1) for value in self.seconds]}, statements of every request {self.each},"
+            f" {sum(self.counts().values())} statements, {self.over()} over 100 ms"
         ]
         found.extend(
             f"{name} statement: {count} runs, {over} over 100 ms, slowest in the process {largest * 1000:.1f} ms:"
@@ -107,16 +113,32 @@ def _run(client: Any, hub: Any, monkeypatch: pytest.MonkeyPatch) -> Run:
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     before = _route_statements()
+    each = []
     for _ in range(1 + TRIES):
+        counted = _total()
         response = client.get(ROUTE)
         assert response.status_code == 200, response.text
+        each.append(_total() - counted)
     monkeypatch.setattr(hub.app, "middleware_stack", stack)
     ran: dict[str, tuple[int, int, float]] = {}
     for shape, (count, over, largest) in _route_statements().items():
         earlier = before.get(shape, (0, 0, 0.0))
         if count > earlier[0]:
             ran[shape] = (count - earlier[0], over - earlier[1], largest)
-    return Run(hub_time.seconds, ran, response)
+    return Run(hub_time.seconds, each, ran, response)
+
+
+def _total() -> int:
+    """The statements the route ran so far in this process (the hub's own timing)."""
+    return sum(count for count, _, _ in _route_statements().values())
+
+
+def _added(run: Run, without: Run) -> dict[str, int]:
+    """The statements `run` ran more (or fewer) than the same requests of the same device without the section, per
+    statement shape."""
+    shapes = set(run.counts()) | set(without.counts())
+    found = {shape: run.counts().get(shape, 0) - without.counts().get(shape, 0) for shape in shapes}
+    return {shape: count for shape, count in found.items() if count}
 
 
 def _seed(owner: psycopg.Connection[Any], desk: Desk, bench: Bench) -> None:
@@ -161,24 +183,30 @@ def test_the_device_state_with_the_images_holds_the_bound_and_adds_nothing_witho
     device = bench.central.fleet.client(desk.scene.device)
     assert device.get(ROUTE).status_code == 200  # what a first read writes once falls into no run
     assert bench.executor_client.get(ROUTE).status_code == 200
+    every = state.sections()
+    without = tuple(section for section in every if section is not device_state.SECTION)
     runs = {"build device": _run(device, bench.hub, monkeypatch)}
     runs["executor"] = _run(bench.executor_client, bench.hub, monkeypatch)
+    monkeypatch.setitem(state._state, "sections", without)
+    runs["build device before"] = _run(device, bench.hub, monkeypatch)
+    runs["executor before"] = _run(bench.executor_client, bench.hub, monkeypatch)
+    monkeypatch.setitem(state._state, "sections", every)
     owner.execute(TAKE_BACK, (store.DEVICE_FEATURE, desk.scene.device.id))
     runs["neither"] = _run(device, bench.hub, monkeypatch)
-    without = tuple(section for section in state.sections() if section is not device_state.SECTION)
     monkeypatch.setitem(state._state, "sections", without)
     runs["before"] = _run(device, bench.hub, monkeypatch)
     lines = [line for name, run in runs.items() for line in run.lines(name)]
-    before = runs["before"].counts()
-    for name in ("build device", "executor"):
-        added = {shape: count for shape, count in runs[name].counts().items() if shape not in before}
-        lines.extend(f"{name} adds: {count} runs: {shape[:160]}" for shape, count in added.items())
+    added = {name: _added(runs[name], runs[f"{name} before"]) for name in ("build device", "executor")}
+    for name, found in added.items():
+        lines.extend(f"{name} adds: {count} runs: {shape[:160]}" for shape, count in found.items())
     print("\n".join(lines))
     named = runs["build device"].answer.json()[device_state.FIELD]
     kept = runs["executor"].answer.json()[device_state.FIELD]
     assert (len(named["builds"]), len(kept["stores"])) == (PLACED, PLACED), "\n".join(lines)
+    for found in added.values():  # one statement per request, the one of `store.view_read`, and nothing else changed
+        assert [(VIEW in shape, count) for shape, count in found.items()] == [(True, 1 + TRIES)], "\n".join(lines)
     assert device_state.FIELD not in runs["neither"].answer.json()
     assert runs["neither"].answer.content == runs["before"].answer.content
-    assert runs["neither"].counts() == before, "\n".join(lines)
+    assert runs["neither"].counts() == runs["before"].counts(), "\n".join(lines)
     slowest = max(max(run.seconds) for run in runs.values())
     assert (slowest <= BOUND, sum(run.over() for run in runs.values())) == (True, 0), "\n".join(lines)
