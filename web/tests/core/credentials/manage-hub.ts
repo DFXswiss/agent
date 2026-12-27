@@ -130,7 +130,7 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   }));
   t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: of(me, false).map(([id, row]) => meta(id, row)) }));
   t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-    const found = of(me, true)[0];
+    const found = of(me, true).find(([, row]) => row.primary);
     if (found === undefined) throw new HubError('not_found', 404);
     return { record: found[1].record };
   });

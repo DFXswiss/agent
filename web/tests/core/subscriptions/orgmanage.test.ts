@@ -1,8 +1,8 @@
 // U-WEB-credentials (ADR-1892, ADR-1882 as amended on 2026-12-25): an active admin manages the organization's
 // subscriptions of both agent programs in the browser. One request brings every record; each is opened here and listed
 // like an own one, the primary one of the second program first; a second login of one account names the first one. The
-// name, the note and the login of either program's subscription change under the organization's key, the second
-// program's without a use; a concurrent write is read again once. Every address and token is invented.
+// name, the note and the login of either program's subscription change under the organization's key, with the mirror of
+// a sealed use; a concurrent write is read again once. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
 import { Secret } from '../../../src/core/crypto/secret';
 import { formatTime } from '../../../src/core/encoding/time';
@@ -201,7 +201,7 @@ describe('changing a managed subscription', () => {
     await renameManaged(w.t.context, second, ' Renamed ');
     await noteManaged(w.t.context, second, '');
     expect(await w.opened(P2)).toEqual(programBody({ name: 'Renamed', email: 'second@example.com' }));
-    // the second program's record names no use, and stays the organization's under the same ID
+    // a record that names no use leaves the hub's mirror, and stays the organization's under the same ID
     expect(w.hub.puts.map((put) => [put.id, Object.keys(put.body).sort()])).toEqual([
       [P2, ['expected_version', 'record']],
       [P2, ['expected_version', 'record']],
@@ -210,6 +210,17 @@ describe('changing a managed subscription', () => {
     // logged out: the owner's words and the address stay, nothing a device could use or renew
     await logoutManaged(w.t.context, second);
     expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
+    // a sealed use is mirrored and stays with a logged-out record, of either program
+    const use = { pool: false, orgs: [w.t.org] };
+    await w.put(P3, programBody({ use }), { program: true });
+    await logoutManaged(w.t.context, { id: P3, owned: { ...org, program: 'openai' } });
+    expect(await w.opened(P3)).toEqual({ relogin: 'logged_out', use });
+    await w.put(B, body({ use }));
+    await renameManaged(w.t.context, { id: B, owned: { ...org, program: 'claude' } }, 'Used');
+    expect(w.hub.puts.slice(-2).map((put) => [put.id, put.body.use])).toEqual([
+      [P3, use],
+      [B, use],
+    ]);
     // the primary one is managed alike; one that names no address keeps none
     await w.put(P1, programBody(), { program: true, primary: true });
     await logoutManaged(w.t.context, { id: P1, owned: { ...org, program: 'openai' } });
@@ -222,6 +233,7 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
     await logoutManaged(w.t.context, first);
     expect(await w.opened(A)).not.toHaveProperty('token');
+    expect(w.hub.puts.filter((put) => put.id === A && 'use' in put.body)).toEqual([]);
     await renameManaged(w.t.context, { id: SEAT }, 'Mine');
     await noteManaged(w.t.context, { id: SEAT }, '');
     await logoutManaged(w.t.context, { id: SEAT });

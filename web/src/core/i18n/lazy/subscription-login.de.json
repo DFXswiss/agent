@@ -128,7 +128,7 @@
   "refusal.same_account": "Die Organisation hat schon ein Abo desselben Kontos; beide würden sich ein Kontingent teilen.",
   "refusal.renewal_due": "Die Anmeldung wird in den nächsten Minuten erneuert. Versuche es in etwa einer Stunde erneut.",
   "refusal.program_missing": "Die Anmeldung dieses Abos gibt es nicht mehr. Lade die Seite neu.",
-  "refusal.program_exists": "Du hast schon eine Anmeldung dieses Programms, und eine Person hat nur eine. Entferne zuerst deine eigene.",
+  "refusal.program_exists": "Du hast schon eine Anmeldung dieses Programms. Versuche es in ein paar Minuten noch einmal.",
   "refusal.program_further_off": "Die Organisation hat schon ein Abo dieses Programms, oder dieses hat eine Bezeichnung oder eine Notiz; weitere sind hier noch nicht eingeschaltet.",
   "refusal.program_device_outdated": "Die Geräte der Organisation können noch kein weiteres Abo dieses Programms speichern. Versuche es nach ihrem nächsten Release erneut.",
   "refusal.first_program_full": "Die Grenze von 200 Abos dieses Programms ist erreicht. Entferne zuerst eines.",
