@@ -353,6 +353,15 @@ def _decided(pool: Any, key: Key, now: datetime, tried: list[bool], *, patient: 
         return _decide_one(connection, key, now, tried)
 
 
+def wake_writers(events: Collection[str]) -> None:
+    """After the commit of a device's report: the jobs that carry out what it decided (`store.decide`, its `events`)
+    begin at once, as after a decision of the hub's own (`decide_finished`)."""
+    if store.READIED in events:
+        wake(READY_JOB)
+    if "ordered" in events:
+        wake(EXECUTE_JOB)
+
+
 def decide_finished(
     pool: Any, clock: Any, *, pulls: Collection[tuple[UUID, int]] | None = None, patient: bool = False
 ) -> int:

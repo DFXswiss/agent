@@ -352,6 +352,8 @@ describe('Pull requests screen', () => {
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
+    // the row's menu opts in to opening above where below it would be covered (`flipUp`)
+    expect(within(row).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     // no device serves the workgroup: the read fails with its reason
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));

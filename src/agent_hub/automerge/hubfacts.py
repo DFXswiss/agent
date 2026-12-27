@@ -59,6 +59,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   GitHub does not report as clean adds the fact `review_hold` (`agent_hub.automerge.release_hold`) when only the
   missing approving review holds it, which a merge request of origin `release` waits for; auto-merge's decision does
   not read it.
+- **Ignored test rows** (ADR-3374): where the merge rule of the repository and the base asks for it
+  (`mergerules.repair_ignores`), the build of a pull request that ignores a row of the list of test runs longer than its
+  base does judges the time and the task its entry names
+  (`agent_hub.automerge.ignores`); what does not hold is a failed check of the head.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
@@ -165,6 +169,7 @@ from agent_hub.automerge import (
     declared,
     heldchecks,
     holds,
+    ignores,
     mergerules,
     mirrored,
     readied,
@@ -2713,9 +2718,10 @@ def _remember(
     context: Any, read: AppRead, job: _Job, built: Built | None, asks: Collection[Ask], *, finished: bool
 ) -> None:
     """Remember what the kept build was built from, or that nothing is known of it (`unchanged`); `built` None for one
-    that failed or in which a read did."""
+    that failed or in which a read did. One that judged ignored rows is never remembered: a task they name may close
+    (`ignores`)."""
     seen = None
-    if built is not None and not _unread(built):
+    if built is not None and not _unread(built) and not ignores.judged(built):
         seen = _seen(context, read, job, built, asks, finished=finished)
     unchanged.UNCHANGED.keep((job.pull.repo_id, job.pull.number), seen)
     drafted = None if built is None or _unread(built) else _drafted(context, read, job, built)
@@ -2886,6 +2892,9 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             fell_back=job.fell_back,
             **_named(classes=classes),
         )
+        built = await ignores.with_ignores(
+            context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at
+        )
         if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
             built = await basemerge.with_overlap(read, pull.full_name, built)
         # ADR-1688: the inputs of the merge assessment, only while the executor is on
@@ -2980,20 +2989,20 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
         return _job_of(connection, context, org_of, found[0], now)
 
 
-async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
-    """`_take_told`, and while others still build again whenever an event named another pull request: an event never
-    waits for the end of a build of something else."""
-    while True:
-        seen = TOLD.last
+async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane, going: Callable[[], bool]) -> _Job | None:
+    """`_take_told`, and while others still build again whenever an event named another pull request or a build asked
+    for once more became due: neither waits for the end of a build of something else. `going` is asked before each
+    take, also after a wait: the budget may have shrunk meanwhile."""
+    while going():
+        seen, due_then = TOLD.last, TOLD.asked().keys()
         job = _take_told(context, org_of, state)
         if job is not None:
             return job
-        while TOLD.last == seen:
+        while TOLD.last == seen and TOLD.asked().keys() <= due_then:
             if not state.now_at:
                 return None
             await asyncio.sleep(TOLD_POLL_S)
-        if not state.going(PER_PASS):
-            return None
+    return None
 
 
 async def _warm(read: AppRead, job: _Job) -> None:
@@ -3053,10 +3062,13 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             _step(context, job, repaired=not missed and (key in state.asked or job.pull.trigger in REPEATS))
 
     async def builder(first: bool) -> None:
-        # the budget may shrink during the call: then only the first builder goes on
-        while state.going(PER_PASS) and (first or not slow(app, context.clock())):
+        def going() -> bool:
+            # the budget may shrink during the call: then only the first builder goes on
+            return state.going(PER_PASS) and (first or not slow(app, context.clock()))
+
+        while going():
             try:
-                job = await _next_told(context, org_of, state)
+                job = await _next_told(context, org_of, state, going)
                 if job is None:
                     return
                 state.most = max(state.most, len(state.now_at) + 1)

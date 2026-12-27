@@ -101,6 +101,12 @@ class Told:
             _put(self._asked, key, (_monotonic() + AGAIN_S[used], self._last))
             return True
 
+    def due_in(self, key: Key) -> float:
+        """The seconds until the asked build of `key` is due, 0 when it is or none was asked."""
+        with self._lock:
+            found = self._asked.get(key)
+        return 0.0 if found is None else max(0.0, found[0] - _monotonic())
+
     def asked(self) -> dict[Key, int]:
         """Every pull request whose asked build is due now, with the number of its asking."""
         now = _monotonic()
@@ -139,6 +145,7 @@ def announce(keys: Iterable[Key]) -> None:
 
 
 def again(key: Key) -> None:
-    """The facts of `key` are still missing after a build: build them once more (`Told.again`)."""
+    """The facts of `key` are still missing after a build: build them once more (`Told.again`), in a pass that begins
+    when that build is due, not before."""
     if TOLD.again(key):
-        wake(JOB)
+        wake(JOB, after=TOLD.due_in(key))

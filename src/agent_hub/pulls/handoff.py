@@ -610,11 +610,12 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
     return row is not None
 
 
-def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> list[int]:
+def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> tuple[list[int], list[int]]:
     """Compute the CI of every pull request and listed branch with `head_sha` again; the open pull requests whose CI
-    state changed. Only the rows whose rollup differs are read and locked: the checks of one CI run arrive at once and
-    mostly leave the rollup as it is, so their hand-offs no longer read and lock every pull request of the head in turn
-    under the delivery lock (V50 of docs/platform/hub-call-inventory.md, ADR-1191)."""
+    state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
+    checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
+    lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
+    ADR-1191)."""
     ci, counts = head_ci(connection, repo.id, head_sha)
     connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
@@ -622,13 +623,14 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
     changed: list[int] = []
+    counted: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
     for old in _pulls(connection, repo, differs, (head_sha, ci, Jsonb(counts))):
         values = {"ci": ci, "ci_counts": counts}
         store_pull(connection, repo, old["number"], old, values=values, seq=seq, now=now, read=False)
-        if old["ci"] != ci and old["state"] == "open":
-            changed.append(old["number"])
-    return changed
+        if old["state"] == "open":
+            (counted if old["ci"] == ci else changed).append(old["number"])
+    return changed, counted
 
 
 def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
@@ -645,7 +647,8 @@ def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
 @dataclass(frozen=True)
 class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
-    `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`)."""
+    `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`); `unread` takes the pull
+    requests that changed without a read of GitHub (`Reads.unread`)."""
 
     connection: Any
     repo: Repo
@@ -654,6 +657,7 @@ class Hand:
     seq: int
     now: datetime
     count_contained: bool = False
+    unread: list[told.Key] = field(default_factory=list)
 
 
 Handler = Callable[[Hand], list[Read]]
@@ -722,7 +726,9 @@ def _check(hand: Hand) -> list[Read]:
         and (named or _known_head(connection, repo, check.head_sha))
         and write_check(connection, repo, check, hand.now)
     ):
-        changed = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
+            hand.unread.extend((repo.id, number) for number in counted)
     if event == "check_suite" and hand.payload.get("action") == "completed":
         sha = _sha(item.get("head_sha"))
         numbers = [] if sha is None else _open_with_head(connection, repo, sha)
@@ -802,19 +808,21 @@ def hand_off(
     *,
     count_contained: bool = False,
     effects: Effects | None = None,
+    unread: list[told.Key] | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
     transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
     `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
-    cleared (`linked.cause_frames`), sent after the commit."""
+    cleared (`linked.cause_frames`), sent after the commit; `unread` the pull requests of `Reads.unread`."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
         return []
     reads: list[Read] = []
+    alone: list[told.Key] = [] if unread is None else unread
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained)))
+        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone)))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -829,12 +837,16 @@ def hand_off(
 
 class Reads(list[Read]):
     """The reads a hand-off asks for, with the live frames it queued (`frames`: the `pr_watch` frame of a linked pull
-    request whose cause of a failed read the delivery cleared); `enqueue` sends them after the commit, with the
-    reads."""
+    request whose cause of a failed read the delivery cleared) and the pull requests that changed without a read of
+    GitHub (`unread`: a check of the head ended and the CI state stayed); `enqueue` sends and announces them after the
+    commit, with the reads."""
 
-    def __init__(self, reads: Sequence[Read] = (), frames: Effects | None = None) -> None:
+    def __init__(
+        self, reads: Sequence[Read] = (), frames: Effects | None = None, unread: Sequence[told.Key] = ()
+    ) -> None:
         super().__init__(reads)
         self.frames = Effects() if frames is None else frames
+        self.unread = tuple(unread)
 
 
 def hand_off_safely(
@@ -852,8 +864,11 @@ def hand_off_safely(
     try:
         with connection.transaction():
             frames = Effects()
-            reads = hand_off(connection, event, payload, seq, now, count_contained=count_contained, effects=frames)
-        return Reads(reads, frames)
+            unread: list[told.Key] = []
+            reads = hand_off(
+                connection, event, payload, seq, now, count_contained=count_contained, effects=frames, unread=unread
+            )
+        return Reads(reads, frames, unread)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
@@ -912,22 +927,29 @@ def enqueue(
     """Put `reads` into the dirty queue (`QUEUE` unless one is given) after the commit; the number the queue took (a
     full queue refuses new keys, the reconciliation reads them). Then the live frames the hand-off queued with them
     (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
-    read is throttled (`agent_hub.pulls.told`)."""
+    read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
     for read in reads:
         delay = limiter.delay(read.key, clock()) if read.throttled else 0.0
         taken += target.enqueue(read.key, read.reason, delay=delay)
+    unread: tuple[told.Key, ...] = ()
     if isinstance(reads, Reads):
         reads.frames.flush()
+        unread = reads.unread
     for read in reads:
         if read.readied is not None:  # before the announcement: the build it begins finds the note
             told.TOLD.readied((read.key.repo_id, read.key.number), *read.readied)
-    if any(read.key.kind == "pull" for read in reads):
+    if unread or any(read.key.kind == "pull" for read in reads):
         told.announce(
-            (read.key.repo_id, read.key.number)
-            for read in reads
-            if read.key.kind == "pull" and read.reason in TOLD_REASONS
+            (
+                *unread,
+                *(
+                    (read.key.repo_id, read.key.number)
+                    for read in reads
+                    if read.key.kind == "pull" and read.reason in TOLD_REASONS
+                ),
+            )
         )
     return taken

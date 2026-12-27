@@ -477,6 +477,22 @@ def test_check_runs_go_into_core_check_and_a_changed_rollup_reads_the_pull_reque
     assert hand(writer, "check_run", gh.check_run(double(), run, "completed", 1200), 7) == []
 
 
+def test_a_check_that_ends_beside_running_ones_names_its_pull_request_without_a_read(writer: Connection) -> None:
+    """The merge may wait for this check alone while others still run: the job of the merge facts hears of it at once,
+    and GitHub is asked nothing. A check that only starts names nothing."""
+    repo = listed(writer)
+    opened(writer)
+    for number, name in enumerate(("test", "lint"), 1):
+        started = gh.check_run(double(), CheckRun(number, name, HEAD, "in_progress", None), "created", 1100)
+        reads = hand(writer, "check_run", started, 1 + number)
+        assert isinstance(reads, handoff.Reads)
+        assert reads.unread == ()
+    ended = gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1200)
+    reads = hand(writer, "check_run", ended, 4)
+    assert isinstance(reads, handoff.Reads)
+    assert (list(reads), reads.unread) == ([], ((repo, 12),))
+
+
 def test_a_rerun_takes_the_row_of_its_name_and_an_older_run_does_not(writer: Connection) -> None:
     listed(writer)
     opened(writer)

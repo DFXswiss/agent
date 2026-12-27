@@ -3,7 +3,7 @@
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
 // subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
 // only), then the operator's subscriptions when the organization may use
-// them (state, what is left of the binding window and the time named – both the hub's `free_percent` and `release_at`
+// them (provider, state, what is left of the binding window and the time named – both the hub's `free_percent` and `release_at`
 // – or "quota not readable"), the last observed limit time of each, and whether DFX access over OpenRouter is
 // available. Read when the organization changes, on "Reload" and again while the page is open (`useFreshReload`). The
 // organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
@@ -19,6 +19,7 @@ import {
 } from '../../../../core/credentials/orgQuotas';
 import { formatPercent } from '../../../../core/monitoring/units';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
@@ -52,7 +53,13 @@ function Subscription({ row }: { readonly row: OperatorSubscription }) {
   return (
     <li className="flex flex-col gap-1" data-testid="model-quotas.subscription" data-state={row.state}>
       <div className="flex flex-wrap justify-between gap-2">
-        <span className="font-medium">{row.label}</span>
+        <span>
+          <span className="font-medium">{row.label}</span>
+          <span className="text-gray-700" data-testid="model-quotas.subscription.provider">
+            {' · '}
+            {row.provider === null ? t('model.org.provider.unknown') : providerName(row.provider)}
+          </span>
+        </span>
         <span data-testid="model-quotas.subscription.state">
           {t(known ? `model.org.state.${row.state}` : 'model.org.state.unknown')}
         </span>

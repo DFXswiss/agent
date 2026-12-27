@@ -249,7 +249,7 @@ Platform instruction "fix merge conflicts" (v2, priority 1) for pull request {re
 5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.
 6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.
 7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.
-8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
@@ -258,7 +258,7 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
 human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
-Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): step 8 names an open step in place of the question, in all copies; the version stays 2 for the same reason.
+Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26, amended 2026-12-27): step 8 names neither a question nor an open step, the session decides itself, in all copies; the version stays 2 for the same reason.
 The text block above carries the current step 8 (since #2542).
 
 **Version 3** (2026-12-27, [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)): step 7 orders no new review for a merge that conflicted in nothing but CSV files.
@@ -276,7 +276,7 @@ Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {re
 5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on this branch that the branch moved (subagent.instruct); the new subagent of step 3 reports the pushed SHA to the session that started it instead, and that session tells the other one.
 6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and repair what the merge broke in a further commit.
 7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
-8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
@@ -396,7 +396,7 @@ The text of the order changes in these points, in all copies of section 9:
 2. On `workspace_dirty` it neither waits nor discards (step 3).
    Finished work of the pull request it commits and pushes, as the refusal says; for any other files a new subagent with an empty workspace takes the merge at once.
    That subagent works under the rules of step 8 as well: it never merges, closes or force-pushes the pull request.
-   Uncommitted files stay where they are: only a person approves `discard: true` (ADR-084).
+   Uncommitted files stay where they are: `discard: true` is no way to start the merge sooner, and the condition for it stands in ADR-084, as ADR-2911 changed it.
 3. The resolved merge is committed and pushed before any test, and a subagent that works on the branch is told that the branch moved (step 5).
    A new subagent of step 3 cannot instruct that one, so it reports the pushed SHA to the session that started both, and that session tells it.
    The base moves while a test run waits, and then the merge is stale before it is pushed.
