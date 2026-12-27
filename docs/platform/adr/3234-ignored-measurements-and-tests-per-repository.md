@@ -48,7 +48,8 @@ Amended on 2026-12-27 (#3421): the time of a number after a failed read (point 1
    A read breaks off when the hub stops, so a restart does not wait for it; the next hub reads again.
 10. **The table** stands in the answer of `GET /v1/orgs/{org}/github/{owner}` (`ignored_by_repo`), the repository with the most ignored entries first.
     Each number has its state and the time it was read: `current`, `running`, `waiting` (a newer state follows), `failed`, `unread`, or `none`.
-    After a failed read the older number keeps the time of the last good read, never the time of the failure.
+    After a failed read of the repository the older number keeps the time of the last good read, never the time of the failure.
+    Where a newer file waits, was refused, or GitHub fails on the list's file alone, the number has the time its rows were taken over.
     Where GitHub refuses the repository, that is the start of the last complete reconciliation, or the time the file was first named when that is later.
     `none` says "none kept here": the repository has neither the list nor, for the tests, any marker.
     A repository that keeps the list and ignores nothing shows 0.

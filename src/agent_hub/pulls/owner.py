@@ -284,7 +284,8 @@ _STATES = ("failed", "running", "unread", "waiting", "current")
 
 
 def _list_cell(item: Mapping[str, Any], problem: str | None, read_at: str | None) -> Cell:
-    """The ignored rows of a list on `develop`; `read_at` is the last good read of the repository (`_last_good`)."""
+    """The ignored rows of a list on `develop`; `read_at` is the last good read of the repository (`_last_good`). A list
+    that is not current, also one GitHub failed on alone, has the time its rows were taken over."""
     state, counts = item["state"], item["counts"]
     if state in ("none", "gone"):
         return {"state": "none", "count": None, "read_at": None}
