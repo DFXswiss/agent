@@ -259,7 +259,7 @@ def test_the_rule(op_type: str, label_ci: labels.LabelFacts | None, refused: boo
 
 @pytest.mark.parametrize("op_type", [*LABEL_TYPES, "web.request"])
 def test_a_label_that_names_who_waits_for_whom_is_refused(ops: Ops, op_type: str) -> None:
-    """DFXswiss/agent#3240, `waits-for:TaprootFreakAI` (#3317): refused whatever the facts of `ci` say, also after a
+    """DFXswiss/agent#3240, `waits-for:owner-login` (#3317): refused whatever the facts of `ci` say, also after a
     defect-free Review 1, and recorded as every refusal."""
     _task, session = ops.session()
     for others in (facts(requested=False, present=None, review1=None), facts(present=True, review1=True)):

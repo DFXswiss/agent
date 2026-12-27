@@ -896,9 +896,9 @@ MERGED_BY_PERSON = (
     " carried one (ADR-1468 section 6)."
 )
 """The sentence of the closing of a head carried by a review record (ADR-1468 section 6, `records_decide`): it names
-why nothing merges it by itself, so the pull request never waits without a stated reason; the job of a
-closing carries it as a step, and the closing comment on GitHub does not: who merges is no fact of the code. A head
-carried by a comment keeps its closing of before."""
+why nothing merges it by itself, so the pull request never waits without a stated reason; the job of a closing the hub
+keeps as a record carries it as a step, and the closing comment on GitHub does not: who merges is no fact of the code.
+A head carried by a comment keeps its closing of before."""
 RECORDS_LINE = "- A38 records: {first} and {second}"
 """The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
 one by its comment, or as the hub's review record; never a comment `None`."""

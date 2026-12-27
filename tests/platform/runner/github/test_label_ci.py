@@ -997,7 +997,7 @@ def test_the_hub_takes_the_facts_only_from_limits_api_2() -> None:
 
 # --- a label that names who waits for whom (#3317) ----------------------------------------------------------------
 
-WAIT_SPELLINGS = ("waits-for:TaprootFreakAI", "Waits-For:dev-one", " waits-for:dev-one ", "waits-for:")
+WAIT_SPELLINGS = ("waits-for:owner-login", "Waits-For:dev-one", " waits-for:dev-one ", "waits-for:")
 
 
 @pytest.mark.parametrize("name", WAIT_SPELLINGS)
@@ -1034,14 +1034,14 @@ def test_a_web_request_that_writes_such_a_label_is_named(params: dict[str, Any],
 def test_through_the_pipeline_the_label_of_3240_is_refused(
     store_dsn: str, github: Double, api: int, sent: bool
 ) -> None:
-    """DFXswiss/agent#3240: the platform's account set `waits-for:TaprootFreakAI` on the pull request. The registration
+    """DFXswiss/agent#3240: the platform's account set `waits-for:owner-login` on the pull request. The registration
     names it to a hub that takes the fact, the hub refuses, nothing reaches GitHub and the session reads what to do."""
 
     async def body(kit: OKit) -> None:
         kit.pipeline.env.desired = {"limits": {"api": api}}
         sid = await kit.session()
         kit.hub.decisions.append({"state": "rejected", "error_code": "label_forbidden"})
-        labels = ["ci", "waits-for:TaprootFreakAI"]
+        labels = ["ci", "waits-for:owner-login"]
         op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": labels})
         assert (op.state, op.error_code) == ("rejected", "label_forbidden")
         (registration,) = kit.hub.requests

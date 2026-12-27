@@ -321,7 +321,7 @@
   "tree.found.driver_waits_fix_running": "Waits for the new commit with the fix",
   "tree.found.driver_waits_other_job": "Waits for another pull request of the same task",
   "tree.found.driver_waits_person_asked": "Waits for the answer of a person",
-  "tree.found.driver_waits_person_wait": "Waits for the person the label names",
+  "tree.found.driver_waits_person_wait": "Waits for a person",
   "tree.found.driver_waits_ready_pending": "Finished, waits for Ready",
   "tree.found.driver_waits_merge_pending": "Finished, waits for the merge",
   "tree.found.driver_waits_change_unread": "Waits until the change is read",
