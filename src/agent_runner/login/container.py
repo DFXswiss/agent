@@ -189,8 +189,8 @@ class DockerError(Exception):
 
 
 Runner = Callable[..., Any]
-"""`await run(argv, timeout[, env=...][, stdin=...]) -> (returncode, stdout)`: one Docker call (`Docker.call`; tests
-replace it)."""
+"""`await run(argv, timeout[, env=...][, stdin=...][, limit=...]) -> (returncode, stdout)`: one Docker call
+(`Docker.call`; tests replace it)."""
 
 
 def rootless_socket(uid: int | None = None) -> Path:
@@ -303,21 +303,51 @@ class Docker:
         timeout: float = DOCKER_TIMEOUT_S,
         env: Mapping[str, str] | None = None,
         stdin: bytes | None = None,
+        limit: int | None = None,
     ) -> tuple[int, str]:
         """One Docker call; `env` adds variables to the client's own environment (a value named by `--env NAME`
-        without a value: never on a command line another account can read), `stdin` is its input (none without it)."""
+        without a value: never on a command line another account can read), `stdin` is its input (none without it).
+        With `limit` a call that writes more bytes than that is ended at once (`docker_output`): what a program inside a
+        container writes never fills the executor's memory."""
         process = await self.start(
             argv, env, stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE
         )
         try:
-            out, _ = await asyncio.wait_for(process.communicate(stdin), timeout)
+            out = await asyncio.wait_for(_output(process, stdin, limit), timeout)
         except TimeoutError:
             spawner.end(process)
             raise DockerError("docker_timeout") from None
+        except DockerError:
+            spawner.end(process)
+            raise
         except asyncio.CancelledError:
             spawner.abandon(process)
             raise
         return int(process.returncode or 0), out.decode("utf-8", "replace")
+
+
+OUTPUT_CHUNK = 65536
+
+
+async def _output(process: asyncio.subprocess.Process, stdin: bytes | None, limit: int | None) -> bytes:
+    """What the process writes up to its end; `DockerError("docker_output")` as soon as it is more than `limit`."""
+    if limit is None:
+        out, _ = await process.communicate(stdin)
+        return out
+    assert process.stdout is not None
+    if stdin is not None:
+        assert process.stdin is not None
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # it ended without reading its input
+            process.stdin.write(stdin)
+            await process.stdin.drain()
+        process.stdin.close()
+    kept = bytearray()
+    while chunk := await process.stdout.read(OUTPUT_CHUNK):
+        kept += chunk
+        if len(kept) > limit:
+            raise DockerError("docker_output")
+    await process.wait()
+    return bytes(kept)
 
 
 def container_name(request_id: str) -> str:
@@ -845,11 +875,10 @@ def login_screen(run: Runner, spawn: Spawn, name: str) -> VmScreen:
 
     async def shell(argv: Sequence[str], *, stdin: bytes | None, timeout: float, limit: int) -> ShellResult:
         try:
-            code, out = await run(["exec", "--interactive", name, *argv], timeout, stdin=stdin)
-        except DockerError as error:
+            code, out = await run(["exec", "--interactive", name, *argv], timeout, stdin=stdin, limit=limit)
+        except DockerError as error:  # also more output than `limit`
             raise ScreenError(error.reason) from None
-        found = out.encode()
-        return ShellResult(code, found[:limit], len(found) > limit)
+        return ShellResult(code, out.encode(), False)
 
     async def connect(argv: Sequence[str]) -> Any:
         try:
