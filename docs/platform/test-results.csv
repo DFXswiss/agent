@@ -21,7 +21,7 @@ hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-27T00:28:03Z,1169.683,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
+hub/agents,2026-12-27T06:03:51Z,326.819,4,fail,2027-01-10T00:00:00Z
 
 hub/analysis and attachments,2026-12-26T20:43:18Z,173.928,2,fail,2027-01-10T00:00:00Z
 
@@ -49,9 +49,9 @@ hub/backup: restore,2026-12-26T20:46:48Z,521.635,2,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-27T01:10:44Z,247.494,4,pass,
+hub/basics,2026-12-27T06:08:06Z,411.412,4,pass,
 
-hub/billing and costs,2026-12-27T01:13:26Z,283.418,4,fail,2027-01-09T00:00:00Z
+hub/billing and costs,2026-12-27T06:23:48Z,300.510,4,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 
@@ -97,9 +97,9 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T02:48:47Z,106.525,4,pass,
+hub/crypto and db,2026-12-27T06:12:21Z,224.285,4,pass,
 
-hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
+hub/dates and events,2026-12-27T06:15:20Z,381.889,4,fail,2027-01-10T00:00:00Z
 
 hub/deploy and release,2026-12-27T02:50:17Z,699.302,4,fail,2027-01-10T00:00:00Z
 
@@ -111,7 +111,7 @@ hub/evaluation and glance,2026-12-26T16:39:20Z,122.719,2,pass,
 
 hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
-hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
+hub/github,2026-12-27T06:27:13Z,201.642,4,fail,2027-01-10T00:00:00Z
 
 hub/github mirror,2026-12-26T19:07:23Z,256.141,4,pass,
 
@@ -129,7 +129,7 @@ hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
-hub/messages,2026-12-26T11:39:03Z,69.627,2,pass,
+hub/messages,2026-12-27T06:19:43Z,156.873,4,fail,2027-01-10T00:00:00Z
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
@@ -225,7 +225,7 @@ hub/tasks: creation and prompts,2026-12-26T21:29:00Z,184.031,2,pass,
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass,
 
-hub/telegram and telemetry,2026-12-25T19:35:36Z,79.670,2,pass,
+hub/telegram and telemetry,2026-12-27T06:21:29Z,170.120,4,fail,2027-01-10T00:00:00Z
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
