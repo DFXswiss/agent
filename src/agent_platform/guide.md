@@ -377,6 +377,8 @@ agent-platform settings set --model-access subscription
 agent-platform org list
 agent-platform org create --name "Acme" --session-vm-cpus 4   # only when your user wants a team organization
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
+agent-platform org unique-name --org <org_id>           # the name the organization's links carry instead of its ID
+agent-platform org unique-name --org <org_id> --set acme   # admins; --clear removes it (see "Names" below)
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
@@ -407,6 +409,13 @@ provisional) until the person's own name replaces it, which happens by itself wh
 `org show` lists `name_source` (`own`, `admin`, `invitation`, `none`) for each member; give a member with `none` a
 name with `org member-name`.
 An admitted account's open invitation is closed by `org admit` itself.
+
+An organization can also have a unique name for its links: with `acme` they read `https://agent.dfx.swiss/o/acme/…`.
+It is part of addresses and readable by the platform, unlike the encrypted display name of `org rename`: tell your user so before you set one.
+It holds 2 to 40 letters a-z, digits and hyphens, no hyphen at either end; capitals are stored in lower case.
+`org unique-name`, `org list` and `org show` print it as `unique_name` (null without one) and the earlier ones as `former_names`.
+Links with the ID and with a former name keep working for ever, so nobody else can take a name an organization had (`name_taken`), and an organization has at most 20 different ones over time (`names_limit`).
+The options of the tool take the organization's ID (`--org <org_id>`), never its name.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
 of the platform).
@@ -468,7 +477,7 @@ agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
 Every result that names one task carries `url` beside its `task_id`: the link of the task's page, for example
-`https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
+`https://agent.dfx.swiss/o/<unique name or org_id>/t/<task_id>`.
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
 
@@ -1091,6 +1100,8 @@ waiting, and the window says that).
 button "tmux starten" on the task page in the web (`~/Applications/DFX Agent Link.app`, links
 `dfx-agent://open?task=…&session=…`, which `window url` checks and opens in Terminal); installing again changes
 nothing.
+The same handler serves the button "Bildschirm übernehmen" of an open platform browser (tab "Browser" of a session): your user presses it, signed in on the web as usual, macOS Screen Sharing opens, and your user types the one-time password shown beside the button.
+You cannot take a screen over, and you never ask your user for that password.
 `window log <task_id>` shows the text log.
 Drag an image or a file into the window, or press Ctrl+V with an
 image on this computer's clipboard (Cmd+V types nothing for an image): the window uploads it as a prompt attachment
@@ -2511,9 +2522,8 @@ agent-platform subscriptions add-many --file subscriptions.json --wait 120   # s
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
-agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens the screen by VNC for the user by itself
-agent-platform vnc --login <request_id>   # the user takes the screen of a check for humans over (Screen Sharing on macOS; never a model)
-agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of an open platform browser, for its task owner
+agent-platform subscriptions add --name "Ada" --automatic --vnc   # only a tool signed in as the user itself (a pairing from before ADR-082): a check for humans opens its screen
+agent-platform vnc --session <session_id>   # or --task <task_id>: opens the page of an open platform browser, where its task owner presses "Bildschirm übernehmen" (Screen Sharing on macOS; never a model)
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -3284,7 +3294,7 @@ own merge rules (for example: only the owner merges into `main`; an agent asks t
 never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
-Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
+Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<unique name or org_id>/t/<task_id>`), never the bare task ID.
 This holds for a task you created, captured, started, instructed, waited for or closed, for every task of a list you pass on, and for answers that reach your user over Telegram.
 A handle (`#42`), a key or a title may stand next to the link, never instead of it.
 Your user opens the link in a browser; signed out, the page leads through the sign-in and then back to the task.

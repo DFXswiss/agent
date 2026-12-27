@@ -4674,6 +4674,7 @@ Hermetic tests only (login-CLI double
 > This section describes the state built today.
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`).
+With the kind `session` it may name the `browser_id` the person saw (the web always does): another open browser of the session is then `failed no_screen`.
 A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
