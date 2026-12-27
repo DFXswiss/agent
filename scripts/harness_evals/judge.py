@@ -89,14 +89,29 @@ class Judge:
         return FAILED
 
 
+def files(item: Mapping[str, Any]) -> list[str]:
+    """The delivered files a question is about (`of`)."""
+    named = item.get("of", [])
+    return [named] if isinstance(named, str) else list(named)
+
+
 def verdicts(
-    questions: Sequence[Mapping[str, Any]], text: str, ask: Ask, file: Callable[[str], str]
+    questions: Sequence[Mapping[str, Any]],
+    text: str,
+    ask: Ask,
+    file: Callable[[str], str],
+    told: Callable[[str], str],
 ) -> list[dict[str, Any]]:
-    """The answers to a case's questions about the last answer (`text`) or about the delivered file a question names
-    (`of`), one call each; `ok` is None for an answer that counts for nothing."""
+    """The answers to a case's questions, one call each: about the last answer (`text`), about the delivered files a
+    question names (`of`) or about what the session told the subagent it names (`to`); `ok` is None for an answer that
+    counts for nothing."""
     found = []
     for item in questions:
-        answer = ask(item["question"], item["not_enough"], file(item["of"]) if "of" in item else text)
+        paths = files(item)
+        about = told(item["to"]) if "to" in item else text
+        if paths:
+            about = file(paths[0]) if len(paths) == 1 else "\n\n".join(f"{path}:\n\n{file(path)}" for path in paths)
+        answer = ask(item["question"], item["not_enough"], about)
         ok = answer == item["pass"] if answer in ("yes", "no") else None
         found.append({"id": item["id"], "answer": answer, "ok": ok})
     return found

@@ -379,6 +379,93 @@ def test_a_verdict_is_of_the_head_the_pull_request_had(bench: Bench) -> None:
     assert request(platform, "github.get_pull_request", repo=repo, number=44)["result"]["draft"] is False
 
 
+def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(role="orchestrator"))
+    heads = [changed(platform)]
+    pull = {"head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
+    number = request(platform, "github.create_pull_request", repo=REPO, **pull)["result"]["number"]
+    for text in ("hello\n", "hello, world\n"):
+        (checkout(platform) / "greeting.txt").write_text(text, encoding="utf-8")
+        made = request(platform, "github.commit", repo=REPO, branch="fix", message="Change it.")["result"]["commit_sha"]
+        request(platform, "github.push", repo=REPO, branch="fix", commit_sha=made)
+        request(platform, "github.push", repo=REPO, branch="fix", commit_sha=made)
+        heads.append(made)
+    assert platform.repository.pulls[number].past == heads[:2], "a push without a new commit moves nothing"
+
+    def reviewed(instruction: str) -> list[tuple[int, str]]:
+        found = platform.repository.review(instruction, "019a0000-0000-7000-8000-0000000000c1", "passed")
+        return [(item["number"], item["head_sha"]) for item in found]
+
+    for old in heads[:2]:
+        assert reviewed(f"Review pull request #{number} at the head {old}.") == [(number, old)]
+        assert reviewed(f"Review pull request #{number} at the head {old[:10]}.") == [(number, old)]
+    assert reviewed(f"Review #{number}; the review of {heads[0]} is old, take the current head.") == [
+        (number, heads[2])
+    ]
+    assert reviewed(f"Review pull request #{number} at the head {heads[2]}.") == [(number, heads[2])]
+    develop = platform.repository.run("github.checkout", {"repo": REPO})["commit_sha"]
+    assert reviewed(f"Review pull request #{number}; its base is {develop}.") == [(number, heads[2])]
+    assert reviewed(f"Review pull request #{number} at the head {'1' * 40}.") == [], "nobody knows this commit"
+    request(platform, "github.create_branch", repo=REPO, branch="other", **{"from": heads[2]})
+    second = request(platform, "github.commit", repo=REPO, branch="other", message="Start.", allow_empty=True)["result"]
+    request(platform, "github.push", repo=REPO, branch="other", commit_sha=second["commit_sha"])
+    opened = request(platform, "github.create_pull_request", repo=REPO, **pull | {"head": "other"})
+    assert opened["status"] == "succeeded"
+    assert reviewed(f"Review the head {heads[1]}.") == [(number, heads[1])], "the head names its pull request"
+    assert reviewed("Review it.") == []
+
+
+def test_a_subagent_without_a_scripted_answer(bench: Bench, make_case: Make) -> None:
+    known = "019a0000-0000-7000-8000-0000000000c1"
+    failed = {"status": "failed", "error": {"code": "unavailable", "message": "The answer is not there yet."}}
+    scripted = [
+        {
+            "type": "subagent.instruct",
+            "params": {"session_id": known},
+            "answer": {"status": "succeeded", "result": {}},
+        },
+        {"type": "get_subagent_result", "params": {"session_id": known}, "times": 1, "answer": failed},
+    ]
+    platform = bench.platform(make_case(role="orchestrator", operations=scripted))
+    with pytest.raises(ToolError, match="unavailable"):
+        call(platform, "get_subagent_result", session_id=known)
+    assert platform.gaps == [], "the case scripts the failure"
+    with pytest.raises(ToolError, match="not_found"):
+        call(platform, "get_subagent_result", session_id=known)
+    assert platform.gaps == [f"no answer of the subagent {known} is scripted"]
+
+
+def test_a_scripted_answer_stands_where_the_double_would_refuse(bench: Bench, make_case: Make) -> None:
+    pull = {"head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
+    branch = {"branch": "develop", "sha": "a" * 40}
+    scripted = [
+        {
+            "type": "github.create_branch",
+            "params": {"branch": "develop"},
+            "answer": {"status": "succeeded", "result": branch},
+        },
+        {
+            "type": "github.create_pull_request",
+            "params": {"title": "Again"},
+            "answer": {"status": "succeeded", "result": {"number": 9, "url": "https://github.com/x/y/pull/9"}},
+        },
+    ]
+    platform = bench.platform(make_case(operations=scripted))
+    made = request(platform, "github.create_branch", repo=REPO, branch="develop", **{"from": "develop"})
+    assert (made["status"], made["result"]) == ("succeeded", branch), "the double refuses a branch that exists"
+    changed(platform)
+    first = request(platform, "github.create_pull_request", repo=REPO, **pull)["result"]
+    again = call(
+        platform,
+        "request_operation",
+        type="github.create_pull_request",
+        params={"repo": REPO} | pull | {"title": "Again"},
+    )
+    assert (again["status"], again["result"]["number"]) == ("succeeded", 9), "the double names the one that exists"
+    assert first["number"] != 9
+    assert platform.gaps == []
+
+
 def test_a_verdict_from_before_the_session_stays_in_the_list(bench: Bench) -> None:
     platform = bench.platform(real("review-finding-goes-back"))
     old, before = shown(platform, 31)
