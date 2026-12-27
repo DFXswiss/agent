@@ -90,12 +90,16 @@ class Provider:
         return SimpleNamespace(client=client)
 
 
-def started(ops: Ops, provider: Provider | None, *, seconds: float = 0.0, known: bool = True) -> dict[str, int]:
+def started(
+    ops: Ops, provider: Provider | None, *, seconds: float = 0.0, known: bool = True, decides: bool = True
+) -> dict[str, int]:
     """One pass of the job `records.outside_light` with `provider` as the process's provider; `known` whether GitHub
-    has named the installation's repositories yet."""
+    has named the installation's repositories yet, `decides` whether also those of the row's account."""
     found: Any = provider
     scope: Any = Installation(ops.desk.org)  # stands for `github_access.Scope`
     scope.known = known
+    if not decides:
+        scope.decides, scope.reached = lambda _repo: False, False
     writer = outside_light.Dispatches(lambda: scope, lambda: found)
     return outside_light.run_pass(ops.hub.pool, ops.hub.clock() + timedelta(seconds=seconds), writer)
 
@@ -156,6 +160,8 @@ def test_the_job_waits_for_the_first_read_and_a_known_scope(ops: Ops) -> None:
     assert lights(ops) == [(HEAD, None)]
     read(ops, STARTABLE)
     assert started(ops, Provider(ops.desk.org, client), known=False) == {"wait": 1}  # right after a start of the hub
+    # known, but GitHub did not answer for the row's account yet (ADR-2842): before, it was `refused:not_found`
+    assert started(ops, Provider(ops.desk.org, client), decides=False) == {"wait": 1}
     assert client.sent == []
     assert started(ops, Provider(ops.desk.org, client)) == {"done": 1}
 

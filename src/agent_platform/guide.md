@@ -1484,8 +1484,9 @@ Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
 It never merges into `staging` or `main` - people merge the releases - and never a pull request that
-changes a protected path (the workflows, the guard and its configuration, the auto-merge driver): those stay with a
-person.
+changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
+`.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
+with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -

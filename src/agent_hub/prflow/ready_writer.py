@@ -13,9 +13,10 @@ gives `prflow.live` no other write. Each write goes through the provider's role 
 nothing but the GraphQL request of one of the two mutations the provider admits for it (`provider.MUTATIONS`). The node
 ID comes from the hub's own read (`hub.core_pull.node_id`, or the facts of `hub.pull_record_pull`), never from a read of
 its own (E-93): a write without it is refused `no_node_id`. A repository the installation does not reach as GitHub
-last reported it (`Scope.reaches`) is refused `not_found` before the provider is asked; the provider refuses any
-repository outside the installation's account in any case. Which pull request may be written - the core repositories'
-reader row, or a row the hub keeps outside them - the caller decided before (`prflow.ready`,
+last reported it (`Scope.reaches`) is refused `not_found` before the provider is asked, and one on which that report
+does not decide yet (`Scope.decides`, ADR-2842) `scope_unknown`, unsent, so it is planned again; the provider refuses
+any repository outside the installation's account in any case. Which pull request may be written - the core
+repositories' reader row, or a row the hub keeps outside them - the caller decided before (`prflow.ready`,
 `agent_hub.records.outside_write`).
 
 The same registration makes the hub's own Ready of the core repositories writable (`readying.writes_for`,
@@ -104,6 +105,12 @@ class ReadyWriter:
         provider = self._source()
         return provider is not None and provider.ready() and str(provider.tenant).lower() == self._org
 
+    def decides(self, repo: str) -> bool:
+        """Whether the installation's scope decides on `repo` (`Scope.decides`, ADR-2842), from memory only; without a
+        scope nothing is reached."""
+        found = self._scope()
+        return found is None or found.decides(repo)
+
     def write(self, write: live.Write) -> str | None:
         """The Ready or the draft of `write` (module docstring); `live.WriteRefused` with a code when it cannot."""
         if write.kind not in KINDS:
@@ -115,6 +122,8 @@ class ReadyWriter:
         the write (module docstring)."""
         if write.org is None or str(write.org).lower() != self._org:
             raise live.WriteRefused(live.ORG_REFUSED)
+        if not self.decides(write.repo):
+            raise live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
         found = self._scope()
         if found is None or not found.reaches(write.repo):
             raise live.WriteRefused(github_access.NOT_FOUND)

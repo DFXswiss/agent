@@ -153,6 +153,30 @@ def test_without_facts_or_a_writer_for_the_organization_it_waits(
     assert _runs(owner) == {key: "done"}
 
 
+def test_a_ready_for_an_account_github_did_not_answer_for_waits(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-2842: the writer cannot say yet whether it reaches the repository, so the intent waits unclaimed; before,
+    it ended as refused for good."""
+
+    class Undecided(Lifecycle):
+        decided = False
+
+        def decides(self, repo: str) -> bool:
+            assert repo == REPO
+            return self.decided
+
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    lifecycle = Undecided()
+    orgs, _ = writers(lifecycle)
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"deferred": 1}
+    assert (lifecycle.written, _runs(owner), _claims(owner)) == ([], {}, set())
+    lifecycle.decided = True
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    assert _runs(owner) == {key: "done"}
+
+
 def test_without_any_writer_nothing_is_read(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
     """No organization has a writer of the coordinator role (production until the hub's start registers one): the pass
     reads nothing, and Ready fails closed visibly before (`readying.writes_for`: `hub_writer_unavailable`) - never

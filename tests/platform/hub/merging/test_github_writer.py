@@ -422,6 +422,28 @@ def test_each_request_is_metered_under_the_installation_of_its_repository(monkey
     assert {item.identity for item in meter.drain()} == {"installation:6080269"}
 
 
+def test_an_answer_is_metered_under_the_installation_of_its_token_also_when_that_ended_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The further installation ends while GitHub is asked: its answer and its rate limit stay its own; before, both
+    went to the provider's own installation."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github, gift, tokens = GitHub(), replace(REQUEST, repo="gift-org/shop"), TwoInstallations()
+
+    def ended_meanwhile(request: httpx.Request) -> httpx.Response:
+        monkeypatch.setattr(tokens, "meter_identity_on", lambda _repo: tokens.meter_identity)
+        return github(request)
+
+    told = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "40", "x-ratelimit-reset": "1800000900"}
+    github.on("POST", "/graphql", httpx.Response(200, headers=told, json=LIMIT))
+    asking = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(ended_meanwhile))
+    with pytest.raises(WriterError, match="rate_limited"):
+        asking.queued(gift)
+    taken = {(item.identity, item.resource): (item.remaining, dict(item.held)) for item in meter.drain()}
+    assert taken == {("installation:7373", "graphql"): (40, {"write": 1})}
+
+
 @pytest.mark.parametrize("status", [405, 409])
 def test_a_moved_base_is_unclear_not_refused(status: int) -> None:
     github = GitHub()

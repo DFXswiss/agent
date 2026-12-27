@@ -114,10 +114,11 @@ class HubTokens:
         provider = self._source()
         return None if provider is None else provider.installed_repositories()
 
-    def pending(self) -> bool:
-        """Whether `installed` may lack a further installation's repositories (`DfxAppProvider.further_pending`)."""
+    def reach(self) -> tuple[frozenset[str], bool] | None:
+        """`installed` and, in the same answer, whether it may lack a further installation's repositories
+        (`DfxAppProvider.reach`)."""
         provider = self._source()
-        return provider is not None and provider.further_pending()
+        return None if provider is None else provider.reach()
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
         name = self._operation(permissions)

@@ -170,8 +170,10 @@ class Writer:
         permits: bool = True,
         outcome: str = machine.DONE_WRITE,
         known: bool = True,
+        decides: bool = True,
         read_outcome: str | None = None,
     ) -> None:
+        self.decided = decides
         self.acting, self._permits, self.outcome, self.scope_known = acting, permits, outcome, known
         self.read_outcome = read_outcome
         self.current: dict[int, str] = {}
@@ -183,6 +185,9 @@ class Writer:
 
     def known(self) -> bool:
         return self.scope_known
+
+    def decides(self, repo: str) -> bool:
+        return self.decided
 
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG}) if self.acting else frozenset()
@@ -336,6 +341,19 @@ def test_nothing_is_read_or_written_outside_the_coordinated_repositories_or_with
 
 
 # ------------------------------------------------------------------------------------------------- retries
+
+
+def test_a_note_of_an_account_github_did_not_answer_for_stays(writer: Connection, pool: Pool) -> None:
+    """ADR-2842: the scope is known but does not decide on the repository yet; before, the note was dropped as
+    `refused:not_found` and the pull request never got its line."""
+    repo(writer)
+    pending = fresh()
+    pending.note("pull_request", payload(), 5, NOW)
+    double = Writer(permits=False, decides=False)
+    assert run(pool, pending, double) == {"held:scope_unknown": 1}
+    assert (len(pending), double.reads) == (1, [])
+    later = LATER + timedelta(seconds=page_link.SETTLE_SECONDS)
+    assert run(pool, pending, Writer(), later) == {page_link.WRITTEN: 1}
 
 
 @pytest.mark.parametrize("at", ["read", "write"])
@@ -1170,6 +1188,9 @@ class Reading(page_link.TextWriter):
         return True
 
     def known(self) -> bool:
+        return True
+
+    def decides(self, repo: str) -> bool:
         return True
 
     def organizations(self) -> frozenset[str]:

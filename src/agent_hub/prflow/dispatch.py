@@ -18,11 +18,11 @@ pages, as `prflow.live` reads its own. Off, it reads and writes nothing.
 Each intent is first held without any record while the hub cannot write it (`Dispatcher.held`): the shared provider of
 DFX Agent's App is missing or not ready (`no_provider`), it acts for another organization than the intent's
 (`other_org`: the hub writes only for the organization whose installation the provider holds), or the merge executor's
-scope of the organization is not known yet (`scope_unknown`, `github_access.Scope.known`). A held intent is counted as
-`held:<code>` and logged, and tried again by every pass until `store.LIVE_WINDOW` ends; then the planner counts it as
-carried out at its record (`store.read_done`) and, as for a start that brought no run, plans the recovery and after it
-the question `ask` with `ci_lost` (`plan._light`), which the view of the intents shows
-(`GET /v1/orgs/{org}/pr-intents`).
+scope of the organization is not known yet or does not decide on the intent's repository (`scope_unknown`,
+`github_access.Scope.known`, `Scope.decides`). A held intent is counted as `held:<code>` and logged, and tried again by
+every pass until `store.LIVE_WINDOW` ends; then the planner counts it as carried out at its record (`store.read_done`)
+and, as for a start that brought no run, plans the recovery and after it the question `ask` with `ci_lost`
+(`plan._light`), which the view of the intents shows (`GET /v1/orgs/{org}/pr-intents`).
 
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
@@ -133,6 +133,8 @@ PLATFORM = live.PLATFORM_CI
 """Why a start is held, and its write refused (`live.GitHubWriter.write`), for a repository whose light checks the
 platform runs itself (`light.PLATFORM`): the CI controller starts them on the record, and no GitHub workflow of it is
 sent (module docstring)."""
+SCOPE_UNKNOWN = live.SCOPE_UNKNOWN
+"""Why a start is held while GitHub's answer does not decide on its repository yet (`Dispatcher.held`, `decides`)."""
 _WORKFLOW_PATH = re.compile(r"\.github/workflows/([A-Za-z0-9._-]{1,100}\.ya?ml)")
 """A path of `lifecycle.light_workflows` and the file name it is dispatched by."""
 
@@ -168,8 +170,12 @@ class Dispatcher:
         if str(org).lower() not in self._coordination.organizations():
             return "other_org"
         if not self._coordination.known():
-            return "scope_unknown"
+            return SCOPE_UNKNOWN
         return None
+
+    def decides(self, repo: str) -> bool:
+        """Whether that scope decides on `repo` (`Coordination.decides`, ADR-2842)."""
+        return bool(self._coordination.decides(repo))
 
     def lists(self, repo: str) -> bool:
         """Whether `light.LIGHT` names light workflows of `repo` (`owner/name`, any case)."""
@@ -279,11 +285,21 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     except Exception:  # one start's failed read is its error and never ends the pass; it keeps no record
         LOG.exception("prflow.dispatch key=%s org=%s: the read before the claim failed", row[5], row[0])
         return READ_FAILED
-    if light.platform_runs(name):
-        return f"held:{PLATFORM}"  # the platform's own light checks start on the record: no workflow is sent
-    if not trusted and not dispatcher.lists(name):
-        return f"held:{NO_LIGHT}"  # facts without the trusted list yet: held, never spent on a refusal
+    held = _held(name, trusted, dispatcher)
+    if held is not None:
+        return f"held:{held}"
     return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
+
+
+def _held(name: str, trusted: tuple[str, ...], dispatcher: Any) -> str | None:
+    """Why a start in the repository `name` is held before its claim, or None (`_one`)."""
+    if light.platform_runs(name):
+        return PLATFORM  # the platform's own light checks start on the record: no workflow is sent
+    if not trusted and not dispatcher.lists(name):
+        return NO_LIGHT  # facts without the trusted list yet: held, never spent on a refusal
+    if not dispatcher.decides(name):
+        return SCOPE_UNKNOWN  # GitHub did not answer for its account yet: held as well
+    return None
 
 
 def _deciding(row: Sequence[Any]) -> Assessor:

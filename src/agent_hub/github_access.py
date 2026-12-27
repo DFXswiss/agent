@@ -246,17 +246,19 @@ class Scope:
         org_id: str,
         installed: Callable[[], frozenset[str] | None] | None = None,
         *,
-        pending: Callable[[], bool] = lambda: False,
+        reach: Callable[[], tuple[frozenset[str], bool] | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
         self.org_id = org_id
         self._source = installed
-        self._pending = pending
+        self._reach = reach
+        """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
+        same answer, whether it may lack those of a further installation."""
         self._partial = False
-        """Whether the last answer may lack the repositories of a further installation, as its source said right after
-        it (`pending`, ADR-2842): it is asked again as soon as a failed read, and `decides` answers for no account
-        without a repository in it."""
+        """Whether the last answer may lack the repositories of a further installation, as its source said with it
+        (`reach`, ADR-2842): it is asked again as soon as a failed read, and `decides` answers for no account without a
+        repository in it."""
         self._clock = clock
         self._wall = wall
         self.answered_on: float | None = None
@@ -288,20 +290,30 @@ class Scope:
         kept = INSTALLED_RETRY_SECONDS if self._partial else INSTALLED_SECONDS
         return self._installed_at is None or now - self._installed_at >= kept
 
+    def _ask(self) -> tuple[frozenset[str], bool] | None:
+        """The source's answer: the repositories and whether it may lack some; None for no answer."""
+        if self._reach is not None:
+            return self._reach()
+        found = None if self._source is None else self._source()
+        return None if found is None else (found, False)
+
     def refresh_installed(self) -> frozenset[str]:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
         transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after one that may lack
         repositories (`_partial`) and after a failed read, which
         keeps the last answer and is no answer (`known` stays as it was). The scope after it."""
         now = self._clock()
-        if self._source is not None and self._due(now):
-            found = self._source()
-            if found is None:
+        if (self._source is not None or self._reach is not None) and self._due(now):
+            answer = self._ask()
+            if answer is None:
                 self._failed_at, self.failed_on = now, self._wall()
                 self.failures += 1
             else:
+                found, partial = answer
+                # another thread may ask meanwhile: it never sees repositories missing while the answer looks complete
+                self._partial = self._partial or partial
                 self._installed, self._installed_at, self._failed_at = found, now, None
-                self._partial = self._pending()
+                self._partial = partial
                 self.answered_on, self.failed_on = self._wall(), None
                 self.answers += 1
         return self.repos
@@ -322,8 +334,9 @@ class Scope:
 
     def decides(self, repo: str) -> bool:
         """Whether GitHub's answer decides on `repo` (`owner/name`, any case): `known`, and not while that answer may
-        lack the account of `repo` (`_partial`), so the merge writer ends no request of a further account for good only
-        because GitHub did not answer for it yet."""
+        lack the account of `repo` (`_partial`), so no writer of the hub ends a write to a further account for good only
+        because GitHub did not answer for it yet. A caller in another thread than the refresh asks this before
+        `permits` or `reaches`: a full answer that arrives in between then never refuses what the one before lacked."""
         if not self._partial:
             return self.known
         owner = repo.lower().partition("/")[0]
@@ -647,22 +660,15 @@ class _Process:
     scope: Scope | None = None
 
 
-def _provider_installed() -> frozenset[str] | None:
-    """What the installation the organization chose for the one App of DFX Agent reaches, as GitHub reports it to the
-    process's provider (`DfxAppProvider.installed_repositories`); None while the key has not arrived from the secrets
-    socket or GitHub gives no answer (the scope stays unknown or keeps its last answer)."""
+def _provider_reach() -> tuple[frozenset[str], bool] | None:
+    """What the installations of the one App of DFX Agent reach for the organization, as GitHub reports it to the
+    process's provider, and whether that may lack the repositories of a further one (`DfxAppProvider.reach`); None while
+    the key has not arrived from the secrets socket or GitHub gives no answer (the scope stays unknown or keeps its
+    last answer)."""
     from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
 
     provider = shared.current()
-    return None if provider is None else provider.installed_repositories()
-
-
-def _provider_pending() -> bool:
-    """Whether that answer may lack the repositories of a further installation (`DfxAppProvider.further_pending`)."""
-    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
-
-    provider = shared.current()
-    return provider is not None and provider.further_pending()
+    return None if provider is None else provider.reach()
 
 
 def _shared_reader(config: Any) -> bool:
@@ -682,7 +688,7 @@ def _made(config: Any) -> None:
         if installation is not None:
             _Process.scope = Scope(installation.org_id, InstalledRepositories(installation))
         elif _shared_reader(config):
-            _Process.scope = Scope(str(config.core_repos_org), _provider_installed, pending=_provider_pending)
+            _Process.scope = Scope(str(config.core_repos_org), reach=_provider_reach)
         else:
             _Process.scope = None
         _Process.config = config

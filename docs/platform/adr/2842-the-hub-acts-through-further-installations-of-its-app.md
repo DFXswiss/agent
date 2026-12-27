@@ -34,8 +34,11 @@ Extends [ADR-1759](1759-one-github-app-for-dfx-agent.md) sections 1 to 3 and 6 a
    - The reader answers a hold there as `unavailable`, because `throttled` and `rate_limited` end the pass over all repositories.
    - A definite refusal (missing, suspended, another account, no longer named) ends it and drops its tokens.
    - When GitHub gives no answer, its last verification stays; once that is older than 600 seconds, its tokens are refused, and its repositories stay in the scope.
-   - When GitHub gave no answer since a start, the hub asks again every 30 seconds, and a merge request there waits instead of ending as outside the scope.
-   - When two checks at once contradict each other, the later one counts and the installation is open: it is asked for again with the next answer of `installed_repositories` or the next check, whichever comes first.
+   - When GitHub gave no answer since a start, the hub asks again every 30 seconds, and a merge request or another write there waits or goes back to its session instead of ending as outside the scope.
+   - When two checks at once contradict each other, the one that began later counts.
+     The installation is open when the earlier check's answer arrives after the later one's, and while the later one still asks after a refusal of the earlier one.
+     It is then asked for again with the next answer of `installed_repositories` or the next check, whichever comes first.
+     When the answers arrive in the order of the checks, the later definite answer settles it.
 7. A refusal of the organization's own binding ends every installation, because the further ones act only under it.
 8. No feature switch: nothing changes until an admin names a further installation, and the owner ordered no switch.
 

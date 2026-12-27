@@ -15,9 +15,10 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
    `no_light_workflows` when the trusted `.github/pr-guard.json` names none (`lifecycle.light_workflows`) and
    `platform_ci` for a repository whose light checks the platform runs itself (`light.PLATFORM`). It waits, with no
    outcome, while the hub has not read the row yet or its read of that head is older than `outside_ready.FRESH`, while
-   the provider cannot write for the row's organization, and while GitHub has not named the installation's
-   repositories (`github_access.Scope.known`). Otherwise the outcome `claimed` is committed before the call, so a start
-   is sent at most once; a claim a stopped hub left behind is `unsettled` after `outside_write.STUCK` (`SETTLE`).
+   the provider cannot write for the row's organization, and while GitHub has not named the repositories of the
+   installation of the row's account (`github_access.Scope.decides`). Otherwise the outcome `claimed` is committed
+   before the call, so a start is sent at most once; a claim a stopped hub left behind is `unsettled` after
+   `outside_write.STUCK` (`SETTLE`).
 3. Outside every transaction, the light workflows are dispatched on the head branch with the inputs `head` and `pr`
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
@@ -110,12 +111,12 @@ class Dispatches:
         self._scope = scope
         self._source = shared.current if source is None else source
 
-    def available(self, org: UUID) -> bool:
-        """The provider is ready and acts for `org`, and GitHub has named the installation's repositories
-        (`github_access.Scope.known`), from memory only: right after a start of the hub nothing is refused on an empty
-        scope (as `outside_write._ours`)."""
+    def available(self, org: UUID, repo: str) -> bool:
+        """The provider is ready and acts for `org`, and GitHub has named the repositories of the installation of
+        `repo`'s account (`github_access.Scope.decides`), from memory only: right after a start of the hub nothing is
+        refused on an empty or incomplete scope (as `outside_write._ours`)."""
         found = self._scope()
-        if found is None or not found.known:
+        if found is None or not found.decides(repo):
             return False
         provider = self._source()
         return provider is not None and provider.ready() and str(provider.tenant).lower() == str(org).lower()
@@ -163,7 +164,8 @@ def _decided(connection: Any, row: Any, now: datetime, writer: Dispatches) -> st
     facts = row[6] if isinstance(row[6], Mapping) else None
     if facts is None or row[7] is None or row[7] <= now - outside_ready.FRESH or facts.get("head_sha") != row[8]:
         return WAIT
-    return _unstartable(str(row[2]), facts) or (CLAIMED if writer.available(UUID(str(row[1]))) else WAIT)
+    org, repo = UUID(str(row[1])), str(row[2])
+    return _unstartable(repo, facts) or (CLAIMED if writer.available(org, repo) else WAIT)
 
 
 def _claim(connection: Any, pending: Any, now: datetime, writer: Dispatches) -> tuple[str | None, Any]:

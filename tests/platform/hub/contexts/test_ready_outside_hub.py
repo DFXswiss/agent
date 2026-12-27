@@ -432,6 +432,9 @@ class Installation:
         self.org_id, self.known = org, True
         self.reached, self.listed = reached, listed
 
+    def decides(self, _repo: str) -> bool:
+        return self.known
+
     def reaches(self, repo: str) -> bool:
         return self.reached and repo.lower() == REPO.lower()
 

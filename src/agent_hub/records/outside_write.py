@@ -13,8 +13,8 @@ hub's Ready of the core repositories:
    the installation no longer reaches (`outside_ready.reached`, the process's scope from memory), is `stale`, and so
    is one whose fresh read names the pull request out of draft already (#2549: someone else marked it ready, so the
    hub's Ready has nothing left to do and never waits for it). While the process's scope is not built or does not know
-   the installation's repositories yet (`github_access.Scope.known`, right after a start of the hub) it waits instead
-   of deciding on an empty scope. While the organization's writer is not available
+   the repositories of the row's account yet (`github_access.Scope.decides`, right after a start of the hub) it waits
+   instead of deciding on an empty or incomplete scope. While the organization's writer is not available
    (`live.WRITER`, registered by the hub's start, `prflow.ready_writer`) it waits. The hub's newest read and the records
    are asked again (`outside_ready.reason`, for the account the session acted as): a read that is not fresh or does
    not read waits for the reader's next one, any other refusal is `stale`. Then it is claimed (`claimed`) with the node
@@ -101,10 +101,10 @@ not end is `revert_failed`. So no such row stays busy for the reader for ever.""
 def _ours(connection: Any, row: outside_ready.Kept) -> bool | None:
     """The row is still one the hub acts for: its installation reaches it (`outside_ready.reached`, from memory) and the
     organization does not list it (`outside.LISTED`). None while the process's scope is not built or GitHub has not
-    named the installation's repositories yet (`Scope.known`, right after a start of the hub): nothing is decided on an
-    empty scope (Review 1 of #2549)."""
+    named the repositories of the installation of its account yet (`Scope.decides`, right after a start of the hub):
+    nothing is decided on an empty or incomplete scope (Review 1 of #2549, ADR-2842)."""
     scope = github_access.process_scope()
-    if scope is None or not scope.known:
+    if scope is None or not scope.decides(row.repo):
         return None
     if not outside_ready.reached(scope, row.org_id, row.repo):
         return False

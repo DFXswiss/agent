@@ -114,7 +114,7 @@ def test_a_request_of_an_account_github_did_not_answer_for_is_put_back(checkpoin
     ident = queued(checkpoints, 304, engine)
     reached = [frozenset({"another-org/site"}), frozenset({"dfxswiss/other"})]
     scope = github_access.Scope(
-        str(checkpoints.outbox.desk.org), lambda: reached[0], pending=lambda: True, clock=lambda: float(len(reached))
+        str(checkpoints.outbox.desk.org), reach=lambda: (reached[0], True), clock=lambda: float(len(reached))
     )
     scope.refresh_installed()
     github = GitHub()

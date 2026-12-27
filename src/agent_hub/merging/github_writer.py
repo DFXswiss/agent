@@ -176,18 +176,21 @@ class AppWriter:
         from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
 
         token = self._token(request, scope)
-        named = github_calls.identified(self._identity(request.repo))  # S0 counts it under its credential
+        # the credential of this token, read once: its installation may end before GitHub answers, and the answer is
+        # still its own; S0 counts the request under it
+        identity = self._identity(request.repo)
+        named = github_calls.identified(identity)
         answer = self._client.request(
             method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
         )
-        self._measure(path, answer, request.repo)
+        self._measure(path, answer, identity)
         if answer.status_code == 401:
             self._tokens.drop(request.repo, scope, token, org=request.org)
             token = self._token(request, scope)
             answer = self._client.request(
                 method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
             )
-            self._measure(path, answer, request.repo)
+            self._measure(path, answer, identity)
         return answer
 
     def _identity(self, repo: str) -> str | None:
@@ -195,13 +198,12 @@ class AppWriter:
         of_repo = getattr(self._tokens, "meter_identity_on", None)
         return of_repo(repo) if callable(of_repo) else getattr(self._tokens, "meter_identity", None)
 
-    def _measure(self, path: str, answer: httpx.Response, repo: str) -> None:
+    def _measure(self, path: str, answer: httpx.Response, identity: str | None) -> None:
         """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): GitHub's rate headers, and a
         held request when GitHub refused it for its rate limit; the request itself ADR-2032 S0 counts (`_call`)."""
         resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
-        identity, now = self._identity(repo), time.time()
         hub_meter.measure(
-            identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=now
+            identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=time.time()
         )
 
     def _read(self, method: str, path: str, request: Pinned) -> httpx.Response:
@@ -253,8 +255,10 @@ class AppWriter:
         if isinstance(errors, list) and any(
             isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors
         ):
+            from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`
+
             wait = hub_meter.wait_of(answer.headers, time.time())
-            identity = self._identity(request.repo)
+            identity = answer.request.extensions.get(github_calls.IDENTITY)  # the credential it spent (`_call`)
             hub_meter.METER.held(identity, hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=wait)
             raise WriterError("rate_limited")
         return found

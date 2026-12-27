@@ -321,6 +321,13 @@ class OrgWriters:
         found = None if org is None else self._writers.get(org)
         return found if found is not None and found.available() else None
 
+    def decides(self, org: UUID | None, repo: str) -> bool:
+        """Whether the available writer of `org` can say now if it reaches `repo` (`ready_writer.ReadyWriter.decides`);
+        a writer without that question always can."""
+        found = self.writer_of(org)
+        asked = getattr(found, "decides", None)
+        return found is not None and (asked is None or bool(asked(repo)))
+
     def registered(self, org: UUID) -> bool:
         """The hub's start registered a writer of `org`, whether or not it can write now."""
         return org in self._writers
@@ -376,6 +383,9 @@ _NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID the central reader keeps (`hub.core_pull.node_id`)."""
 _ENDED = 409
 """GitHub's answer to a cancellation or re-run of a run that already ended or already runs again: nothing left to do."""
+SCOPE_UNKNOWN = "scope_unknown"
+"""The refusal of a write to a repository on which GitHub's answer does not decide yet (`github_access.Scope.decides`,
+ADR-2842): it passes by itself, so the write is never refused for good."""
 PLATFORM_CI = "platform_ci"
 """The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
 (`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""

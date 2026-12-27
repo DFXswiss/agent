@@ -560,7 +560,7 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     made = _provider(world, key)
     made.verify()
     now = [0.0]
-    scope = Scope(TENANT, made.installed_repositories, pending=made.further_pending, clock=lambda: now[0])
+    scope = Scope(TENANT, reach=made.reach, clock=lambda: now[0])
     scope.refresh_installed()
     assert (scope.known, scope.reaches("dfxswiss/agent"), scope.reaches(GIFT)) == (True, True, False)
     # the own account is decided, the further one is not
@@ -574,6 +574,57 @@ def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_
     now[0] += INSTALLED_RETRY_SECONDS
     scope.refresh_installed()
     assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("nobody/site")) == (True, True, True)
+
+
+def test_a_check_that_ends_after_the_answer_never_makes_it_look_complete(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scope's answer lacks the further repositories, and the job's check verifies them right after it, before the
+    scope kept the answer: the answer still says that it may lack them."""
+    world.failing.append("gifts")
+    made = _provider(world, key)
+    made.verify()
+    answered = made.reach
+
+    def verified_after() -> tuple[frozenset[str], bool] | None:
+        found = answered()
+        world.failing.clear()
+        assert isinstance(made.verify_further()[7373], Further)
+        assert not made.further_pending()
+        return found
+
+    monkeypatch.setattr(made, "reach", verified_after)
+    now = [0.0]
+    scope = Scope(TENANT, reach=HubTokens(lambda: made).reach, clock=lambda: now[0])
+    scope.refresh_installed()
+    assert (scope.reaches(GIFT), scope.decides(GIFT), scope.decides("DFXswiss/other")) == (False, False, True)
+    now[0] += INSTALLED_RETRY_SECONDS  # asked again as soon as after a failed read
+    scope.refresh_installed()
+    assert (scope.reaches(GIFT), scope.decides(GIFT)) == (True, True)
+
+
+def test_the_check_ends_with_a_refusal_of_the_own_binding_also_when_nothing_is_left_to_ask(
+    world: World, key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another check takes the installation off the list and the own binding is refused right after this one read it."""
+    bindings = Bindings()
+    made = _provider(world, key, bindings)
+    made.verify()
+    named = made._name_further
+
+    def refused_after(listed: Any) -> Any:
+        found = named(listed)
+        world.named = ()
+        named(listed)
+        bindings.bound.pop((TENANT, APP_ID))
+        with pytest.raises(DfxAppError, match="org_not_bound"):
+            made.verify()
+        return found
+
+    monkeypatch.setattr(made, "_name_further", refused_after)
+    with pytest.raises(DfxAppError, match="org_not_bound"):
+        made.verify_further()
+    assert world.gifts.calls == []
 
 
 def test_a_refusal_of_the_own_binding_during_the_check_gives_no_answer(world: World, key: rsa.RSAPrivateKey) -> None:
