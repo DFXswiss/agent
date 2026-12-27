@@ -1954,7 +1954,7 @@ amber half-ring and dot for answer/person/merge/decision, blue quarter-ring for 
 green outlined check for result, red filled cross for stuck, and dark filled check for closed.
 A missing attention
 record says "Loading…" without a mark.
-Empty state explains how to create a task.
+The empty state says that there is no task yet; how to create one stands behind the i symbol (§12.3c, C15).
 Details: `decisions/KOR-32.md`.
 
 **Situation filter.**
@@ -2469,6 +2469,7 @@ A merged pull request shows the branches of its repository's release flow as a s
 A reverted pull request names the pull request that took it back.
 The cards stand on their own page, so the rows of the tab keep their state word and conflict state; the tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
 The task's agent, its placement, the agent combination, the GitHub identity, the profile and the working modes are the card "Agent" (§5.2b); "Analysis" is a word of the head's sub-line; the task menu stays in the head.
+What each working mode does that a person can switch on there stands behind the i symbol beside the choice (§12.3c, C15).
 Every value is the hub's answer; the client derives no state of its own.
 The page reads the glance when it opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
 A later read that fails keeps the last answer and says so below the head with "Try again".
@@ -4157,6 +4158,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
   E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
   (ADR-112), and saving sends no device, which clears a default stored before.
+  While one is stored (`default_stale`), the dialog warns above "Save" that saving removes it for good, also without a change: a warning, never behind the i symbol (C15).
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
 - **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
@@ -5980,6 +5982,7 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   organization's issue types, whose live own types the first list starts from (the default one) -, the action is
   applied by its type, never by a place of the page's earlier read, and it is refused in words ("changed meanwhile")
   when the type is no longer in the list or the action no longer applies.
+  A topic keeps its first list for good, so before the first change both pages warn an admin of it, never behind the i symbol (C15).
   The hub keeps no version of the list, so a write landing between that read and the page's write is still lost; only
   a version on the hub route closes that window (a hub follow-up).
   A type is not hidden when no offered entry the hub counts would remain: a built-in type or a live own type.
@@ -6997,10 +7000,12 @@ package that converts it ([calm-pages-work-packages.md](../calm-pages-work-packa
 The list only shrinks: a
 listed route that passes fails the run and is removed in the change that made it pass, and no entry is added.
 The unit test `web/tests/core/explanations.test.ts` guards C15 on the catalogs of the client in German and English, the error catalog left out, without opening a page.
-It fails on a sentence of `web/src/ui/` that stands in no catalog.
-It also fails on a catalog text that may explain something (a sentence of six words or more, or any text of ten words or more), that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
-Each entry of these files names why its text is visible; `open` marks an explanation that still has to move, and the number of these only goes down.
-Whether the named reason is right is for the review to judge.
+It fails on a text written in `web/src/ui/` instead of a catalog, from six words on and with a sentence mark (`.`, `!` or `?`), except where no person reads it, such as an error for the console, a list of classes or a pattern.
+It also fails on a catalog text that may explain something, that is not only behind the i symbol and that the data file of its area (`web/tests/core/explanations/<area>.json`) does not name.
+A catalog text may explain something from six words on when it has a sentence mark, and from ten words on without one; the words of the whole text count, not those of one sentence.
+Each entry of these files names why its text is visible; `open` marks an explanation that still has to move.
+The file holds the exact number of its `open` entries, so a change of it stands in the diff.
+Whether the named reason is right and that this number does not rise is for the review to judge.
 Reviews
 check the rule for every change of the web client (REVIEW.md "Calm pages").
 A change that converts a page lists every
