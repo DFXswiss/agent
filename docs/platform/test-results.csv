@@ -35,11 +35,11 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T01:26:25Z,610.416,4,pass,
+hub/automerge,2026-12-27T03:50:51Z,403.540,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T01:13:52Z,379.867,4,pass,
+hub/automerge: decisions of the hub,2026-12-27T03:29:00Z,348.043,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -97,13 +97,13 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T02:48:47Z,106.525,4,pass,
+hub/crypto and db,2026-12-27T03:42:02Z,161.661,4,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
 hub/deploy and release,2026-12-27T02:50:17Z,699.302,4,fail,2027-01-10T00:00:00Z
 
-hub/devices,2026-12-27T02:43:47Z,355.691,4,pass,
+hub/devices,2026-12-27T03:47:39Z,257.236,4,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
