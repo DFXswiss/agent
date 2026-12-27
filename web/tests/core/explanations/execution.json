@@ -77,7 +77,7 @@
     "audit.verify.verified": "state",
     "audit.verify.verified.none": "empty",
     "browser.card.starting": "state",
-    "browser.note.workvm": "state",
+    "browser.note.workvm": "consent",
     "browser.picture.none": "empty",
     "browser.record.failed": "error",
     "browser.record.range.more": "state",
