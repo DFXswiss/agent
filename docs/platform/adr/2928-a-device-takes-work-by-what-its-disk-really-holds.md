@@ -43,7 +43,7 @@ It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-mac
    The build of a VM image, the refill of the warm pool and the order of the devices to assign read RAM and disk as well.
    The counters of VM slots and the two limits are neither reported nor shown any more: DFXswiss/agent#3088 took them out of the heartbeat, the API, the metrics and the views (`contracts/changes/VM-SLOTS.md`, with what is left for its step 2).
    A runner that reports no free RAM is named as that (`unreported`), never as short of slots.
-   The number of live image builds on a device decides nothing either; the answer that hands them to the device names up to 256.
+   The number of live image builds on a device decides nothing either; the whole hub keeps at most 256 live, as many as the answer that hands them to a device names.
 6. **A promise ends.**
    A central build counts from its placement until the device measured after it first sampled the build's VM, both by the device's own clock.
    The build of a VM image counts with its cores, like its RAM, until a heartbeat after its VM started.

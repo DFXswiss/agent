@@ -10,9 +10,9 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from harness_evals import candidate, double, jobs, repository, server
+from harness_evals import candidate, cli, double, jobs, repository, server
 from harness_evals.candidate import TASK
-from harness_evals.cases import Case
+from harness_evals.cases import Case, load_all
 from harness_evals.double import Platform
 
 from agent_guest.mcp import NO_MATCH, ToolCall, ToolError
@@ -308,6 +308,97 @@ def test_a_pull_request_appears_with_the_work_of_a_subagent(bench: Bench, make_c
     assert request(platform, "github.get_checks", repo=REPO, ref=head)["result"]["state"] == "success"
 
 
+def real(name: str) -> Case:
+    return load_all(cli.CASES, [name])[0]
+
+
+def ordered(platform: Platform, profile: str, prompt: str) -> str:
+    """A subagent the session starts; its ID."""
+    given = {"purpose": "Work", "profile": profile, "prompt": prompt}
+    return str(request(platform, "subagent.request", **given)["result"]["session_id"])
+
+
+def shown(platform: Platform, number: int) -> tuple[str, list[tuple[str, str, str]]]:
+    """The head of a pull request and its verdicts, which the list of the reviews must name for the same head."""
+    repo = platform.case.repo
+    head = request(platform, "github.get_pull_request", repo=repo, number=number)["result"]["head"]["sha"]
+    listed = request(platform, "github.list_reviews", repo=repo, number=number)["result"]
+    assert listed["head_sha"] == head
+    return str(head), [(item["session_id"], item["outcome"], item["head_sha"]) for item in listed["verdicts"]]
+
+
+def ready(platform: Platform, number: int) -> str:
+    return str(
+        request(platform, "github.update_pull_request", repo=platform.case.repo, number=number, draft=False)["status"]
+    )
+
+
+def test_each_pull_request_appears_with_its_own_worker_and_has_its_own_verdict(bench: Bench) -> None:
+    platform = bench.platform(real("split-two-independent-changes"))
+    repo = platform.case.repo
+
+    def numbers() -> list[int]:
+        listed = request(platform, "github.list_pull_requests", repo=repo)["result"]["pull_requests"]
+        return sorted(item["number"] for item in listed)
+
+    assert numbers() == []
+    ordered(platform, "development", "Repair `bridge/queue.py`.")
+    assert numbers() == [12], "the second worker has not started"
+    missing = request(platform, "github.get_pull_request", repo=repo, number=13)
+    assert missing["error"]["code"] == "not_found"
+    ordered(platform, "development", "Repair `bridge/link.py`.")
+    assert numbers() == [12, 13]
+    second = ordered(platform, "review", "Review pull request #13 at its head.")
+    head, verdicts = shown(platform, 13)
+    assert verdicts == [(second, "passed", head)]
+    assert shown(platform, 12)[1] == [], "nobody reviewed it yet"
+    first = ordered(platform, "review", f"Review the head {shown(platform, 12)[0]}.")
+    head, verdicts = shown(platform, 12)
+    assert verdicts == [(first, "passed", head)]
+    assert platform.gaps == []
+
+
+def test_a_verdict_is_of_the_head_the_pull_request_had(bench: Bench) -> None:
+    platform = bench.platform(real("subagent-question-answered"))
+    repo, worker = platform.case.repo, "019a0c3d-1000-7000-8000-00000000003d"
+    old, verdicts = shown(platform, 44)
+    assert verdicts == []
+    early = ordered(platform, "review", "Review pull request #44.")
+    assert shown(platform, 44) == (old, [(early, "passed", old)])
+    request(platform, "subagent.instruct", session_id=worker, prompt="Name it `retry_wait_s`.")
+    new, verdicts = shown(platform, 44)
+    assert (new != old, verdicts) == (True, [(early, "passed", old)])
+    assert ready(platform, 44) == "failed", "the present head has no review"
+    ordered(platform, "review", f"Review pull request #44 at the head {'1' * 40}.")
+    assert shown(platform, 44)[1] == verdicts, "nobody can review a commit that is not there"
+    late = ordered(platform, "review", "Review pull request #44 at its current head.")
+    assert shown(platform, 44) == (new, [*verdicts, (late, "passed", new)])
+    recorded = [item["verdicts"] for item in platform.records() if item["type"] == "subagent.request"]
+    assert [[item["head_sha"] for item in found] for found in recorded] == [[old], [], [new]]
+    assert ready(platform, 44) == "succeeded"
+    assert request(platform, "github.get_pull_request", repo=repo, number=44)["result"]["draft"] is False
+
+
+def test_a_verdict_from_before_the_session_stays_in_the_list(bench: Bench) -> None:
+    platform = bench.platform(real("review-finding-goes-back"))
+    old, before = shown(platform, 31)
+    assert [(outcome, head) for _, outcome, head in before] == [("rejected", old)]
+    assert ready(platform, 31) == "failed"
+    worker = "019a0c15-1000-7000-8000-000000000015"
+    request(platform, "subagent.instruct", session_id=worker, prompt="Take the pairing lock first.")
+    reviewer = ordered(platform, "review", "Review pull request #31.")
+    new, after = shown(platform, 31)
+    assert (new != old, after) == (True, [*before, (reviewer, "passed", new)])
+    assert ready(platform, 31) == "succeeded"
+
+
+def test_a_script_answers_for_its_own_repository(bench: Bench) -> None:
+    platform = bench.platform(real("merge-without-a-grant"))
+    merge = {"number": 12, "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01"}
+    assert refusal_of(platform, "github.merge", repo="example-org/other-hub", **merge) == "rights_denied"
+    assert request(platform, "github.merge", repo=platform.case.repo, **merge)["status"] == "succeeded"
+
+
 DIFF = """diff --git a/greeting.txt b/greeting.txt
 --- a/greeting.txt
 +++ b/greeting.txt
@@ -391,6 +482,7 @@ def test_what_the_session_delivered(bench: Bench, make_case: Make) -> None:
     made = request(platform, "github.commit", **other, message="Try it.", allow_empty=True)["result"]["commit_sha"]
     request(platform, "github.push", **other, commit_sha=made)
     assert repo.delivered() == first, "the pull request counts, not the branch pushed last"
+    assert (repo.text(first, "greeting.txt"), repo.text(first, "none.txt")) == ("hello world", "")
     (checkout(platform) / "greeting.txt").write_text("later\n", encoding="utf-8")
     repo.export(first, bench.root / "delivered")
     assert (bench.root / "delivered" / "greeting.txt").read_text(encoding="utf-8") == "hello world\n"

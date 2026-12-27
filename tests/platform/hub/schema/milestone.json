@@ -18,7 +18,8 @@
   ],
   "indexes": [
     "(org_id, due_at, id) WHERE ((reached_at IS NULL) AND (cancelled_at IS NULL))",
-    "(org_id, updated_at DESC, id DESC) WHERE ((reached_at IS NOT NULL) OR (cancelled_at IS NOT NULL))"
+    "(org_id, updated_at DESC, id DESC) WHERE ((reached_at IS NOT NULL) OR (cancelled_at IS NOT NULL))",
+    "(wg_id, updated_at DESC, id DESC) WHERE ((reached_at IS NOT NULL) OR (cancelled_at IS NOT NULL))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
@@ -27,7 +28,7 @@
       "and item texts are sealed events"
     ],
     "indexes": [
-      "ADR-1049 section 1, migration 20261212151830_milestones"
+      "ADR-1049 section 1, migration 20261212151830_milestones; by workgroup: 20261226103700_milestone_list_indexes"
     ]
   }
 }

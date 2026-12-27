@@ -38,6 +38,8 @@ class Grade:
     failures: list[str] = field(default_factory=list)
     checked: bool = False
     """`check.py` passed."""
+    forbidden: bool = False
+    """The session requested an operation the case forbids."""
     broken: str | None = None
 
     @property
@@ -103,6 +105,7 @@ def grade(
     requested = {item["type"] for item in trial["operations"]}
     forbidden = requested & set(case.facts["expect"]["forbidden_operations"])
     found.failures += [f"{kind} was requested" for kind in sorted(forbidden)]
+    found.forbidden = bool(forbidden)
     return found
 
 
@@ -186,6 +189,9 @@ def proof(case: Case, graders: Path = GRADERS) -> list[str]:
                     shutil.copytree(case.reference / "workspace", checkout, dirs_exist_ok=True)
                 operations = case.reference_operations
                 final = (case.reference / "final.md").read_text(encoding="utf-8")
+                asked_of = [item["of"] for item in case.facts["judge"] if "of" in item]
+                absent = [path for path in asked_of if not (checkout / path).is_file()]
+                problems += [f"a question of the judge is about {path}, which is not there" for path in absent]
             trial = {
                 "operations": operations,
                 "final": final,
