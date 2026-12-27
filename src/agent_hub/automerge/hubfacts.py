@@ -138,7 +138,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -159,6 +159,7 @@ from agent_hub.automerge import (
     review_columns,
     selfmerge,
     standing,
+    unchanged,
     visual_carry,
 )
 from agent_hub.automerge.conditions import Conditions, Facts
@@ -406,6 +407,22 @@ HELD: contextvars.ContextVar[heldchecks.Head | mirrored.Mirrored | None] = conte
 )
 """The pull request whose facts this context builds as GitHub's deliveries hold it (`mirrored`), or the checks of a
 draft alone (`heldchecks`) where they do not prove the rest; None: every list is read from GitHub."""
+
+
+FAULTS: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("hubfacts_faults", default=None)
+"""The failures other than `not_found` the reads of the build in this context met, None outside one: a rule may turn one
+into a failing value, so such facts are built again (`_remember`)."""
+
+
+async def _heard(answer: Awaitable[Any]) -> Any:
+    """`answer`, its failure noted in `FAULTS`."""
+    try:
+        return await answer
+    except GitHubAppError as error:
+        faults = FAULTS.get()
+        if faults is not None and error.code != "not_found":
+            faults.append(error.code)
+        raise
 
 
 class AppRead:
@@ -756,7 +773,7 @@ class AppRead:
         `keep` false, so no file content stays beyond its caller (E-67); every other answer that carries code is kept
         by no client's ETag cache either (`github_app.carries_code`), only for this pass."""
         _note(Ask("one", path, _asked(params)))
-        return (await self._rest(path, params, keep=BLOBS not in path)).data
+        return (await _heard(self._rest(path, params, keep=BLOBS not in path))).data
 
     async def again(self, path: str) -> Any:
         """One answer asked of GitHub now and kept as the newest one (`warm`: GitHub had not computed all of it)."""
@@ -770,6 +787,18 @@ class AppRead:
         kept = self.memo.get(("one", path, ()))
         return None if kept is None or isinstance(kept[1], GitHubAppError) else copy.deepcopy(kept[1].data)
 
+    def asked_at(self, path: str) -> datetime | None:
+        """When the kept answer of `path` was asked, None without one."""
+        kept = self.memo.get(("one", path, ()))
+        return None if kept is None else kept[0]
+
+    def for_good(self, path: str) -> bool:
+        """Whether an answer of `path` is kept in `SETTLED`."""
+        with _SETTLED_LOCK:
+            return self.settled_cache is not None and any(
+                key[0] in (f"one:{path}", f"list:{path}") for key in self.settled_cache
+            )
+
     async def fresh(self, path: str, params: Params | None = None) -> Any:
         """One answer asked of GitHub whatever was read before (the build's check for a moved head). Whether the head of
         the pull request this context builds moved, the deliveries say (`Mirrored.still`): then the build's own answer
@@ -780,7 +809,7 @@ class AppRead:
             if known is not None and held.still():
                 self.held += 1
                 return known
-        return (await self._ask(path, params, keep=BLOBS not in path)).data
+        return (await _heard(self._ask(path, params, keep=BLOBS not in path))).data
 
     async def items(
         self, path: str, *, key: str | None = None, params: Params | None = None, max_pages: int = 10
@@ -799,7 +828,7 @@ class AppRead:
 
         return cast(
             list[Any],
-            await self._kept(("list", path, query), lambda: self._pull_files(path, max_pages, ask)),
+            await _heard(self._kept(("list", path, query), lambda: self._pull_files(path, max_pages, ask))),
         )
 
     async def _pages(self, path: str, key: str | None, params: Params | None, max_pages: int) -> list[Any]:
@@ -2062,11 +2091,12 @@ only a build or two when each takes long (`PASS_S`)."""
 
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
-    (`SETTLED`, `standing.STANDING`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process
+    (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process
     starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     standing.STANDING.clear()
+    unchanged.UNCHANGED.clear()
     _SEEN.clear()
     _LOOKED.clear()
     _RENEW_TURN.clear()
@@ -2142,6 +2172,8 @@ class _Pass:
     flying: int = 0
     most: int = 0
     began: float = 0.0
+    renewed: int = 0
+    """Those of `kept` whose inputs did not change, so no build ran (`_renew`)."""
     missing: list[tuple[UUID, int]] = field(default_factory=list)
     """The pull requests whose build failed or kept facts nothing can be decided on (`_unread`): built once more
     (`agent_hub.pulls.told.again`), since no event would do it."""
@@ -2193,7 +2225,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                 state.most = max(state.most, state.flying)
                 try:
                     job = await _mirror(context, job)
-                    await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                    if not _renew(context, state, job):
+                        await _build_one(context, read, org_of, state, job, records=review_columns.records())
                 finally:
                     state.flying -= 1
             except Exception as error:  # kept to end the other builds, raised once every builder ended
@@ -2208,8 +2241,9 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         hubdecide.decide_finished(context.pool, context.clock, pulls=state.finished)
     if state.kept:
         LOG.info(
-            "pulls.facts built=%d urgent=%s slow=%s at_once=%d requests=%d settled=%d held=%d seconds=%.1f",
+            "pulls.facts built=%d renewed=%d urgent=%s slow=%s at_once=%d requests=%d settled=%d held=%d seconds=%.1f",
             state.kept,
+            state.renewed,
             urgent,
             held_back,
             state.most,
@@ -2341,6 +2375,100 @@ def _unread(built: Built) -> bool:
     return facts.get("draft") is True and "unavailable" in (facts.get("draft_hold"), state)
 
 
+def _inputs(context: Any, job: _Job) -> str:
+    """What a build takes from the hub's own tables and switches, beside the pull request itself (`_build_one`)."""
+    switches = context.config.features
+    on = switches is not None and (switches.enabled(FINDING_CLASSES), merge_inputs.enabled(switches))
+    pull = job.pull
+    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, review_columns.records()))
+
+
+def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
+    """The branches with their tips a read of the build stands on, none for one that stands on another input of
+    `unchanged`; None for a read nothing there answers for."""
+    held, query = cast(mirrored.Mirrored, job.held), _query(dict(ask.params))
+    path, root = ask.path, f"/repos/{held.repo}"
+    if _ANNOTATIONS_RE.fullmatch(path) is not None:  # an empty list may still grow
+        return {} if read.for_good(path) else None
+    of_pull = (f"{root}/pulls/{held.number}", f"{root}/pulls/{held.number}/files", f"{root}/activity")
+    of_repo = (root, f"{root}/rules/branches/{base}")
+    if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
+        return {}
+    if _CONTENTS_RE.fullmatch(path) is not None:
+        ref = dict(query).get("ref", "")
+        return {ref: job.tips[ref]} if ref in job.tips else None
+    return None if held.answer(path, query, merge) is None else {}
+
+
+def _seen(
+    context: Any, read: AppRead, job: _Job, built: Built, asks: Collection[Ask], *, finished: bool
+) -> unchanged.Seen | None:
+    """What the finished build was built from (`unchanged`), None where that module's docstring does not let a later
+    due time rely on it."""
+    held, base, path = job.held, built.base_ref, f"/repos/{job.pull.full_name}/pulls/{job.pull.number}"
+    asked_at, pull = read.asked_at(path), _obj(read.known(path))
+    changed, mergeable, tip = _time(pull.get("updated_at")), pull.get("mergeable"), job.tips.get(base)
+    if not isinstance(held, mirrored.Mirrored) or not held.whole or tip is None or asked_at is None:
+        return None
+    if changed is None or changed < held.as_of or built.head_sha != held.sha or pull.get("draft") is not held.draft:
+        return None
+    final = held.draft or pull.get("mergeable_state") in unchanged.FINAL
+    settled = standing.STANDING.settled(held.repo, base, tip, asked_at)
+    if not isinstance(mergeable, bool) or not final or not settled or built.facts.get("head_at") == _ms(job.at):
+        return None
+    merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
+    tips = {base: tip}
+    for ask in asks:
+        found = _covers(read, ask, job, base, merge)
+        if found is None:
+            return None
+        tips.update(found)
+    merged, stood = unchanged.merged_of(held, merge), standing.STANDING.stood(held.repo, base, job.at)
+    if (merge is not None and merged is None) or not stood:
+        return None
+    return unchanged.Seen(
+        _inputs(context, job), held.digest, held.sha, merge, merged, mergeable, tuple(sorted(tips.items())), base,
+        stood, built_at=job.at, whole_at=job.at, finished=finished,
+    )  # fmt: skip
+
+
+def _remember(
+    context: Any, read: AppRead, job: _Job, built: Built | None, asks: Collection[Ask], *, finished: bool
+) -> None:
+    """Remember what the kept build was built from, or that nothing is known of it (`unchanged`); `built` None for one
+    that failed or in which a read did."""
+    seen = None
+    if built is not None and not _unread(built):
+        seen = _seen(context, read, job, built, asks, finished=finished)
+    unchanged.UNCHANGED.keep((job.pull.repo_id, job.pull.number), seen)
+
+
+def _renew(context: Any, state: _Pass, job: _Job) -> bool:
+    """Keep the facts of a pull request whose build would read exactly what the last one read, with the time of now and
+    without a request (`unchanged`); False when it must be built."""
+    from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
+    from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
+
+    pull, key = job.pull, (job.pull.repo_id, job.pull.number)
+    seen = unchanged.UNCHANGED.of(key)
+    if seen is None or not isinstance(job.held, mirrored.Mirrored):
+        return False
+    if not seen.same(_inputs(context, job), job.held, job.tips, job.at):
+        return False
+    with transaction(context.pool) as connection:
+        if not unchanged.renew(connection, key, seen, job.at, pull.source_read_at):
+            return False
+        waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
+    unchanged.UNCHANGED.renewed(key, seen, job.at)
+    if waited:
+        wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
+    state.kept += 1
+    state.renewed += 1
+    if seen.finished:
+        state.finished.append(key)
+    return True
+
+
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
                      records: bool) -> None:  # fmt: skip
     """Build, keep and count the facts of one taken pull request (`build_due`)."""
@@ -2355,7 +2483,8 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     built: Built | None = None
     failure: str | None = None
     asks: dict[Ask, None] = {}
-    noted, holding, known = ASKS.set(asks), HELD.set(job.held), TIPS.set(job.tips)
+    faults: list[str] = []
+    noted, holding, known, heard = ASKS.set(asks), HELD.set(job.held), TIPS.set(job.tips), FAULTS.set(faults)
     try:
         built = await build(
             read,
@@ -2383,6 +2512,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     except Moved:
         failure = "moved"
     finally:
+        FAULTS.reset(heard)
         TIPS.reset(known)
         HELD.reset(holding)
         ASKS.reset(noted)
@@ -2393,12 +2523,14 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         if not keep(connection, job.org_id, pull, job.at, built=built, failure=failure):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
+    finished = built is not None and hubdecide.finished_of(built, records=records)
+    _remember(context, read, job, None if faults else built, asks, finished=finished)
     if built is None or _unread(built):
         state.missing.append((pull.repo_id, pull.number))
     if waited:
         wake(requests.EXECUTE_JOB)  # a live merge request waited for these facts
     state.kept += 1
-    if built is not None and hubdecide.finished_of(built, records=records):
+    if finished:
         state.finished.append((pull.repo_id, pull.number))
 
 
@@ -2471,6 +2603,16 @@ async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) ->
             return None
 
 
+async def _warm(read: AppRead, job: _Job) -> None:
+    """`warm` with what the hub's own rows answer of the pull request."""
+    holding, tips = HELD.set(job.held), TIPS.set(job.tips)
+    try:
+        await warm(read, job.pull.full_name, job.pull.number)
+    finally:
+        TIPS.reset(tips)
+        HELD.reset(holding)
+
+
 async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -> int:
     """Build at once the facts a merge waits for (the job `pulls.ready`, ADR-2939): the due pull requests of the ranks
     up to `READY_RANK`, the ones an event named first (`agent_hub.pulls.told`), `CONCURRENT` beside each other - one
@@ -2493,15 +2635,11 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
         state.now_at.add(key)
         _IN_LANE.add(key)
         try:
-            job = await _mirror(context, job)
-            holding, tips = HELD.set(job.held), TIPS.set(job.tips)
-            try:
-                await warm(read, job.pull.full_name, job.pull.number)
-            finally:
-                TIPS.reset(tips)
-                HELD.reset(holding)
             before = state.kept
-            await _build_one(context, read, org_of, state, job, records=review_columns.records())
+            job = await _mirror(context, job)
+            if not _renew(context, state, job):
+                await _warm(read, job)
+                await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
             if key in state.missing:
                 state.missing.remove(key)
@@ -2530,8 +2668,8 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) 
     await asyncio.gather(*(builder(index == 0) for index in range(1 if held_back else CONCURRENT)))
     if state.kept:
         LOG.info(
-            "pulls.ready built=%d at_once=%d requests=%d seconds=%.1f",
-            state.kept, state.most, asked, _monotonic() - state.began,
+            "pulls.ready built=%d renewed=%d at_once=%d requests=%d seconds=%.1f",
+            state.kept, state.renewed, state.most, asked, _monotonic() - state.began,
         )  # fmt: skip
     if state.stop is not None:
         raise state.stop

@@ -1,0 +1,335 @@
+"""A due pull request whose inputs did not change keeps its facts without a build and without a request
+(`agent_hub.automerge.unchanged`, ADR-2939 "Requests of a build"), and every change of an input builds again.
+
+The scene is the one of `test_mirrored`: one state of GitHub as the answers of its double and as the deliveries of the
+webhook, with the reader's rows. `Lane` runs the real passes of builds (`hubfacts.build_due`, `build_told`)."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from datetime import datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_hub.automerge import hubdecide, hubfacts, standing, unchanged
+from agent_hub.merging import requests
+from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.pulls.told import TOLD
+from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
+from tests.platform.hub.automerge.test_hubfacts_requests import (
+    BASE,
+    HEAD,
+    NUMBER,
+    PULL,
+    REPO,
+    STORED,
+    Desk,
+    GitHub,
+    stored,
+)
+from tests.platform.hub.automerge.test_mirrored import (
+    AUTHOR,
+    HUMAN,
+    MERGE,
+    PERSON,
+    STATES,
+    Scene,
+    State,
+    at,
+    failed,
+    listed,
+)
+from tests.platform.hub.ghmirror import test_checks as checks
+
+__all__ = ["stored"]
+NEXT = "b" * 40
+
+
+@pytest.fixture(autouse=True)
+def fresh_memory() -> None:
+    TOLD.clear()
+    hubfacts.reset()
+
+
+class Lane:
+    """The builds of a pull request that is due again and again."""
+
+    def __init__(self, scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.scene, self.stored, self.github = scene, scene.stored, GitHub(scene.state.world())
+        self.decided: list[Any] = []
+        monkeypatch.setattr(hubdecide, "decide_finished", lambda *_, pulls, **_named: self.decided.append(pulls))
+        for name in ("develop", "main"):
+            self.branch(name, BASE)
+
+    def branch(self, name: str, tip: str) -> None:
+        self.scene.execute(
+            "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, pushed_sha, read_at, ci,"
+            " ci_counts) VALUES (gen_random_uuid(), %s, %s, %s, now(), %s, %s, now(), 'none', '{}')"
+            " ON CONFLICT (repo_id, name) DO UPDATE SET head_sha = EXCLUDED.head_sha, pushed_sha = EXCLUDED.pushed_sha",
+            self.stored.desk.org, str(self.stored.repo), name, tip, tip,
+        )  # fmt: skip
+
+    def due(self, seconds: float = 60) -> None:
+        """Time passes, both witnesses look again, and the reader's row changes."""
+        self.scene.clock.advance(seconds)
+        self.scene.healthy()
+        self.stored.reconciled(self.scene.clock())
+        self.changed()
+
+    def changed(self) -> None:
+        self.scene.reader(changed_at=self.scene.clock(), read_at=self.scene.clock())
+
+    def build(self, *, told: bool = False) -> int:
+        """One pass that keeps the facts once; every request it sent, the free ones included."""
+        before, org = self.github.asked, {self.stored.repo: self.stored.desk.org}
+        run: Any = hubfacts.build_told if told else hubfacts.build_due
+        assert asyncio.run(run(self.stored.context, self.github, org)) == 1, self.kept()[3]
+        return self.github.asked - before
+
+    def kept(self) -> tuple[Any, datetime, datetime, str | None]:
+        [row] = self.stored.desk.rows("SELECT facts, built_at, source_read_at, failure FROM hub.core_pull_facts")
+        return row[0], row[1], row[2], row[3]
+
+    def ready(self, *, told: bool = False) -> int:
+        """The first builds, until one is remembered: the first asks before the base's tip settled."""
+        self.due()
+        self.build(told=told)
+        self.due()
+        return self.build(told=told)
+
+
+@pytest.fixture
+def lane(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Lane:
+    return Lane(Scene(stored, monkeypatch, STATES["reviewed"]), monkeypatch)
+
+
+def test_a_build_whose_inputs_did_not_change_asks_nothing(lane: Lane) -> None:
+    lane.ready()
+    facts, built, _read, _failure = lane.kept()
+    decided = len(lane.decided)
+    for _ in range(3):
+        lane.due()
+        assert lane.build() == 0
+        again, now, read, failure = lane.kept()
+        assert (again, failure) == (facts, None)
+        assert built < now == read == lane.scene.clock()
+        built = now
+    assert len(lane.decided) == decided + 3  # its links are decided as after a build
+
+
+def test_the_job_of_the_events_renews_the_same_way(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane.scene.reader(review1_on_head=True, review1_result="no_defect")
+    lane.ready(told=True)
+    woken: list[str] = []
+    monkeypatch.setattr(requests, "facts_kept", lambda *_: True)
+    monkeypatch.setattr(hubfacts, "wake", woken.append)
+    lane.due()
+    TOLD.tell([(lane.stored.repo, NUMBER)])
+    assert lane.build(told=True) == 0
+    assert woken == [requests.EXECUTE_JOB]  # a live merge request waited for these facts
+    assert TOLD.known() == {}
+    assert lane.decided[-1] == [(lane.stored.repo, NUMBER)]
+
+
+def comment(lane: Lane) -> None:
+    more = {**HUMAN, "id": 90, "created_at": at(5), "updated_at": at(5)}
+    issue = {"number": NUMBER, "state": "open", "pull_request": {"url": "https://example.invalid"}}
+    lane.stored.deliver(("issue_comment", {"action": "created", "issue": issue, "comment": more}))
+    lane.scene.reader(comments=3)
+
+
+def label(lane: Lane) -> None:
+    item = {**lane.scene.state.item(), "labels": [{"id": 4, "name": "ci", "color": "ededed"}], "updated_at": at(6)}
+    lane.github.world.answers[PULL] = item
+    lane.stored.deliver(
+        ("pull_request", {"action": "edited", "number": NUMBER, "pull_request": item, "sender": AUTHOR})
+    )
+
+
+def red(lane: Lane) -> None:
+    lane.stored.deliver(("check_run", failed("test", 2)))
+    lane.scene.reader(ci="failure", ci_counts='{"success": 1, "failure": 1}')
+
+
+CHANGES: dict[str, Callable[[Lane], object]] = {
+    "a comment": comment,
+    "a label": label,
+    "a check": red,
+    "a check of the merge commit": lambda lane: lane.stored.deliver(("check_run", failed("test", 9, sha=MERGE))),
+    "a push to the base": lambda lane: lane.branch("develop", NEXT),
+    "a push to the default branch": lambda lane: lane.branch("main", NEXT),
+    "a rule": lambda _lane: standing.said("repository_ruleset", b"{}"),
+    "a conflict": lambda lane: lane.scene.reader(mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True),
+    "the rules' time": lambda lane: lane.due(standing.STANDS_S),
+    "another build": lambda lane: lane.scene.execute(
+        "UPDATE hub.core_pull_facts SET built_at = built_at - '1 s'::interval"
+    ),
+}
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_every_change_of_an_input_builds_again(lane: Lane, name: str) -> None:
+    lane.ready()
+    lane.due()
+    assert lane.build() == 0
+    CHANGES[name](lane)
+    lane.due()
+    assert lane.build() > 0
+
+
+def test_a_check_that_starts_to_run_builds_nothing(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = Lane(Scene(stored, monkeypatch, STATES["running"]), monkeypatch)
+    stored.deliver(("check_run", checks.run(2, "queued", 2, name="test")))
+    lane.scene.reader(ci="pending", ci_counts='{"pending": 2}')
+    lane.ready()
+    stored.deliver(("check_run", checks.run(2, "in_progress", 3, name="test")))
+    lane.due()
+    assert lane.build() == 0
+
+
+def test_a_whole_build_runs_at_least_every_hour(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane.ready()
+    monkeypatch.setattr(unchanged, "WHOLE_S", 90)
+    lane.due()
+    assert lane.build() == 0
+    lane.due()
+    assert lane.build() > 0
+
+
+def test_a_check_of_the_merge_commit_the_mirror_loses_builds_again(lane: Lane) -> None:
+    lane.ready()
+    held = lane.scene.held()
+    seen = unchanged.UNCHANGED.of((lane.stored.repo, NUMBER))
+    assert seen is not None
+    assert unchanged.merged_of(held, None) is None
+    held.merges[MERGE] = None
+    tips = {"develop": BASE, "main": BASE}
+    assert not seen.same(seen.inputs, held, tips, lane.scene.clock())
+
+
+# ------------------------------------------------------------------------------------------------ never remembered
+
+
+def odd(**pull: Any) -> Callable[[Lane], object]:
+    return lambda lane: lane.github.world.answers[PULL].update(pull)
+
+
+def broken(lane: Lane) -> None:
+    lane.github.world.answers[f"/repos/{REPO}/rules/branches/develop"] = parity.Broken()
+
+
+UNSURE: dict[str, Callable[[Lane], object]] = {
+    "a blocked merge": odd(mergeable_state="blocked"),
+    "an older answer": odd(updated_at=at(1)),
+    "an answer without a time": odd(updated_at=None),
+    "an unlisted base": lambda lane: lane.scene.execute(
+        "UPDATE hub.core_branch SET unlisted_at = now() WHERE name = 'develop'"
+    ),
+    "an unlisted default branch": lambda lane: lane.scene.execute(
+        "UPDATE hub.core_branch SET unlisted_at = now() WHERE name = 'main'"
+    ),
+    "no push named": lambda lane: lane.github.world.lists.update({f"/repos/{REPO}/activity": []}),
+    "a list the mirror cannot say": lambda lane: lane.scene.reader(comments=9),
+    "a merge commit the mirror cannot say": lambda lane: lane.stored.deliver(
+        ("check_run", failed("test", 9, sha=MERGE, suite=777, app=(15368, "github-actions")))
+    ),
+    "a read that failed": broken,
+}
+
+
+@pytest.mark.parametrize("name", UNSURE)
+def test_a_build_that_is_not_sure_is_never_remembered(lane: Lane, name: str) -> None:
+    UNSURE[name](lane)
+    lane.ready()
+    assert unchanged.UNCHANGED.of((lane.stored.repo, NUMBER)) is None
+    lane.due()
+    assert lane.build() > 0
+
+
+def test_an_approver_s_permission_is_asked_by_every_build(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane = Lane(Scene(stored, monkeypatch, State(reviews=listed([(1, PERSON, "APPROVED", HEAD)]))), monkeypatch)
+    lane.github.world.answers[f"/repos/{REPO}/collaborators/person/permission"] = {"permission": "write"}
+    lane.ready()
+    assert unchanged.UNCHANGED.of((stored.repo, NUMBER)) is None
+
+
+def test_annotations_count_only_once_github_gave_them(lane: Lane) -> None:
+    read = hubfacts.AppRead(lane.github, lane.scene.clock, settled=hubfacts.SETTLED)  # type: ignore[arg-type]
+    path = f"/repos/{STORED}/check-runs/1/annotations"
+    job: Any = SimpleNamespace(held=lane.scene.held(), tips={})
+    ask = hubfacts.Ask("list", path)
+    assert hubfacts._covers(read, ask, job, "develop", MERGE) is None
+    read._settle("list", path, (), [{"message": "x"}], link="", now=lane.scene.clock())
+    assert hubfacts._covers(read, ask, job, "develop", MERGE) == {}
+
+
+def test_a_failed_build_forgets_the_one_before(lane: Lane) -> None:
+    lane.ready()
+    key = (lane.stored.repo, NUMBER)
+    assert unchanged.UNCHANGED.of(key) is not None
+    lane.github.world.answers[PULL] = GitHubAppError("unavailable", 502)
+    lane.scene.reader(draft=False)
+    label_free = lane.github.world.answers[PULL]
+    comment(lane)
+    lane.due()
+    lane.build()
+    assert lane.kept()[3] == label_free.code
+    assert unchanged.UNCHANGED.of(key) is None
+
+
+def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    lane.ready()
+    seen = unchanged.UNCHANGED.of((lane.stored.repo, NUMBER))
+    monkeypatch.setattr(unchanged, "SEEN_MAX", 1)
+    memory = unchanged.Unchanged()
+    for number in (1, 2):
+        memory.keep((lane.stored.repo, number), seen)
+    assert list(memory._seen) == [(lane.stored.repo, 2)]
+
+
+# ------------------------------------------------------------------------------------------------ the base of a merge
+
+
+def merged(lane: Lane, sha: str) -> None:
+    lane.scene.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, merge_sha, created_at, updated_at, ended_at) SELECT gen_random_uuid(), r.org_id,"
+        " gen_random_uuid(), r.full_name, 8, 'develop', %s, 'hub', 'auto_merge', 'key-00001', 'merged', %s, %s, %s, %s"
+        " FROM hub.core_repo r WHERE r.id = %s",
+        HEAD, sha, *[lane.scene.clock()] * 3, str(lane.stored.repo),
+    )  # fmt: skip
+
+
+def test_a_merge_of_the_hub_builds_again_before_its_push_arrives(lane: Lane) -> None:
+    lane.ready()
+    merged(lane, NEXT)
+    lane.scene.clock.advance(1)
+    lane.changed()
+    assert lane.build() > 0  # the branch's row still names the commit before the merge
+    lane.branch("develop", NEXT)
+    with lane.stored.desk.hub.pool.connection() as connection:
+        assert standing.tips(connection, lane.stored.repo, lane.scene.clock())["develop"] == NEXT
+
+
+# ------------------------------------------------------------------------------------------------ the requests
+
+MEASURED = {"slices 1 and 2": [14, 1, 1, 1, 1], "slice 3": [14, 1, 0, 0, 0]}
+"""Every request, the free ones included, of five builds a minute apart of which no input changed."""
+
+
+def test_the_requests_of_builds_with_nothing_changed(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    found: dict[str, list[int]] = {}
+    for way in MEASURED:
+        hubfacts.reset()
+        lane.github = GitHub(lane.scene.state.world())
+        with monkeypatch.context() as patch:
+            if way != "slice 3":
+                patch.setattr(hubfacts, "_renew", lambda *_: False)
+            found[way] = []
+            for _ in range(5):
+                lane.due(30)
+                found[way].append(lane.build())
+    assert found == MEASURED

@@ -17,7 +17,9 @@ all of them. `Standing` keeps each answer across the builds of the process for a
 **What proves a tip** (`tips`, one statement by the key of the repository): the newest delivered push of the listed
 branch (`core_branch.pushed_sha`) and the pull reader's own read of the branch (`head_sha`) name the same commit, the
 reader reads the repository without an error and its last completed reconciliation began at most `RECONCILED_S` ago, and
-the hub merges nothing into the branch right now. A repository without a webhook has no `pushed_sha`, a lost push shows
+the hub merges nothing into the branch right now and merged nothing into it since that reconciliation began, less
+`SETTLES_S`, that is not its tip: the push of a merge arrives after the merge, and until then the branch's row names the
+commit before it. A repository without a webhook has no `pushed_sha`, a lost push shows
 as a difference after the next reconciliation: neither has a proven tip.
 
 A read that must see a merge the hub just made (`AppRead.fresh`, the migrations of a base) never comes from here.
@@ -27,6 +29,7 @@ the App client keeps as well. The statement runs in the reader's job, never in a
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -57,20 +60,24 @@ Query = tuple[tuple[str, str], ...]
 Key = tuple[str, Query]
 Tips = Mapping[str, str]
 """The proven tip of each listed branch of one repository, by the branch's name (`tips`)."""
+Stood = frozenset[tuple[Key, str]]
+"""The answers about a repository that stand at one time, each with its hash (`Standing.stood`)."""
 
 _TIPS = (
-    "SELECT b.name, b.head_sha FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id"
-    " AND b.unlisted_at IS NULL WHERE r.id = %(repo)s AND r.reader = 'ok' AND r.read_error IS NULL"
-    " AND r.reconciled_at >= %(since)s AND b.head_sha IS NOT NULL AND b.pushed_sha = b.head_sha"
-    " AND NOT EXISTS (SELECT 1 FROM hub.merge_request m WHERE m.org_id = r.org_id AND m.repo = r.full_name"
-    " AND m.base = b.name AND m.state = 'running')"
+    "WITH r AS (SELECT * FROM hub.core_repo WHERE id = %(repo)s AND reader = 'ok' AND read_error IS NULL"
+    " AND reconciled_at >= %(since)s), m AS MATERIALIZED (SELECT q.base, q.merge_sha FROM r JOIN hub.merge_request q"
+    " ON q.org_id = r.org_id AND q.repo = r.full_name WHERE q.state = 'running'"
+    " OR (q.state = 'merged' AND q.ended_at >= r.reconciled_at - make_interval(secs => %(settles)s)))"
+    " SELECT b.name, b.head_sha FROM r JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
+    " WHERE b.head_sha IS NOT NULL AND b.pushed_sha = b.head_sha"
+    " AND NOT EXISTS (SELECT 1 FROM m WHERE m.base = b.name AND m.merge_sha IS DISTINCT FROM b.head_sha)"
 )
 
 
 def tips(connection: Any, repo_id: UUID, now: datetime) -> dict[str, str]:
     """The proven tips of the repository's listed branches (module docstring); a branch without one is left out."""
     since = now - timedelta(seconds=RECONCILED_S)
-    rows = connection.execute(_TIPS, {"repo": repo_id, "since": since}).fetchall()
+    rows = connection.execute(_TIPS, {"repo": repo_id, "since": since, "settles": SETTLES_S}).fetchall()
     return {str(name): str(sha) for name, sha in rows}
 
 
@@ -149,6 +156,23 @@ class Standing:
                 match = REPOSITORY_RE.fullmatch(key[0].partition(":")[2])
                 if match is not None and (repo is None or match.group(1).lower() == repo.lower()):
                     self._answers.drop(key)
+
+    def stood(self, repo: str, base: str, now: datetime) -> Stood:
+        """The answers about the repository and the rules of its branch `base` that stand now, each hashed: equal
+        while no build would read another one (`agent_hub.automerge.unchanged`). Empty when none stands."""
+        paths = (f"/repos/{repo}", f"/repos/{repo}/rules/branches/{base}")
+        with self._lock:
+            return frozenset(
+                (key, hashlib.sha256(json.dumps(kept[1][0], sort_keys=True, default=str).encode()).hexdigest())
+                for key, kept in self._answers.items()
+                if key[0].partition(":")[2] in paths and now - kept[1][1] < timedelta(seconds=STANDS_S)
+            )
+
+    def settled(self, repo: str, branch: str, tip: str, now: datetime) -> bool:
+        """Whether this process first saw `tip` as the branch's at least `SETTLES_S` ago."""
+        with self._lock:
+            kept, seen = self._first.get((repo.lower(), branch), ("", now))
+        return kept == tip and now - seen >= timedelta(seconds=SETTLES_S)
 
     def clear(self) -> None:
         """Forget everything (a test)."""

@@ -93,10 +93,10 @@ SCENE = (
 waits for it, by their keys."""
 DIGESTS = "SELECT fact_digest, text_digest FROM hub.gh_pull WHERE id = %(pull)s AND owner = %(owner)s"
 ACTED = (
-    "SELECT max(e.seq), max(e.seq) FILTER (WHERE e.action = ANY(%(heads)s)) FROM hub.gh_pull_event e"
-    " WHERE e.pull_id = %(pull)s AND e.owner = %(owner)s"
+    "SELECT max(e.seq) FILTER (WHERE e.action = ANY(%(drafts)s)), max(e.seq) FILTER (WHERE e.action = ANY(%(heads)s))"
+    " FROM hub.gh_pull_event e WHERE e.pull_id = %(pull)s AND e.owner = %(owner)s"
 )
-"""The newest delivered event of the pull request and the newest that named a head."""
+"""The newest delivered event of the pull request that made it a draft or ready, and the newest that named a head."""
 DRAFT_EVENTS = (
     "SELECT e.action, e.at, e.seq, w.body FROM hub.gh_pull_event e JOIN hub.github_delivery_raw w ON w.seq = e.seq"
     " WHERE e.pull_id = %(pull)s AND e.owner = %(owner)s AND e.action = ANY(%(drafts)s) ORDER BY e.at, e.seq"
@@ -154,6 +154,8 @@ class Mirrored:
     """The delivery that named the head last: a head that left the branch and came back has another one."""
     digest: str
     """The mirror's rows of all of this but the merge commit, hashed: equal digests, equal answers."""
+    as_of: datetime
+    """GitHub's time of the newest change of the pull request the mirror's row holds."""
     mergeable: str | None = None
     """What the reader knows of a conflict of exactly this state (`clean`, `conflict`), None while it does not."""
     comments: Listed | None = None
@@ -167,6 +169,11 @@ class Mirrored:
     @property
     def owner(self) -> str:
         return self.repo.partition("/")[0]
+
+    @property
+    def whole(self) -> bool:
+        """Whether the mirror proves every list of the pull request and the checks of its head."""
+        return self.timeline and None not in (self.comments, self.reviews, self.head)
 
     def answer(self, path: str, query: heldchecks.Query, merge: object = None) -> Any:
         """GitHub's answer of `path` and `query`, None for a read these rows do not answer; `merge` the merge commit
@@ -342,14 +349,14 @@ def load(
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
     if held is None or not gapless(connection, hooks, now):
         return None
-    pull_id, held_state, merged, held_draft, held_sha, held_base, _as_of, arrived, open_reason, opened, _body = held
+    pull_id, held_state, merged, held_draft, held_sha, held_base, as_of, arrived, open_reason, opened, _body = held
     late = arrived < updated_at - timedelta(seconds=SLACK_S)
     agree = (held_state, merged, held_draft, held_sha, held_base) == (state, False, draft, sha, base)
     if open_reason or late or not agree:
         return None
     own = {"pull": pull_id, "owner": key[2]}
     digests = connection.execute(DIGESTS, own).fetchone()
-    newest, named = connection.execute(ACTED, {**own, "heads": list(HEADS)}).fetchone()
+    drafted, named = connection.execute(ACTED, {**own, "heads": list(HEADS), "drafts": list(DRAFTS)}).fetchone()
     threads = connection.execute(THREADS, names).fetchone()
     comments = _listed(_page(connection, sessionread.COMMENTS, key, _LAST))
     reviews = _listed(_page(connection, sessionread.REVIEWS, key, _LAST))
@@ -360,10 +367,19 @@ def load(
     none_yet = opened and checks.reasons == ("not_held",) and checks_state == derive.rollup([])[0]
     if none_yet or (checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)):
         head = heldchecks.Head(repo, number, sha, checks, whole=bool(opened))
-    rows = (bytes(digests[0]), bytes(digests[1]), newest, tuple(threads), comments, reviews, checks_digest(checks))
+    rows = (
+        bytes(digests[0]),
+        bytes(digests[1]),
+        drafted,
+        named,
+        tuple(threads),
+        comments,
+        reviews,
+        checks_digest(checks),
+    )
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
-        hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(),
+        hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
         mergeable=row[10] if row[11] else None, comments=comments, head=head, now=now,
     )  # fmt: skip
     return replace(found, reviews=reviews, timeline=True) if opened else found
