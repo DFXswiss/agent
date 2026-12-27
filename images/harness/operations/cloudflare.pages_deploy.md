@@ -7,6 +7,7 @@
   commit hash and its message.
   The device uploads, waits for Cloudflare and answers the deployment ID, its URL, the
   production deployment before it (`previous_deployment_id`, the way back) and a smoke test of the real address.
-  Never
-  deploy with wrangler or a token of your own:
+  A failure that says to check the project's deployments first (a lost answer, a runner that stopped meanwhile) is not
+  retried: check them before you request it again.
+  Never deploy with wrangler or a token of your own:
   `{"type": "cloudflare.pages_deploy", "params": {"project": "example-app-prd", "branch": "main", "commit_hash": "0123456789abcdef0123456789abcdef01234567", "commit_message": "Release 1.2.3.", "dir": "deploy/build", "functions": "deploy/functions"}}`

@@ -753,6 +753,167 @@ describe('the boards of a topic in its settings', () => {
     expect(await opened(t, 0)).toEqual({ ...PROFILE, columns: { [COL_A]: 'Open', [COL_B]: 'Doing' } });
   });
 
+  /** The dialog `item` of the one board, whose profile is `PROFILE` unless `named` is false. */
+  async function dialogOf(t: World, item: 'columns' | 'filters', named = true) {
+    if (named) putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose(`topicconfig.board.${item}`);
+    const dialog = within(await screen.findByTestId(`topicconfig.${item}.dialog`));
+    const click = (id: string, place = 0) => fireEvent.click(dialog.getAllByTestId(id)[place]!);
+    const type = (id: string, value: string, place = 0) =>
+      fireEvent.change(dialog.getAllByTestId(id)[place]!, { target: { value } });
+    return { dialog, click, type };
+  }
+
+  it('moves, adds and removes columns, and names one without a name by its statuses or its place', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    const { dialog, click, type } = await dialogOf(t, 'columns');
+    const order = () => dialog.getAllByTestId('topicconfig.column').map((item) => item.getAttribute('data-column'));
+    const offered = () =>
+      within(dialog.getAllByTestId('topicconfig.status.column')[0]!)
+        .getAllByRole('option')
+        .map((item) => item.textContent);
+    expect(dialog.getAllByTestId('topicconfig.column.up')[0]).toBeDisabled();
+    expect(dialog.getAllByTestId('topicconfig.column.down')[1]).toBeDisabled();
+    click('topicconfig.column.down');
+    expect(order()).toEqual([COL_B, COL_A]);
+    click('topicconfig.column.up', 1);
+    expect(order()).toEqual([COL_A, COL_B]);
+    click('topicconfig.columns.add');
+    expect(order()).toHaveLength(3);
+    expect(offered().slice(0, 2)).toEqual(['No column', 'Open']);
+    expect(offered()[2]).toContain('Begun');
+    // the new column has neither a name nor a status
+    expect(offered()[3]).toBe('Column 3');
+    click('topicconfig.column.remove', 2);
+    click('topicconfig.column.remove');
+    expect(order()).toEqual([COL_B]);
+    expect(dialog.getByTestId('topicconfig.column.remove')).toBeDisabled();
+    // a name longer than the contract takes is no save
+    type('topicconfig.column.name', 'x'.repeat(61));
+    click('topicconfig.columns.save');
+    expect(dialog.getByTestId('topicconfig.columns.problem')).toHaveTextContent('a name of up to 60 characters');
+    expect(dialog.getByTestId('topicconfig.column.name')).toHaveAttribute('aria-invalid', 'true');
+    expect(dialog.getByTestId('topicconfig.column.wip')).not.toHaveAttribute('aria-invalid');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(0);
+  });
+
+  it('sends one request for a form submitted again while it saves, and says stored columns whose names failed', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    const route = `PUT /v1/orgs/${t.org}/boards/${BOARD}`;
+    const store = t.client.routes.get(route)!;
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    t.client.on(route, async (body, target) => {
+      await waiting;
+      return store(body, target);
+    });
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    const { dialog, type } = await dialogOf(t, 'columns');
+    type('topicconfig.column.name', 'Next');
+    const form = dialog.getByTestId('topicconfig.columns.form');
+    fireEvent.submit(form);
+    expect(await dialog.findByTestId('topicconfig.columns.saving')).toBeInTheDocument();
+    fireEvent.submit(form);
+    await act(async () => release());
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent(/names/);
+    expect(t.client.of(route)).toHaveLength(1);
+  });
+
+  it('says a refused save of the columns with its code when the board was not archived', async () => {
+    for (const [detail, archived] of [
+      [{ reason: 'archived' }, true],
+      [{ reason: 'other' }, false],
+      [undefined, false],
+    ] as const) {
+      const t = await world();
+      boards(t, [board()]);
+      t.client.on(`PUT /v1/orgs/${t.org}/boards/${BOARD}`, () => {
+        throw new HubError('conflict', 409, detail);
+      });
+      const { dialog, click, type } = await dialogOf(t, 'columns');
+      type('topicconfig.column.wip', '5');
+      click('topicconfig.columns.save');
+      const code = (await dialog.findByTestId('topicconfig.columns.failed')).getAttribute('data-code');
+      expect([detail, /archived/.test(code ?? '')]).toEqual([detail, archived]);
+      cleanup();
+    }
+  });
+
+  it('says what keeps a quick filter from being saved, and closes without a write when nothing changed', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    const { dialog, click, type } = await dialogOf(t, 'filters');
+    click('topicconfig.filters.add');
+    type('topicconfig.filter.query', 'status = todo', 1);
+    click('topicconfig.filters.save');
+    expect(dialog.getByTestId('topicconfig.filter.problem')).toHaveTextContent('needs a name of up to 60 characters');
+    type('topicconfig.filter.name', 'Open', 1);
+    type('topicconfig.filter.query', 'status = ', 1);
+    click('topicconfig.filters.save');
+    expect(dialog.getByTestId('topicconfig.filter.problem')).toHaveTextContent('cannot be read at character');
+    click('topicconfig.filter.remove', 1);
+    expect(dialog.getAllByTestId('topicconfig.filter')).toHaveLength(1);
+    click('topicconfig.filters.save');
+    await waitFor(() => expect(screen.queryByTestId('topicconfig.filters.dialog')).toBeNull());
+    expect(screen.queryByTestId('topicconfig.boards.notice')).toBeNull();
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('says a board changed meanwhile when its filters and those of another writer are too many together', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    const { dialog, click, type } = await dialogOf(t, 'filters');
+    click('topicconfig.filters.add');
+    type('topicconfig.filter.name', 'Open', 1);
+    type('topicconfig.filter.query', 'status = todo', 1);
+    const others = Array.from({ length: 9 }, (_, index) => ({
+      id: `0190f000-0000-7000-8000-0000000e03${String(index).padStart(2, '0')}`,
+      name: `Other ${index}`,
+      query: 'status = todo',
+      pinned: false,
+    }));
+    putSealed(t.store, t.org, [
+      sealed(t.org, 101, BOARD_KIND, BOARD, { ...PROFILE, quick_filters: [...PROFILE.quick_filters, ...others] }),
+    ]);
+    click('topicconfig.filters.save');
+    expect(await dialog.findByTestId('topicconfig.filters.failed')).toHaveAttribute('data-code', 'version_conflict');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('seals the quick filters once for a form submitted again while it saves, and none for an unnamed board', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    t.client.on('POST /v1/events', async () => {
+      await waiting;
+      return { results: [{ scope_id: t.org, scope_seq: 9001 }] };
+    });
+    const { dialog, click } = await dialogOf(t, 'filters');
+    click('topicconfig.filter.pinned');
+    const form = dialog.getByTestId('topicconfig.filters.form');
+    fireEvent.submit(form);
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    fireEvent.submit(form);
+    await act(async () => release());
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The quick filters are saved.');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    cleanup();
+    const unnamed = await world();
+    boards(unnamed, [board()]);
+    const { dialog: closed } = await dialogOf(unnamed, 'filters', false);
+    fireEvent.submit(closed.getByTestId('topicconfig.filters.form'));
+    expect(closed.queryByTestId('topicconfig.filters.saving')).toBeNull();
+    expect(unnamed.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it('checks a quick filter with the query parser and seals the filters over the newest profile', async () => {
     const t = await world();
     boards(t, [board()]);
