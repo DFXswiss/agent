@@ -1320,6 +1320,7 @@ admission's bound), left the heartbeat with ADR-819: the runner sends no verdict
 The
 signed enrollment body keeps the five former counters, with 0 for `vm_slots_total` and `vm_slots_free`, until every
 runner verifies the form with three (`agent_runner.decisions.UNKNOWN_SLOTS`, `contracts/changes/VM-SLOTS.md` step 2).
+The runner announces `log.capacity` for that, and the hub keeps a certification with three counters out of the platform log until every active device does.
 The live channel announces `log.org_assign` and `vm.choice`
 (`Agent-Features`, ADR-075).
 

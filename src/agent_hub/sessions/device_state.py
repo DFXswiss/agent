@@ -531,7 +531,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     # `vm_class`) and capacity from the row the device state keeps (`agent_hub.device.row`)
     device = cast(device_row.DeviceRow, request.device())
     # ADR-1872: the hub's order of the device's running session VMs for new sessions, in one statement (three while one
-    # of them is under real pressure), only while the device has a session of the hub (no session, no placement)
+    # of them is under real pressure, four with `central_images` on), only while the device has a session
+    # of the hub (no session, no placement)
     order = (
         density.section(request.connection, request.device_id, request.now, device.capacity, device.vm_class)
         if sessions

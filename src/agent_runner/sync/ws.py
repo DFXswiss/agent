@@ -200,6 +200,7 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "log.capacity",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -282,7 +283,9 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
-contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

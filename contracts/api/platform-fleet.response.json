@@ -120,7 +120,7 @@
             "description": "contracts/changes/FEATURE-DIFFERENCE.md: the features by which a platform device differs from the others (rule E-78); null for a device that does not differ or is not compared (an organization's device, one that is not active, one that never connected); absent from an older hub"
           },
           "capacity": {
-            "$ref": "../common.json#/$defs/capacity"
+            "$ref": "../common.json#/$defs/capacity_served"
           },
           "capacity_low": {
             "type": "boolean"

@@ -1327,7 +1327,7 @@
         },
         "vm_slots_total": {
           "$ref": "#/$defs/count",
-          "description": "tolerated in a heartbeat only, as cpu_load_pct (contracts/changes/VM-SLOTS.md, the old form of roll-out step 1): the number of VMs an older runner still computes. The hub accepts and drops it; a device's room is its RAM, CPU and disk. In an enrolment it is part of the signed former form, where it stands together with vm_slots_free or not at all"
+          "description": "tolerated in a heartbeat only, as cpu_load_pct (contracts/changes/VM-SLOTS.md, the old form of roll-out step 1): the number of VMs an older runner still computes. The hub accepts and drops it; a device's room is its RAM, CPU and disk. A signed capacity is capacity_signed, a served one capacity_served"
         },
         "vm_slots_free": {
           "$ref": "#/$defs/count",
@@ -1566,6 +1566,76 @@
           }
         }
       ]
+    },
+    "capacity_signed": {
+      "description": "the capacity inside a signed enrolment and its device_certify (contracts/changes/VM-SLOTS.md): exactly one of two forms, so that every stored entry verifies for ever; one of the two former counters without the other is no form",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "the form of three counters; the hub appends a new certification with it only once every active device announced log.capacity",
+          "properties": {
+            "vm_memory_budget_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_memory_used_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "pool_ready": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "vm_memory_budget_mib",
+            "vm_memory_used_mib",
+            "pool_ready"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "the former form with both slot counters, which a runner still signs (each 0) and nobody reads",
+          "properties": {
+            "vm_memory_budget_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_memory_used_mib": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_slots_total": {
+              "$ref": "#/$defs/count"
+            },
+            "vm_slots_free": {
+              "$ref": "#/$defs/count"
+            },
+            "pool_ready": {
+              "$ref": "#/$defs/count"
+            }
+          },
+          "required": [
+            "vm_memory_budget_mib",
+            "vm_memory_used_mib",
+            "vm_slots_total",
+            "vm_slots_free",
+            "pool_ready"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "capacity_served": {
+      "$ref": "#/$defs/capacity",
+      "description": "the capacity of a device in an API answer: capacity without the counters of VM slots and the two limits an older runner still sends in its heartbeat (contracts/changes/VM-SLOTS.md); the hub drops them",
+      "propertyNames": {
+        "type": "string",
+        "not": {
+          "enum": [
+            "vm_slots_total",
+            "vm_slots_free",
+            "sessions_per_vm",
+            "vms_max"
+          ]
+        }
+      }
     },
     "load_pct": {
       "type": "integer",
@@ -3735,7 +3805,7 @@
           "pattern": "^[a-z0-9_]{1,32}$"
         },
         "capacity": {
-          "$ref": "#/$defs/capacity"
+          "$ref": "#/$defs/capacity_signed"
         }
       },
       "required": [

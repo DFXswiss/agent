@@ -157,6 +157,11 @@ every hint as before.
 `loki.pending` (ADR-1191, ADR-775): the runner takes the answer `pending` of `POST /v1/device/loki/query` and asks again
 (`LOKI_PENDING`); the hub answers it only to such a device, and the request of a device without it waits for the log
 store as before.
+
+`log.capacity` (contracts/changes/VM-SLOTS.md): the runner verifies a `device_certify` of the platform log whose
+capacity has the three counters alone (`LOG_CAPACITY`). The hub refuses to append one while an active device of any
+kind has not announced it (`agent_hub.platform.log`, `409 peer_outdated`): an older runner would stop at that entry
+and miss every later decertification.
 """
 
 from __future__ import annotations
@@ -183,6 +188,8 @@ LOG_SUPPORT = "log.support"
 """The runner verifies the support release (ADR-096): `support_grant`/`support_revoke` and the role `support`."""
 LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
 """The runner verifies `agent_add` and the `agent` member with `alongside: true` (ADR-432)."""
+LOG_CAPACITY = "log.capacity"
+"""The runner verifies a `device_certify` with a capacity of three counters (contracts/changes/VM-SLOTS.md)."""
 LOG_TRUST = "log.trust"
 """The runner verifies `trust` and the consent it gives (ADR-082 section 9.1 as amended)."""
 VM_CHOICE = "vm.choice"
@@ -405,7 +412,12 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM.
+
+Since `log.capacity` (contracts/changes/VM-SLOTS.md) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid
+announcement is 59 tokens and 60 still leaves room for one. The token sorts early and stays; a hub of 56, 52 or 48
+cuts one more token each, `vm.cpus`, `telegram` and `subagent.retry`, only of a fully configured central
+executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

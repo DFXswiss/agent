@@ -922,7 +922,7 @@ Until then key recipients stay as the verified logs say.
 
 Same entry structure with `P‖"platform-log\0"` as signature label; all entries signed by the platform root.
 Types: `root` (seq 0, `pub`), `device_invite` (`invite_id`, `pk_inv`, `expires`), `device_certify`
-(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3),
+(`device`, `pub{kem,sig}`, `invite_id`, `enroll_sig`, `inv_sig` – both over the enrollment text of §3; `capacity` in one of two signed forms, the one of three counters only once every active device announced `log.capacity`, `contracts/changes/VM-SLOTS.md`),
 `device_decertify` (`device`), `role_grant` / `role_revoke` (`subject` user, `role` = `inviter` or – ADR-079 –
 `operator`), `user_invite`
 (`invite_id`, `pk_inv`, `expires`; `pk_inv` since ADR-043; platform user invitation created by the operator CLI `agent-hub platform invite-user`,

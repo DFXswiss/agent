@@ -4038,7 +4038,7 @@
           "type": "boolean"
         },
         "capacity": {
-          "$ref": "../common.json#/$defs/capacity"
+          "$ref": "../common.json#/$defs/capacity_served"
         },
         "capacity_low": {
           "type": "boolean"

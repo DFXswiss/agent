@@ -14,6 +14,7 @@ ADR-2928 already took it out of the decisions; this change takes the figures the
 
 - `common.json#/$defs/capacity`: `vm_slots_total` and `vm_slots_free` are no longer required, and a runner no longer sends them, `sessions_per_vm` or `vms_max` in its heartbeat (`agent_runner.vm.capacity`).
   The hub neither stores nor serves nor reads them.
+  An API answer refers to the new `$defs/capacity_served`, which is `$defs/capacity` without these four keys.
   `pool_ready` stays: it counts the warm VMs that are ready, not a capacity.
 - `common.json#/$defs/capacity_reasons`: the value `slots` (the list is `memory`, `promised`, `queued`, `unreported`).
 - `api/objects.json#/$defs/session_limit` and `session_limit` of every device row of the API (`org-devices`, `workgroup-get`, `workgroup-device-candidates`, `monitoring-overview`, `platform-fleet`).
@@ -30,15 +31,21 @@ A metric sample: an older runner's queue still holds samples with `free_vm_slots
 The key is optional in `outbox/objects.json`, checked and dropped.
 The fixture `outbox/metrics/valid/free-vm-slots-removed` is that form.
 
-The signed enrolment: the body of `POST /v1/devices/enroll` and the entry `device_certify` of the platform log are signed with the capacity in them, and every stored entry must verify for ever.
+The signed enrolment: the body of `POST /v1/device/enroll` and the entry `device_certify` of the platform log are signed with the capacity in them, and every stored entry must verify for ever.
 The verifiers of the hub, the runner and the web accept exactly two forms: the former one with five counters and the new one with three (`vm_memory_budget_mib`, `vm_memory_used_mib`, `pool_ready`).
-A form with one of the two counters is refused (`header_invalid`).
+The schema of both is the new `common.json#/$defs/capacity_signed`.
+A form with only one of the two counters is refused: the enrolment with `request_invalid`, a log entry by every verifier with `header_invalid`.
 A runner still writes the former form, with 0 for both counters (`agent_runner.decisions.UNKNOWN_SLOTS`): an older runner and a web client that is still open refuse the new form, and with it the whole log.
-The hub reads neither counter and stores the capacity without them; the replay of an enrolment compares the request as it was sent.
+The hub reads neither counter and stores the capacity without them, from an enrolment and from a certification alike; the replay of an enrolment compares the request as it was sent.
+
+The guard for mixed versions: a runner of this change announces the feature `log.capacity` (`Agent-Features`).
+`POST /v1/platform/log` refuses a new `device_certify` with three counters (`409 peer_outdated`, `detail.devices`) while an active device, of the platform or of an organization, has not announced it.
+An older runner would stop at the entry and miss every later decertification.
+The former form is appended as before, and entries already stored are never judged again.
 
 Step 2, in later changes:
 
-- Once every runner verifies both forms, a runner writes the new form and `UNKNOWN_SLOTS` goes; the verifiers keep reading the former form.
+- Once every active device announces `log.capacity`, a runner writes the new form and `UNKNOWN_SLOTS` goes; the verifiers keep reading the former form.
   The raise `runner_raises/PR-3088.json` of this change gives such a runner a version of its own, so the device list shows it; the minimum of the hub stays.
 - Once no runner before this change is connected, the four counters leave the hub's accepted set and `free_vm_slots` leaves `outbox/objects.json`; the two fixtures above move to the invalid ones.
 - The columns `free_vm_slots` of `hub.metric_sample` and `free_vm_slots_avg` and `free_vm_slots_max` of `hub.metric_rollup`, with those of their archives, are neither written nor read any more.
@@ -58,7 +65,9 @@ No signed byte of an existing vector changes.
 
 - `ws/device/heartbeat`: every fixture loses the counters; new valid `vm-slots-removed` (the tolerated form).
 - `outbox/metrics`, `outbox/item`: every fixture loses `free_vm_slots`; new valid `free-vm-slots-removed`.
-- `api/device-enroll.request`, `log/platform/device_certify`: new valid `three-counters`; the others keep the former form.
+- `api/device-enroll.request`, `log/platform/device_certify`: new valid `three-counters`, new invalid `capacity-with-vm-slots-total-only` and `capacity-with-vm-slots-free-only`; the others keep the former form.
+- `api/platform-enrollments.response`: new invalid `capacity-with-one-former-counter`.
+- `api/org-devices.response`, `api/platform-fleet.response`, `api/monitoring-overview.response`, `api/workgroup-device-candidates.response`: new invalid `capacity-slots-removed` and `capacity-limits-removed`.
 - `api/org-devices.response`: new invalid `session-limit-removed` and `capacity-reason-slots-removed`; `capacity-figures` names `unreported` for the runner without a report.
 - Every fixture of the five device lists and of the samples loses the figures.
 

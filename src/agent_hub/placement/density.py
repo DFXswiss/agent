@@ -289,8 +289,9 @@ def section(
     connection: Any, device_id: object, now: datetime, capacity: Mapping[str, Any] | None, vm_class: str | None
 ) -> dict[str, Any]:
     """`session_vm_order` of the device state (module docstring): by workgroup, only for workgroups with running VMs of
-    a package with a target on the device; empty without one. The device's room (`room`, two statements more) is read
-    only while a VM is under real pressure and no pool VM is ready: nothing else depends on it."""
+    a package with a target on the device; empty without one. The device's room (`room`: two statements more,
+    three while the switch `central_images` is on) is read only while a VM is under real pressure and no pool VM is
+    ready: nothing else depends on it."""
     vms = facts(connection, device_id, now)
     held = [(vm.cpus, vm.memory_mib) for vm in vms if crowded(vm) not in (None, *MILD)]
     stored = Capacity.of(capacity)
