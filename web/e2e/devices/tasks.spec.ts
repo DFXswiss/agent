@@ -3,6 +3,7 @@
 // an unknown workgroup is "not found".
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { scrollToListEnd } from '../helpers/lists.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -141,11 +142,12 @@ test('loads the next page when the end of the list becomes visible', async ({ pa
   await expect(page.getByTestId('tasks.all')).toBeVisible();
   await expect(rows).toHaveCount(50);
   await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('#56 Task 55');
-  // no infinite scroll (ADR-086 section 1): the next page loads on "Load more"
-  await page.getByTestId('tasks.more').click();
+  // the next page comes by itself at the end of the list, without a control for it
+  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await scrollToListEnd(page.locator('body'), 'tasks.list', 'older');
   await expect(rows).toHaveCount(56);
   await expect(rows.last().getByTestId('tasks.row.title')).toHaveText('#1 Task 0');
-  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.list.older')).toHaveCount(0);
 });
 
 test('a reader of a workgroup sees its tasks but no composer; an unknown workgroup is not found', async ({

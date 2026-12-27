@@ -609,15 +609,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        "Only a person does this, and this tool acts with an identity of its own. A login's check for humans: the user "
-        'clicks into the picture in the web ("Meine Abos"); an agent may only give the automation up (`subscriptions '
-        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its "
-        'page, where the user presses "Bildschirm übernehmen".'
+        "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
+        "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
+        'web ("Meine Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
+        "up."
     ),
     ("invalid_argument", "owner_only"): (
-        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
-        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
-        "own."
+        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
+        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
+        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -697,9 +698,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
         "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password only to the person's own identity, never to an "
-        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
-        "credentials reveal-kas --org <org_id>`)."
+        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
+        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (
         "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
@@ -762,11 +763,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
-        "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
+        "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
+        "dedicated Mac of a session)."
     ),
     ("no_device", "device_offline"): (
         "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
         "list`) and run the command again."
+    ),
+    ("no_device", "device_outdated"): (
+        "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
+        "platform updated the device."
     ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "

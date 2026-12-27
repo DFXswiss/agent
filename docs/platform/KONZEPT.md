@@ -1223,6 +1223,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
   immer; ein delegierter Agentenschlüssel übernimmt nie die Fernsteuerung
   ([ADR-563](adr/563-one-account-model.md) §10.5).
+  **Geändert am 2026-12-27** (Entscheid des Owners: „ich will es so haben wie ich definiert habe“, also „ich will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc“):
+  Der gekoppelte Agent einer Person öffnet ihr den Bildschirm vollständig, verbunden im VNC-Programm ihres Computers; sein Schlüssel hält dafür die Fernsteuerung der Bildschirme seines Nutzers.
+  Der Agent arbeitet selbst in der Sandbox („du sollst ihn auch bedienen, du bist hier zum arbeiten“); eine Prüfung für Menschen beantwortet weiterhin der Mensch, das ist seither eine Regel für den Agenten und keine technische Schranke ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3b).
 
 <a id="e-40"></a>
 
@@ -1927,7 +1930,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   WebAuthn-Zeremonien betreffen die Methode Passkey, nicht eine Art von Konto; ein neuer Hauptorchestrator braucht eine
   frische Bestätigung mit einer Anmeldemethode des Kontos, nie den delegierten Schlüssel allein; das Lösen einer
   Prüfung für Menschen nach [E-39](#e-39)); fasst [E-39](#e-39) als Regel über den handelnden Client (ein delegierter
-  Agentenschlüssel übernimmt nie die Fernsteuerung), nicht über die Art des Kontos; liest „Passkey-Freigabe“ in
+  Agentenschlüssel übernimmt nie die Fernsteuerung; geändert am 2026-12-27, siehe [E-39](#e-39)), nicht über die Art des Kontos; liest „Passkey-Freigabe“ in
   [Idee 34](#k-idee-34) und in [A3](#a-3) als Freigabe mit einer Anmeldemethode des Kontos; liest „richten einen
   Passkey ein“ in [§1 Punkt 3](#k-1-b3) und „Passkey-Login“ in [§2 Punkt 1](#k-2-b1) als die Anmeldemethode des
   Nutzers; beantwortet für Passwort, Passphrase und Schlüssel [§5 Punkt 5](#k-5-b5) (Schlüsselableitung) und folgt
@@ -2226,6 +2229,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform.
   Das Label `ci` hebt diese Sperre nicht auf, ein
   neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt.
+  Wo Records entscheiden, genügt der Review-1-Record, auch der, den der Hub auf den neuen Head übernommen hat
+  ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
   Danach startet der Workflow `ci after
   review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
   dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
@@ -4943,7 +4948,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
     G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
-    Von G1 offen bleiben `recovery new`, `vnc`, die Befehle des KAS-Zugangs der Organisation
+    Von G1 offen bleiben `recovery new`, `vnc` (öffnet das VNC-Programm auf dem Computer der Person, den eine Session nicht hat), die Befehle des KAS-Zugangs der Organisation
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
   - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
@@ -4974,6 +4979,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
   - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
+- Regel / Stelle: [E-93](#e-93) Punkt 9, Prüfungen eines Commits aus dem Spiegel der Webhook-Meldungen
+  - Gebauter Stand nach #3107: Die Fakten eines Merges nehmen die Prüfungen des Heads und des Merge-Commits von GitHub aus dem Spiegel (`agent_hub.ghmirror.ci.head_checks`, `agent_hub.automerge.mirrored`), und was folgt, ist eine Lücke, keine Ausnahme.
+    Der Hub speichert eine Meldung einer Prüfung, kann sie aber nicht einarbeiten, wenn ihr Inhalt kein JSON-Objekt ist oder keinen lesbaren Commit oder keine lesbare Repository-ID nennt.
+    Eine solche Meldung macht keinen Commit `unknown`: Die eine Prüfung fehlt an ihrem Commit, bis eine neuere Meldung von ihr eintrifft.
+    Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub.
+    Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie bis zum nächsten vollen Bau mit GitHubs Antwort unbemerkt.
+  - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).
@@ -5282,6 +5294,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     scheitert das Fortsetzen einer Session, die schon gearbeitet hat, mit einem Grund, den der Runner selbst meldet, gibt der Hub sie keinem anderen Gerät und zählt es nicht;
     beendet dagegen der Watchdog des Hubs ein Fortsetzen, das nicht zurückkommt (`stalled`), geht der nächste Versuch an ein anderes Gerät, ohne dass es zählt ([ADR-371](adr/371-stuck-tasks-the-platform-repairs-itself.md), Nachtrag vom 2026-12-22, `health.STALLED_RESUME`)
     (sonst geht nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
+    dreizehn Merkmale meldet ein Runner nur unter einer Bedingung seines Geräts (Konfiguration, Anmeldeprogramm, CI-Bereich, Beleg des Golden Image), sie stehen mit Ziel und Paket in `tests/platform/runner_features/device_local.json`, und die Plattform-Übersicht nennt jedes abweichende Gerät (`feature_difference`);
     ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
     ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`);
     der gehostete Orchestrator bleibt auf seinem Gerät – seit dem Entscheid des Owners vom 2026-12-22 ([ADR-940 §7](adr/940-monitor-mode.md), Nachtrag) auch bis zu 24 Stunden nach dem Ende seiner Hauptsitzung,

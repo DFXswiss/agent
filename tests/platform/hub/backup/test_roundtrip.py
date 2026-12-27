@@ -50,20 +50,27 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
 place of its newest figures from `20261224221700_subscription_newest`), and the finished cursor of the fill of the
 membership spans (migration `20261227003000_org_member_span_fill_seed`)."""
-COUNTED_AUDIT = ("audit_count", "audit_prefix_count", "audit_count_cursor")
-"""The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor."""
+COUNTED_AUDIT = ("audit_count_open", "audit_count_closed", "audit_prefix_count", "audit_count_cursor")
+"""The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor.
+The estate's audit covers no whole day, so none of its counts is over (`audit_count_closed` is empty; the move of a
+restore: `test_a_restore_moves_the_days_that_are_over` of `tests/platform/hub/analysis/test_audit_counts.py`)."""
 assert {*SEEDED_EXCLUDED_ROWS, "audit_count_cursor"} == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
 the numbers of open sessions per workgroup and VM, counted from the restored sessions as delta rows (migration
 `20261222182519_session_active_order`), so the restored hub holds the source's numbers (`open_numbers`: the totals and
 the deltas summed, as the overview reads them; how they are split between the two tables depends on the folds)."""
-REFILLED_EXCLUDED = ("subscription_address_head", "subscription_usage_hour")
+REFILLED_EXCLUDED = ("merge_obligation_open", "subscription_address_head", "subscription_usage_hour")
 """The tables no export carries that the insert trigger of a restored table fills again from its restored rows: the
+links of the open merge obligations (migration `20261226171500_merge_obligation_open`), the
 current address per subscription record and organization, kept from the restored history `subscription_address`
 (migration `20261224090137_subscription_address_head`), and the token use of a subscription per hour, summed from the
 restored rows of `subscription_usage` (migration `20261225031248_subscription_usage_hour`), so the restored hub holds
 the source's rows."""
+BUILDING_EXCLUDED = "cost_day_org"
+"""The table no export carries that a restore marks: every organization with a restored hour row stands as
+`building`, so the job `costs.days` sums its rows (migration `20261226115850_cost_day`); until then the sums themselves
+are empty."""
 OPEN_NUMBERS = (
     "SELECT wg_id::text, vm_id, sum(sessions)::integer FROM (SELECT wg_id, vm_id, sessions FROM hub.session_open_count"
     " UNION ALL SELECT wg_id, vm_id, sessions FROM hub.session_open_delta) x GROUP BY 1, 2 HAVING sum(sessions) <> 0"
@@ -123,7 +130,8 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
     if table.endswith("_delta"):
         assert table_rows(target, table) == [], table
     if table in COUNTED_AUDIT:
-        assert table_rows(target, table) == table_rows(source, table) != [], table
+        assert table_rows(target, table) == table_rows(source, table), table
+        assert (table_rows(source, table) == []) == (table == "audit_count_closed"), table
     elif table in RECOUNTED_OPERATIONS:
         kept = operation_numbers(source)
         assert kept != [], table
@@ -138,6 +146,11 @@ def assert_excluded_restored(target: HubDatabase, source: HubDatabase, table: st
         assert open_numbers(target) == expected, table
     elif table in REFILLED_EXCLUDED:
         assert table_rows(target, table) == table_rows(source, table) != [], table
+    elif table == BUILDING_EXCLUDED:
+        with target.admin() as connection:
+            marked = connection.execute("SELECT org_id, state, cursor_day FROM hub.cost_day_org ORDER BY 1").fetchall()
+            orgs = connection.execute("SELECT DISTINCT org_id FROM hub.cost_hour ORDER BY 1").fetchall()
+        assert marked == [(org, "building", None) for (org,) in orgs] != [], table
     else:
         assert table_rows(target, table) == SEEDED_EXCLUDED_ROWS.get(table, []), table
 

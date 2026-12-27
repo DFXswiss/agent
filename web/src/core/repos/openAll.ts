@@ -6,9 +6,9 @@
 //   counts the whole list (`total`) in the same statement as the page, and names the repositories it holds no current
 //   read of (`uncounted`). Each row carries the hub's state, blockers, responsible task and person and who acts next.
 // - `readOpenAll`: the pages `pages` of one list, read one after the other from the first, each after the last row of
-//   the one before - the rows a "Load more" or "Load all" asked for, read anew with every read of the page, so nothing
-//   of an earlier answer is kept (CONTRIBUTING "The frontend shows what the database holds"). The total and the next
-//   page are those of the last page read.
+//   the one before - the rows the end of the list or "Load all" asked for, read anew with every read of the page, so
+//   nothing of an earlier answer is kept (CONTRIBUTING "The frontend shows what the database holds"). The total and the
+//   next page are those of the last page read.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { isRecord } from '../registry';

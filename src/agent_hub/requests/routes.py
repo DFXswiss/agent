@@ -55,6 +55,7 @@ from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.release import review
 from agent_hub.requests import purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
+from agent_hub.vnc.routes import require_computer
 
 router = HubRouter()
 UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
@@ -236,6 +237,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
             org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
         )
+        require_computer(principal, created.row)
         if created.replayed:
             return created, []
         # an agent sent a device request (e.g. connect GitHub): the user is told (KOR-24)
