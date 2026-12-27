@@ -4,9 +4,10 @@
 // - "Net free over time" (`CapacityChart`): the hub's free device capacity in percent 0..100 per step - the total line,
 //   the hub's core-weighted average of the devices, and, for at most `DEVICE_LINES` devices, one line per device -, a
 //   step without a figure as a gap, with the range switch of "My subscriptions" (1 h to 90 days), the legend and the
-//   data table of the shared `Chart`, and the sentence that this is measured headroom, not schedulable capacity;
-//   without any total in the window although devices were measured (`total_missing.all`), one sentence from the hub's
-//   account says why: in place of "no data" when nothing is drawn, below the chart when device lines are;
+//   data table of the shared `Chart`; how the figure is formed and that it is measured headroom, not schedulable
+//   capacity, stand behind the (i) of the chart; without any total in the window although devices were measured
+//   (`total_missing.all`), one sentence from the hub's account says why: in place of "no data" when nothing is drawn,
+//   below the chart when device lines are;
 // - "Who used how much" (`RunnerUsage`): the runner capacity per person as the overview of "Who used how much" of the
 //   subscriptions shows its people - the figures of the hub's total, the ten people who used most, each with the hub's
 //   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range;
@@ -32,6 +33,7 @@ import {
 import { hasData } from '../../../core/monitoring/series';
 import { formatPercent } from '../../../core/monitoring/units';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info } from '../../calm/Info';
 import { type Figure, Overview, OverviewList } from '../../calm/Overview';
 import { ReadState } from '../../calm/ReadState';
 import { Chart } from '../../charts/Chart';
@@ -101,12 +103,6 @@ export function CapacityChart({ org }: { readonly org: string }) {
   const missing = useTotalMissingText(chart?.capacity.totalMissing ?? null);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity" data-range={range.id}>
-      <p className="text-sm text-gray-700" data-testid="monitoring.capacity.intro">
-        {t('monitoring.capacity.intro')}
-      </p>
-      <p className="text-sm text-gray-700" data-testid="monitoring.capacity.headroom">
-        {t('monitoring.capacity.headroom')}
-      </p>
       <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />
       <ReadState read={read} {...CAPACITY_READ} testId="monitoring.capacity" />
       {chart !== null && (
@@ -114,6 +110,12 @@ export function CapacityChart({ org }: { readonly org: string }) {
           <Chart
             id="monitoring-capacity"
             title={title}
+            info={
+              <Info topic={title} testId="monitoring.capacity.info">
+                {t('monitoring.capacity.intro')}
+                {t('monitoring.capacity.headroom')}
+              </Info>
+            }
             data={chart.data}
             labels={chart.data.series.map((_, index) => {
               if (index === 0) return t('monitoring.capacity.total');
@@ -165,6 +167,16 @@ export function RunnerPending({ usage }: { readonly usage: RunnerUsageAnswer | n
   );
 }
 
+/** What "Who used how much" counts and what a core hour is, behind the (i) of its heading (`topic`). */
+export function RunnersInfo({ topic }: { readonly topic: string }) {
+  const { t } = useI18n();
+  return (
+    <Info topic={topic} testId="monitoring.runners.info">
+      {t('monitoring.runners.intro')}
+    </Info>
+  );
+}
+
 export function RunnerUsage({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
@@ -199,7 +211,6 @@ export function RunnerUsage({ org }: { readonly org: string }) {
   const query = range.id === DEFAULT_CAPACITY_RANGE ? '' : `?${RUNNERS_RANGE_KEY}=${range.id}`;
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="monitoring.runners" data-range={range.id}>
-      <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
       <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
       <ReadState read={read} {...RUNNERS_READ} testId="monitoring.runners" />
       <RunnerPending usage={usage} />
@@ -250,6 +261,7 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
         heading={2}
         urlKey="runners"
         lockId={orgSection(org, 'monitoring.runners')}
+        aside={<RunnersInfo topic={t('monitoring.runners.title')} />}
         testId="monitoring.runners.disclosure"
       >
         <RunnerUsage org={org} />
