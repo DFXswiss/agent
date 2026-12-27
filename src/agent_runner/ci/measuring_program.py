@@ -1,0 +1,158 @@
+"""What a VM of a measuring run does (ADR-2852): the runner writes this file and its order into the VM and starts it
+with the VM's own `python3 -I`; it imports nothing but the standard library and nothing of the platform.
+
+    python3 -I program.py <order.json> <repository> <report.json>
+
+The repository says in `.agent/measuring.json` at the measured commit how it is measured, each a shell command run in
+its root:
+
+- `setup`: prepares the VM once, before anything else. When it fails, nothing was measured and the VM counts as lost.
+  `$KIND` names the work, here and in every other command: `test`, `time` or `enter`.
+- `lists`: for `test-results` and `response-times` the command `run`, which renews the one row named by `$ENTRY`; the
+  pattern a line of its output starts with when it carries the result, `line`; and how that line says that the result is
+  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration over 100 ms.
+- `enter`, per list: takes those lines from its standard input and writes the list file, `file`.
+
+A row whose command prints no such line has no result, and nothing is run twice. Between two endpoints the VM times a
+fixed piece of work of its own; when that took far longer than before, something else on the device was at work, and the
+endpoint's value is left out.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+DEFINITION = Path(".agent", "measuring.json")
+BOUND_MS = 100.0
+RESERVE_S = 60.0
+"""What stays of the time limit for the report."""
+DISTURBED = 2.0
+"""The own work took this many times its fastest: the value measured beside it is not taken."""
+LINE_MAX = 4096
+
+
+def ran(command: str, root: Path, until: float, given: str = "", entry: str = "") -> tuple[int | None, str]:
+    """The exit code and the standard output of a command; None when `until` ended it, with everything it started."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as into:
+        into.write(given.encode())
+        into.seek(0)
+        process = subprocess.Popen(
+            ["bash", "-lc", command],
+            cwd=root,
+            env={**os.environ, "ENTRY": entry},
+            stdin=into,
+            stdout=out,
+            start_new_session=True,
+        )
+        code: int | None
+        try:
+            code = process.wait(max(until - time.monotonic(), 0))
+        except subprocess.TimeoutExpired:
+            code = None
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)  # also what the command left running
+        process.wait()
+        out.seek(0)
+        return code, out.read().decode(errors="replace")
+
+
+def own_work(directory: Path) -> float:
+    """The seconds of a fixed piece of work: arithmetic, and a few writes that reach the disk."""
+    begun = time.perf_counter()
+    total = 0
+    for number in range(400_000):
+        total += number * number
+    with tempfile.TemporaryFile(dir=directory) as file:
+        for _ in range(5):
+            file.write(b"x" * 8192)
+            file.flush()
+            os.fsync(file.fileno())
+    return time.perf_counter() - begun
+
+
+def verdict(part: dict[str, Any], line: str) -> str | None:
+    """`pass` or `fail` as the repository's patterns read the line; None when a duration is missing."""
+    if "milliseconds" in part:
+        found = re.search(part["milliseconds"], line)
+        return None if found is None else ("fail" if float(found.group(1)) > BOUND_MS else "pass")
+    return "fail" if re.search(part["fail"], line) else "pass"
+
+
+def result(part: dict[str, Any], output: str) -> tuple[str, str] | None:
+    """The last line of the output that carries a result, with its verdict."""
+    lines = [line.strip() for line in output.splitlines() if re.match(part["line"], line)]
+    if not lines or len(lines[-1].encode()) > LINE_MAX:
+        return None
+    found = verdict(part, lines[-1])
+    return None if found is None else (lines[-1], found)
+
+
+def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: float) -> dict[str, Any]:
+    rows: list[dict[str, str]] = []
+    reason = None
+    endpoints = order["kind"] == "time"
+    fastest = min(own_work(root) for _ in range(5)) if endpoints else 0.0
+    for wanted in order["rows"]:
+        if time.monotonic() >= until:
+            reason = "time_up"  # the rows after it never began, so another VM may renew them
+            break
+        part = lists[wanted["list"]]
+        before = own_work(root) if endpoints else 0.0
+        code, output = ran(part["run"], root, until, entry=wanted["entry"])
+        after = own_work(root) if endpoints else 0.0
+        found = None if code is None else result(part, output)
+        fastest = min(fastest, before, after) if endpoints else fastest
+        if endpoints and max(before, after) > fastest * DISTURBED:
+            print(f"disturbed: {wanted['entry']}", file=sys.stderr, flush=True)
+            reason = "disturbed"
+        elif found is None:
+            print(f"no result: {wanted['entry']}: exit {code}", file=sys.stderr, flush=True)
+        else:
+            rows.append({"list": wanted["list"], "entry": wanted["entry"], "line": found[0], "verdict": found[1]})
+    return {"outcome": "done" if reason is None else "lost", "reason": reason, "rows": rows}
+
+
+def entered(order: dict[str, Any], lists: dict[str, Any], root: Path, until: float) -> dict[str, Any]:
+    """Give each list its lines. A command that enters a red result may say so with its exit code, so only the file
+    tells whether it did its work."""
+    for name, part in lists.items():
+        lines = [row["line"] for row in order["results"] if row["list"] == name]
+        if not lines:
+            continue
+        held = (root / part["file"]).read_bytes()
+        ran(part["enter"], root, until, given="\n".join(lines) + "\n")
+        if (root / part["file"]).read_bytes() == held:
+            return {"outcome": "lost", "reason": "enter_failed", "rows": []}
+    return {"outcome": "done", "reason": None, "rows": []}
+
+
+def work(order: dict[str, Any], root: Path) -> dict[str, Any]:
+    # the job's own limit, which the life of the VM may have cut below the order's
+    seconds = float(os.environ.get("AGENT_CI_SECONDS") or order["timeout_seconds"])
+    until = time.monotonic() + seconds - RESERVE_S
+    os.environ["KIND"] = order["kind"]
+    try:
+        definition = json.loads((root / DEFINITION).read_text(encoding="utf-8"))
+        code, _ = ran(definition["setup"], root, until)
+        if code != 0:
+            return {"outcome": "lost", "reason": "setup_failed", "rows": []}
+        return (entered if order["kind"] == "enter" else measured)(order, definition["lists"], root, until)
+    except (OSError, ValueError, KeyError, TypeError, re.error) as error:
+        print(f"{DEFINITION}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+        return {"outcome": "lost", "reason": "definition_invalid", "rows": []}
+
+
+if __name__ == "__main__":
+    given, repository, report = (Path(name) for name in sys.argv[1:4])
+    answer = work(json.loads(given.read_text(encoding="utf-8")), repository)
+    report.write_text(json.dumps(answer), encoding="utf-8")

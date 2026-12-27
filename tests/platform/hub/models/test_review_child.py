@@ -29,6 +29,8 @@ from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGEN
 from agent_hub.loki import service as loki_service
 from agent_hub.models import access as access_module
 from agent_hub.operations import placement
+from agent_hub.scheduler import load
+from agent_hub.sessions import child_retry
 from agent_runner.github import a38_models, approval_policy, review2_decision, review_rule
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.support import Keys
@@ -358,14 +360,25 @@ def _attempts_of(keys: Keys, first: str) -> list[tuple[str, str | None]]:
     ]
 
 
+def _closed(keys: Keys, device: Any, *, closed: bool = True) -> None:
+    """The device is closed for new sessions as during a runner rollout (ADR-075 addenda 11 and 12), or open again."""
+    now, by = keys.hub.clock(), keys.bill.scene.admin.id
+    keys.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s"
+        " WHERE id = %s",
+        *((now, by, "maintenance") if closed else (None, None, None)),
+        device.id,
+    )
+
+
 def _refused_review_child(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, *, runs: bool = False, closed: bool = False
 ) -> tuple[str, str, str, Any]:
     """A review child of the second program placed with its parent (by a hub before the ADR-1882 amendment "the
     reviewer never starts on its parent's device", `_kept_with_parent`), whose device refuses it for lack of capacity
     (`capacity_exhausted`). Both devices follow chains of attempts (`subagent.retry`); the other device (`issuer`) is
-    online with room for a child and runs the second program only with `runs`. Task, parent, refused child, the other
-    device."""
+    online with room for a child, runs the second program only with `runs` and is `closed` for new sessions. Task,
+    parent, refused child, the other device."""
     task, session, child, _ops = _child(keys, monkeypatch)
     _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer
@@ -375,19 +388,40 @@ def _refused_review_child(
     desk.online(other, room)
     desk.set_capacity(other, room)
     assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.device.id,)]
+    if closed:
+        _closed(keys, other)
     keys.bill.scene.sessions[child] = (task, desk.wg)
     desk.walk(child, "vm_assigning")
     desk.transition(child, "failed", "capacity_exhausted")
     return task, session, child, other
 
 
-def test_a_refused_review_child_falls_back_when_no_device_of_its_program_takes_the_attempt(
+def test_a_refused_review_child_falls_back_when_no_device_could_ever_start_the_attempt(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1882 amendment of 2026-12-23: the next attempt of a refused review child (`agent_hub.sessions.child_retry`)
-    that no device of the second program takes never waits without a device - it is an ordinary child of the task on
-    the base's model, placed as any attempt, and the task keeps the fallback `no_device`; the task keeps its pin."""
+    """ADR-1882 amendment of 2026-12-23: while no other device announces the second program's runtime, the next attempt
+    of a refused review child (`agent_hub.sessions.child_retry.startable`) never waits without a device - it is an
+    ordinary child of the task on the base's model, placed as any attempt, and the task keeps the fallback `no_device`;
+    the task keeps its pin. The attempt and its fallback choose from candidates read once, without the disk
+    reservations `load.refreshed` reads after the placement lock (ADR-1191)."""
+    reads: list[bool] = []
+    within: list[list[bool]] = []
+    inputs, start = load.inputs, child_retry.start
+
+    def read(*args: Any, **kwargs: Any) -> load.Inputs:
+        reads.append(kwargs.get("reserved_now", True))
+        return inputs(*args, **kwargs)
+
+    def started(*args: Any) -> UUID:
+        before = len(reads)
+        found = start(*args)
+        within.append(reads[before:])
+        return found
+
+    monkeypatch.setattr(load, "inputs", read)
+    monkeypatch.setattr(child_retry, "start", started)
     task, _session, child, other = _refused_review_child(keys, monkeypatch)
+    assert within == [[False]]
     [(attempt, device)] = _attempts_of(keys, child)
     # the other device runs no second program, but takes an ordinary child: the attempt runs there on the base model
     assert device == other.id
@@ -399,23 +433,50 @@ def test_a_refused_review_child_falls_back_when_no_device_of_its_program_takes_t
     ]
 
 
-def test_a_held_attempt_of_a_refused_review_child_falls_back_and_waits_for_its_hold(
+def test_a_refused_review_child_keeps_its_model_and_waits_for_a_closed_device_of_its_program(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1882 amendment of 2026-12-23: an attempt held by the limit of refusals in a row (`plan.held`) waits for its
-    hold without a device, as before, but as an ordinary child on the base's model, so it never waits for a device of
-    the second program; the task keeps the fallback `no_device`."""
+    """ADR-1882 amendment of 2026-12-26: the only other device that runs the second program is closed for new sessions
+    when the attempt is created: it waits on the preferred model with its own combination, no fallback is kept, and
+    the sweep places it there once the device is open again."""
+    from agent_hub.scheduler import jobs  # noqa: PLC0415
+
+    task, _session, child, other = _refused_review_child(keys, monkeypatch, runs=True, closed=True)
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device is None
+    assert keys.rows("SELECT requested_model, not_before FROM hub.session WHERE id = %s", attempt) == [(ASTRA, None)]
+    combination = "SELECT agent_program, model_id FROM hub.session_combination WHERE session_id = %s"
+    assert keys.rows(combination, attempt) == [(CODEX, ASTRA)]
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == []
+    _closed(keys, other, closed=False)
+    _desk(keys).online(other, ROOM)
+    jobs.sweep(keys.hub.app.state.hub)
+    assert _attempts_of(keys, child) == [(attempt, other.id)]
+    assert keys.rows(combination, attempt) == [(CODEX, ASTRA)]
+
+
+@pytest.mark.parametrize("runs", [True, False])
+def test_a_held_attempt_of_a_refused_review_child_waits_for_its_hold(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, runs: bool
+) -> None:
+    """An attempt held by the limit of refusals in a row (`plan.held`) waits for its hold without a device: on the
+    preferred model while another device runs the second program (ADR-1882 amendment of 2026-12-26), else as an ordinary
+    child on the base's model, and the task keeps the fallback `no_device`."""
     from agent_hub.scheduler import settings as scheduler_settings  # noqa: PLC0415
 
     monkeypatch.setattr(scheduler_settings, "capacity_refusals", lambda: 1)
-    task, _session, child, _other = _refused_review_child(keys, monkeypatch, runs=True)
+    task, _session, child, _other = _refused_review_child(keys, monkeypatch, runs=runs)
     [(attempt, device)] = _attempts_of(keys, child)
     assert device is None
     assert keys.rows("SELECT requested_model, not_before IS NOT NULL FROM hub.session WHERE id = %s", attempt) == [
-        (FABLE, True)
+        (ASTRA if runs else FABLE, True)
     ]
-    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", attempt) == []
-    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("no_device",)]
+    assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", attempt) == (
+        [(ASTRA,)] if runs else []
+    )
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == (
+        [] if runs else [("no_device",)]
+    )
 
 
 def test_an_attempt_without_a_preferred_model_has_no_fallback() -> None:

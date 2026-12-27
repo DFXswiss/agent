@@ -350,6 +350,22 @@ class Estate:
                 " 'confirmed', 'AAAA', %s)",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
+            # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
+            (
+                "INSERT INTO hub.orchestrator_claim (user_id, holder_agent, holder_name, since, expires_at, way,"
+                " ended_at) VALUES (%s, %s, 'orchestrator', %s, %s, 'taken', %s)",
+                (writer.id, new_id(), now, now + timedelta(minutes=45), now),
+            ),
+            (
+                "INSERT INTO hub.orchestrator_lead (user_id, target, repo, number, holder_agent, holder_name, since,"
+                " until, way, ended_at) VALUES (%s, 'dfxswiss/agent#1', 'dfxswiss/agent', 1, %s, 'release-lead', %s,"
+                " %s, 'set', %s)",
+                (writer.id, new_id(), now, now + timedelta(hours=1), now),
+            ),
+            (
+                "INSERT INTO hub.orchestrator_watch (user_id, task_id, since, ended_at) VALUES (%s, %s, %s, %s)",
+                (writer.id, new_id(), now, now),
+            ),
             (
                 "INSERT INTO hub.ceremony (id, kind, challenge, created_at, expires_at)"
                 " VALUES (%s, 'login', %s, %s, %s)",
@@ -1234,6 +1250,16 @@ class Estate:
                 " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
                 " 'claude-opus-5-5', 'orchestrator', %s, %s)",
                 (org, writer.id, now),
+            ),
+            # the organization's unique name and a former one (ADR-2813)
+            (
+                "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
+                " (%s, %s, %s, %s)",
+                ("example-before", org, writer.id, now, "example", org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.org_current_name (org_id, unique_name, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, "example", writer.id, now),
             ),
             (
                 # the organization's list of the open pull request overview (ADR-1516 section 1)

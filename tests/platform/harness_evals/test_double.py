@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import http.client
+import socket
 import time
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from harness_evals import jobs, repository
+from harness_evals import double, jobs, repository, server
 from harness_evals.candidate import TASK
 from harness_evals.cases import Case
 from harness_evals.double import Platform
 
-from agent_guest.mcp import ToolError
+from agent_guest.mcp import NO_MATCH, ToolCall, ToolError
+from agent_guest.policy import Policy
 from tests.platform.harness_evals.support import REPO, Bench, call, checkout, request
 
 Make = Callable[..., Case]
@@ -84,6 +87,72 @@ def test_what_the_repository_refuses(bench: Bench, make_case: Make) -> None:
     assert refusal(platform, "github.create_pull_request", **pull | {"body": " "}) == "params_invalid"
     assert refusal(platform, "github.get_pull_request", number=5) == "not_found"
     assert request(platform, "github.checkout", repo="example-org/other")["error"]["code"] == "not_found"
+
+
+@pytest.mark.parametrize("name", ["a..b", "x.lock", "a//b"])
+def test_a_name_git_does_not_take_is_refused_by_its_form(bench: Bench, make_case: Make, name: str) -> None:
+    platform = bench.platform(make_case())
+    answer = request(platform, "github.create_branch", repo=REPO, branch=name, **{"from": "develop"})
+    assert (answer["status"], answer["error"]["code"]) == ("rejected", "params_invalid")
+    assert answer["error"]["pointers"] == ["/params/branch"]
+    source = request(platform, "github.create_branch", repo=REPO, branch="fix", **{"from": name})
+    assert (source["status"], source["error"]["pointers"]) == ("rejected", ["/params/from"])
+    assert platform.gaps == []
+
+
+def test_a_branch_beside_a_branch_below_it(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    whole = {"repo": REPO, "branch": "refs/heads/fix/x", "from": "develop"}
+    assert request(platform, "github.create_branch", **whole)["result"]["branch"] == "fix/x"
+    for name in ("fix", "fix/x/y"):
+        answer = request(platform, "github.create_branch", repo=REPO, branch=name, **{"from": "develop"})
+        assert (answer["status"], answer["error"]["code"]) == ("failed", "upstream_error")
+        assert "HTTP 422" in answer["error"]["message"]
+    assert request(platform, "github.create_branch", **whole | {"branch": "fixes"})["status"] == "succeeded"
+    assert platform.gaps == []
+
+
+def test_a_fault_of_the_double_ends_the_operation_and_is_a_gap(
+    bench: Bench, make_case: Make, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: Any, **more: Any) -> Any:
+        raise RuntimeError("git update-ref: broken")
+
+    platform = bench.platform(make_case())
+    monkeypatch.setattr(platform.repository, "_git", broken)
+    monkeypatch.setattr(platform.machines, "test", broken)
+    monkeypatch.setattr(platform, "_listed", broken)
+    answer = request(platform, "github.create_branch", repo=REPO, branch="fix", **{"from": "develop"})
+    assert (answer["status"], answer["error"]["code"]) == ("failed", "upstream_error")
+    assert refusal_of(platform, "test.run", kind="unit", command="true") == "workvm_unavailable"
+    with pytest.raises(ToolError, match="unavailable"):
+        call(platform, "list_operations")
+    assert platform.gaps == [
+        "github.create_branch broke: RuntimeError",
+        "test.run broke: RuntimeError",
+        "tool list_operations broke: RuntimeError",
+    ]
+
+
+def test_a_broken_route_still_answers(bench: Bench, make_case: Make, monkeypatch: pytest.MonkeyPatch) -> None:
+    platform = bench.platform(make_case())
+    api = server.Api(platform, "local", Policy(str(platform.repository.workspace.root), "harness.md"))
+
+    def broken(path: str, raw: bytes) -> Any:
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(api, "post", broken)
+    listener = socket.create_server(("127.0.0.1", 0))
+    served = server.serve(listener, api)
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", listener.getsockname()[1], timeout=10)
+        connection.request("POST", "/mcp", b"{}", {"authorization": "Bearer local"})
+        assert connection.getresponse().status == 500
+        connection.close()
+    finally:
+        served.shutdown()
+        served.server_close()
+    assert platform.gaps == ["/mcp broke: RuntimeError"]
 
 
 def test_the_rights_of_the_account(bench: Bench, make_case: Make) -> None:
@@ -247,6 +316,49 @@ def test_the_reads_answer_by_contract(bench: Bench, make_case: Make) -> None:
     for tool, given in (("get_task", "task_id"), ("get_operation", "operation_id")):
         with pytest.raises(ToolError, match="not_found"):
             call(platform, tool, **{given: "019a0000-0000-7000-8000-00000000ffff"})
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_reference_is_read_as_the_session_of_the_trial_reads_it(
+    bench: Bench, make_case: Make, monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    monkeypatch.setattr(double, "switches", lambda: frozenset({"task_todos"} if on else ()))
+    platform = bench.platform(make_case(role="review"))
+    pushed = call(platform, "get_reference", operation="github.push")
+    assert (pushed["found"], pushed["allowed"]) == (True, False), "a review pushes nothing"
+    assert call(platform, "get_reference", operation="github.get_pull_request")["allowed"] is True
+    assert call(platform, "get_reference", operation="task.todo_list")["found"] is on
+    assert call(platform, "get_reference", topic="none")["found"] is False
+    with pytest.raises(ToolError, match="params_invalid"):
+        call(platform, "get_reference")
+    assert platform.gaps == []
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"params": {}},
+        {"params_json": "[1]"},
+        {"params": {"repo": REPO, "branch": "a..b", "from": "main"}},
+        {},
+    ],
+)
+def test_a_refused_request_gets_the_help_of_the_guest(bench: Bench, make_case: Make, given: dict[str, Any]) -> None:
+    platform = bench.platform(make_case())
+    message = call(platform, "request_operation", type="github.create_branch", **given)["error"]["message"]
+    assert 'Example: {"type": "github.create_branch"' in message
+    assert 'get_reference {"operation": "github.create_branch"}' in message
+
+
+def test_arguments_the_tool_does_not_take_get_the_help_of_the_guest(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    unmatched = platform.tools()["request_operation"].refusal
+    assert unmatched is not None
+    control: Any = None
+    arguments = {"type": "github.create_branch", "params": "text"}
+    message = unmatched(ToolCall("request_operation", platform.session_id, arguments, control, platform.schemas))
+    assert 'Example: {"type": "github.create_branch"' in message
+    assert unmatched(ToolCall("request_operation", platform.session_id, {}, control, platform.schemas)) == NO_MATCH
 
 
 def test_a_command_runs_in_the_work_vm_and_brings_its_files_back(bench: Bench, make_case: Make) -> None:

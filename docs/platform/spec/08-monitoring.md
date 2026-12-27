@@ -794,6 +794,7 @@ The hub orders the points by offset and computes what both show of them (E-58, `
 known, never 0) and the `summary` (points, missed points, the largest job bytes, the smallest available bytes, the
 largest pressure, the most cores, the peak - the cgroup's, else the largest measured bytes - and the OOM kill); the web
 and the agent tool only show them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM job has no card of its own (no `workvm.run` is written); its timeline is read by its ID as before.
 A CI check's job (`j-…`) is named by its `ci.check` event (`job_id`), whose row in the
 task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `ci.job` (stage `ended`, detail
 `job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`
@@ -1266,6 +1267,9 @@ Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the
 overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
+The hub builds the answer outside the request and stores it (`03-api.md` §4.11, `agent_hub.platform.fleet_store`): once when it starts, and for 20 s after each read again whenever the newest build is 3 s old.
+So at a read every 15 s the answer is at most 3 s and one build old and never `outdated`.
+The first read after a pause in reading gets the answer stored last, `outdated` with its `built_at`, and asks for a build at once.
 
 ### 6.3 Device capacity charts (feature `device_capacity_charts`)
 
@@ -1317,7 +1321,7 @@ The owner's formula (2026-12-14, the total changed by the order of 2026-12-16 be
 The order of 2026-12-16 replaced the product over the devices by this average: the product fell towards 0 % with every device added, also while every device had much headroom (eight devices of the owner's snapshot, each 38.9 % to 82.3 % free, gave 2.56 % as a product and give 62.93 % as the average).
 So identical devices keep their own share however many there are, a saturated device lowers the total by its share of the cores only, all devices busy is 0 and all free is 100.
 The sum runs in `math.fsum`, so the figure does not depend on the order of the devices.
-The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so beside the chart.
+The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so behind the i symbol of the chart.
 A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
 The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
 A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
@@ -1327,6 +1331,7 @@ The weights are the cores of each device's reported capacity at the time of the 
 The path of at most 3 devices (`device_steps`, the loop in Python) and the path of more (`device_frees`, the device-free values computed in the database and handed over per step with the cores of each device, in the order of the devices) give the same pairs, and `total_free` takes the average of both in Python, so both give the same figure, bit for bit.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
 The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
+On the monitoring page and on the start page ([ADR-1291](../adr/1291-device-capacity-on-the-start-page.md)) alike, the chart's i symbol stands beside its heading (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
 
 **Runner capacity per person (chart 2).**
 The measured CPU of the sessions and work VMs (test runs included) of the organization in the window, per person: CPU core-seconds, the CPU in cores (`cpu_ratio`) integrated over the time its samples cover.
@@ -1356,8 +1361,7 @@ The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, i
 The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
 A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
 The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
-Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`).
-What a core hour is stands behind the i symbol beside the heading (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), and its i symbol says what a core hour is (criterion C15 of [06-web.md §12.3c](06-web.md#123c-calm-pages)).
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 
