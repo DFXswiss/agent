@@ -87,7 +87,8 @@ def published(monkeypatch: pytest.MonkeyPatch, answers: Any, *, switch: bool, ap
     device state names it."""
     hub = Hub(answers)
     monkeypatch.setattr(review_records, "runtime", lambda _context: SimpleNamespace(client=hub))
-    monkeypatch.setattr(review_records, "ASKS", [False])  # restored after the test, as `publish` sets it
+    monkeypatch.setattr(review_records, "ASKS", [False])  # restored after the test, as `publish` sets them
+    monkeypatch.setattr(review_records, "NAMES_BASE", [False])
     review_records.publish({"limits": {"api": api, "records_decide": switch}})
     return hub
 
@@ -440,6 +441,24 @@ def test_the_gates_round_takes_the_hubs_answer_for_the_one_pull_request(
     facts, hub, _comments, _client = gate_round(monkeypatch, answers, switch=True, api=review_records.FOLLOWS_API)
     assert not review_records.follows(GATE_REPO, facts.base_ref)
     assert (facts.review_reasons, hub.calls) == (reasons, [f"{GATE_ASKED[0]}&follows=1"])
+
+
+@pytest.mark.parametrize(
+    ("follows", "reasons"),
+    [(True, ()), (False, (approval_gate.SECOND_REVIEW_MISSING,))],
+    ids=["review2-follows", "review2-holds"],
+)
+def test_the_hubs_answer_for_the_pull_request_wins_over_the_last_device_state(
+    monkeypatch: pytest.MonkeyPatch, follows: bool, reasons: tuple[str, ...]
+) -> None:
+    """The device state read before an admin's change says the opposite of the hub's answer just read: the answer
+    decides, and the hub is told the base GitHub names. Red before: a pair of the old device state let a pull request
+    pass without Review 2 although the hub answered that Review 2 holds it."""
+    monkeypatch.setattr(review_records, "follows", lambda _repo, _base: not follows)
+    answers = {HEAD: {**record(5, review1=CLEAN_RUN), "review2_follows": follows}}
+    facts, hub, _comments, _client = gate_round(monkeypatch, answers, switch=True, api=review_records.BASE_API)
+    asked = f"{GATE_ASKED[0]}&follows=1&base={facts.base_ref}"
+    assert (facts.review_reasons, hub.calls) == (reasons, [asked])
 
 
 def test_the_gate_holds_on_review_threads_it_cannot_read_while_the_switch_is_on(

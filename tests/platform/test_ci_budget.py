@@ -2,7 +2,8 @@
 automatic CI of one push or one pull request update uses at most 10 runner-minutes in total, the running time of every
 job of every workflow summed. The budget is held by measurement: `INVENTORY` names every automatic job of every event
 with its longest measured running time, each event's sum stays within `BUDGET_SECONDS`, and the job `check` of
-platform-pr-check warns when the whole event nears the budget (ADR-2775). The `timeout-minutes` of every light job is a
+platform-pr-check warns when the whole event nears the budget (ADR-2775). `docs/ci-runner-budget.md` holds the same
+figures for its readers, and the tests compare the two (ADR-3413). The `timeout-minutes` of every light job is a
 safety net against a hung job, never the budget. The part `platform` of platform-pr-check runs the static checks with
 its one setup, and the light jobs cache their Python environment and mypy's results under the scope rule of ADR-2775,
 which the tests at the end of this file pin."""
@@ -22,7 +23,7 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.platform import ci_workflows, dispatch_status
+from tests.platform import ci_workflows, dispatch_status, doc_rows
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -47,6 +48,8 @@ WARN_SECONDS = 420
 net."""
 MARGIN_SECONDS = 60
 """The margin below the budget above which the job `check` warns: it warns when the whole event passes 540 s."""
+LIMIT_SECONDS = BUDGET_SECONDS - MARGIN_SECONDS
+"""The job `check` warns when the whole event passes 540 s (ADR-2775)."""
 PARTS = {"platform": "platform tests", "web": "web checks and release build"}
 """The parts of platform-pr-check, each a job on a runner of its own, by ID and name; no name is a required check's or
 starts with `check`, `static` or a required name and ` / ` (ADR-2111 point 6, the hub's `check_matches`)."""
@@ -76,9 +79,10 @@ runs with 0 s, so the estimate erred on the long side. The setup is the smaller 
 STATIC_ESTIMATE = 5
 """The job `static` of platform-static on a push since ADR-2775: its head check and one shell step, no checkout and no
 setup. The dispatched runs of a pull request measured 2 s (`COLD_UPDATE`); no push has run since ADR-2775."""
+SETUP_RUN = "51644832146"
 SETUP_SAVED = 31
-"""The setup the static checks no longer make on a runner of their own since ADR-2775, as run 51644832146 measured it
-for a job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip."""
+"""The setup the static checks no longer make on a runner of their own since ADR-2775, as `SETUP_RUN` measured it for a
+job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip."""
 SAVES_ESTIMATE = 20
 """The saves of the Python environment and of mypy's cache in the part `platform` (ADR-2775) where a push run writes
 them, which no push run has measured yet: a push writes mypy's cache on every head."""
@@ -141,7 +145,7 @@ ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
 """Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Only the pushes to
 develop, staging and main keep estimates: no push has run since ADR-2775, and the first push run of each measures and
 replaces them. The pull request update is measured cold (`COLD_UPDATE`) and warm (`WARM_UPDATE`, the run of the next
-head of the branch of ADR-2775; CONTRIBUTING.md, "Default CI budget")."""
+head of the branch of ADR-2775; docs/ci-runner-budget.md, "Warm pull request update")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -198,7 +202,7 @@ minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure
 reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
 (CONTRIBUTING.md)."""
 SUMS = {"pull_request": 526, "develop": 436, "staging": 443, "main": 273}
-"""The sum of each event, as the pull request text and CONTRIBUTING.md name it, each of a cold run: measured for a pull
+"""The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
 request update, estimates for a push since ADR-2775 until the first push runs measure them."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
@@ -422,6 +426,257 @@ def test_the_part_platform_with_the_static_checks_stays_far_under_its_safety_net
     assert set(PLATFORM_BASIS) == set(PUSHES)
 
 
+BUDGET_DOC = ROOT / "docs" / "ci-runner-budget.md"
+"""The file every reader takes the figures from (docs/a38.md, "Pull request quality rules", rule 7). Its tables hold the
+constants of this file and nothing else, so the two never differ (`doc_problems`)."""
+EVENT_NAMES = {
+    "pull_request": "Feature pull request update after Review 1",
+    "develop": "Push to `develop`",
+    "staging": "Push to `staging`",
+    "main": "Push to `main`",
+}
+Rows = list[tuple[str, ...]]
+
+
+def run_link(run: str) -> str:
+    return f"[{run}](https://github.com/DFXswiss/agent/actions/runs/{run})"
+
+
+def basis_cell(run: str) -> str:
+    """The cell that says where a figure of `INVENTORY` comes from: its run, or that it is none."""
+    said = {SKIPPED: "skipped, takes no runner", ESTIMATE: "estimate, [basis](#basis-of-the-estimates)"}
+    return said.get(run) or run_link(run)
+
+
+def job_cell(job: str) -> str:
+    return f"`{PARTS.get(job, job)}`"
+
+
+def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
+    """Every table with figures `BUDGET_DOC` holds: its heading, its headers and its rows, all from the constants of
+    this file."""
+    update = INVENTORY["pull_request"]
+    cold_sum = sum(update[key][0] for key in WARM_UPDATE)
+    warm_sum = sum(seconds for seconds, _run in WARM_UPDATE.values())
+    dispatch = update[(REVIEW, "dispatch")][0]
+    return [
+        (
+            "## Limits",
+            ("Limit", "Seconds", "What it means"),
+            [
+                (
+                    "Budget",
+                    str(BUDGET_SECONDS),
+                    "All automatic jobs of one push or one pull request update together take at most"
+                    f" {BUDGET_SECONDS // 60} runner-minutes.",
+                ),
+                (
+                    "Warning of `check`",
+                    str(LIMIT_SECONDS),
+                    "The job `check` warns when the whole event passes it, and never fails or cancels a job for it.",
+                ),
+                (
+                    "Warning of a part",
+                    str(WARN_SECONDS),
+                    f"A part of `platform-pr-check` that takes longer than {WARN_SECONDS // 60} minutes warns in its"
+                    " run.",
+                ),
+                (
+                    "Safety net",
+                    str(SAFETY_NET_MINUTES * 60),
+                    f"`timeout-minutes: {SAFETY_NET_MINUTES}` of every light job stops a hung one; it is not the"
+                    " budget.",
+                ),
+            ],
+        ),
+        ("## Sum per event", ("Event", "Seconds"), [(EVENT_NAMES[event], str(total)) for event, total in SUMS.items()]),
+        (
+            "## Seconds per job",
+            ("Event", "Workflow", "Job", "Seconds", "Run or basis"),
+            [
+                (EVENT_NAMES[event], f"`{workflow}`", job_cell(job), str(seconds), basis_cell(run))
+                for event, jobs in INVENTORY.items()
+                for (workflow, job), (seconds, run) in jobs.items()
+            ],
+        ),
+        (
+            "## Basis of the estimates",
+            ("Term of an estimate", "Seconds", "Basis"),
+            [
+                (
+                    f"{job_cell('web')} on a push",
+                    str(PUSH_ESTIMATE),
+                    "The job starts, decides that a push does not need its work and ends.",
+                ),
+                (
+                    f"{job_cell('static')} on a push",
+                    str(STATIC_ESTIMATE),
+                    "One head check and one shell step, without checkout or setup.",
+                ),
+                (
+                    "Setup the static checks no longer make",
+                    str(SETUP_SAVED),
+                    f"measured by run {run_link(SETUP_RUN)}",
+                ),
+                (
+                    "Saves of the two caches",
+                    str(SAVES_ESTIMATE),
+                    "an allowance for the Python environment and mypy's results",
+                ),
+                *(
+                    (
+                        f"The two lists of the release gate on a push to `{event}`",
+                        str(seconds),
+                        "`scripts/list_checks.py` over the whole repository on one core, not measured by a run yet",
+                    )
+                    for event, seconds in LISTS_ESTIMATE.items()
+                ),
+            ],
+        ),
+        (
+            "## Basis of the estimates",
+            (
+                "Pushed branch",
+                "Platform tests before",
+                "Run of the platform tests",
+                "Static checks before",
+                "Run of the static checks",
+                "Estimate",
+            ),
+            [
+                (f"`{event}`", str(part), run_link(run), str(static), run_link(other), str(platform_estimate(event)))
+                for event, ((part, run), (static, other)) in PLATFORM_BASIS.items()
+            ],
+        ),
+        (
+            "## Warm pull request update",
+            ("Job of the update", "Cold", "Warm", "Run of the warm figure"),
+            [
+                *(
+                    (job_cell(key[1]), str(update[key][0]), str(seconds), run_link(run))
+                    for key, (seconds, run) in WARM_UPDATE.items()
+                ),
+                ("Sum of these jobs", str(cold_sum), str(warm_sum), ""),
+                ("Sum with `dispatch`", str(cold_sum + dispatch), str(warm_sum + dispatch), ""),
+            ],
+        ),
+    ]
+
+
+def example_lines() -> tuple[str, str]:
+    """The runs the example of `BUDGET_DOC` reads and the total it gives: the warm pull request update."""
+    runs = " ".join(sorted({run for _seconds, run in WARM_UPDATE.values()}))
+    total = sum(seconds for seconds, _run in WARM_UPDATE.values())
+    return f"for run in {runs}; do", f"The result is {total} runner-seconds."
+
+
+def section(text: str, heading: str) -> str:
+    """The text under `heading` up to the next heading of level 2 or 3; empty where the heading is missing."""
+    _before, _heading, rest = text.partition(f"\n{heading}\n")
+    return re.split(r"\n#{2,3} ", rest, maxsplit=1)[0]
+
+
+def stated_seconds(text: str) -> list[str]:
+    """Every number of seconds the prose of `text` states. The tables and the lines of the example are compared with the
+    constants of this file, so they do not count, and neither do code blocks and link targets."""
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)
+    compared = example_lines()
+    prose = "\n".join(line for line in text.splitlines() if not line.startswith("|") and line not in compared)
+    prose = re.sub(r"\]\([^)]*\)", "]", prose)
+    return re.findall(r"\b\d+(?:[.,]\d+)?[\s-]*(?:runner-)?(?:s|sec|seconds?)\b", prose, flags=re.IGNORECASE)
+
+
+def doc_problems(path: Path) -> list[str]:
+    """What `path` says otherwise than the constants of this file: a missing file, every table and line of the example
+    that differs, with a row too few or too many as well, and every number of seconds its prose states, which nothing
+    would compare."""
+    if not path.is_file():
+        return [f"{path.name} is missing"]
+    text = path.read_text("utf-8")
+    found = []
+    for heading, headers, rows in documented():
+        entries = doc_rows.entries(section(text, heading), headers[0], headers[1:])
+        named = [tuple(doc_rows.cells(entry, headers)) for entry in entries]
+        if named != rows:
+            found.append(f"{heading}, {headers[0]}: {named} instead of {rows}")
+    lines = text.splitlines()
+    found += [f"missing line: {line}" for line in example_lines() if line not in lines]
+    return found + [f"seconds in the prose: {figure}" for figure in stated_seconds(text)]
+
+
+def test_the_budget_document_holds_exactly_these_figures() -> None:
+    """docs/a38.md, rule 7: every limit, every sum, every automatic job of every event with its run or its basis, the
+    estimates and the warm update stand in the document as they stand here."""
+    assert doc_problems(BUDGET_DOC) == []
+
+
+def test_a_missing_budget_document_is_found(tmp_path: Path) -> None:
+    assert doc_problems(tmp_path / "ci-runner-budget.md") == ["ci-runner-budget.md is missing"]
+
+
+@pytest.mark.parametrize(
+    ("heading", "headers", "rows"),
+    documented(),
+    ids=[headers[0] for _heading, headers, _rows in documented()],
+)
+def test_every_changed_missing_or_added_row_of_the_budget_document_is_found(
+    tmp_path: Path, heading: str, headers: tuple[str, ...], rows: Rows
+) -> None:
+    """Mutation: each row of the real document left out, written twice or with another value in any of its cells is a
+    problem of exactly its table."""
+    lines = BUDGET_DOC.read_text("utf-8").split("\n")
+    changed = tmp_path / "ci-runner-budget.md"
+
+    def problems(at: int, *instead: str) -> list[str]:
+        changed.write_text("\n".join([*lines[:at], *instead, *lines[at + 1 :]]), encoding="utf-8")
+        return doc_problems(changed)
+
+    for row in rows:
+        start = f"| {' | '.join(row)}".rstrip()
+        [at] = [number for number, line in enumerate(lines) if line.startswith(f"{start} |")]
+        rest = lines[at][len(start) :]
+        others = [(*row[:cell], f"{row[cell]}1", *row[cell + 1 :]) for cell in range(len(row))]
+        mutations: Rows = [(), (lines[at], lines[at])]
+        mutations += [(f"| {' | '.join(other)}{rest}",) for other in others]
+        for instead in mutations:
+            [problem] = problems(at, *instead)
+            assert problem.startswith(f"{heading}, {headers[0]}: "), (row, instead)
+        assert problems(at, lines[at]) == []
+
+
+def test_a_lost_heading_and_another_example_are_found(tmp_path: Path) -> None:
+    """Mutation: without its heading a table is not found, and the example names the runs and the total of
+    `WARM_UPDATE`."""
+    text = BUDGET_DOC.read_text("utf-8")
+    changed = tmp_path / "ci-runner-budget.md"
+    changed.write_text(text.replace("\n## Sum per event\n", "\n"), encoding="utf-8")
+    [problem] = doc_problems(changed)
+    assert problem.startswith("## Sum per event, Event: [] instead of ")
+    for line in example_lines():
+        changed.write_text(text.replace(f"{line}\n", ""), encoding="utf-8")
+        assert doc_problems(changed) == [f"missing line: {line}"]
+
+
+@pytest.mark.parametrize("figure", ["10 s", "10 seconds", "9.6 seconds", "10 runner-seconds"])
+def test_seconds_stated_in_the_prose_of_the_budget_document_are_found(tmp_path: Path, figure: str) -> None:
+    """Mutation: the sentence on the two lists states its estimate itself again instead of naming the table, where the
+    figure is compared with `LISTS_ESTIMATE`."""
+    text = BUDGET_DOC.read_text("utf-8")
+    pointer = "with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum"
+    assert text.count(pointer) == 1
+    changed = tmp_path / "ci-runner-budget.md"
+    changed.write_text(text.replace(pointer, f"with its about {figure} the sum"), encoding="utf-8")
+    assert doc_problems(changed) == [f"seconds in the prose: {figure}"]
+
+
+def test_the_contributing_guide_points_to_the_budget_document_and_repeats_no_figure() -> None:
+    """The figures have one place a reader looks at: the section "Default CI budget" links the document and names no
+    seconds of its own."""
+    text = section((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "### Default CI budget")
+    assert "](docs/ci-runner-budget.md)" in text
+    assert re.findall(r"\b\d+ s\b|\b\d+ seconds\b", text) == []
+
+
 MEASURED_LAUNCHER = (("launcher check", 120, "51547383463"), ("launcher check", 88, "51592347768"))
 """The check of the launcher, measured while it still ran automatically; no automatic job runs it any more."""
 
@@ -509,10 +764,6 @@ def test_the_skipped_runs_take_no_runner(files: dict[str, Any]) -> None:
             if run != SKIPPED:
                 continue
             assert ci_workflows.is_canceller(files[name], files), (event, name)
-
-
-LIMIT_SECONDS = BUDGET_SECONDS - MARGIN_SECONDS
-"""The job `check` warns when the whole event passes 540 s (ADR-2775)."""
 
 
 def other_work(events: tuple[str, ...]) -> int:
@@ -779,12 +1030,8 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        # the statuses of the dispatched runs, no job names (tests/platform/test_develop_merge_gate.py)
-        (
-            "develop",
-            ["platform-pr-check / check (workflow_dispatch)", "platform-static / static (workflow_dispatch)"],
-        ),
-        ("staging", ["check", "static", "release source branch"]),
+        # the files of develop and staging hold no rule: GitHub never holds the owner's merge by hand (ADR-1921,
+        # tests/platform/test_develop_merge_gate.py)
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
 )

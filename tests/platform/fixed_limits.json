@@ -204,6 +204,9 @@
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
   },
+  "src/agent_hub/pulls/device_reviews.py": {
+   "BASE_MAX": "size"
+  },
   "src/agent_hub/health/backup.py": {
    "MAX_FIGURE": "integer",
    "MAX_STATUS_BYTES": "size"
@@ -4547,7 +4550,17 @@
    "/properties/enrollments/maxItems": "answer",
    "/properties/log/maxItems": "answer"
   },
+  "contracts/api/platform-fleet-device-series.response.json": {
+   "/$defs/pct/anyOf/0/maximum": "integer",
+   "/properties/points/maxItems": "answer"
+  },
+  "contracts/api/platform-fleet-series.response.json": {
+   "/properties/points/items/properties/load_pct/anyOf/0/maximum": "integer",
+   "/properties/points/maxItems": "answer"
+  },
   "contracts/api/platform-fleet.response.json": {
+   "/$defs/device_status/properties/reasons/maxItems": "answer",
+   "/$defs/load_use/properties/pct/maximum": "integer",
    "/properties/ci_pulls/maxItems": "page",
    "/properties/devices/items/properties/cpu_share/anyOf/0/maximum": "integer",
    "/properties/devices/items/properties/org_ids/maxItems": "page",
@@ -4678,8 +4691,8 @@
    "/$defs/person_subscription/properties/token_share/maximum": "integer",
    "/$defs/quota_percent/oneOf/0/maximum": "answer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
-   "/properties/people/maxItems": "answer",
-   "/properties/subscriptions/maxItems": "answer"
+   "/properties/people/anyOf/0/maxItems": "answer",
+   "/properties/subscriptions/anyOf/0/maxItems": "answer"
   },
   "contracts/api/support-releases.response.json": {
    "/properties/releases/maxItems": "page",
