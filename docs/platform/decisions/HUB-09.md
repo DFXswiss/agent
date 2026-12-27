@@ -105,10 +105,11 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
 15. **Order of checks.**
     Rights (`403`/`404`) before the event form (`400` with JSON pointers), then the event checks of
     `append_events` (e.g. `401 signature_invalid` for a bad event signature, as HUB-06 maps E4).
-16. **Lock order** (documented in `sessions/taskstate.py`): `append_events` (org rows, scope heads) → task row →
-    session rows → audit.
+16. **Lock order** (documented in `sessions/taskstate.py`): `append_events` (org rows, the global audit lock, scope
+    heads) → task row → session rows → audit rows.
     `apply` therefore locks the task before the session; HUB-10 must call `apply` after its
     `append_events` and before its audit rows, and send `Applied.effects.flush()` after the commit.
+    Amended by #3075: the audit lock stood last here; it comes before the scope heads now (HUB-06 decision 11a), and an outbox push appends no event in a transaction that calls `apply` (HUB-10 decision 7).
 17. **Audit.**
     `task.create {origin:"browser"}`, `task.close {by:"user"}`, `session.<state>` with the contract details
     (`failed`: `{reason, model_access}`), `session.control {action}`; hub-made transitions are attributed to the user

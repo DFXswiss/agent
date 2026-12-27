@@ -2770,7 +2770,8 @@ catalog of §4.6.7.
 **Concurrent writes.**
 Every writer takes the locks in one order (`agent_hub.workitems.store.LOCK_ORDER`): the
 workgroup's advisory lock of its trees, then the organization's lock of its keys, then the base's order of
-`append_events` and the rows of tasks, and the global audit lock last.
+`append_events` (the organization's rows, the global audit lock, the scope heads) and the rows of tasks; a writer without
+events takes the global audit lock right before the rows of tasks.
 The trigger `task_tree` takes the tree lock for
 every change of a parent, a level or a topic, the trigger `task_key_assign` the keys lock for every insert with a topic
 and every topic change; the routes take them first: `PUT /v1/tasks/{task}/fields` - after it checked that the task
@@ -2872,8 +2873,8 @@ The tables are
   The person of a log is an active member with
   access to the task's workgroup: a support person logs nothing (ADR-906 §12 invariant 16).
 - **Concurrency.**
-  Every write of the time takes the task's row lock first (step 3 of
-  `agent_hub.workitems.store.LOCK_ORDER`) and the audit lock last; no lock is added.
+  Every write of the time takes the task's row, and right before it the audit lock (step 4 of
+  `agent_hub.workitems.store.LOCK_ORDER`); no lock is added.
   Logs, edits, voids and the fields
   route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
   twice, and no change of the remaining estimate is lost.
@@ -6749,11 +6750,17 @@ An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
 An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
-The hub applies the leading `metrics` items before the batch's events, so the batch does not hold the scope heads for them (`agent_hub.outbox.process.early_items`, ADR-1191).
-The answer is that of the request order, and after a reseal no later item is applied.
-Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
+The hub stores a batch in consecutive parts, in request order, each complete in one transaction: its events, its other items, their receipts and the stream position (`agent_hub.outbox.process`, rule 2, ADR-1191).
+A part ends where an event would share a transaction with an item that may wait for a lock of other writers.
+An event with an audit row of its own shares a part with other events only, so a part also ends between it and an item that takes no such lock.
+A batch without either is one part.
+A part acknowledges no item behind it, also when another push of the device moved the stream position further meanwhile.
+The part that takes the item compares its body with the receipt first.
+After 4 parts, or when a part after the first fails, the batch ends there: `acked_through` = the last item of the last stored part and no result for a later item, as after a reseal, and the runner pushes the rest from there.
+A failure of the first part is the answer of the batch, and nothing of it is stored.
+Before any other step of a part the hub locks the work VMs of its new `metrics` items that have no newest row within the
 raw retention, without waiting (WORKVM-CAP, `agent_hub.outbox.process.claim_workvms`); the batch ends before the first new item that names a work VM another push
-holds now, or that would take the batch over 256 distinct work VMs (the first new item is always taken): `acked_through`
+holds now, or that would take the part over 256 distinct work VMs (the first new item is always taken): `acked_through`
 = previous item and no result for it or a later item, as after a reseal, and the runner pushes the rest from there.
 An item rejected for content reasons (e.g. `kind_not_allowed`) is acknowledged with `status:"rejected"` and
 logged; the sequence continues (a poison item must not block the stream).

@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
 hub/basics,2026-12-27T05:11:21Z,298.480,4,pass,
 
-hub/billing and costs,2026-12-27T01:13:26Z,283.418,4,fail,2027-01-09T00:00:00Z
+hub/billing and costs,2026-12-27T06:00:33Z,474.292,2,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-27T00:25:18Z,147.688,4,pass,
+hub/contexts,2026-12-27T04:31:14Z,263.012,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -99,7 +99,7 @@ hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
 hub/crypto and db,2026-12-27T07:56:19Z,116.029,4,pass,
 
-hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
+hub/dates and events,2026-12-27T06:05:05Z,550.672,2,fail,2027-01-10T00:00:00Z
 
 hub/deploy and release,2026-12-27T05:58:31Z,1266.051,4,fail,2027-01-10T00:00:00Z
 
@@ -169,13 +169,13 @@ hub/operations: child sessions,2026-12-27T05:36:31Z,286.881,4,pass,
 
 hub/operations: records,2026-12-27T02:34:46Z,273.322,4,pass,
 
-hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-01-03T00:00:00Z
+hub/operations: register and dispatch,2026-12-27T04:18:41Z,367.443,2,fail,2027-01-03T00:00:00Z
 
 hub/orchestration,2026-12-27T06:43:03Z,192.286,4,fail,2027-01-10T00:00:00Z
 
 hub/organizations,2026-12-27T07:12:43Z,205.717,4,pass,
 
-hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
+hub/outbox,2026-12-27T07:00:31Z,297.021,2,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
@@ -201,7 +201,7 @@ hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
-hub/sessions,2026-12-27T02:27:55Z,96.124,4,pass,
+hub/sessions,2026-12-27T05:03:51Z,103.116,2,pass,
 
 hub/sessions: device state and recovery,2026-12-27T02:29:55Z,295.787,4,fail,2027-01-10T00:00:00Z
 
@@ -233,7 +233,7 @@ hub/usage,2026-12-27T06:45:06Z,115.391,2,pass,
 
 hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
-hub/work items,2026-12-26T20:30:22Z,90.666,4,pass,
+hub/work items,2026-12-26T22:55:26Z,149.833,2,pass,
 
 hub/workflows,2026-12-27T07:16:29Z,180.622,4,fail,2027-01-10T00:00:00Z
 

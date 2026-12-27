@@ -728,8 +728,9 @@ the contract changes `contracts/changes/WM-03.md`).
   One lock order for every writer, written once in `agent_hub.workitems.store.LOCK_ORDER` and
   cited by the routes, the triggers and the migration: (1) the workgroup's lock of its trees (`TREE_LOCK`; a tree lives
   in one workgroup), (2) the organization's lock of its keys (`KEY_LOCK`), (3) the base's order of
-  `agent_hub.events.store.append_events` (organization rows, the creation lock of a task, `scope_head` rows) and the
-  rows of tasks, (4) the global audit lock, always last.
+  `agent_hub.events.store.append_events` (organization rows, the creation lock of a task, the global audit lock (4),
+  `scope_head` rows), (4) the global audit lock, then the rows of tasks: no writer waits for it while it holds a
+  `scope_head` row or a task's row (amended by #3075; it stood last before).
   The trigger `task_tree` takes (1) for every change of a parent,
   a level or a topic, the trigger `task_key_assign` (2) for every insert with a topic and every topic change - for every
   writer.
@@ -2947,7 +2948,8 @@ What it settled beyond the decision above:
   The sums join only children of the parent's own workgroup.
 - **Concurrency.**
   Every write of the time takes the task's row lock first, after the right is checked without a lock
-  (step 3 of the one order of `agent_hub.workitems.store.LOCK_ORDER`), and the audit lock last; WM-16b adds no lock.
+  (`taskstate.lock_task`, which takes the audit lock right before the row, step 4 of the one order of
+  `agent_hub.workitems.store.LOCK_ORDER`), and writes its audit row last; WM-16b adds no lock.
   Logs, edits, voids and the fields route's write of the estimates of one task therefore run one after the other
   (`tests/platform/hub/worklogs/test_concurrency.py`: two voids, two edits, a void beside an edit, two logs that lower
   the remaining estimate, a log beside the fields route).
