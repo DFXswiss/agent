@@ -17,7 +17,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
 from agent_hub.device import runner_version
 from agent_hub.operations import readying
-from agent_hub.prflow import live
+from agent_hub.prflow import live, plan
 from agent_hub.prflow import ready as ready_job
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.plan import Assessment
@@ -595,6 +595,45 @@ def test_auto_merge_records_at_most_the_bound_of_hub_readies_per_head(ops: Ops, 
         assert readying.attempts(connection, repo, 7, HEAD) == readying.MAX_ATTEMPTS
         connection.execute("UPDATE hub.core_pull SET head_sha = %s", ("b" * 40,))
         assert readying.ordered(connection, repo, 7, "b" * 40, head_key="j" * 43, now=now) == readying.RECORDED
+
+
+def test_a_ready_that_never_left_the_hub_uses_up_no_attempt_and_waits_longer_each_time(ops: Ops, facts: Any) -> None:
+    """The to-do of #2801: during an outage every Ready ends `refused:unsent_<code>`. None of them counts for
+    `MAX_ATTEMPTS`, each has a key of its own, and the next one is wanted only after `plan.unsent_wait`; an attempt
+    that reached GitHub counts as before."""
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    now = ops.hub.clock()
+
+    def end(connection: Any, outcome: str, at: Any) -> None:
+        """The newest hub Ready ended with `outcome`."""
+        org, key = connection.execute(
+            "SELECT org_id, key FROM hub.core_pull_intent ORDER BY recorded_at DESC, id DESC LIMIT 1"
+        ).fetchone()
+        for found in ("claimed", outcome):
+            connection.execute(
+                "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, key, found, at),
+            )
+
+    with ops.hub.pool.connection() as connection:
+        outage = 2 * readying.MAX_ATTEMPTS
+        for unsent in range(1, outage + 1):
+            assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
+            end(connection, "refused:unsent_timeout", now)
+            wait = plan.unsent_wait(unsent)
+            assert readying.failed(connection, repo, 7, HEAD, now + wait - timedelta(seconds=1)) is None
+            now += wait
+            assert readying.failed(connection, repo, 7, HEAD, now) == "refused:unsent_timeout"
+            assert readying.attempts(connection, repo, 7, HEAD) == 0
+        assert connection.execute("SELECT count(*) FROM hub.core_pull_intent").fetchone() == (outage,)
+        for attempt in range(1, readying.MAX_ATTEMPTS + 1):
+            assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.RECORDED
+            end(connection, "refused:github_403", now)
+            assert readying.failed(connection, repo, 7, HEAD, now) == "refused:github_403"  # told at once
+            assert readying.attempts(connection, repo, 7, HEAD) == attempt
+            now += timedelta(seconds=1)
+        assert readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=now) == readying.EXHAUSTED
 
 
 @pytest.mark.parametrize("written", ["older_done", "not_a_draft"])

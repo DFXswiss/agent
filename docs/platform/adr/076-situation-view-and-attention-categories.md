@@ -120,6 +120,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A pull request the hub knows as merged or closed does not count.
       For each the first of these holds, and with several the record names the one furthest from its merge:
       - `done/pull_unread`: the hub keeps no row of it (the link is not named yet, or its repository is not listed and no review of it is recorded), or it does not know GitHub's state of it;
+      - `done/pull_late_<cause>`: the hub did not start the review of its head, or its light checks after a clean Review 1, within 15 minutes, one reason per cause (ADR-1417, addendum "A review needs no fresh read");
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
       - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations; migrations the hub could not read are no failed ones;
@@ -132,7 +133,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       - `done/pull_person`: a label says that it waits for a named person;
       - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a quiet time of the link;
       - `done/pull_undecided`: the hub has no decision for its head yet.
-      The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
+      The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: a late start of the hub, draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
       A refresh of a record reads at most ten pages of the open links of its task, a little over 500, the newest first; the job `attention.recheck` reads every link, page by page.
       A task with more is at best `done/pull_unread` until the job read it, also after each further turn of work; otherwise a refresh keeps what the job found.
       A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.

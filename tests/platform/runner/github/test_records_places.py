@@ -942,14 +942,13 @@ def test_the_controller_logs_why_the_runner_could_not_read_the_record(tmp_path: 
     assert _statuses(github, "agent/ci")[-1] == ("pending", HELD_RECORD)
 
 
-def test_a_clean_record_starts_the_light_checks_of_a_draft_labelled_ci_after_it_without_a_comment(
-    tmp_path: Path,
-) -> None:
+def test_a_clean_record_starts_the_light_checks_of_a_draft_without_the_label_or_a_comment(tmp_path: Path) -> None:
     """The case replayed: the review records decide for a pull request outside the core list (the hub answers the
     pool device of the controller from the one organization that keeps the pull request, `device_reviews`); the clean
     Review 1 record comes first, the draft gets the label `ci` after it, and no Review 1 comment is ever posted. Until
-    the record a held check names the record, not a comment; the draft without the label queues nothing; with the label
-    its light checks start on the record alone - no comment is read at GitHub and no gate is dispatched."""
+    the record a held check names the record, not a comment, and the draft without the label starts nothing; the light
+    checks start on the record alone - no comment is read at GitHub and no gate is dispatched - and the label after it
+    starts nothing twice."""
     control, link, github, clock, _logs = _controller(tmp_path)
     link.records, link.first[SHA] = True, False
     _round(control)  # a pull request that is no draft yet: its light checks wait for the record
@@ -957,10 +956,11 @@ def test_a_clean_record_starts_the_light_checks_of_a_draft_labelled_ci_after_it_
     github.open = [Pull(7, SHA, "develop", draft=True)]
     clock[0] += control.config.poll_seconds
     _round(control)  # back to draft without the label
+    assert started(link) == []
     link.first[SHA] = True  # the clean Review 1 record of the head
     clock[0] += control.config.poll_seconds
     _round(control)
-    assert started(link) == []  # a draft without the label starts nothing, also on a clean record
+    assert started(link) == ["lint", "unit"]
     github.open = [Pull(7, SHA, "develop", draft=True, labels=("ci",))]  # the label after the record
     clock[0] += control.config.poll_seconds
     _round(control)
