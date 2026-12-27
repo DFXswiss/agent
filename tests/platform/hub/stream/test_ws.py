@@ -391,6 +391,13 @@ def test_the_host_name_is_kept_for_a_platform_device_only(hub: HubHarness, live:
     key = hub.keys.device(kind=kind)
     device = key.principal.principal_id
     assert device is not None
+    if kind == "org":  # an organization's own device connects only while it is a member of its organization
+        with hub.pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+                " SELECT owner_org, id, 'device', 'device', 1 FROM hub.device WHERE id = %s",
+                (device,),
+            )
     kept = "runner-07" if kind == "platform" else None
     for header, expected in (
         ("runner-07", kept),

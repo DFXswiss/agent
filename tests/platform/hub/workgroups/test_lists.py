@@ -184,7 +184,9 @@ def test_the_org_device_list_names_the_host_name_of_a_platform_device(world: Wor
         draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=platform_seq)
         response = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device]))
         assert response.status_code == 200, response.text
-    desk.execute("UPDATE hub.device SET host_name = 'runner-07' WHERE id = %s", named.id)
+    # an enrolment names no hardware: the device reported it on its connection
+    named_row = "UPDATE hub.device SET host_name = 'runner-07', name_hint = 'Mac mini M6' WHERE id = %s"
+    desk.execute(named_row, named.id)
     listed = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()["devices"]
     found = {item["device_id"]: item for item in listed}
     assert (found[named.id]["host_name"], found[named.id]["name_hint"]) == ("runner-07", "Mac mini M6")
