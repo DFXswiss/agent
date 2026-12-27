@@ -112,7 +112,7 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
     A test per place fails when one still does.
     The instruction "fix merge conflicts" says the same ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9).
 23. After a clean Review 1 a session pushes nothing but a conflict resolution, or the repair of a defect Review 2 found.
-24. The rule is defined in [`docs/a38.md`](../../a38.md#review-records) alone, for every repository; another repository only refers to it.
+24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
 The order of the rows is not compared.

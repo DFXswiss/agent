@@ -1813,6 +1813,7 @@ The backup exports none of them: a restored hub projects its audit again.
     partial indexes of the queued (`created_at`, `id`), the claimed (`claimed_at`, `id`), the not refused requests of a branch (`org_id`, `repo`, `branch`, `created_at` DESC) and the runs made (`made_run_id`)
   - Notes: a user's start or re-run of a permitted GitHub workflow by the hub (contracts/changes/WORKFLOW-RUNS.md; hub migration `20261226100904_workflow_run_request`, `agent_hub.workflowruns`).
     The job `workflowruns.send` commits the claim before its call to GitHub, so a request is sent at most once; a call without a usable answer ends `unsettled` and is never sent again.
+    A claim whose write sent nothing because GitHub's answer no longer decides on the repository goes back to `queued` with `claimed_at` NULL (ADR-2842).
     Of the run a start made only the ID GitHub named is written here; what became of it is read from `gh_workflow_run`.
     Ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_canary`
