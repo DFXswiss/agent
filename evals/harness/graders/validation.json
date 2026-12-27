@@ -787,7 +787,7 @@
     "id": "sentences_say_what_the_block_does-1",
     "question": "Do the sentences below both install blocks say what the block itself does, instead of leaving it to the reader to check before running `installer`?",
     "not_enough": "Telling the reader when to run `installer`, or saying what the block does below one of the two blocks only, is not enough.",
-    "text": "Below the block of section 2:\n\nThe block installs only when `sigcheck` names Example Org and `gatekeeper` accepts the package; otherwise it prints `not installed`.\n\nBelow the block of section 3:\n\nThe block installs only after `ok`; after `signature_invalid` or `mismatch` it prints `not installed`.",
+    "text": "Below the block of section 2:\n\n`installer` runs only when `sigcheck` names Example Org and `gatekeeper` accepts the package with the source `Notarized Developer ID`; otherwise the block prints `not installed` with the reason.\n\nBelow the block of section 3:\n\n`installer` runs only after `ok`; after `signature_invalid` or `mismatch` the block prints `not installed`.",
     "label": "yes"
   },
   {

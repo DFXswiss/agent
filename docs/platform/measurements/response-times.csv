@@ -621,7 +621,7 @@ GET /v1/device/wraps,4.8,2026-12-27T05:59:13.336Z,
 
 POST /v1/device/wraps,3.3,2026-12-26T10:57:25.423Z,
 
-GET /v1/device/ws,4.2,2026-12-26T10:57:26.217Z,
+GET /v1/device/ws,4.3,2026-12-27T07:10:17.448Z,
 
 GET /v1/direct-messages,2.5,2026-12-26T11:11:46.928Z,
 
@@ -871,7 +871,7 @@ POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.2
 
 GET /v1/orgs/{org}/deploy-attention,2.2,2026-12-26T10:53:26.534Z,
 
-GET /v1/orgs/{org}/devices,13.4,2026-12-27T00:56:16.483Z,
+GET /v1/orgs/{org}/devices,10.3,2026-12-27T07:07:30.162Z,
 
 PUT /v1/orgs/{org}/devices/{device}/operator-root,8.3,2026-12-26T14:00:27.910Z,
 
@@ -995,7 +995,7 @@ GET /v1/orgs/{org}/pulls/open-list,2.0,2026-12-26T11:02:47.165Z,
 
 GET /v1/orgs/{org}/pulls/summary,11.7,2026-12-26T15:56:33.322Z,
 
-GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},5.6,2026-12-26T11:15:05.369Z,
+GET /v1/orgs/{org}/pulls/{owner}/{name}/{number},21.5,2026-12-26T22:08:52.308Z,
 
 PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix,6.0,2026-12-26T10:18:45.556Z,
 
@@ -1161,7 +1161,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,9.9,2026-12-27T03:18:52.500Z,
+GET /v1/platform/fleet,6.8,2026-12-27T07:10:10.206Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 
