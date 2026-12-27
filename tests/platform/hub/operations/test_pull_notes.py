@@ -7,6 +7,7 @@ responsible for the pull request once its main session ended its turn, and never
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -14,10 +15,12 @@ import pytest
 
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
+from agent_hub.coordinator import machine, texts
 from agent_hub.notices import note as note_notice
 from agent_hub.notices import routes as notice_routes
 from agent_hub.records import notes
 from agent_hub.stream.publish import MemoryPublisher, set_publisher
+from agent_runner.operations import pull_note
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _overview_only, _repo
@@ -169,6 +172,46 @@ def test_a_repetition_answers_the_note_and_writes_nothing(ops: Ops, repo: str) -
     for other in ({"class": "hint"}, {"class": "measurement", "repo": "example-org/other"}):
         changed = ops.register(body | {"pull_note": PULL | other})
         assert (changed.status_code, changed.json()["error"]) == (409, "id_conflict"), other
+
+
+def test_a_repetition_with_another_head_or_without_its_note_is_other_content(ops: Ops, repo: str) -> None:
+    _task, session = ops.session()
+    body, answer = _note(ops, session, "hint")
+    named = {"class": "hint", "head_sha": HEAD}  # the head the first registration left out and the hub kept
+    again = ops.register(body | {"pull_note": PULL | named})
+    assert (again.status_code, again.json()) == (200, answer | {"replayed": True})
+    other = ops.register(body | {"pull_note": PULL | named | {"head_sha": OTHER_HEAD}})
+    assert (other.status_code, other.json()["error"]) == (409, "id_conflict")
+    ops.desk.execute("DELETE FROM hub.pull_note WHERE id = %s", body["operation_id"])
+    gone = ops.register(body)
+    assert (gone.status_code, gone.json()["error"]) == (409, "id_conflict")
+    assert _rows(ops) == []
+
+
+def test_a_repeated_list_reads_the_notes_as_of_now(ops: Ops, repo: str) -> None:
+    _task, session = ops.session()
+    first = _written(ops, session, "hint")
+    body, answer = _register(ops, session, notes.LIST, pull_note=PULL)
+    assert [note["id"] for note in answer["note"]["notes"]] == [first]
+    later = _written(ops, session, "measurement")
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    found = again.json()
+    assert (found["state"], found["replayed"]) == ("accepted", True)
+    assert [note["id"] for note in found["note"]["notes"]] == sorted((first, later), reverse=True)
+
+
+@pytest.mark.parametrize("op_type", sorted(notes.TYPES))
+def test_a_repeated_refusal_answers_the_refusal_and_no_note(ops: Ops, repo: str, op_type: str) -> None:
+    _task, session = ops.session()
+    fields = {"class": "hint"} if op_type == notes.WRITE else {}
+    unknown = _register(ops, session, op_type, pull_note=PULL | {"number": 999} | fields)
+    unnamed = _register(ops, session, op_type)
+    for (body, answer), refused in ((unknown, NOT_FOUND), (unnamed, INVALID)):
+        assert answer == refused
+        again = ops.register(body)
+        assert (again.status_code, again.json()) == (200, refused | {"replayed": True})
+    assert _rows(ops) == []
 
 
 def test_a_pull_request_the_hub_does_not_keep_is_not_found(ops: Ops, repo: str) -> None:
@@ -343,6 +386,16 @@ def test_every_other_comment_is_decided_as_before(ops: Ops, repo: str) -> None:
     assert _register(ops, session, "github.comment", plain_comment=foreign)[1]["state"] == "accepted"
     _overview_only(ops, repo)
     assert _register(ops, session, "github.comment", plain_comment=PULL)[1]["state"] == "accepted"
+
+
+@pytest.mark.parametrize("comments", [(101, 102), (None, None)], ids=["comments", "records"])
+def test_the_coordinators_closing_comment_is_no_plain_comment(comments: tuple[int | None, ...]) -> None:
+    """The device names no `plain_comment` for the text the hub orders a session to post while it does not keep the
+    closing as a record: the line the device looks for is the one the hub writes."""
+    order = machine.Order(UUID(int=1), machine.CLOSING, HEAD, datetime(2026, 12, 27, tzinfo=UTC), comments=comments)
+    body = texts.closing_comment(order, REPO, NUMBER)
+    assert pull_note.CLOSING in body.splitlines()
+    assert pull_note.comment_field("github.comment", PULL | {"body": body}) == {}
 
 
 def test_no_switch_turns_the_notes_off() -> None:

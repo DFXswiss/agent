@@ -72,6 +72,9 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - G5, the harness block "Hosted orchestrator" (`images/harness/RULES.md`) describes the built limits of G1 to G3 to the running session; it follows the code when a gap closes, not before.
 - G6, no test holds this parity: a test like `tests/platform/test_agent_parity.py` that fails on a platform action one side has and the other lacks is open.
 - G7, `AGENTS.md` is a protected name that no platform session writes (ADR-045, ADR-1040); its paragraph on this rule is added by a person.
+- G8 (added on 2026-12-27), [ADR-2925](2925-notes-about-a-pull-request-stay-on-the-platform.md): the hosted orchestrator writes a note about a pull request with `pull.note`, while a locally connected agent has no command and no route for it, because a note belongs to a session and its task.
+  A local agent reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`.
+  Target: a note of a person's agent without a session, written by the same rules and shown on the same page.
 
 ### 5. Implementation status (2026-12-19)
 
@@ -85,7 +88,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
-- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5 and G7.
+- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7 and, since 2026-12-27, G8.
 
 #### Decision of 2026-12-19 on G1
 

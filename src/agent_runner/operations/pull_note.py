@@ -17,7 +17,8 @@ reads the notes of one with `pull.note_list`. This device decides nothing (rule 
 
 A comment another part of the platform or a check reads is not `plain`: an A38 review comment, a local CI report, a
 visual review comment, a release record (the parameter `release_record` or the token the release gate reads, `RELEASE`)
-and a command of the CI controller (`/agent-ci`).
+and a command of the CI controller (`/agent-ci`). Neither is the closing comment the hub's coordinator writes and orders
+a session to post unchanged (`CLOSING`), which it does only while the hub does not keep the closing as a record.
 """
 
 from __future__ import annotations
@@ -45,6 +46,9 @@ COMMAND = re.compile(r"^/agent-ci run [0-9a-f]{40}\b", re.MULTILINE)
 """The start of a command of the CI controller (`agent_runner.ci.github.COMMAND`, a test holds both together)."""
 RELEASE = "a38-release-record"
 """The token of a release record in any case, as `.github/workflows/platform-release-gate.yml` finds it."""
+CLOSING = "- Written by the coordinator of agent.dfx.swiss from the hub's records."
+"""The line every closing comment of the coordinator carries (`agent_hub.coordinator.texts.closing_comment`, a test holds
+both together)."""
 CLEAR = {
     WRITE: ("repo", "number", "class", "head_sha"),
     LIST: ("repo", "number", "before"),
@@ -70,6 +74,8 @@ def plain(params: Mapping[str, Any]) -> bool:
     """The comment is a note of a session and nothing the platform or a check reads (module docstring)."""
     body = params.get("body")
     if not isinstance(body, str) or params.get("a38_review") is True or release_record.DATA in params:
+        return False
+    if CLOSING in body.splitlines():
         return False
     folded = body.casefold()
     if review_once.MARKER.casefold() in folded or RELEASE in folded or local_ci_record.MARKER in body:
