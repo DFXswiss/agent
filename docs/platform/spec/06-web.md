@@ -43,6 +43,7 @@ plaintext of confidential content to the hub.
   - Notes: output §10
 - Purpose: UI
   - Package: React 18, React Router 6 (data router)
+  - Notes: `react-router` and `@remix-run/router`, the parts `react-router-dom` consists of, are named as dependencies too: the router takes a history of our own (§2.4, ADR-2813)
 - Purpose: Styling
   - Package: Tailwind 3 (compiled, no runtime CSS-in-JS)
   - Notes: DFX Work theme in `tailwind.config.ts` (DFX colour scales under the Tailwind names `gray`/`blue`, Inter and Source Code Pro self-hosted under OFL in `src/assets/fonts/`)
@@ -469,6 +470,28 @@ history; it is never sent to the hub, logged or stored.
 Every way into the app that used to name `/` names `/app`: the sign-in without `next`, "to my account" of an
 invitation, the end of a recovery, leaving an organization, "Home" of the not-found and "not available" pages, the brand
 of the app's header while unlocked (anonymous: `/`) and the start URL of the installed app (§10.6).
+
+**Unique name of an organization** (ADR-2813).
+An organization may have a unique name; its addresses then read `/o/<name>/…` instead of `/o/<ID>/…`, on every page below `/o/:org`.
+
+- Inside the app every location, route parameter and request carries the ID; the browser's address and the `href` of every link carry the current name.
+- One place translates: the router's history (`ui/history.ts`, pure functions in `core/org/unique-name.ts`).
+  Its `location` and `listen` turn a current or former name into the ID, its `push`, `replace` and `createHref` turn the ID into the current name.
+  Only the segment after `/o/` is translated; `/support/:org/…` and every other address stay as they are.
+- The names come with `GET /v1/me` alone (`orgs[].unique_name`, `orgs[].former_names`).
+  There is no request that resolves a name, and the page view of a known name or of an ID of the user's own organizations asks for no more than before.
+- When the names become known or change, the address is replaced in place: the same history entry with its state, query and fragment, no navigation and no request.
+  The links of the page follow at once (`ui/shell/NamedLinks.tsx`).
+- A name that reaches the router untranslated (opened before the sign-in, `next=` of the sign-in, a push message) becomes the ID in the shell, before any screen mounts and before the organization becomes the active one.
+- Links with the ID and with a former name keep working for ever; without a name every address shows the ID as before.
+- An organization the user does not belong to is the not-found page in place of the screen, the same for an unknown name, a foreign name and a foreign ID.
+  For a foreign ID the client reads `GET /v1/me` once, because the organization may have been joined in another browser.
+- The stream frame `org` makes the browsers whose stream is of that organization read `GET /v1/me` again.
+  A tab that shows another organization hears nothing of it, so a push message can lead to a name its profile does not know yet.
+- For a name no organization of the profile has, the shell therefore reads `GET /v1/me` once more before it says "not found", and opens the page when the name is known then.
+  That is one read per navigation to such a name; the screen area shows its loading state meanwhile, and a read that fails ends in "not found".
+  The page the app starts with and the one the sign-in leads to come right after the first read of the profile and ask for nothing more.
+- Reads of `GET /v1/me` may overlap: an answer that arrives after the one of a later read is dropped (`AppSession.loadMe`), so an older name never replaces a newer one.
 
 ### 2.4a Landing page
 
@@ -3827,6 +3850,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
   A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
   They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
@@ -4059,6 +4083,14 @@ called "Default"/"Standard" gets the organization's name; for the founder only (
 "Privat <own name>", with its default workgroup while that still follows.
 The hub cannot read the names, so there is
 no migration on the hub.
+
+Admin: "Unique name" (`UniqueName.tsx`, ADR-2813) sets, changes or removes the name the organization's addresses carry (§2.4), with `PUT /v1/orgs/{org}/unique-name`.
+The dialog shows the name, the address it gives and the former names, which keep leading here; members without admin rights see no control, as for the rename.
+Its (i) says that the platform can read the unique name, unlike the display name, which stays encrypted, and names the form.
+The hub alone judges the form (`400 params_invalid`); a name of another organization (`name_taken`) and one name too many (`names_limit`) have a sentence of their own.
+Removing the name asks for a confirmation of its own.
+The dialog belongs to the organization it was opened for: it closes when the address moves to another one (the browser's Back) or the admin right goes away, and never saves for another one.
+After a change the client reads `GET /v1/me` again, so the address changes at once.
 
 Per workgroup, every VM its device reports outdated (`vms[].upgrade`, ADR-093 §3): "a new version is available",
 "moves as soon as its sessions are paused", "is switching" or one line per hold with its time, as the hub's

@@ -120,6 +120,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
+  UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
