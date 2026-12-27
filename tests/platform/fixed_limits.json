@@ -827,6 +827,7 @@
    "MAX_SECONDS": "time"
   },
   "src/agent_hub/github/identities.py": {
+   "ENABLEMENT_MAX": "answer",
    "MAX_DETAIL_DEVICES": "answer",
    "MAX_ENABLED": "answer",
    "MAX_FURTHER": "answer"

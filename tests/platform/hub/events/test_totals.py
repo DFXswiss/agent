@@ -101,9 +101,7 @@ def test_an_exact_list_is_counted_whole(listed: psycopg.Connection[Any], monkeyp
     ("fitting", "pages"),
     [(2, [[7, 6], [5, 4], [3, 2], [1]]), (0, [[7], [6], [5], [4], [3], [2], [1]])],
 )
-def test_a_page_keeps_the_rows_that_fit(
-    listed: psycopg.Connection[Any], fitting: int, pages: list[list[int]]
-) -> None:
+def test_a_page_keeps_the_rows_that_fit(listed: psycopg.Connection[Any], fitting: int, pages: list[list[int]]) -> None:
     """The next page goes on behind the last row kept, and a page always keeps one."""
     seen: list[list[int]] = []
     before: str | None = None

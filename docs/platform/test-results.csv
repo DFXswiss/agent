@@ -21,7 +21,7 @@ hub volume/calls,2026-12-27T05:18:39Z,2568.776,4,fail,2027-01-24T00:00:00Z
 
 hub volume/tasks and topics,2026-12-27T04:38:03Z,964.603,4,fail,2027-01-24T00:00:00Z
 
-hub/agents,2026-12-27T06:03:51Z,326.819,4,fail,2027-01-10T00:00:00Z
+hub/agents,2026-12-27T07:59:18Z,211.910,4,pass,
 
 hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
@@ -129,7 +129,7 @@ hub/merging,2026-12-26T19:56:23Z,410.790,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
-hub/messages,2026-12-27T06:19:43Z,156.873,4,fail,2027-01-10T00:00:00Z
+hub/messages,2026-12-27T07:56:24Z,97.607,4,pass,
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
@@ -225,7 +225,7 @@ hub/tasks: creation and prompts,2026-12-26T21:29:00Z,184.031,2,pass,
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass,
 
-hub/telegram and telemetry,2026-12-27T06:21:29Z,170.120,4,fail,2027-01-10T00:00:00Z
+hub/telegram and telemetry,2026-12-27T07:57:34Z,123.854,4,pass,
 
 hub/urgency,2026-12-25T04:06:39Z,176.324,4,pass,
 
