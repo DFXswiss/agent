@@ -277,8 +277,8 @@ MEMBERS = 24
 FLUSH = {"commit_delay": 100_000, "commit_siblings": 0}
 """PostgreSQL's own settings that make a flush of the write-ahead log slow without a slow disk: a commit that waits for
 it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open. It sleeps
-with the server's lock of the log's write in hand, so every waiting commit of any other session stands behind it: the
-tests that use them are marked `timing` and run alone (F-PR2306)."""
+with the server's lock of the log's write in hand, so every waiting commit of any other session stands behind it: a
+test that uses them stalls the tests beside it, so those of this file are marked `timing` and run alone (F-PR2306)."""
 
 
 @contextmanager
