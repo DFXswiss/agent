@@ -257,7 +257,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("event", ORG_ROWS, append_only=True),
     # how far the audit job summarised the events of `BATCHED_KINDS` of the org's scopes (ADR-063 section 4)
     TableRule("event_audit_cover", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
-    # what the terminal cleanup removed per scope (HOT-37, ADR-111 section 2): the restore checks the gaps with it
+    # what the cleanups (HOT-37, ADR-111 section 2) and the 14-day retention (ADR-3022) removed per scope: the restore
+    # checks the gaps with it
     TableRule("event_pruned", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
@@ -540,6 +541,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_task_handling", "org_id = %(org)s"),
     # the org's list of repositories of the open pull request overview (ADR-1516 section 1)
     TableRule("core_pull_overview", "org_id = %(org)s"),
+    # every unique name the org ever had, before the current one, which refers to its row (ADR-2813)
+    TableRule("org_unique_name", ORG_ROWS, append_only=True),
+    TableRule("org_current_name", ORG_ROWS),
     # the history of the open pull requests of that list, append-only (`agent_hub.pulls.history`)
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
@@ -1071,6 +1075,19 @@ EXCLUDED: Mapping[str, str] = {
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
     ),
+    "audit_count": (
+        "the number of audit rows per workgroup, organization, ten minutes and day, action and result (migration"
+        " 20261226113000_audit_counts), derived from hub.audit: the job audit.counts of a restored hub counts its"
+        " restored audit from the start, and until then the reads take the rows from the audit itself"
+    ),
+    "audit_prefix_count": (
+        "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and day (migration"
+        " 20261226113000_audit_counts), derived from hub.audit and counted again with audit_count"
+    ),
+    "audit_count_cursor": (
+        "the hub-wide cursor of the audit's counts (migration 20261226113000_audit_counts): no org's data; the"
+        " migration seeds its row (`EXCLUDED_SEEDED`), so a restore target holds it at 0 and the hub counts again"
+    ),
     "session_figure": (
         "the usage, charges, runtime and operations of each session in one row (migration"
         " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
@@ -1107,10 +1124,13 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset(
+    {"audit_count_cursor", "github_delivery_relay", "gh_position", "subscription_step_fill"}
+)
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
 `20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
-`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start; `20261226113000_audit_counts`: the cursor
+of the audit's counts at 0): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
 table, and a restored hub's backfill runs again."""

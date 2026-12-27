@@ -566,6 +566,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
+    Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
+    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value as they are, unless the test VM was slower, and names it with both values.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -999,6 +1001,7 @@ Visible summary: at most four sentences of English, then at most four sentences 
 Required summary: both `EN:` and `DE:`, in every pull request, also a Markdown-only one and a draft.
 The form is `**EN:** <what the change does, in plain sentences>`, a blank line and `**DE:** <the same in German>`, above the sections.
 `EN:` comes first; each label starts its line, once, in bold or plain, with its text behind it or on the next line.
+A runner or hub from before this rule reads only a plain label alone on its line, a form every version accepts.
 The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word for word.
 A new or changed text without the `DE:` block is refused (`summary_missing`), and a pull request without it does not leave draft (`ready_rule=summary_missing`).
 A missing block alone, also of a text without any label, holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.

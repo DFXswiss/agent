@@ -33,6 +33,7 @@ from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
+    "audit_count_cursor": [("(1,0)",)],
     "github_delivery_relay": [("(1,0,)",)],
     "gh_position": [
         ('(compare_pull,0,,,,f,,,,,,t,0,0,"")',),
@@ -47,7 +48,8 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 `checks_rebuilds` 0 (ADR-2032 S4, migration `20261223164829_github_mirror_checks`), and S3b's clearing cursor
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
-place of its newest figures from `20261224221700_subscription_newest`)."""
+place of its newest figures from `20261224221700_subscription_newest`), and the cursor of the audit's counts before the
+first row (migration `20261226113000_audit_counts`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:
