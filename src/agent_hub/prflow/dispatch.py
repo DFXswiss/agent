@@ -13,7 +13,7 @@ there, and `prflow.live` never takes a marked start (`live._PENDING`).
 Every `INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `records_decide` are on, one pass reads the
 marked intents recorded within `store.LIVE_WINDOW`, but for its last minute (below), without any row in
 `hub.core_pull_intent_run`, oldest first, in pages of `LIMIT` after the last one it read (`_PENDING`, on the partial
-index `core_pull_intent_start`), at most `PAGES` pages, as `prflow.live` reads its own. Off, it reads and writes nothing.
+index `core_pull_intent_start`), at most `PAGES` pages, as `prflow.live` reads its own. Off, it does nothing.
 
 Each intent is first held without any record while the hub cannot write it (`Dispatcher.held`): the shared provider of
 DFX Agent's App is missing or not ready (`no_provider`), it acts for another organization than the intent's
