@@ -24,8 +24,9 @@ of one row changes no other line. `--column` gives the header and every row the 
 
     python3 scripts/last_test_results.py --resolve
 
-resolves the conflict markers a merge left in the file: each run gets the row of its newer run of the two sides, as if
-it was entered (`merged`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
+resolves the conflict markers a merge left in the file: each run gets the row of the side that changed it, and of its
+newer run when both sides did (`ours_stays`), and `ignored_until` as `kept_until` of `scripts/response_times.py` says.
+Markers that do not show the common ancestor do not tell who changed a row: then the newer run stays.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
 
@@ -555,6 +556,25 @@ def merged(old: Rows, found: Rows, names: Iterable[str], now: datetime) -> Rows:
     return rows
 
 
+def ours_stays(ours: Run, old: Run | None, theirs: Run, now: datetime) -> bool:
+    """Whether a merge keeps the run `ours` instead of `theirs`; `old` is the row of their common ancestor, None when
+    it is not known. A run that lies ahead of `now` and did not fail gives way to a real one of the other side, so it
+    never hides a failure. Else the side that changed the run stays, also with an older one; when both did, the newer
+    one, and of one start the failed one (`_test_wins` in `src/agent_runner/github/merge_lists.py`)."""
+    ahead = [run.last_run > now.strftime(TIME) and run.result != "fail" for run in (ours, theirs)]
+    if ahead[0] != ahead[1] and EMPTY.last_run not in (ours.last_run, theirs.last_run):
+        return ahead[1]
+    mine, base = times.bare(ours), times.bare(theirs)
+    before = None if old is None else times.bare(old)
+    if base in (mine, before):
+        return True
+    if mine == before:
+        return False
+    if ours.last_run == theirs.last_run and theirs.result == "fail" and ours.result != "fail":
+        return False
+    return ours.last_run >= theirs.last_run
+
+
 def resolved(text: str, names: Iterable[str], now: datetime) -> Rows:
     """The rows of a file with the conflict markers of a merge, one for each run of `names` (module docstring)."""
     mine, old, base = (table(side) if side.strip() else {} for side in times.sides(text))
@@ -564,7 +584,7 @@ def resolved(text: str, names: Iterable[str], now: datetime) -> Rows:
         if ours is None or theirs is None:
             rows[name] = ours or theirs or EMPTY
             continue
-        won = merged({name: times.bare(theirs)}, {name: times.bare(ours)}, [name], now)[name]
+        won = ours if ours_stays(ours, old.get(name), theirs, now) else theirs
         until = times.kept_until(ours, old.get(name, EMPTY), theirs, won, won.result == "pass")
         rows[name] = won._replace(ignored_until=until)
     return rows
