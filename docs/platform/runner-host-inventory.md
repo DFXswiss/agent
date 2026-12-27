@@ -486,7 +486,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - the places of a device socket for placed VMs: done with #3341, 16 ends of the phase `calls` beside the 4 of placed runs, each with its own lane (`agent_hub.runplace.stream`, "Lanes" and "Places")
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
-      - twelve placed VMs in use at a device in one role, or eight whose source and target it is, leave its further calls `busy`, never a placed test run
+      - twelve placed VMs in use at a device in one role leave its further calls in that role `busy`, and eight whose source and target it is all its further calls, never a placed test run
       - left: a target whose join is refused `busy` does not try again by itself, so its source hears `unpaired` after 60 s and opens again
     - the end-to-end test of real runners on the hub over the device sockets, and its acceptance run on `dev` with three devices (#2236 names it)
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing

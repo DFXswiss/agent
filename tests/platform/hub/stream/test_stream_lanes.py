@@ -47,7 +47,7 @@ class Wire:
         await settle()
 
     def of(self, number: int) -> list[Frame]:
-        return [frame for frame in self.got if frame["placement"] == str(placement(number))]
+        return [frame for frame in self.got if frame.get("placement") == str(placement(number))]
 
 
 async def settle(turns: int = 1500) -> None:
@@ -121,7 +121,7 @@ def reasons(frames: list[Frame]) -> list[str]:
 def test_a_placement_whose_window_waits_does_not_delay_the_next_one() -> None:
     """The interleaving of #3341: placement 1 has its whole window waiting on a slow socket when one small frame of
     placement 2 comes. It is sent in its turn, after one frame of placement 1 at most, and not after all sixteen; the
-    frames of each placement keep their order."""
+    frames of each placement keep their order, and a hint goes before all that wait."""
 
     async def body(net: Net) -> None:
         source, fast = net.device(1)
@@ -138,6 +138,9 @@ def test_a_placement_whose_window_waits_does_not_delay_the_next_one() -> None:
         sent = names(slow.got)
         assert [name for name in sent if name >= 100] == [100, 101, 102]
         assert sent.index(100) <= 2
+        target.offer("reconcile", {})
+        await slow.read(2)  # the frame whose sending had begun, then the hint
+        assert slow.got[-1] == {"type": "reconcile"}
         await slow.read()
         assert names(slow.of(1)) == list(range(16))
         assert names(slow.of(2)) == [100, 101, 102]
@@ -259,6 +262,33 @@ def test_an_ended_transfer_keeps_its_place_until_its_frames_are_sent() -> None:
     run(body)
 
 
+@pytest.mark.parametrize("leaves", [True, False], ids=["leaves", "opens-again"])
+def test_an_ended_end_given_up_drops_its_frames_and_its_place(leaves: bool) -> None:
+    """All four places of a stalled socket wait for the last frames of ended transfers. The device leaves the first end,
+    or opens it again: its old frames never come, and its place is free at once."""
+
+    async def body(net: Net) -> None:
+        source, fast = net.device(1)
+        target, slow = net.device(2)
+        await fast.read()
+        for number in range(1, 5):
+            await net.pair(source, target, number)
+            await net.fragments(source, number, range(16))
+            await net.send(source, "run.close", number, "source")
+        if leaves:
+            await net.send(target, "run.close", 1, "target")
+        opened = 5 if leaves else 1
+        await net.send(target, "run.open", opened, "target")
+        assert list(net.channels.transfers) == [(placement(opened), "workspace")]
+        await slow.read()
+        assert names(slow.of(1)) == []
+        assert reasons(slow.of(1)) == reasons(slow.of(5)) == []
+        for number in range(2, 5):
+            assert names(slow.of(number)) == list(range(16))
+
+    run(body)
+
+
 def test_the_hub_begins_no_more_streams_of_calls_than_its_memory_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     """Beyond `CALLS_PER_HUB` the end that would begin a stream is `busy`, on whatever device; the one that joins a
     stream is not, and a placed run is not counted."""
@@ -301,6 +331,34 @@ def test_an_ended_stream_that_still_waits_counts_before_a_new_one_begins(monkeyp
         await at_target.read()  # the ended one's last frame is sent
         await net.send(source, "run.open", 3, "source", stream.CALLS)
         assert (placement(3), stream.CALLS) in net.channels.transfers
+
+    run(body)
+
+
+def test_streams_of_calls_checked_at_once_stay_within_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two ends begin a stream each while one place is left, and the checks of both run at once: the one that finds the
+    place taken after its check is `busy`, and nothing of its stream stays."""
+    monkeypatch.setattr(stream, "CALLS_PER_HUB", 1)
+
+    async def body(net: Net) -> None:
+        checked = asyncio.Event()
+
+        async def admit(_device: UUID, _placement: UUID, _phase: str, _role: str) -> bool:
+            await checked.wait()
+            return True
+
+        net.admit = admit  # type: ignore[method-assign]
+        source, wire = net.device(1)
+        await wire.read()
+        opening = [
+            asyncio.ensure_future(net.send(source, "run.open", number, "source", stream.CALLS)) for number in (1, 2)
+        ]
+        await settle(5)
+        checked.set()
+        await asyncio.gather(*opening)
+        await settle()
+        assert [(frame["placement"], frame["reason"]) for frame in wire.got] == [(str(placement(2)), "busy")]
+        assert list(net.channels.transfers) == [(placement(1), stream.CALLS)]
 
     run(body)
 
@@ -359,7 +417,8 @@ def test_a_waiting_refusal_never_ends_the_next_end_of_its_key(leaves: bool) -> N
 
 def test_a_device_that_reads_no_refusal_loses_its_socket() -> None:
     """Refusals cost no credit: the bound is reached only by a device that opens ends and reads nothing. The hub then
-    ends its socket like for a broken frame instead of dropping a refusal silently."""
+    ends its socket like for a broken frame instead of dropping a refusal silently. On a socket that ends already, a
+    refusal has nobody to tell and breaks nothing."""
 
     async def body(net: Net) -> None:
         async def refuse(*_args: Any) -> bool:
@@ -371,6 +430,9 @@ def test_a_device_that_reads_no_refusal_loses_its_socket() -> None:
             await net.send(device, "run.open", number, "source")
         with pytest.raises(stream.FrameInvalid):
             await net.send(device, "run.open", 999, "source")
+        device.close(ws.POLICY)
+        await net.send(device, "run.open", 999, "source")
+        assert net.channels.transfers == {}
 
     run(body)
 
@@ -380,7 +442,8 @@ def test_a_device_that_reads_no_refusal_loses_its_socket() -> None:
 
 def test_a_lost_socket_ends_its_transfers_at_once_and_no_other() -> None:
     """The target's socket ends with full lanes while the database answers nothing: every other end hears it before the
-    first audit row, the transfer of another device goes on in order, and nothing of the lost socket is kept."""
+    first audit row, the transfer of another device goes on in order, and nothing of the lost socket is kept, also of
+    an end whose transfer the source had ended before."""
 
     async def body(net: Net) -> None:
         source, at_source = net.device(1)
@@ -390,6 +453,9 @@ def test_a_lost_socket_ends_its_transfers_at_once_and_no_other() -> None:
         for number in (1, 2, 3):
             await net.pair(source, lost, number)
             await net.fragments(source, number, range(16))
+        await net.pair(source, lost, 5)
+        await net.fragments(source, 5, range(16))
+        await net.send(source, "run.close", 5, "source")
         await net.pair(source, other, 4)
         await net.fragments(source, 4, range(8))
         net.answering.clear()
@@ -404,7 +470,8 @@ def test_a_lost_socket_ends_its_transfers_at_once_and_no_other() -> None:
         assert not leaving.done()
         net.answering.set()
         await leaving
-        assert [reason for action, reason in net.audit if action == "run_stream.close"] == ["target_left"] * 3
+        closed = [reason for action, reason in net.audit if action == "run_stream.close"]
+        assert closed == ["source_left"] + ["target_left"] * 3
         assert [end.sink for end in net.channels.ends if end.joined] == [source, other]
         assert all(end.sink is not lost for end in net.channels.ends)
         assert sum(len(lane) for lane in lost._lanes) == 0
