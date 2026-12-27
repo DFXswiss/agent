@@ -50,6 +50,14 @@ EVENTS = 200_000
 """Events of other pull requests of the same repository in the mirror."""
 TEXT = "x" * 65_536
 """The longest text GitHub takes for a pull request: each delivery holds it."""
+_MIRROR = (
+    "hub.gh_pull",
+    "hub.gh_pull_event",
+    "hub.github_delivery_raw",
+    "hub.gh_sync_reason",
+    "hub.pull_record_comparison",
+)
+"""The tables `basehold.HELD` reads beside the listed repositories and branches."""
 _EVENTS = (
     "INSERT INTO hub.gh_pull_event (id, pull_id, owner, repository_id, number, action, at, detail, written_at, source)"
     " SELECT gen_random_uuid(), %s + 1 + n / 50, 'invented-org', %s, 5000 + n / 50, 'synchronize',"
@@ -157,8 +165,7 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
     owner.execute(_EVENTS, (GITHUB_PULL, GITHUB_REPO, now, EVENTS))
     # the reader's comparisons: of the present head with the newest reviewed one, and of the other pull requests
     owner.execute(_COMPARED, (HEAD, repo, f"{HEADS:040x}", "f" * 40))
-    quiet(migrated_db, "hub.gh_pull", "hub.gh_pull_event", "hub.github_delivery_raw", "hub.gh_sync_reason")
-    quiet(migrated_db, "hub.pull_record_comparison")
+    quiet(migrated_db, *_MIRROR)
     _checks(ops, repo, "pending", built=now, more={"changes_requested": False})
     records = Switches("local", frozenset({RECORDS_DECIDE}))
 
