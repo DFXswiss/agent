@@ -983,7 +983,7 @@ def test_a_ci_check_whose_timeline_never_arrives_keeps_only_the_size_of_its_outp
 
 def slow_disk(vms: WorkVms, host: Host, waits: list[float], *, ends: bool) -> None:
     """A guest that never answers for its disk record: with `ends` the call ends after the time it was given (`waits`),
-    else it hangs on while the host's time goes on."""
+    else it hangs on while the host's time goes on in small steps, so the bound's look at the clock comes on time."""
     vms.deps.reports_job_disk = lambda: True
     original = vms.deps.shell_for
 
@@ -994,7 +994,7 @@ def slow_disk(vms: WorkVms, host: Host, waits: list[float], *, ends: bool) -> No
             if len(argv) > 3 and argv[3] == "disk":
                 waits.append(kwargs["timeout"])
                 while not ends:
-                    await host.sleep(5)
+                    await host.sleep(0.1)
                 await host.sleep(kwargs["timeout"])
                 raise TimeoutError
             return await call(argv, **kwargs)
