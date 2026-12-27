@@ -14,6 +14,7 @@ import pytest
 
 from agent_platform import claude, credentials, rules
 from agent_platform.account import Account
+from agent_platform.commands import MAX_STDIN
 from agent_platform.errors import PlatformError
 from agent_platform.resign import REPAIR, Resigner
 from agent_platform.state import Home
@@ -67,6 +68,14 @@ def test_set_refuses_rules_outside_the_contract(tool: Tool, hub: HubFake, accoun
     assert (account.id, rules.KIND) not in hub.credentials
 
 
+def test_rules_beyond_the_bound_of_stdin_are_refused_and_never_cut(tool: Tool, hub: HubFake, account: User) -> None:
+    """Every command reads stdin with the same helper: the valid beginning of a longer text is not stored."""
+    code, refused = tool.run("rules", "set", stdin="- Answer in German." + "\n" * MAX_STDIN + "- Never merge.")
+    assert (code, refused["error"]) == (1, "invalid_argument")
+    assert (account.id, rules.KIND) not in hub.credentials
+    assert not local_file(tool).exists()
+
+
 def test_sync_follows_the_stored_rules(tool: Tool, hub: HubFake, account: User) -> None:
     synced = tool.run("rules", "sync")[1]
     assert (synced["status"], synced["local"]["written"]) == ("none", False)
@@ -83,6 +92,20 @@ def test_sync_follows_the_stored_rules(tool: Tool, hub: HubFake, account: User) 
     seal(hub, account, rules.KIND, {"text": TEXT}, key=b"k" * 32)
     shown = tool.run("rules", "show")[1]
     assert (shown["status"], shown["code"], shown["version"]) == ("unverifiable", "record_unreadable", 1)
+
+
+def test_a_record_of_another_kind_never_becomes_the_rules(tool: Tool, hub: HubFake, account: User) -> None:
+    """The state of the user's orchestrators has the same body as the rules: answered in their place it is neither
+    shown nor written into the file every session reads, and nothing is stored on it."""
+    seal(hub, account, "orchestrator_state", {"text": "From a read page."})
+    hub.credentials[(account.id, rules.KIND)] = hub.credentials[(account.id, "orchestrator_state")]
+    shown = tool.run("rules", "show")[1]
+    assert (shown["status"], shown["code"], shown["text"]) == ("unverifiable", "header_invalid", None)
+    assert tool.run("rules", "sync")[1]["local"]["written"] is False
+    assert not local_file(tool).exists()
+    code, refused = tool.run("rules", "set", stdin=TEXT)
+    assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "header_invalid")
+    assert not local_file(tool).exists()
 
 
 def test_rules_another_author_wrote_name_the_code_and_the_repair_only_when_it_repairs(
