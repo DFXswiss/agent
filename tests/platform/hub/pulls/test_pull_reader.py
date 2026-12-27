@@ -28,7 +28,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
 from agent_hub.pulls import core_repos, jobs, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
-from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
@@ -51,6 +51,7 @@ CORE = CoreRepo("DFXswiss/Invented-Core", None, ("develop", "staging", "main"), 
 DOCS = CoreRepo("DFXswiss/invented-docs", None, ("main",), ())
 ALIAS = CoreRepo(None, "api", ("main",), ())
 NAME = "dfxswiss/invented-core"
+DOCS_NAME = "dfxswiss/invented-docs"
 HEAD = reviews.HEAD
 OTHER = reviews.OTHER
 D_SHA, S_SHA, R_SHA = "d" * 40, "e" * 40, "f" * 40
@@ -581,6 +582,27 @@ def test_the_reader_is_throttled_until_the_reset(scene: Scene, frames: MemoryPub
     # the reads the hold stopped in the first pass wait in the queue with the new one
     assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull", "pull"]
     assert scene.one("SELECT reader, reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == ("ok", 60)
+
+
+def test_a_hold_of_a_further_installation_is_named_on_its_repositories_alone(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2842: the guard of the installation that reads a repository names its state and its failed reads."""
+    other, app = RateGuard(), scene.reader.app
+    assert app is not None
+    monkeypatch.setattr(app, "guard_on", lambda repo: other if repo == DOCS_NAME else app.guard)
+    until = FIXED_NOW.replace(microsecond=0) + timedelta(seconds=120)
+    other.hold(until.timestamp())
+    other.observe(7, until.timestamp())
+    scene.run()
+    state = "SELECT reader, reader_reset_at, reconcile_seconds FROM hub.core_repo WHERE full_name = %s"
+    assert scene.one(state, DOCS_NAME) == ("throttled", until, None)
+    assert scene.one(state, NAME) == ("ok", None, 60)
+    refused = GitHubAppError("unavailable", message="dfx_app throttled")
+    scene.reader._failed(scene.context, scene.repo(DOCS_NAME), refused)
+    assert scene.one(FAILURE, DOCS_NAME)[4:] == (7, until)
+    scene.run(121)
+    assert scene.one(state, DOCS_NAME) == ("ok", None, 60)
 
 
 def _marks(scene: Scene) -> Any:

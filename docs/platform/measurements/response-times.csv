@@ -483,7 +483,7 @@ POST /v1/device/mailboxes/{id}/use,3.3,2026-12-26T11:10:29.597Z,
 
 POST /v1/device/mailboxes/{id}/write-use,4.1,2026-12-26T11:00:33.610Z,
 
-POST /v1/device/measuring-jobs/{id}/end,11.4,2026-12-26T19:19:52.064Z,
+POST /v1/device/measuring-jobs/{id}/end,10.2,2026-12-27T00:29:07.496Z,
 
 POST /v1/device/measuring-jobs/{id}/start,10.3,2026-12-26T19:20:13.157Z,
 
@@ -727,6 +727,14 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
+
+POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
+
+POST /v1/me/orchestration/leads,3.3,2026-12-26T14:05:49.021Z,
+
+POST /v1/me/orchestration/watched,3.0,2026-12-26T14:06:05.623Z,
+
 GET /v1/me/orchestrator,3.6,2026-12-26T10:59:09.068Z,
 
 GET /v1/me/personal-rules,1.9,2026-12-26T09:25:36.092Z,
@@ -755,7 +763,7 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.0,2026-12-25T07:40:06.900Z,
 
-GET /v1/me/subscriptions/summary,36.7,2026-12-27T00:28:58.010Z,
+GET /v1/me/subscriptions/summary,32.6,2026-12-27T01:09:51.450Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
@@ -853,7 +861,7 @@ POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.2
 
 GET /v1/orgs/{org}/deploy-attention,2.2,2026-12-26T10:53:26.534Z,
 
-GET /v1/orgs/{org}/devices,15.9,2026-12-26T11:07:19.334Z,
+GET /v1/orgs/{org}/devices,13.4,2026-12-27T00:56:16.483Z,
 
 PUT /v1/orgs/{org}/devices/{device}/operator-root,8.3,2026-12-26T14:00:27.910Z,
 
@@ -899,7 +907,7 @@ GET /v1/orgs/{org}/market-prices,3.0,2026-12-26T10:17:41.700Z,
 
 GET /v1/orgs/{org}/measuring-runs,5.9,2026-12-26T19:20:22.316Z,
 
-POST /v1/orgs/{org}/measuring-runs,7.3,2026-12-26T19:20:30.717Z,
+POST /v1/orgs/{org}/measuring-runs,9.9,2026-12-27T00:29:18.507Z,
 
 POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
 
@@ -1017,7 +1025,7 @@ GET /v1/orgs/{org}/rules/{rule}/runs,2.4,2026-12-26T11:02:57.516Z,
 
 POST /v1/orgs/{org}/rules/{rule}/switch,2.8,2026-12-26T10:19:09.609Z,
 
-GET /v1/orgs/{org}/session-starts,5.3,2026-12-26T09:30:00.572Z,
+GET /v1/orgs/{org}/session-starts,6.7,2026-12-26T20:22:09.031Z,
 
 GET /v1/orgs/{org}/sprints/{sprint},3.8,2026-12-26T10:19:10.263Z,
 
@@ -1133,7 +1141,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,13.8,2026-12-26T14:34:57.461Z,
+GET /v1/platform/fleet,11.4,2026-12-26T21:54:02.194Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 
@@ -1289,6 +1297,8 @@ GET /v1/tasks/{task}/queue,19.5,2026-12-26T18:28:05.007Z,
 
 GET /v1/tasks/{task}/rule-runs,2.9,2026-12-26T10:21:28.159Z,
 
+GET /v1/tasks/{task}/sessions,4.4,2026-12-26T20:22:20.322Z,
+
 GET /v1/tasks/{task}/todos,2.2,2026-12-26T18:27:28.927Z,
 
 POST /v1/tasks/{task}/todos,6.5,2026-12-26T11:06:47.608Z,
@@ -1375,7 +1385,7 @@ GET /v1/workgroups/{wg}/deploy-targets,2.4,2026-12-26T10:53:08.488Z,
 
 POST /v1/workgroups/{wg}/deploy-targets,3.1,2026-12-26T10:53:38.757Z,
 
-GET /v1/workgroups/{wg}/device-candidates,3.4,2026-12-26T21:04:34.831Z,
+GET /v1/workgroups/{wg}/device-candidates,18.4,2026-12-27T00:56:24.336Z,
 
 PUT /v1/workgroups/{wg}/host,2.9,2026-12-26T09:27:04.050Z,
 
