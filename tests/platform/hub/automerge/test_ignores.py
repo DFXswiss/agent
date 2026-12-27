@@ -23,7 +23,9 @@ from agent_hub.automerge.hubfacts import Built, Checked
 from agent_hub.db import pool
 from agent_hub.pulls import list_entries
 from agent_hub.pulls.github_app import GitHubAppError
+from tests.platform.hub.automerge import test_hubfacts_requests as requests
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.records.test_store import HEAD, NUMBER, Explaining, Scene, make_scene
 
 NOW = datetime(2026, 12, 27, 12, tzinfo=UTC)
@@ -148,11 +150,14 @@ def test_a_task_that_is_closed_missing_or_of_another_organization_is_refused(
         assert judge(writer, scene, entry(task=task)) == [[ROW, ignores.CLOSED]]
 
 
-@pytest.mark.parametrize("role", ["created", None])
+@pytest.mark.parametrize("role", ["created", None, "responsible"])
 def test_the_own_task_is_refused_unless_it_repairs_the_row(
     writer: psycopg.Connection[Any], scene: Scene, role: str | None
 ) -> None:
-    linked(writer, scene, role=role)
+    if role == "responsible":
+        writer.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", (scene.task, scene.repo))
+    else:
+        linked(writer, scene, role=role)
     text = entry(task=scene.task)
     assert judge(writer, scene, text) == [[ROW, ignores.OWN]]
     assigned(writer, scene, task=task_of(writer, scene))  # another task repairs it
@@ -178,6 +183,19 @@ def test_a_time_develop_has_is_judged_only_when_it_is_extended(writer: psycopg.C
     assert judge(writer, scene, entry(SOON)) == [[ROW, ignores.UNNAMED]]
     writer.execute("UPDATE hub.core_list_row SET gone_at = %s", (NOW,))
     assert judge(writer, scene, entry(SOON)) == [[ROW, ignores.UNNAMED]]
+
+
+def test_a_new_time_of_a_newer_run_is_judged_although_the_base_has_a_later_one(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """The time of the base may be for an overrun of the older run. Red on the old state: a closed task passed."""
+    develop(writer, scene, datetime(2027, 1, 26, 12, tzinfo=UTC))
+    closed = task_of(writer, scene, "closed")
+    assert judge(writer, scene, entry(task=closed)) == [[ROW, ignores.CLOSED]]
+    assert judge(writer, scene, entry(task=task_of(writer, scene))) == []
+    assert judge(writer, scene, entry("2027-01-26T12:00:00Z", closed)) is None  # the time of the base, repeated
+    same = ("2026-12-27T10:00:00Z", *FAILED[1:])
+    assert judge(writer, scene, entry(task=closed, run=same)) is None  # the run of the base, ignored for less
 
 
 def test_only_what_the_entries_say_together_counts(writer: psycopg.Connection[Any], scene: Scene) -> None:
@@ -391,6 +409,34 @@ def test_a_judged_build_is_never_taken_as_unchanged(monkeypatch: pytest.MonkeyPa
     for facts in (built(), ignores.with_reasons(built(), [])):
         hubfacts._remember(None, None, job, facts, [], finished=False)  # type: ignore[arg-type]
     assert kept == ["seen", None]
+
+
+def test_the_build_of_the_facts_judges_the_entries(checkpoints: Checkpoints) -> None:
+    """`hubfacts.build_due` over a real PostgreSQL: without its call of this module the check would stay unnoticed."""
+    stored = requests.Desk(checkpoints)
+    now = stored.context.clock().replace(microsecond=0)
+    ran, until = (f"{now + timedelta(hours=hours):%Y-%m-%dT%H:%M:%SZ}" for hours in (-1, 24))
+    text = entry(until, run=(ran, *FAILED[1:]))
+    raw, sha = text.encode(), hashlib.sha1(text.encode()).hexdigest()
+    file = f"{ignores.folder(requests.STORED)}/{now:{list_entries.STAMP}}-0011aabb.csv"
+    changed = {**requests.FILE, "filename": file, "status": "added", "sha": sha}
+    world = requests.world()
+    world.lists[requests.FILES] = [changed]
+    world.answers[requests.COMPARE] = {"status": "ahead", "files": [changed]}
+    world.answers[f"/repos/{requests.REPO}/git/blobs/{sha}"] = {
+        "sha": sha, "size": len(raw), "encoding": "base64", "content": base64.b64encode(raw).decode(),
+    }  # fmt: skip
+    stored.desk.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_at)"
+        " VALUES (%s, %s, %s, 'both', 'all', true, %s)",
+        str(stored.desk.org),
+        requests.STORED,
+        requests.draft()["base"]["ref"],
+        now,
+    )
+    _asked, facts = stored.build(requests.GitHub(world))
+    assert facts[check_details.KEY][ignores.KEY] == [[ROW, ignores.UNNAMED]]
+    assert (facts["checks"], facts["red_checks"]) == ("failure", True)
 
 
 def test_the_number_of_days_is_the_one_of_the_script() -> None:

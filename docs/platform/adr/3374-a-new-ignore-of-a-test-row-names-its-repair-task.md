@@ -43,6 +43,9 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
    The light check compares with the commit the branch left and with the tip of `develop`, the hub with its rows of the base branch.
    A time that comes from the base branch is none of the branch.
+   One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
+   The light check reads the reason in the entries of the base branch.
+   The hub's rows hold no reason, so it judges every new time of a newer run that names one.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.

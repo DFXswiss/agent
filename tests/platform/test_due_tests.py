@@ -518,6 +518,36 @@ def test_a_time_of_the_base_stays_and_is_extended_only_with_a_task(
     assert call(repository, "check", "--base", "develop", now=NOW) == 1
 
 
+@pytest.mark.parametrize(
+    ("until", "why", "message"),
+    [
+        ("2026-12-26T00:00:00Z", TASK, ""),
+        ("2026-12-26T00:00:00Z", "", f"ignored until 2026-12-26T00:00:00Z {UNNAMED}"),
+        ("2027-01-10T00:00:00Z", TASK, f"2027-01-10T00:00:00Z {FAR}"),
+        ("2027-01-23T12:00:00Z", "", f"2027-01-23T12:00:00Z {FAR}"),
+        ("2027-01-23T12:00:00Z", OVER, ""),
+    ],
+)
+def test_the_overrun_of_the_base_holds_no_newer_failure(
+    repository: Repository, capfd: pytest.CaptureFixture[str], until: str, why: str, message: str
+) -> None:
+    """Red on the old state: the later time of the base let every reason through, and none."""
+    file = repository.root / RESULTS
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.save()
+    due.results.ignore(file, UNITS, "2027-01-23T12:00:00Z", NOW, OVER)
+    base = repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 0
+    rows = due.results.held(file)
+    rows[UNITS] = rows[UNITS]._replace(last_run="2026-12-24T11:00:00Z", ignored_until=until)
+    due.results.save(file, rows, NOW, {UNITS: why})
+    assert due.results.held(file)[UNITS] == rows[UNITS]
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == int(bool(message))
+    assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
+
+
 def test_a_time_a_merge_brings_from_develop_is_none_of_the_branch(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:

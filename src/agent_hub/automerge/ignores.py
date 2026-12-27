@@ -13,6 +13,8 @@ hub knows the task itself, so the build of the facts judges all of it (`with_ign
 - It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
   (`hub.core_list_row`). A row that is then ignored longer than before, and still is, was ignored by this pull request.
   A line of the CSV file itself can name no task, which the light check refuses, so its change is not read here.
+  A newer run with another time and a reason of its own is judged as well, also when the base has a later time:
+  that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
   `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
@@ -150,9 +152,16 @@ async def entries(
 
 
 def _longer(
-    connection: Any, repo_id: UUID, base: str, texts: Mapping[str, str], now: datetime
+    connection: Any,
+    repo_id: UUID,
+    base: str,
+    texts: Mapping[str, str],
+    tasks: Mapping[tuple[str, str], str],
+    *,
+    now: datetime,
 ) -> dict[str, list_entries.Values]:
-    """The rows the entries `texts` ignore longer than the branch `base` does, with their values."""
+    """The rows the entries `texts` ignore longer than the branch `base` does, or anew for a newer run, with their
+    values; `tasks` are the reasons the entries name."""
     form = list_entries.TESTS
     times = {
         name
@@ -171,8 +180,10 @@ def _longer(
     found: dict[str, list_entries.Values] = {}
     for name, values in list_entries.merged(form, before, texts).rows.items():
         until = list_entries.moment(values[-1])
-        old = list_entries.moment(before[name][-1]) if name in before else None
-        if name in times and until is not None and until > max(now, old or now):
+        held = before.get(name, form.never)
+        old = list_entries.moment(held[-1])
+        anew = bool(tasks.get((name, values[-1]))) and until != old and values[form.time] != held[form.time]
+        if name in times and until is not None and until > now and (anew or old is None or until > old):
             found[name] = values
     return found
 
@@ -190,7 +201,7 @@ def judge(
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
     ignores none longer than its `base` does. At most four statements, each by a key."""
-    longer = _longer(connection, repo_id, base, texts, now)
+    longer = _longer(connection, repo_id, base, texts, tasks, now=now)
     if not longer:
         return None
     named = {name: tasks.get((name, values[-1]), "") for name, values in longer.items()}

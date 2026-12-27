@@ -21,7 +21,7 @@ holds nothing back: it is counted in the first line and named with its state and
 unreadable is refused, in any row (`scripts/last_test_results.py` sets and takes it back). So is a time the branch set
 or moved further ahead, in any row, more than 3 days ahead or without the ID of the task that repairs it, unless its
 entry names the overrun of 100 ms the row is red for (`unrepaired`, ADR-3374); a time develop has stays valid until it
-comes.
+comes, but one for an overrun only for the run it was given for.
 
 `check` is the same comparison with `origin/develop` (`--base` names another commit) as the light check of every pull
 request (`scripts/light_consistency.py platform`): it fails while a touched run is not renewed or did not pass. It
@@ -149,11 +149,31 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
     return bare(table_at(root, commit))
 
 
+def reason_of(texts: Mapping[str, str], name: str, row: Any) -> str:
+    """Why the entries `texts` ignore the row `name` until its time; empty when none says it. An overrun counts for the
+    run it was given for alone."""
+    form, found = results.entries.TESTS, ""
+    for file, text in sorted(texts.items()):
+        why = results.entries.repairs(form, {file: text}).get((name, row.ignored_until), "")
+        ran = results.entries.read(form, file, text)[name][form.time] if results.entries.overrun(why) else row.last_run
+        if why and ran == row.last_run:
+            found = why
+    return found
+
+
+def covers(texts: Mapping[str, str], name: str, old: Any, new: Any) -> bool:
+    """Whether a commit with the row `old` and the entries `texts` already has the time of the row `new`. A time for an
+    overrun holds no newer run."""
+    if new.ignored_until > old.ignored_until:
+        return False
+    return bool(new.last_run == old.last_run or not results.entries.overrun(reason_of(texts, name, old)))
+
+
 def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: datetime) -> dict[str, str]:
     """The rows of the list `held` that are ignored longer than at `start`, where the branch left `base`, and at `base`
     now, although nobody may ignore them so (`refused` of `scripts/last_test_results.py`), and why. A time `base` has is
     none of the branch, and neither is a shorter one."""
-    file, form = results.RESULTS.relative_to(results.ROOT), results.entries.TESTS
+    file = results.RESULTS.relative_to(results.ROOT)
     longer = {name: row.ignored_until for name, row in held.items() if results.times.ignored(row.ignored_until, now)[0]}
     for commit in (start, base):
         if not longer:
@@ -161,11 +181,13 @@ def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: 
         texts = results.times.entries_at(functools.partial(git, root), root, file, commit, results.with_entries)
         before = results.with_entries(table_at(root, commit), texts)
         longer = {
-            name: until for name, until in longer.items() if until > before.get(name, results.EMPTY).ignored_until
+            name: until
+            for name, until in longer.items()
+            if not covers(texts, name, before.get(name, results.EMPTY), held[name])
         }
-    tasks = results.entries.repairs(form, results.entries.held(root / file)) if longer else {}
+    texts = results.entries.held(root / file) if longer else {}
     found = {
-        name: results.refused(until, tasks.get((name, until), ""), held[name].result, now)
+        name: results.refused(until, reason_of(texts, name, held[name]), held[name].result, now)
         for name, until in longer.items()
     }
     return {name: why for name, why in found.items() if why}
