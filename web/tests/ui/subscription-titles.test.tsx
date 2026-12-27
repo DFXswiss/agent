@@ -114,8 +114,8 @@ describe('the one name of every subscription', () => {
       const record = (key: string, changes: Partial<SubscriptionRow>) =>
         ({ ...base, key, source: 'record', use: null, ...changes }) as SubscriptionRow;
       const rows = [
-        // a record from before whose account nobody can name: it asks for a login
-        record(OWN, { status: 'login_needed', need: { cause: 'address_unknown', blocker: 'manual', since: 0 } }),
+        // the hub holds its address, sealed under a key this browser does not hold
+        record(OWN, { status: 'login_needed', need: { cause: 'token_expired', blocker: 'manual', since: 0 } }),
         // one that does not verify is never named by what it claims
         record(ORG_OWNED, { status: 'unverifiable', code: 'header_invalid', email: 'claimed@example.com' }),
         program(null),

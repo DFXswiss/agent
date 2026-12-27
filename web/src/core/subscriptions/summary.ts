@@ -50,6 +50,7 @@ import {
   type QuotaWindow,
   type SubscriptionRow,
   unloaded,
+  unnamed,
   unverifiable,
 } from './subscriptions';
 
@@ -429,7 +430,8 @@ async function withProgramAddress(
   );
   if (!named) return summary;
   const opened = await address();
-  const addressOf = (key: string): string | null => (opened !== null && opened.id === key ? opened.email : null);
+  const addressOf = (key: string) =>
+    opened !== null && opened.id === key ? { address: opened.email, missing: opened.missing } : { address: null };
   const variant = (item: Variant | null): Variant | null =>
     item === null
       ? null
@@ -438,7 +440,7 @@ async function withProgramAddress(
           accounts: item.accounts.map((account) =>
             account.program === null
               ? account
-              : { ...account, program: { ...account.program, address: addressOf(account.program.key) } },
+              : { ...account, program: { ...account.program, ...addressOf(account.program.key) } },
           ),
         };
   return { ...summary, general: variant(summary.general), fable: variant(summary.fable) };
@@ -783,9 +785,13 @@ export interface Entry {
 }
 
 /** The row the summary itself names of `account`: a token file's from its entry (`operatorRow`), the second agent
- *  program's own login from its `program` (`programRow`); null for a record, whose row is the browser's. */
-const summaryRow = (account: Account): SubscriptionRow | null =>
-  account.entry !== null ? operatorRow(account.entry) : account.program !== null ? programRow(account.program) : null;
+ *  program's own login from its `program` (`programRow`); null for a record, whose row is the browser's, and for a
+ *  login nobody can name (`missing`, `unnamed`), which has no row. */
+function summaryRow(account: Account): SubscriptionRow | null {
+  const { entry, program } = account;
+  if (entry !== null) return operatorRow(entry);
+  return program === null || program.missing === true || unnamed(program.need) ? null : programRow(program);
+}
 
 /** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a token file is shown
  *  from its entry and the second agent program's own login from its `program` (`summaryRow`); a record the browser

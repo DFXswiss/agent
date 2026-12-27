@@ -1,8 +1,8 @@
 // The dialogs of subscriptions logged in side by side (KOR-73, ADR-100) in jsdom, with a device that announced
-// `subscriptions.parallel`: adding one with its own mailbox, a new account and organizations (the record is written
-// first, the login carries `extended`, the account and its slot), the check for humans (picture, click, relay, the
-// reason of the fallback), adding several at once with progress per subscription, and the own mailbox on the card
-// (set, check, remove) – and that no mailbox password reaches the DOM.
+// `subscriptions.parallel`: adding one with its own mailbox, a new account and organizations (nothing is written before
+// the login, which carries `extended`, the account and its slot; the mailbox and the organizations follow it), the
+// check for humans (picture, click, relay, the reason of the fallback), adding several at once with progress per
+// subscription, and the own mailbox on the card (set, check, remove) – and that no mailbox password reaches the DOM.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -41,30 +41,33 @@ function fillMailbox(prefix: string) {
   type(`${prefix}.email`, MAILBOX.email);
 }
 
-/** A row of the batch: its name and the address of its account, without which nothing is started. */
-function row(index: number, name: string) {
-  type(`subbatch.entry.${index}.name`, name);
-  type(`subbatch.entry.${index}.email`, `${name.toLowerCase()}@example.com`);
-}
+/** A row of the batch, logged in by link and code: its name alone. */
+const row = (index: number, name: string) => type(`subbatch.entry.${index}.name`, name);
+
+/** The ID of the new subscription the login `index` names. */
+const opensNew = async (d: ReturnType<typeof device>, index: number) =>
+  (await d.opened(index)).subscription_id as string;
 
 const noPassword = () => expect(document.body.innerHTML).not.toContain(PASSWORD);
 
 describe('adding one subscription on a parallel device', () => {
-  it('writes the record with its mailbox and use, logs in automatically and lets the owner do the human check', async () => {
+  it('logs in automatically with a new account, writes nothing and lets the owner do the human check', async () => {
     const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add'));
     const fields = await screen.findByTestId('subadd.mailbox');
-    expect(screen.queryByTestId('subadd.automatic')).toBeNull();
     // the group keeps its own name; who reads what is entered stands on the page, the rest behind the (i)
-    expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional, for the automatic login)");
+    expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional, for later automatic logins)");
     expect(screen.getByTestId('subadd.mailbox.access')).toHaveTextContent(/The device reads .* never shown again\.$/);
-    expect(infoTexts('subadd.mailbox.info')).toEqual(['Without a mailbox you log in with link and code.']);
+    expect(infoTexts('subadd.mailbox.info')).toEqual([
+      expect.stringMatching(/^The mailbox is stored once this login is complete; .* Without one you log in with link/),
+    ]);
     type('subadd.name', 'Team 3');
     fillMailbox('subadd.mailbox');
     type('subadd.mailbox.port', 'x');
     expect(screen.getByTestId('subadd.start')).toBeDisabled();
     type('subadd.mailbox.port', '993');
     expect(fields).toBeVisible();
+    fireEvent.click(screen.getByTestId('subadd.automatic'));
     fireEvent.click(screen.getByTestId('subadd.account.on'));
     type('subadd.account.name', 'Ada Example');
     type('subadd.account.birth', '1990-04-01');
@@ -79,19 +82,14 @@ describe('adding one subscription on a parallel device', () => {
     type('subadd.email', 'alias@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
     await screen.findByTestId('claude.waiting');
-    const id = hub.puts[0]!.id;
-    expect(await hub.opened(id)).toEqual({
-      email: 'alias@example.com',
-      kind: 'oauth_login',
-      name: 'Team 3',
-      mailbox: MAILBOX,
-      use: { pool: false, orgs: [t.org] },
-    });
+    const id = await opensNew(d, 0);
+    expect(hub.puts).toHaveLength(0);
     expect(d.sent[0]!.posted.slot).toBe(id);
     expect(await d.opened(0)).toEqual({
       mode: 'automatic',
       subscription_id: id,
       extended: true,
+      name: 'Team 3',
       email: 'alias@example.com',
       account: { name: 'Ada Example', birth_date: '1990-04-01', consents: ['terms'] },
     });
@@ -138,7 +136,6 @@ describe('adding one subscription on a parallel device', () => {
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
-    type('subadd.email', 'team@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
     await screen.findByTestId('claude.waiting');
     expect(await d.opened(0)).toMatchObject({ mode: 'manual', extended: true });
@@ -152,45 +149,66 @@ describe('adding one subscription on a parallel device', () => {
   });
 });
 
-describe('the address of the account (ADR-1892 section 6e)', () => {
-  it.each([
-    ['en', /address/i],
-    ['de', /Adresse/],
-  ] as const)('starts nothing without it and says why at the field (%s)', async (locale, why) => {
-    const { hub, d } = await page({ locale });
+describe('a new subscription and the address of its account (ADR-1892 section 6e)', () => {
+  it('asks for no address, writes nothing before the login and stores the mailbox and the use after it', async () => {
+    const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
-    const field = screen.getByTestId('subadd.email');
-    expect(screen.getByTestId('subadd.start')).toBeDisabled();
-    expect(screen.getByTestId('subadd.email.required')).toHaveTextContent(why);
-    expect(field).toHaveAccessibleDescription(why);
-    // a submit of the form (Enter in a field) starts nothing either
-    fireEvent.submit(field.closest('form')!);
-    expect(screen.queryByTestId('claude.waiting')).toBeNull();
-    expect([hub.puts.length, d.sent.length]).toEqual([0, 0]);
-    // the own mailbox names the address as well
+    // by link and code nobody types an address: the record names the one the account itself has
+    expect(screen.queryByTestId('subadd.email')).toBeNull();
+    expect(screen.queryByTestId('subadd.account.on')).toBeNull();
     fillMailbox('subadd.mailbox');
-    expect(screen.queryByTestId('subadd.email.required')).toBeNull();
-    expect(screen.getByTestId('subadd.start')).toBeEnabled();
+    fireEvent.click(screen.getByTestId(`subadd.orgs.${t.org}`));
     fireEvent.click(screen.getByTestId('subadd.start'));
     await screen.findByTestId('claude.waiting');
-    expect(await hub.opened(hub.puts[0]!.id)).toMatchObject({ email: MAILBOX.email });
-    expect(hub.puts[0]!.body).toHaveProperty('address.sealed');
+    const id = await opensNew(d, 0);
+    expect(await d.opened(0)).toEqual({ mode: 'manual', subscription_id: id, extended: true, name: 'Team' });
+    expect([hub.puts.length, hub.rows.size]).toEqual([0, 0]);
+    // the device stores the record with the account's own address, then ends the login; the first write is refused
+    await hub.add(id, body({ name: 'Team', email: 'account@example.com' }));
+    hub.failPut = [new HubError('unavailable', 503)];
+    await d.respond(0, { step: 'done', email: 'account@example.com' }, true);
+    expect(await screen.findByTestId('subcomplete.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('subadd.complete.close')).toBeVisible();
+    fireEvent.click(screen.getByTestId('subcomplete.retry'));
+    await waitFor(() => expect(screen.queryByTestId('subadd.complete')).toBeNull());
+    expect(await hub.opened(id)).toMatchObject({
+      name: 'Team',
+      email: 'account@example.com',
+      mailbox: MAILBOX,
+      use: { pool: false, orgs: [t.org] },
+    });
+    noPassword();
   });
 
-  it('is asked for in every row of a batch', async () => {
-    const { d } = await page();
-    fireEvent.click(await screen.findByTestId('submanage.add-several'));
-    row(0, 'One');
-    type('subbatch.entry.1.name', 'Two');
-    expect(screen.queryByTestId('subbatch.entry.0.email.required')).toBeNull();
-    expect(screen.getByTestId('subbatch.entry.1.email.required')).toHaveTextContent(/address/i);
-    expect(screen.getByTestId('subbatch.start')).toBeDisabled();
-    type('subbatch.entry.1.email', 'two@example.com');
-    expect(screen.queryByTestId('subbatch.entry.1.email.required')).toBeNull();
-    expect(screen.getByTestId('subbatch.start')).toBeEnabled();
-    expect(d.sent).toHaveLength(0);
+  it('leaves no record behind when the login fails or is closed', async () => {
+    const { hub, d } = await page();
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.respond(0, { step: 'failed', code: 'timeout' }, true);
+    await screen.findByTestId('claude.retry');
+    fireEvent.click(screen.getByTestId('sublogin.close'));
+    expect(await screen.findByTestId('submanage.add')).toBeVisible();
+    expect([hub.puts.length, hub.rows.size]).toEqual([0, 0]);
+  });
+
+  it('takes an address only for the automatic login, which signs in with it', async () => {
+    const { hub, d } = await page();
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fireEvent.click(screen.getByTestId('subadd.automatic'));
+    type('subadd.email', 'no');
+    expect(screen.getByTestId('subadd.start')).toBeDisabled();
+    type('subadd.email', 'typed@example.com');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(await d.opened(0)).toMatchObject({ mode: 'automatic', email: 'typed@example.com' });
+    expect(hub.puts).toHaveLength(0);
   });
 });
 
@@ -235,12 +253,17 @@ describe('adding several subscriptions', () => {
     const start = screen.getByTestId('subbatch.start');
     expect(start).toBeDisabled();
     type('subbatch.entry.0.name', 'One');
+    fireEvent.click(screen.getByTestId('subbatch.entry.0.automatic'));
     type('subbatch.entry.0.email', 'one@example.com');
     fillMailbox('subbatch.entry.0.mailbox');
     fireEvent.click(screen.getByTestId('subbatch.entry.0.account.on'));
     type('subbatch.entry.0.account.name', 'Ada');
     row(1, 'Two');
+    // only a row that signs in automatically takes an address
+    expect(screen.queryByTestId('subbatch.entry.1.email')).toBeNull();
     fireEvent.click(screen.getByTestId('subbatch.add-row'));
+    row(2, 'Three');
+    fireEvent.click(screen.getByTestId('subbatch.entry.2.automatic'));
     type('subbatch.entry.2.email', 'no');
     expect(start).toBeDisabled();
     fireEvent.click(screen.getByTestId('subbatch.entry.2.remove'));
@@ -258,23 +281,35 @@ describe('adding several subscriptions', () => {
     const bodies = await Promise.all([d.opened(0), d.opened(1)]);
     expect(bodies.map((item) => item.mode).sort()).toEqual(['automatic', 'manual']);
     expect(new Set(d.sent.map((item) => item.posted.slot)).size).toBe(2);
-    expect(hub.puts.map((item) => item.body.use)).toEqual([
-      { pool: false, orgs: [t.org] },
-      { pool: false, orgs: [t.org] },
-    ]);
+    expect(bodies.map((item) => item.name).sort()).toEqual(['One', 'Two']);
+    // titled by the entered name: nothing is stored yet
+    expect(progress).toHaveTextContent('One');
+    expect(hub.puts).toHaveLength(0);
     const auto = bodies.findIndex((item) => item.mode === 'automatic');
     await d.respond(auto, { step: 'progress', stage: 'email_entered' });
     await d.respond(1 - auto, { step: 'authorize', url: 'https://claude.ai/oauth/authorize?x=1' });
     expect(await within(progress).findByTestId('claude.progress')).toHaveAttribute('data-stage', 'email_entered');
     expect(await within(progress).findByTestId('claude.authorize')).toBeVisible();
-    await d.respond(auto, { step: 'done', email: 'one@example.com' }, true);
+    const first = await opensNew(d, auto);
+    await hub.add(first, body({ name: 'One', email: 'account-1@example.com' }));
+    await d.respond(auto, { step: 'done', email: 'account-1@example.com' }, true);
     expect(await within(progress).findByTestId('subbatch.done')).toBeVisible();
-    // the other one failed: "again" logs it in once more (its record exists)
+    expect(await hub.opened(first)).toMatchObject({
+      email: 'account-1@example.com',
+      mailbox: MAILBOX,
+      use: { pool: false, orgs: [t.org] },
+    });
+    // the other one failed: "again" logs it in once more, as the same new subscription
     await d.respond(1 - auto, { step: 'failed', code: 'timeout' }, true);
     fireEvent.click(await within(progress).findByTestId('claude.retry'));
     await waitFor(() => expect(d.sent).toHaveLength(3));
-    expect(await d.opened(2)).toMatchObject({ mode: 'manual', extended: true });
-    expect(hub.puts).toHaveLength(2);
+    expect(await d.opened(2)).toMatchObject({
+      mode: 'manual',
+      extended: true,
+      name: 'Two',
+      subscription_id: await opensNew(d, 1 - auto),
+    });
+    expect(hub.puts).toHaveLength(1);
     noPassword();
     fireEvent.click(screen.getByTestId('subbatch.close'));
     expect(screen.getByTestId('submanage.add-several')).toBeVisible();
@@ -332,6 +367,7 @@ describe('adding several subscriptions', () => {
     const { d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     type('subbatch.entry.0.name', 'One');
+    fireEvent.click(screen.getByTestId('subbatch.entry.0.automatic'));
     fillMailbox('subbatch.entry.0.mailbox');
     fireEvent.click(screen.getByTestId('subbatch.entry.0.account.on'));
     type('subbatch.entry.0.account.name', 'Ada');

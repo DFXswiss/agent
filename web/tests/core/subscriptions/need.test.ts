@@ -16,6 +16,7 @@ import {
   RENEW_PARAM,
   startLoginPath,
   type SubscriptionRow,
+  unnamed,
 } from '../../../src/core/subscriptions/subscriptions';
 import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
 import {
@@ -77,12 +78,15 @@ describe('the need of a subscription', () => {
     expect(needStatus(found('mailbox_missing'))).toBe('login_needed');
     expect(needStatus(found('manual'))).toBe('login_needed');
     expect(needStatus(found(null))).toBe('renewing');
-    // a record from before whose account nobody can name asks for its login, whatever stops the platform
-    for (const blocker of ['manual', 'human_check', null])
-      expect(needStatus({ cause: 'address_unknown', blocker, since: 0 })).toBe('login_needed');
-    expect(need({ cause: 'address_unknown', blocker: 'manual', since: AT })).toMatchObject({
-      cause: 'address_unknown',
-    });
+    // a subscription nobody can name is in no list, whatever answer still carries it (ADR-1892 section 6e)
+    for (const cause of ['address_unknown', 'login_incomplete']) {
+      const nameless = { cause, blocker: 'manual', since: AT };
+      expect(need(nameless)).toMatchObject({ cause });
+      expect(unnamed(need(nameless))).toBe(true);
+      const subscriptions = [item(1, { need: nameless }), item(2)];
+      expect(listedItems({ subscriptions }).map((row) => row.id)).toEqual([id(2)]);
+    }
+    expect([null, found('manual')].some(unnamed)).toBe(false);
     expect(['login_needed', 'check_needed'].every((status) => asksOwner(status as never))).toBe(true);
     expect(['renewing', 'logged_in', 'not_logged_in'].some((status) => asksOwner(status as never))).toBe(false);
     expect(

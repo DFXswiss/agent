@@ -797,8 +797,9 @@ test('a member sees a subscription released for the organization, titled with it
 }) => {
   // ADR-754: a person releases their further subscription for the organization; a member of that organization sees it
   // on the list "All subscriptions", its row naming the organization, without anything to change. ADR-1892 section 6e:
-  // it is titled with its e-mail address from its first moment on, because the request that creates the record stores
-  // the address for the members as well - before its login is done, without a visit of a page; a long address wraps.
+  // it is titled with its e-mail address from its first moment on: there is no record before its login is complete, and
+  // the request that releases it stores the address for the members as well, without a visit of a page; a long address
+  // wraps.
   test.setTimeout(240_000); // two users with passkeys, a login finished and withdrawn
   const origin = baseURL!;
   await addAuthenticator(page);
@@ -809,19 +810,18 @@ test('a member sees a subscription released for the organization, titled with it
   await page.getByTestId('login.submit').click();
   await page.getByTestId('submanage.add-several').click();
   await page.getByTestId('subbatch.entry.0.name').fill('Team seat');
-  await page.getByTestId('subbatch.entry.0.email').fill(LONG_ADDRESS);
   await page.getByTestId('subbatch.entry.1.remove').click(); // one subscription: the form starts with two rows
   await page.getByTestId(`subbatch.orgs.${owner.org}`).check();
   await page.getByTestId('subbatch.start').click();
   await expect(page.getByTestId('subbatch.progress')).toBeVisible();
-  // the record and the mirror of its use are written before the login (ADR-100 section 1)
   const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
   const record = (login.body as { subscription_id: string }).subscription_id;
-  await expect
-    .poll(
-      async () => ((await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: unknown[] }).subscriptions,
-    )
-    .toHaveLength(1);
+  const own = (await api.request('GET', '/v1/me/subscriptions')) as { subscriptions: unknown[] };
+  expect(own.subscriptions).toEqual([]); // nothing is written before the login is complete
+  // the device finishes the login and stores the account's address with the record; the page releases it then
+  await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
+  await expect(page.getByTestId('subbatch.done')).toBeVisible();
+  await expect.poll(async () => (await ownSealed(api, record)).includes(owner.org)).toBe(true);
 
   // by its address: the category "Organization" is no entry of a phone's navigation bar
   await page.goto(`/o/${owner.org}/members`);
@@ -842,23 +842,13 @@ test('a member sees a subscription released for the organization, titled with it
   // its row says through which organization the member may use it
   await expect(shared.getByTestId('subscriptions.account.shared')).toHaveAttribute('data-org', owner.org);
   await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Shared with the organization');
-  // the login is not done, and the row is titled with the address already: it was stored with the record
   await expect(shared.getByTestId('subscriptions.account.title')).toHaveText(LONG_ADDRESS);
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Subscription of');
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
   expect(await layoutProblems(memberPage)).toEqual([]);
-
-  // the device finishes the login and stores the account's address with the record; the owner visits no page for it
-  await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
-  await expect.poll(async () => (await ownSealed(api, record)).includes(owner.org)).toBe(true);
-
-  await memberPage.goto('/subscriptions/all');
-  await memberPage.getByTestId('login.submit').click();
-  const titled = memberPage.getByTestId('subscriptions.account');
-  await expect(titled.getByTestId('subscriptions.account.title')).toHaveText(LONG_ADDRESS);
   // its ID is not on the page: its row menu hands it out (ADR-796, C9)
-  await expect(titled).not.toContainText(record);
-  await titled.getByTestId('subscriptions.row.actions.more').click();
+  await expect(shared).not.toContainText(record);
+  await shared.getByTestId('subscriptions.row.actions.more').click();
   await expect(memberPage.getByTestId('subscriptions.row.copy-id')).toBeVisible();
   expect(await layoutProblems(memberPage)).toEqual([]);
   await memberPage.keyboard.press('Escape');
@@ -922,7 +912,6 @@ test('an organization-owned subscription is titled with its address for its memb
   await page.getByTestId('login.submit').click();
   await page.getByTestId('submanage.add-several').click();
   await page.getByTestId('subbatch.entry.0.name').fill('Team seat');
-  await page.getByTestId('subbatch.entry.0.email').fill(ORG_ADDRESS);
   await page.getByTestId('subbatch.entry.1.remove').click();
   await page.getByTestId(`subbatch.orgs.${admin.org}`).check();
   await page.getByTestId('subbatch.start').click();
@@ -1004,7 +993,6 @@ test("the operator's pool: no row without its address, then the row titled with 
   await page.getByTestId('login.submit').click();
   await page.getByTestId('submanage.add-several').click();
   await page.getByTestId('subbatch.entry.0.name').fill('Pool seat');
-  await page.getByTestId('subbatch.entry.0.email').fill(LONG_ADDRESS);
   await page.getByTestId('subbatch.entry.1.remove').click();
   await page.getByTestId('subbatch.start').click();
   const login = await answerOpen(device, [{ body: { step: 'progress', stage: 'browser_started' } }]);

@@ -37,6 +37,7 @@ import {
 import { botBody, TOKEN as TELEGRAM_TOKEN } from '../core/credentials/telegram-hub';
 import { actor } from '../core/log/world';
 import { SHOWN, TASK_USAGE } from '../core/consumption/world';
+import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 
@@ -237,6 +238,24 @@ describe('credentials list', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('lists no subscription without an address, and one from before by the address the hub holds', async () => {
+    const t = await world();
+    const { header } = await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null });
+    const { id } = header as { id: string };
+    let held: unknown[] = [];
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: held }));
+    credentialsPage(t);
+    // the body names none and the hub holds none (ADR-1892 section 6e): not shown, not even as an entry without a text
+    expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+    expect(screen.queryByTestId('credentials.item.claude_subscription')).toBeNull();
+    cleanup();
+    held = [await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com')];
+    credentialsPage(t);
+    expect(await screen.findByTestId('credentials.item.claude_subscription.detail')).toHaveTextContent(
+      'stored@example.com',
+    );
   });
 
   it('lists every kind with its summary, version and codes, never a secret', async () => {

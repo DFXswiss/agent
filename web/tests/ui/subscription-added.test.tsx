@@ -37,9 +37,11 @@ describe('an own subscription that was just logged in', () => {
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
-    type('subadd.email', 'team@example.com');
     fireEvent.click(screen.getByTestId('subadd.start'));
     await waitFor(() => expect(d.sent).toHaveLength(1));
+    // the device stores the record, then ends the login
+    const id = (await d.opened(0)).subscription_id as string;
+    await hub.add(id, body({ name: 'Team' }));
     await d.respond(0, { step: 'done', email: 'team@example.com' }, true);
     expect(await screen.findByTestId('submanage.reading')).toHaveTextContent(READING);
     // never "no subscription" beside it, and the list is read again without a click
@@ -47,7 +49,7 @@ describe('an own subscription that was just logged in', () => {
     await waitFor(() => expect(t.client.of(OWN).length).toBeGreaterThan(reads + 1));
     expect(screen.queryByTestId('submanage.empty')).toBeNull();
     listed = true;
-    expect(await screen.findByTestId(`subcard.${hub.puts[0]!.id}`)).toBeVisible();
+    expect(await screen.findByTestId(`subcard.${id}`)).toBeVisible();
     await waitFor(() => expect(screen.queryByTestId('submanage.reading')).toBeNull());
     // it is there: nothing is read again for it
     const after = t.client.of(OWN).length;

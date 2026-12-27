@@ -18,6 +18,7 @@ import { orgEntry } from '../../../src/core/store/slices/orgs';
 import type { StoreState } from '../../../src/core/store/store';
 import {
   addressEntries,
+  holdsNone,
   hubAddress,
   isAddress,
   openAddressOf,
@@ -211,7 +212,7 @@ describe('the address stored for the owner', () => {
       return (record.header as { id: string }).id;
     };
     const id = await serve(jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: 'own-gpt@example.com' });
+    expect(await ownProgramAddress(t.context)).toEqual({ id, email: 'own-gpt@example.com', missing: false });
     // read again at the next call: nothing is kept
     await ownProgramAddress(t.context);
     expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(2);
@@ -219,18 +220,40 @@ describe('the address stored for the owner', () => {
     await serve('sk-not-a-jwt');
     const entry = await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind: 'openai_subscription' });
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [entry] }));
-    expect(await ownProgramAddress(t.context)).toEqual({ id, email: 'stored@example.com' });
-    // a read that fails, no record, and no session: nothing to name
+    expect(await ownProgramAddress(t.context)).toEqual({ id, email: 'stored@example.com', missing: false });
+    // the hub holds none: missing; one that does not open here, or an answer that does not say, is not
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [] }));
+    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: true });
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [{ ...entry, epoch: 9 }] }));
+    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
+    // the stored address could not be read: the login is known, its address is not
+    t.client.on('GET /v1/me/subscriptions', () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await ownProgramAddress(t.context)).toEqual({ id, email: null, missing: false });
+    // a login that could not be read, and none without a session: nobody can say which one it is
+    const unread = { id: null, email: null, missing: false };
     t.client.on('GET /v1/me/credentials/openai_subscription', () => {
       throw new HubError('unavailable', 503);
     });
-    expect(await ownProgramAddress(t.context)).toBeNull();
+    expect(await ownProgramAddress(t.context)).toEqual(unread);
     t.client.on('GET /v1/me/credentials/openai_subscription', () => {
       throw new HubError('not_found', 404);
     });
     expect(await ownProgramAddress(t.context)).toBeNull();
     t.store.update('me', (me) => ({ ...me, identity: null }));
-    expect(await ownProgramAddress(t.context)).toBeNull();
+    expect(await ownProgramAddress(t.context)).toEqual(unread);
+  });
+
+  it('is none only where the hub says so', async () => {
+    const t = await credWorld();
+    const held = await ownedEntry(t.me.id, t.credKey, A, 'own@example.com', { epoch: 9 });
+    const none = await ownedEntry(t.me.id, t.credKey, B, null);
+    expect([A, B, C].map((id) => holdsNone([held, none], id))).toEqual([false, true, true]);
+    // an answer without the list says nothing about any record
+    expect([undefined, null, 'x', {}].some((value) => holdsNone(value, A))).toBe(false);
   });
 });
 

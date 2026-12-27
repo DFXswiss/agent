@@ -57,12 +57,14 @@ function decision(chosen: unknown, more: Record<string, unknown> = {}): Record<s
   };
 }
 
-async function page(found: unknown): Promise<TaskWorld> {
+const EMPTY = (): unknown => ({ subscriptions: [], shared: [] });
+
+async function page(found: unknown, list = EMPTY): Promise<TaskWorld> {
   const t = await taskWorld();
   putTasks(t.store, [taskRow(t) as TaskRow]);
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
-  t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
+  t.client.on('GET /v1/me/subscriptions', list);
   t.client.on(`GET /v1/sessions/${MAIN}`, () => ({
     session: sessionRow(t, { session_id: MAIN, state: 'working' }),
     subscriptions: found === undefined ? SERVED : { ...SERVED, decision: found },
@@ -71,8 +73,8 @@ async function page(found: unknown): Promise<TaskWorld> {
   return t;
 }
 
-async function line(found: unknown): Promise<HTMLElement> {
-  await page(found);
+async function line(found: unknown, list = EMPTY): Promise<HTMLElement> {
+  await page(found, list);
   return screen.findByTestId('session.access');
 }
 
@@ -107,16 +109,23 @@ describe('why a session runs on its subscription', () => {
   });
 
   it('says that a session keeps its subscription when the hub does not call it the freest', async () => {
-    const found = await line(decision(candidate(12, { subscription_id: SUB }), { most_free: false, applied: false }));
-    // a subscription the list of "My subscriptions" does not hold is named by its ID, never by a name
-    await waitFor(() =>
-      expect(found).toHaveTextContent(
-        `Runs on ${SUB} – 12% free. It keeps the subscription it runs on while that stays`,
-      ),
+    const kept = decision(candidate(12, { subscription_id: SUB }), { most_free: false, applied: false });
+    const found = await line(kept, () => new Promise(() => undefined));
+    // while the list of "My subscriptions" is read the chosen one is named by its ID, never by a name
+    expect(found).toHaveTextContent(
+      `Runs on ${SUB} – 12% free. It keeps the subscription it runs on while that stays`,
     );
     expect(found).toHaveAttribute('data-most-free', 'false');
     expect(found).toHaveTextContent("The device of this session does not carry out the hub's choice yet.");
     expect(found).not.toHaveTextContent('Other subscriptions');
+  });
+
+  it('says nothing of a subscription without an address, and the rest of the line stays', async () => {
+    // no list holds it and it is no login of the second program (ADR-1892 section 6e)
+    const found = await line(decision(candidate(12, { subscription_id: SUB }), { candidates: [candidate(null)] }));
+    await waitFor(() => expect(found).not.toHaveTextContent('Runs on'));
+    expect(found).not.toHaveTextContent(SUB);
+    expect(found).toHaveTextContent(/^Other subscriptions it may use: 1 usable, 0 not usable right now\. Chosen /);
   });
 
   it.each([

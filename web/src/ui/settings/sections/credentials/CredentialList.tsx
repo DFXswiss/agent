@@ -39,8 +39,8 @@ function useDetail(): (summary: Summary) => string | null {
       case 'github':
         return t('credentials.list.github', { login: summary.login });
       case 'claude_subscription':
-        // a record from before whose body names no address has no detail: nothing stands in place of the address
-        // (ADR-1892 section 6e); the subscriptions page asks its owner to log it in
+        // its account's address (the stored one when the body names none); one that is not opened here has no detail,
+        // and a login without any address is not listed at all (`loadCredentials`, ADR-1892 section 6e)
         return summary.email === null ? null : t('credentials.list.email', { email: summary.email });
       case 'mailbox':
         return t('credentials.list.mailbox', { email: summary.email, host: summary.host });

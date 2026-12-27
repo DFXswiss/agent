@@ -23,43 +23,49 @@ const FORM = {
 
 describe('addInput', () => {
   it('builds the single login without a parallel device', () => {
-    expect(addInput('id', FORM, false)).toMatchObject({ mode: 'manual' });
-    expect(addInput('id', { ...FORM, automatic: true }, false)).toMatchObject({ mode: 'automatic' });
+    expect(addInput('id', FORM, false)).toEqual({
+      login: { subscriptionId: 'id', mode: 'manual', name: 'Team', note: '' },
+      completion: {},
+    });
+    expect(addInput('id', { ...FORM, automatic: true }, false)?.login).toMatchObject({ mode: 'automatic' });
     expect(addInput('id', { ...FORM, name: '' }, false)).toBeNull();
-    expect(addInput('id', { ...FORM, note: 'for reviews' }, false)).toMatchObject({ note: 'for reviews' });
+    expect(addInput('id', { ...FORM, note: 'for reviews' }, false)?.login).toMatchObject({ note: 'for reviews' });
     expect(addInput('id', { ...FORM, note: 'n'.repeat(501) }, false)).toBeNull();
     expect(addInput('id', { ...FORM, automatic: true, email: 'no-at-sign' }, false)).toBeNull();
-    expect(
-      addInput('id', { ...FORM, automatic: true, email: `${'a'.repeat(64)}@${'b'.repeat(190)}` }, false),
-    ).toBeNull();
-    expect(addInput('id', { ...FORM, automatic: true, email: 'a@example.com' }, false)).toMatchObject({
+    const long = `${'a'.repeat(64)}@${'b'.repeat(190)}`;
+    expect(addInput('id', { ...FORM, automatic: true, email: long }, false)).toBeNull();
+    expect(addInput('id', { ...FORM, automatic: true, email: 'a@example.com' }, false)?.login).toMatchObject({
       email: 'a@example.com',
     });
   });
 
-  it('logs in by link and code without a mailbox and ignores account data then', () => {
+  it('takes neither an address nor account data for a login by link and code', () => {
     const input = addInput('id', { ...FORM, email: 'a@example.com', account: { ...ACCOUNT, name: '' } }, true);
-    expect(input).toMatchObject({ mode: 'manual', create: { name: 'Team', email: 'a@example.com' } });
-    expect(input).not.toHaveProperty('account');
+    expect(input?.login).toEqual({ subscriptionId: 'id', mode: 'manual', name: 'Team', note: '' });
   });
 
-  it('creates no record without the address of its account, entered or of the own mailbox', () => {
-    expect(addInput('id', FORM, true)).toBeNull();
-    expect(addInput('id', { ...FORM, email: '  ' }, true)).toBeNull();
-    expect(addInput('id', { ...FORM, mailbox: MAILBOX }, true)).not.toBeNull();
+  it('needs no address: the record names the one the account itself has', () => {
+    expect(addInput('id', FORM, true)).not.toBeNull();
+    expect(addInput('id', { ...FORM, automatic: true, email: '  ' }, true)).not.toBeNull();
   });
 
-  it('logs in automatically with the own mailbox, with and without account data', () => {
-    const plain = addInput('id', { ...FORM, mailbox: MAILBOX, email: 'a@example.com' }, true);
-    expect(plain).toMatchObject({ mode: 'automatic', email: 'a@example.com' });
-    expect(plain).not.toHaveProperty('account');
-    expect(addInput('id', { ...FORM, mailbox: MAILBOX, account: ACCOUNT }, true)).toMatchObject({
+  it('keeps the own mailbox and the organizations for after the login', () => {
+    const input = addInput('id', { ...FORM, mailbox: MAILBOX, orgs: ['org-1'] }, true);
+    expect(input?.completion).toMatchObject({ orgs: ['org-1'], mailbox: { email: 'a@example.com' } });
+    expect(input?.login).toEqual({ subscriptionId: 'id', mode: 'manual', name: 'Team', note: '' });
+  });
+
+  it('logs in automatically with and without account data', () => {
+    const plain = addInput('id', { ...FORM, automatic: true, email: 'a@example.com' }, true);
+    expect(plain?.login).toMatchObject({ mode: 'automatic', email: 'a@example.com' });
+    expect(plain?.login).not.toHaveProperty('account');
+    expect(addInput('id', { ...FORM, automatic: true, account: ACCOUNT }, true)?.login).toMatchObject({
       account: { name: 'Ada', consents: ['terms'] },
     });
   });
 
   it('is not valid with a half-filled mailbox or invalid account data', () => {
     expect(addInput('id', { ...FORM, mailbox: { ...MAILBOX, password: '' } }, true)).toBeNull();
-    expect(addInput('id', { ...FORM, mailbox: MAILBOX, account: { ...ACCOUNT, name: '' } }, true)).toBeNull();
+    expect(addInput('id', { ...FORM, automatic: true, account: { ...ACCOUNT, name: '' } }, true)).toBeNull();
   });
 });

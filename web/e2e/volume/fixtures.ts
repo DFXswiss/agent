@@ -75,12 +75,11 @@ export function subscriptionBody(index: number, org: string): Record<string, unk
  * written once per worker while the user is signed in. A subscription record is sealed under its owner's credential
  * key, which only the user's browser holds, so the test's own side writes them as the web client does: sealed under
  * the user's newest own `CK`, signed by the user, `PUT /v1/subscriptions/{id}` with the mirror of the use and the
- * account's address, sealed for the user and for the members of the volume org (ADR-1892 section 6e). That is the job
- * of `createSubscription` (`core/credentials/subscriptions.ts`), which is not used here because it needs the app's
- * store and request client (`RequestsContext`), and the test's Node side has neither: it acts through `PageUser`, like
- * the suite's other writes through the API. The device double then adds what has no content - readings, usage per
- * person and session, the subscriptions of another owner (`POST /volume/subscriptions`). Records the user has already
- * are kept (a repeat adds only the missing ones).
+ * account's address, sealed for the user and for the members of the volume org (ADR-1892 section 6e). In the app a
+ * device stores a new record at the end of its login, which this data set has none of; the test acts through
+ * `PageUser`, like the suite's other writes through the API. The device double then adds what has no content -
+ * readings, usage per person and session, the subscriptions of another owner (`POST /volume/subscriptions`). Records
+ * the user has already are kept (a repeat adds only the missing ones).
  */
 async function ownSubscriptions(user: PageUser, data: VolumeData): Promise<void> {
   const wanted = data.counts.subscriptions;

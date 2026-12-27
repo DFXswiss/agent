@@ -4,7 +4,6 @@
 // and when.
 import { untilLabel } from '../../core/calm/time';
 import {
-  ADDRESS_UNKNOWN,
   ageParts,
   type Failure,
   FAILURE_CAUSES,
@@ -41,9 +40,9 @@ export const TICK_MS = 30_000;
  * person's share, the operator's pool) by the address its record carries sealed for the reader's organization, which
  * the load of the row opened (`core/subscriptions/addresses.ts`). Never a person's name, and no text ever stands in
  * place of the address: a subscription whose address is not opened here - still read, a key this browser does not hold,
- * a record that does not verify (it is never named by what it claims, ADR-082 section 9.14), a record from before whose
- * account nobody can name (it asks for a login) or one that left the reader's list - is named by its record ID, the
- * justified deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A token file, which is
+ * a record that does not verify (it is never named by what it claims, ADR-082 section 9.14) - is named by its record
+ * ID, the justified deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A subscription
+ * that has no address at all is on no page (`holdsNone`, `unnamed`). A token file, which is
  * no record, is named by its label. The own name, the use or the program of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
@@ -124,12 +123,9 @@ export function useTexts() {
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
   const netText = (free: number): string => t('subscriptions.net', { p: percent(free) });
-  /** Why a subscription needs something and what stops the platform. One whose address is unknown says only that: its
-   *  owner logs it in, whatever stops the platform. */
+  /** Why a subscription needs something and what stops the platform. */
   const needText = (need: Need): string =>
-    need.cause === ADDRESS_UNKNOWN
-      ? t(`subscriptions.cause.${need.cause}`)
-      : `${t(`subscriptions.cause.${need.cause}`)} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
+    `${t(`subscriptions.cause.${need.cause}`)} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
   /** How long something has lasted: "for 13 h". */
   const since = (at: number, now: number): string => {
     const parts = ageParts(at, now);

@@ -142,7 +142,6 @@
   "cause.renewal_failed": "the renewal failed",
   "cause.provider_refused": "the provider refused the subscription",
   "cause.unreadable": "the provider does not show the quota",
-  "cause.address_unknown": "the account's e-mail address is unknown – log it in once",
   "blocker.mailbox_missing": "no mailbox stored for an automatic login",
   "blocker.human_check": "the provider asks for a check for humans",
   "blocker.login_failed": "the automatic login failed",

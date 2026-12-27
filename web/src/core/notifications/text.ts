@@ -32,7 +32,8 @@
 //   `GET /v1/orgs/{org}/support`) | `{person}` |
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
-//   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+//   now" (no org, 2026-12-01); cause `address_unknown`: "A subscription is missing from your lists until its e-mail
+//   address is known – log it in now" (ADR-1892 section 6e) | `{blocker, subscription, cause}` |
 // | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
 //   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
 //   "The monitor of task Y reports") | `{event}` |
@@ -288,6 +289,9 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
     case SUBSCRIPTION_KIND: {
+      // a record without an address is in no list: the sentence says why one is missing, its link opens the login
+      if (detailText(row, 'cause') === 'address_unknown')
+        return { key: 'notifications.text.subscription.address', params: {} };
       const check = detailText(row, 'blocker') === 'human_check';
       return { key: `notifications.text.subscription.${check ? 'check' : 'login'}`, params: {} };
     }

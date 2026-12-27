@@ -15,7 +15,8 @@
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
-//   subscription's opens on "Model access".
+//   subscription's opens on "Model access". One that is in no list, because nobody knows its address, is logged in by
+//   its ID the same way (`UnlistedLogin.tsx`).
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
 // figures come first, the records are opened behind them (within 100 ms).
@@ -54,6 +55,7 @@ import {
   useStateText,
 } from '../../subscriptions/SubscriptionRows';
 import { useTexts } from '../../subscriptions/texts';
+import { UnlistedLogin } from '../../subscriptions/UnlistedLogin';
 import { AddLink, FABLE_KEY, FableSwitch, LINK, useFable, WAITING_KEY } from './parts';
 
 const CATEGORY_KEY = 'category';
@@ -110,6 +112,13 @@ function useListPage() {
   useEffect(() => {
     if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);
+  // the list is read and does not hold it: a subscription without an address (module comment)
+  const unlisted =
+    loginKey !== null &&
+    rows !== null &&
+    !rows.some((row) => opening(row) || (row.key === loginKey && row.source === 'record'))
+      ? loginKey
+      : null;
   return {
     locked,
     rows,
@@ -121,6 +130,7 @@ function useListPage() {
     load,
     onLogin,
     login,
+    unlisted,
     round,
     closeLogin: () => setLoginKey(null),
     reload,
@@ -132,7 +142,15 @@ type ListState = ReturnType<typeof useListPage>;
 /** The login that runs on the page: of one subscription at a time, opened by its row or by `?login=<id>`. */
 function LoginSection({ state }: { readonly state: ListState }) {
   const { fullName } = useTexts();
-  const { login } = state;
+  const { login, unlisted } = state;
+  const done = () => {
+    state.closeLogin();
+    state.reload();
+  };
+  if (unlisted !== null)
+    return (
+      <UnlistedLogin key={`${unlisted}:${state.round}`} id={unlisted} onDone={done} onClose={state.closeLogin} />
+    );
   if (login === null) return null;
   return (
     <section
@@ -150,10 +168,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
           mode: login.mailbox ? 'automatic' : 'manual',
           ...(login.mailbox && { ownMailbox: true }),
         }}
-        onDone={() => {
-          state.closeLogin();
-          state.reload();
-        }}
+        onDone={done}
         onClose={state.closeLogin}
       />
     </section>
@@ -189,7 +204,7 @@ function Intro({ state }: { readonly state: ListState }) {
         )}
       </div>
       <SubscriptionsLoadState {...state.load} />
-      {listed && <LoginSection state={state} />}
+      {(listed || state.unlisted !== null) && <LoginSection state={state} />}
     </>
   );
 }

@@ -229,10 +229,7 @@ export function SubscriptionCard({
           <Disclosure summary={t('subscription-login.details')} inline testId="subcard.details">
             <div className="flex min-w-0 flex-col gap-1 text-sm">
               {explained && (
-                // a record whose account nobody can name asks for its login for that reason alone
-                <p data-testid="subcard.status.long">
-                  {t(`subscription-login.status.${item.addressUnknown ? 'address_unknown' : item.status}`)}
-                </p>
+                <p data-testid="subcard.status.long">{t(`subscription-login.status.${item.status}`)}</p>
               )}
               {item.status === 'unverifiable' && (
                 // the code and the error catalog's text of it (ADR-082 §9.14): for `author_not_writer` it names the

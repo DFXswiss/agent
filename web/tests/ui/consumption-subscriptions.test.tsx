@@ -1,8 +1,8 @@
 // U-WEB-consumption (ADR-103 section 5, the owner's bug of 2026-12-04): every session row of the tab "Consumption"
 // names the Claude subscriptions that served it by their e-mail address (owner order of 2026-12-23) - an own record as
 // "My subscriptions" names it (opened in the browser, only when an own record served a session), another owner's one
-// by the address the hub returns with the entry sealed for the members, never by its owner, one without an address by
-// why with its ID - with its tokens, its
+// by the address the hub returns with the entry sealed for the members, never by its owner, one whose address does not
+// open here by its ID, one without an address not at all - with its tokens, its
 // share of the session's tokens, its first and last use and the one in use now; a session on no subscription says so
 // with its access; the tokens no subscription holds; an older hub's answer says "not reported".
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -179,6 +179,7 @@ describe('the subscriptions of every session', () => {
 
   it('names another owner’s subscription and another person’s own one by its address, never by its owner', async () => {
     const CLOSED = '0190f000-0000-7000-8000-000000000604';
+    const NAMELESS = '0190f000-0000-7000-8000-000000000605';
     await world(() =>
       body(
         {
@@ -188,6 +189,8 @@ describe('the subscriptions of every session', () => {
             served(OTHER, STRANGER, 10, 0.4),
             served(PRIMARY, STRANGER, 10, 0.4, true),
             served(CLOSED, STRANGER, 5, 0.2),
+            // the hub holds no address for this one: it is left out, with no text in its place
+            { ...served(NAMELESS, STRANGER, 5, 0.2), address: null },
           ],
           unattributed_tokens: 0,
         },
@@ -200,6 +203,7 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
     // one whose address does not open here: its record ID
     expect(line(MAIN)).toHaveTextContent(`${CLOSED}: 5 tokens`);
+    expect(line(MAIN)).not.toHaveTextContent(NAMELESS);
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
     expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
   });

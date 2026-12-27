@@ -23,7 +23,6 @@ import {
   type OrgSubscriptions as Loaded,
   orgWaiting,
 } from '../../core/subscriptions/orgs';
-import { ADDRESS_UNKNOWN } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -98,7 +97,6 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   // name as second line
   const title = titleById(row.key, row.email);
   const blocker = row.need?.blocker ?? null;
-  const unknown = row.need?.cause === ADDRESS_UNKNOWN;
   return (
     <div className="flex flex-col gap-2 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
@@ -110,9 +108,9 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             {row.name}
           </span>
         )}
-        {(unknown || blocker !== null) && (
-          <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker ?? ''}>
-            {t(unknown ? `subscriptions.cause.${ADDRESS_UNKNOWN}` : `subscriptions.blocker.${blocker}`)}
+        {blocker !== null && (
+          <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker}>
+            {t(`subscriptions.blocker.${blocker}`)}
           </span>
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}
