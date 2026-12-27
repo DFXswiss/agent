@@ -2,7 +2,7 @@
 run whose results are entered (`writer`), with a text from a template (`text`). No model and no session takes part.
 
 A run belongs to the open pull request of the branch, when there is one: that then holds the changed rows of every run
-it was written for, the newest one per row (`changes`), so a night that did not finish a row does not take back the
+it was written for, the newest sound one per row (`changes`), so a night that did not finish a row does not take back the
 result of the night before. Only the newest `RUNS` count: an older result no longer serves a release (72 hours).
 
 The hub reads its rows and keeps the end each in a transaction of its own, and asks GitHub outside of every transaction
@@ -41,7 +41,7 @@ ROUNDED_MS = 1.0
 """Less than this a repository's script may round a duration it enters."""
 _RUNS = (
     "SELECT m.id, m.org_id, m.repo_id, r.full_name, m.head, m.night IS NOT NULL, m.created_at,"
-    " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id)"
+    " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id), m.commit_sha"
     " FROM hub.measuring_run m JOIN hub.core_repo r ON r.id = m.repo_id"
     " WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
 )
@@ -50,7 +50,7 @@ _OF_PULL = (
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
 _CHANGES = (
-    "SELECT DISTINCT ON (r.list, r.entry) r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds,"
+    "SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds,"
     " r.run_id FROM hub.measuring_row r"
     " JOIN hub.measuring_run m ON m.id = r.run_id WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
@@ -66,7 +66,8 @@ Connection = store.Connection
 
 @dataclass(frozen=True)
 class Run:
-    """A run that waits for its pull request; `ended_at` is the end of its last VM."""
+    """A run that waits for its pull request; `ended_at` is the end of its last VM, `commit` what an earlier pass wrote
+    for it."""
 
     id: UUID
     org_id: UUID
@@ -76,6 +77,7 @@ class Run:
     night: bool
     created_at: datetime
     ended_at: datetime
+    commit: str | None = None
 
 
 def parsed(name: str, line: str) -> lists.Row | None:
@@ -95,15 +97,27 @@ def _good(row: lists.Row | None) -> bool:
     return row.result == "pass" if row.duration is None or row.result else row.duration <= BOUND_MS
 
 
+def _ignore(before: lists.Row, after: lists.Row) -> bool:
+    """Whether the line treats the ignore of its row as every repository's scripts do: a good result ends it, any other
+    one keeps it as it was. A measuring run neither sets nor extends one."""
+    left = (None, False) if _good(after) else (before.ignored_until, before.ignored_unreadable)
+    return (after.ignored_until, after.ignored_unreadable) == left
+
+
 def sound(change: store.Change, verdict: str | None, milliseconds: float | None) -> bool:
-    """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported:
-    another VM enters the lines, and the pull request takes no line that says anything else."""
+    """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported
+    and the ignore that follows from it: another VM enters the lines, and the pull request takes no line that says
+    anything else. An endpoint without a reported duration is compared by its verdict."""
     before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
         return False
     if change.list == lists.TESTS:
-        return after.result == verdict
-    return milliseconds is None or (after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS)
+        same = after.result == verdict
+    elif milliseconds is None:
+        same = _good(after) == (verdict == "pass")
+    else:
+        same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
+    return same and _ignore(before, after)
 
 
 def _ms(value: float | None) -> str:
@@ -157,10 +171,13 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     rows = connection.execute(_CHANGES, ([run.id, *(row[0] for row in of_pull)],)).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
+    taken: set[tuple[str, str]] = set()
     earlier = 0
-    for *line, verdict, milliseconds, run_id in rows:
+    for *line, verdict, milliseconds, run_id in rows:  # of each row the newest first
         change = store.Change(*line)
-        if sound(change, verdict, milliseconds):
+        row = (change.list, change.entry)
+        if row not in taken and sound(change, verdict, milliseconds):
+            taken.add(row)
             found.setdefault(paths[change.list], []).append(change)
             earlier += run_id != run.id
     return found, earlier
@@ -181,7 +198,12 @@ def _publish(context: Any, run: Run) -> writer.Written:
         rows = [entry for entries in newer.values() for entry in entries]
         return text.title(run.head, run.night, run.created_at), text.body(said, rows)
 
-    written: writer.Written = repository.write(standing, changed, text.message(run.head), words)
+    def keep(commit: str) -> None:
+        with transaction(context.pool) as connection:
+            store.wrote(connection, run.id, commit)
+
+    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep)
+    written: writer.Written = repository.write(standing, changed, proposal)
     return written
 
 
