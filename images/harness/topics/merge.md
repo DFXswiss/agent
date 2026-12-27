@@ -36,15 +36,12 @@ Where this topic names an open step, a subagent reports the point to its main ag
 
 ## What stays with a person
 
-- A release into `main`, a pull request from a fork, a change of any file in `.github/`, and a change of the merge
-  rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
-- A release into `staging` is an agent's merge, but not yours: `github.merge` refuses every release, and a locally
-  connected agent merges it with `agent-platform merge request --release`.
-  Name it as an open point.
-- Holding a finished pull request open: a draft alone does not hold it.
-  When an instruction says draft only or no merge and the hub would merge it by itself, hold it at once.
-  The main session records an open step (`person.request`) with the reason `missing_access`, that a person sets
-  `agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`.
+- A release into `main`, a pull request from a fork, a change of any file in `.github/` or of the merge rules
+  themselves (`.agent/ci.json`, the guard, the auto-merge code). `github.merge` refuses every release: a locally
+  connected agent merges one into `staging` (`agent-platform merge request --release`), so name it as an open point.
+- Holding a finished pull request open: a draft alone does not hold it. When an instruction says draft only or no
+  merge and the hub would merge it by itself, hold it at once. The main session records an open step (`person.request`)
+  with the reason `missing_access`: a person sets `agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
 - In a repository the organization does not list, Ready and the merge: the platform refuses both to you.
   Once both reviews of the head hold, the main session records Ready as an open step (`person.request`) with the reason
