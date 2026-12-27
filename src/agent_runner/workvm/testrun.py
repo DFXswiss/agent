@@ -239,6 +239,8 @@ INTERRUPTED = (
 """The sentence of a heavy run refused because of an operation in `TestRuns.owed`."""
 CHECKPOINT_SECONDS = 30.0
 """How often a run whose output grows keeps the end of it on the disk (`TestRuns._checkpoint`)."""
+KEEP_END_SECONDS = 10.0
+"""How long the deletion of an attempt's VM waits for the end of its run to be on the disk (`TestRuns._keep_end`)."""
 ANEW = (
     "[platform] The workspace this run was requested on could not be kept on the device, so it ran on the session's"
     " workspace as it was when the run started again."
@@ -1512,21 +1514,27 @@ class TestRuns:
         if await self.keep.put(kind, run.identity.task_id, name, record):
             outcome.saved = found
 
-    async def _keep_end(self, run: Run, outcome: Outcome, tail: str, log: Mapping[str, Any] | None) -> None:
+    async def _keep_end(
+        self, run: Run, outcome: Outcome, tail: str, log: Mapping[str, Any] | None, life: lifetime.Lifetime | None
+    ) -> None:
         """Keep the end of an attempt's run in its record before its VM goes: a runner cut off from here on until the
-        result is sealed (`agent_runner.runplace.target`) leaves it to the next one."""
-        if self.keep is None or run.begun is None or run.attempt is None:
+        result is sealed (`agent_runner.runplace.target`) leaves it to the next one. A disk that does not answer never
+        holds the VM: at most `KEEP_END_SECONDS`, and with a lifetime never into the time of its deletion."""
+        keep, attempt = self.keep, run.attempt
+        if keep is None or run.begun is None or attempt is None:
             return
-        await _saving_ended(outcome)  # it writes the same file
-        ended = {
-            "state": outcome.state,
-            "reason": outcome.reason,
-            "exit_code": outcome.exit_code,
-            "duration_ms": outcome.duration_ms,
-            "tail": tail,
-            "log": log,
-        }
-        await self.keep.put(runkeep.PLACED, run.identity.task_id, run.attempt, {**run.begun, "ended": ended})
+        record = {**run.begun, "ended": _ended(outcome, tail, log)}
+
+        async def written() -> None:
+            await _saving_ended(outcome)  # it writes the same file
+            await keep.put(runkeep.PLACED, run.identity.task_id, attempt, record)
+
+        until = self.clock() + KEEP_END_SECONDS
+        if life is not None:
+            until = min(until, life.teardown_from)
+        done, _ = await lifetime.bounded(written(), until, self.clock, self.tick)
+        if not done:
+            self.store.log(f"runner.testrun end_not_kept run_id={run.run_id}")
 
     async def _last_checkpoint(self, run: Run, outcome: Outcome) -> None:
         """The checkpoint of a runner that stops, after the one still being written."""
@@ -1860,7 +1868,7 @@ class TestRuns:
             if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
                 none_taken = await self._gather(vm, run, outcome, until)
             await self._handed_over(run, beside, until)
-            await self._keep_end(run, outcome, tail, log)
+            await self._keep_end(run, outcome, tail, log, life)
         except asyncio.CancelledError:
             cut = run.attempt is not None and run.begun is not None
             raise
@@ -2057,15 +2065,20 @@ class TestRuns:
 
     async def _placed_pass(self) -> None:
         """Delete the VM of an attempt in `placed_here` whose command's time is over: the hub names no attempts to this
-        device any more, so its target never took it up. Not while the volume of the slot homes is away: the deletion
-        would count as done while the VM's disk stays (`reconcile`)."""
+        device any more, so its target never took it up. With a lifetime no later than its teardown (ADR-1849). Not
+        while the volume of the slot homes is away: the deletion would count as done while the VM's disk stays
+        (`reconcile`)."""
         if not self.placed_here or await self.workvms.volume_away():
             return
         for placement, here in list(self.placed_here.items()):
+            now, clock = self.store.now(), self.clock()
             try:
                 since = datetime.fromisoformat(here.begun["job_started_at"])
-                seconds = int(here.begun["job_seconds"]) + LOST_SECONDS
-                if (self.store.now() - since).total_seconds() < seconds:
+                left = int(here.begun["job_seconds"]) + LOST_SECONDS - (now - since).total_seconds()
+                life = _life_of(here.begun, now, clock)
+                if life is not None:
+                    left = min(left, life.teardown_from - clock)
+                if left > 0:
                     continue
             except (KeyError, TypeError, ValueError):
                 pass  # a record nobody can read: nobody can take it up either
@@ -2359,6 +2372,18 @@ async def _saving_ended(outcome: Outcome) -> None:
     """Wait for the checkpoint still being written (`Outcome.saving`)."""
     if outcome.saving is not None:
         await asyncio.wait({outcome.saving})
+
+
+def _ended(outcome: Outcome, tail: str, log: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The end of an attempt's run as its record keeps it (`TestRuns._keep_end`, read by `TestRuns._taken_up`)."""
+    return {
+        "state": outcome.state,
+        "reason": outcome.reason,
+        "exit_code": outcome.exit_code,
+        "duration_ms": outcome.duration_ms,
+        "tail": tail,
+        "log": log,
+    }
 
 
 async def _digest_of(exported: Path) -> str:
