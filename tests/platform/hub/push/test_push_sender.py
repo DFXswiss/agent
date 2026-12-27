@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -151,6 +152,33 @@ def test_the_payload_holds_no_content(hub: HubHarness, user: Actor, requests: li
         "unread": 0,
     }
     assert _rows(hub, "SELECT last_used_at FROM hub.push_subscription") == [(hub.clock(),)]
+
+
+def test_a_link_carries_the_unique_name_where_the_recipient_resolves_it(
+    hub: HubHarness, user: Actor, requests: list[httpx.Request]
+) -> None:
+    """ADR-2813: the path of a task names the organization by its current unique name for a member; for a person whose
+    `GET /v1/me` does not name the organization, and for an organization without a name, it carries the ID."""
+    world = World(hub)
+    named, unnamed = world.public_org(user), world.public_org(user)
+    for name in ("before", "dfx"):
+        path = f"/v1/orgs/{named.id}/unique-name"
+        assert user.browser.put(path, json={"unique_name": name}).status_code == 200
+    outside = world.user()
+    mine = Browser(hub, user)
+    theirs = Browser(hub, outside, endpoint="https://fcm.googleapis.com/fcm/send/other")
+    rows = [
+        replace(_row(person.id, "task.idle"), org_id=UUID(org))
+        for person, org in ((user, named.id), (user, unnamed.id), (outside, named.id))
+    ]
+    with _client(requests) as client:
+        assert sender.send(hub.app.state.hub, rows, client) == 3
+    read = [mine.read(requests[0]), mine.read(requests[1]), theirs.read(requests[2])]
+    assert [message["url"] for message in read] == [
+        f"/o/dfx/t/{rows[0].task_id}",
+        f"/o/{unnamed.id}/t/{rows[1].task_id}",
+        f"/o/{named.id}/t/{rows[2].task_id}",
+    ]
 
 
 def test_a_direct_message_is_pushed_without_sender_or_text(

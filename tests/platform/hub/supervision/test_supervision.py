@@ -667,7 +667,7 @@ def _stop(ops: Ops, scene: Scene) -> None:
 
 def _question(ops: Ops, scene: Scene) -> None:
     ops.desk.transition(scene.session, "working")
-    operation, _answer = ops.decide(scene.session, "human.question")
+    operation = ops.asked(scene.session)
     ops.finish(operation, "succeeded")
     ops.desk.transition(scene.session, "idle")
 
