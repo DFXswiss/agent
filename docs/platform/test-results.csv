@@ -87,7 +87,7 @@ hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
 hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
 
-hub/core,2026-12-26T20:39:32Z,375.217,4,pass,
+hub/core,2026-12-27T02:54:58Z,316.189,4,fail,
 
 hub/credentials,2026-12-26T18:07:13Z,124.653,2,fail,2027-01-10T00:00:00Z
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-27T01:21:58Z,281.952,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
-hub/deploy and release,2026-12-27T00:43:09Z,1055.414,4,pass,
+hub/deploy and release,2026-12-27T03:02:52Z,1105.446,4,fail,
 
 hub/devices,2026-12-26T23:43:05Z,398.620,4,fail,2027-01-10T00:00:00Z
 
@@ -195,7 +195,7 @@ hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T22:20:14Z,310.523,4,pass,
+hub/scheduler,2026-12-27T03:20:48Z,386.428,4,fail,
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
