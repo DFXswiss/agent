@@ -28,7 +28,7 @@ NO_GUEST_LINK = 127
 program is checked before it is run, and neither the job helper nor the program answers it."""
 LINK_SCRIPT = f'test -x "$1" || exit {NO_GUEST_LINK}; exec sudo -n "$1" link'
 """The script of `link_argv`: the program's path is its one argument, so nothing of it is quoted into the script."""
-HELPER_VERSION = 10
+HELPER_VERSION = 11
 """The helper this runner was written for (`HELPER_VERSION` of `images/workvm/files/usr/local/sbin/workvm-job`); the
 work image's smoke step checks it (HOT-60). Whether the image in use is the one of the runner's sources decides its
 source tag (`image.source_tag`)."""

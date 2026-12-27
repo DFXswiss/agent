@@ -1436,12 +1436,15 @@ class Area:
         found.log = log_reference(found.output_bytes, NOWHERE)
         return answered
 
-    async def _remember(self, vm: WorkVm, found: Check, job_id: str, ended: datetime, *, silent: bool) -> None:
+    async def _remember(
+        self, vm: WorkVm, found: Check, job_id: str, ended: datetime, *, silent: bool, until: float | None
+    ) -> None:
         """The memory timeline of the check's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`), under
         the session that bears the check: the runner's window is the job's start and `ended` (taken before the summary
         is read); without a start time it began `duration_ms` before `ended`. A VM whose alarm
         is raised, or that did not answer for the job just before (`silent`), is not asked (HOT-45, like
-        `WorkVms._remember`): the check has no timeline, and the log line says why."""
+        `WorkVms._remember`): the check has no timeline, and the log line says why. The disk record is
+        waited for only before `until`."""
         if silent or vm.id in self.workvms.alerted:
             self.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
@@ -1456,6 +1459,8 @@ class Area:
             session_id=found.owner.session_id,
             started_at=min(started, ended),
             ended_at=ended,
+            with_disk=self.workvms.deps.reports_job_disk(),
+            left=lambda: None if until is None else until - self.clock(),
         )
 
     async def _read_report(self, vm: WorkVm, found: Check) -> None:
@@ -1499,10 +1504,12 @@ class Area:
             if handle is not None:
                 handle.close()
 
-    async def _collect(self, vm: WorkVm, found: Check, job_id: str, ended: datetime) -> None:
+    async def _collect(
+        self, vm: WorkVm, found: Check, job_id: str, ended: datetime, until: float | None = None
+    ) -> None:
         """The summary, log reference and failure tail of the check's job, then its memory timeline."""
         answered = await self._keep(vm, found, job_id)
-        await self._remember(vm, found, job_id, ended, silent=not answered)
+        await self._remember(vm, found, job_id, ended, silent=not answered, until=until)
 
     async def _finish(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
         """Take the summary and the memory timeline, delete the VM (runs on every path, module docstring step 4); a
@@ -1524,7 +1531,7 @@ class Area:
             elif found.job_id is not None and life is not None:
                 until = life.finalize_until(self.clock())
                 done, _ = await lifetime.bounded(
-                    self._collect(vm, found, found.job_id, ended), until, self.clock, self.tick
+                    self._collect(vm, found, found.job_id, ended, until), until, self.clock, self.tick
                 )
                 if not done:
                     self.log(f"runner.ci finalize_cut check_id={found.check_id}")

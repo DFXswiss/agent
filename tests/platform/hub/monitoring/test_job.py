@@ -43,7 +43,7 @@ def store(watch: Watch, device: Actor, session: str, *, ended_ago: float = 60, *
     }
     row.update(changes)
     columns = list(row)
-    params = [Jsonb(row[name]) if name == "samples" else row[name] for name in columns]
+    params = [Jsonb(row[name]) if name in ("samples", "disk") else row[name] for name in columns]
     with watch.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
             f"INSERT INTO hub.job_memory ({', '.join(columns)}) VALUES ({', '.join(['%s'] * len(columns))})",
@@ -73,6 +73,7 @@ def test_a_timeline_is_read_by_its_job_id_and_by_its_run_id(watch: Watch) -> Non
         "peak_bytes": 12582912,
         "oom_kills": 0,
         "oom_killed": False,
+        "disk": None,
         "samples": SAMPLES,
         "cores": [None, None],
         "summary": {
@@ -222,3 +223,16 @@ def test_an_empty_timeline_has_an_empty_summary() -> None:
             "oom_killed": None,
         },
     }
+
+
+def test_the_disk_record_is_answered_as_stored(watch: Watch) -> None:
+    disk = {
+        "flushes": {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003},
+        "writes": {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None},
+        "slow_seconds": 1,
+        "stall_ms": 182,
+        "stall_at_ms": 11805,
+    }
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    store(watch, watch.own, session, disk=disk)
+    assert get(watch.member, RUN).json()["disk"] == disk

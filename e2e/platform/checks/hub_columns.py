@@ -257,6 +257,7 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   load1:number cpu_probe:code
 job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
   ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
+  disk:json
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid

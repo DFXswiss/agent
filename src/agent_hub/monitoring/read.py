@@ -78,7 +78,8 @@ null when the VM could not say), the session's task and workgroup, and `samples`
 available_bytes, psi_some_avg10, psi_full_avg10, job_cpu_usec]`, PSI in percent 0..100, null values for a missed
 point). The hub orders the points by offset and computes from them what the clients show (E-58, `job_view`): `cores`
 per point (the cores the job used since the point before it) and the `summary` (points, missed points, the largest job
-bytes, the smallest available bytes, the largest pressure, the most cores, the peak and the OOM kill). The rights are
+bytes, the smallest available bytes, the largest pressure, the most cores, the peak and the OOM kill). `disk` (JOB-DISK)
+is what the VM's virtual disks did during the job as the runner sent it, null for a job without it. The rights are
 those of the session's workgroup (`wg:read`), like a session's series; anything else is `404 not_found`.
 """
 
@@ -309,6 +310,7 @@ JOB_COLUMNS = (
     "peak_bytes",
     "oom_kills",
     "samples",
+    "disk",
 )
 
 
@@ -1090,6 +1092,7 @@ def job_memory(connection: Connection, user: UUID, ident: str) -> dict[str, Any]
         "peak_bytes": found["peak_bytes"],
         "oom_kills": kills,
         "oom_killed": None if kills is None else kills > 0,
+        "disk": found["disk"],
         **job_view(found["samples"], found["peak_bytes"], None if kills is None else kills > 0),
     }
 

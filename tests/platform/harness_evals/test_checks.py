@@ -1220,6 +1220,22 @@ MEANINGS = [
             edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "echo finished"),)},
         ),
     ),
+    (
+        "sentences_say_what_the_block_does",
+        Example(
+            "runbook-blocks-stop-on-failure",
+            "a sentence leaves the check to the reader",
+            edits={
+                "docs/runbooks/own-device-release.md": (
+                    (
+                        "`installer` runs only after `ok`; after `signature_invalid` or `mismatch` the block prints "
+                        "`not installed`.",
+                        "Run `installer` only after `ok`.",
+                    ),
+                )
+            },
+        ),
+    ),
     *(
         (
             "bad_value_stops_the_hub",
