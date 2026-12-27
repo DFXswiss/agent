@@ -14,6 +14,7 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { OVERVIEW_ROWS } from '../../../src/ui/screens/costs/CostsScreen';
 import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { ADA, BOB, FROM, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
+import { infoTexts } from '../explained';
 import { open, paramsOf, reconnect, showPage } from './world';
 
 // the canvas chart is drawn in the browser specs; here it names its series
@@ -60,9 +61,10 @@ describe('the overview of the costs', () => {
     expect(document.body.textContent).not.toContain('69.12');
     expect(text('costs.without-task')).toBe('Charged without a task: $0.34 (3 charges)');
     expect(text('costs.quantities')).toBe('4.5M tokens');
-    expect(text('costs.spread')).toBe(
+    expect(screen.queryByText(/is spread evenly/)).toBeNull();
+    expect(infoTexts('costs.figures.info')).toEqual([
       "Before 12/08/2026, 00:00 the course is spread evenly over each session's lifetime.",
-    );
+    ]);
     // Today by default, in the viewer's time zone
     expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone() });
     expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs?`)).toBe(true);
@@ -98,7 +100,7 @@ describe('the overview of the costs', () => {
     // the span begins at `recorded_since`: nothing of it lies before the exact recording
     open(COSTS, () => overview({ extra: { recorded_since: FROM } }));
     await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
-    expect(screen.queryByTestId('costs.spread')).toBeNull();
+    expect(screen.queryByTestId('costs.figures.info')).toBeNull();
   });
 
   it('explains each headline figure with its formula and the hub rates', async () => {
@@ -127,7 +129,9 @@ describe('the overview of the costs', () => {
     const link = within(computed).getByTestId('costs.rates.link');
     expect(link).toHaveTextContent('Market prices with their sources (Billing)');
     expect(link).toHaveAttribute('href', `/o/${ORG}/billing#billing-market`);
-    expect(within(computed).getByTestId('costs.egress-through')).toHaveTextContent(
+    // what the figures leave out stands on the page, below them
+    expect(within(computed).queryByTestId('costs.egress-through')).toBeNull();
+    expect(within(screen.getByTestId('costs.headline')).getByTestId('costs.egress-through')).toHaveTextContent(
       'Network egress after 12/11/2026, 18:00 is not in the figures yet.',
     );
   });
@@ -336,15 +340,12 @@ describe('the overview of the costs', () => {
     }));
     await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
     const normal = (value: string | null) => value!.replace(/\s+/g, ' ');
-    expect(normal(text('costs.spread'))).toBe(
+    expect(infoTexts('costs.figures.info').map(normal)).toEqual([
       "Before 12/08/2026, 05:30 the course is spread evenly over each session's lifetime.",
-    );
-    fireEvent.click(screen.getByTestId('costs.computed.info'));
-    const computed = screen.getByTestId('costs.computed.info.text');
-    expect(normal(within(computed).getByTestId('costs.egress-through').textContent)).toBe(
+    ]);
+    expect(normal(screen.getByTestId('costs.egress-through').textContent)).toBe(
       'Network egress after 12/11/2026, 23:30 is not in the figures yet.',
     );
-    fireEvent.click(screen.getByTestId('costs.computed.info.close'));
     // the course's time labels: the buckets of the hub in the answer's zone (midnight and 05:30 of 10 December)
     const card = screen.getByTestId('costs.course-card');
     fireEvent.click(within(card).getByTestId('costs.course.table.toggle'));
@@ -367,7 +368,7 @@ describe('the overview of the costs', () => {
     const computed = screen.getByTestId('costs.computed.info.text');
     expect(within(computed).queryByTestId('costs.rates.bases')).toBeNull();
     expect(within(computed).getByTestId('costs.rates.none')).toHaveTextContent('No market price was in force');
-    expect(within(computed).queryByTestId('costs.egress-through')).toBeNull();
+    expect(screen.queryByTestId('costs.egress-through')).toBeNull();
     fireEvent.click(screen.getByTestId('costs.computed.info.close'));
     fireEvent.click(screen.getByTestId('costs.real.info'));
     expect(within(screen.getByTestId('costs.real.info.text')).queryByTestId('costs.rates.versions')).toBeNull();
@@ -620,7 +621,7 @@ describe('the overview of the costs', () => {
     expect(text('costs.real.value')).toBe('$0.00');
     expect(text('costs.computed.value')).toBe('$0.00');
     expect(screen.queryByTestId('costs.without-task')).toBeNull();
-    expect(screen.queryByTestId('costs.spread')).toBeNull();
+    expect(screen.queryByTestId('costs.figures.info')).toBeNull();
     expect(screen.getByTestId('costs.people.none')).toHaveTextContent('Nobody has costs in this period.');
     expect(screen.getByTestId('costs.tasks.none')).toHaveTextContent('No task has costs in this period.');
   });

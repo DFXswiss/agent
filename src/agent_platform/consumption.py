@@ -5,11 +5,12 @@ and the task tab "Consumption").
   sessions and work VMs (AI requests and tokens, per model; the real charges `charged_micro_usd` beside the comparison
   value `value_micro_usd` with its bases, never money spent; the runtime; CPU core seconds, mean and peak; memory mean,
   peak and GiB-hours, null when never measured) and the breakdown per session and per work VM - plus `runtime`: the
-  sessions' runtime and that of the task's work VMs and dedicated Macs from their sealed `workvm.state` and `mac.state`
-  events, opened and verified like the chat (`workvm.workvm_runtime`, `mac.mac_runtime`; the hub never sees them) -
-  and `machines`: the test runs and work VM jobs with their waiting and run time, result and reserved size (the cores
+  sessions' runtime, the measured runtime of the task's work VMs (the hub's `workvm_measured_ms`: a work VM is not
+  logged, ADR-3022) and that of its dedicated Macs from their sealed `mac.state` events, opened and verified like the
+  chat (`mac.mac_runtime`; the hub never sees them; `running`: one of the Macs is assigned) -
+  and `machines`: the test runs with their waiting and run time, result and reserved size (the cores
   and memory a record of the VM packages names; for an older record of a size name the hub's `sizes`, history), and
-  their summary, from the sealed `test.run`, `workvm.run` and `workvm.state`
+  their summary, from the sealed `test.run`
   events (`agent_platform.machines`, ADR-477 section 6). The reserved capacity is the hub's (`total.equivalent`); a
   reservation is never shown as use. The summary also carries the figures of the web's usage strip, as the hub sends
   them: `cache_tokens` and `context_share` (the current main session's share of its context window), from the same
@@ -43,16 +44,23 @@ from agent_platform.orgs import find_org
 from agent_platform.sessions import task_row
 from agent_runner.crypto.log.state import WG
 
-COUNTS = ("sessions", "workvms", "requests", "tokens", "value_micro_usd", "charged_micro_usd", "runtime_ms")
+COUNTS = (
+    "sessions",
+    "workvms",
+    "requests",
+    "tokens",
+    "value_micro_usd",
+    "charged_micro_usd",
+    "runtime_ms",
+    "workvm_measured_ms",
+)
 
 
 PARSERS: dict[str, Callable[[object], dict[str, Any] | None]] = {
-    workvm.STATE_KIND: workvm.parse_state,
     mac.STATE_KIND: mac.parse_state,
     testruns.RUN_KIND: testruns.parse_run,
-    workvm.RUN_KIND: workvm.parse_run,
 }
-"""The sealed events of a task's machines, each with the parser of its body."""
+"""The sealed events of a task's dedicated Macs and test runs, each with the parser of its body."""
 
 
 def _bodies(account: Account, task: str) -> tuple[dict[str, list[tuple[str, dict[str, Any]]]], dict[str, int]]:
@@ -95,13 +103,8 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
     ):
         raise unverified("response_invalid")
     found, left_out = _bodies(account, task)
-    # every state in log order, as the web's `workvmRuntime`: a stopped VM has ended its running time
-    vms = [body for _ts, body in found[workvm.STATE_KIND]]
     macs = [body for _ts, body in found[mac.STATE_KIND]]
     now = workvm.now_ms()
-    vm_runtime = workvm.workvm_runtime(vms, now)
-    measured = machines.measured_workvms(answer.get("workvms"))
-    sizes = answer.get("sizes", {})
     names = subscriptions.OwnNames(account)
     shown = [{**row, "subscriptions": subscriptions.session_served(row.get("subscriptions"), names)} for row in rows]
     return {
@@ -109,21 +112,13 @@ def task_usage(account: Account, task: str) -> dict[str, Any]:
         "sessions": shown,
         "runtime": {
             "sessions_ms": total["runtime_ms"],
-            "workvms_ms": vm_runtime["ms"],
-            "workvms": vm_runtime["vms"],
+            "workvms_ms": total["workvm_measured_ms"],
+            "workvms": total["workvms"],
             "macs_ms": mac.mac_runtime(macs, now),
             "macs": len(mac.current(macs)),
-            "running": vm_runtime["running"]
-            or any(state["state"] == "assigned" for state in mac.current(macs).values()),
+            "running": any(state["state"] == "assigned" for state in mac.current(macs).values()),
         },
-        "machines": machines.machines(
-            found[testruns.RUN_KIND],
-            found[workvm.RUN_KIND],
-            found[workvm.STATE_KIND],
-            now,
-            sizes=sizes,
-            measured=measured,
-        ),
+        "machines": machines.machines(found[testruns.RUN_KIND], now, sizes=answer.get("sizes", {})),
         **left_out,
     }
 

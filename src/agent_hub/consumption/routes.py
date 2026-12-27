@@ -5,7 +5,8 @@
   answers `404 not_found` alike. Read-logged by the pipeline (`read.task.consumption`).
 - `GET /v1/orgs/{org}/market-prices` (`org:admin`): the market price list of the USD equivalent
   (`agent_hub.consumption.prices`): every entry with its source, newest valid-from first, and per resource the entry
-  in force now. The list is the platform's, the same for every organization; an admin of any organization reads it.
+  in force now; with `before` or `limit` one page of the entries and their total. The list is the platform's, the same
+  for every organization; an admin of any organization reads it.
   Read-logged (`read.org.market_prices`). The operator changes it with `agent-hub consumption price add`.
 """
 
@@ -19,12 +20,15 @@ from agent_hub.consumption import prices
 from agent_hub.consumption.read import task_consumption
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+CURSOR_MAX = 256
+"""The most characters of a cursor (`q_before` of contracts/common.json)."""
 
 
 def _read(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
@@ -50,9 +54,31 @@ def market_prices(connection: Any, now: Any) -> dict[str, Any]:
     return {"currency": "USD", "prices": found, "in_force": in_force}
 
 
-def _prices(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+def _window(before: str | None, limit: str | None) -> paging.Window | None:
+    """The page a request with a parameter asks for, None without one. A `limit` longer than the largest one is
+    refused before its conversion, which does not convert a text of thousands of digits, and so is a cursor longer than
+    the contract allows before it is decoded: a deeply nested text would end the decoder with a RecursionError. The
+    cursor names a resource of the price list."""
+    if before is None and limit is None:
+        return None
+    if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid")
+    if before is not None and len(before) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return paging.window(before, limit, paging.LIST_MAX, _resource)
+
+
+def _resource(text: str) -> str:
+    if text not in prices.UNITS:
+        raise ValueError("not a resource")
+    return text
+
+
+def _prices(context: HubContext, user: UUID, org: UUID, window: paging.Window | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+        if window is not None:
+            return {"currency": "USD", **prices.page(connection, context.clock(), window)}
         return market_prices(connection, context.clock())
 
 
@@ -63,6 +89,9 @@ async def get_task_consumption(context: Context, principal: CurrentPrincipal, ta
 
 
 @router.get("/v1/orgs/{org}/market-prices", auth="browser", right="org:admin", read_resource="org.market_prices")
-async def get_market_prices(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+async def get_market_prices(
+    context: Context, principal: CurrentPrincipal, org: str, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_prices, context, user, path_id(org))
+    org_id, window = path_id(org), _window(before, limit)
+    return await asyncio.to_thread(_prices, context, user, org_id, window)

@@ -55,6 +55,7 @@ from agent_platform import (
     monitors,
     optimize,
     orgskills,
+    orguniquename,
     ownmac,
     prassign,
     prmerge,
@@ -138,6 +139,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     modelaccess.register,
     modelcreds.register,  # after `models`: a search for a model finds the catalog first
     handling.register,
+    orguniquename.register,
     pulls.register,
     automerge.register,
     mergerequests.register,
