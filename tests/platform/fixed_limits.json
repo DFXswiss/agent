@@ -2084,6 +2084,10 @@
   "src/agent_runner/vm/golden.py": {
    "MAX_SUFFIX": "size"
   },
+  "src/agent_runner/vm/golden_chroot.py": {
+   "MAX_IMAGE_BYTES": "size",
+   "max_bytes": "size"
+  },
   "src/agent_runner/vm/golden_switch.py": {
    "MAX_HOLDS": "answer",
    "MAX_HOLDS_SHOWN": "answer",
