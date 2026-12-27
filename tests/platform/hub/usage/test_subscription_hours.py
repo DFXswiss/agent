@@ -22,6 +22,7 @@ from agent_hub.subscriptions import hours
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter
 
@@ -44,6 +45,7 @@ def _record(meter: Meter, owner: Actor) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    all_measured(meter.execute)
     return record
 
 

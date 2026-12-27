@@ -10,6 +10,7 @@ from typing import Any
 from agent_hub.subscriptions import need
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_quotas import _further
 
@@ -145,6 +146,7 @@ def test_the_need_of_an_organizations_second_program_record_is_kept_by_its_id(me
             " VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, 'org', %s, %s)",
             record, org, b"ct", bytes(64), now, now, primary,
         )  # fmt: skip
+    all_measured(meter.execute)
     assert meter.poll_owners(meter.low) == [org]
     wanted = {"cause": "renewal_failed", "blocker": "manual"}
 

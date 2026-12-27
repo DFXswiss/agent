@@ -26,6 +26,7 @@ from agent_hub.subscriptions import verdict
 from tests.platform.hub.agents.own import own_agent
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor, OrgDraft, PlatformLog, insert_platform_entries
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.usage.support import window
 
 KIND = "claude_subscription"
@@ -111,6 +112,7 @@ def _store(desk: Desk, owner: Actor, record: Json, record_id: str | None = None,
                 owner_kind,
             ),
         )
+        all_measured(connection.execute)
     return UUID(row)
 
 

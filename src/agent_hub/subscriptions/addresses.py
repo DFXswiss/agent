@@ -108,8 +108,8 @@ OWN_RECORDS = (
     " LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
     " WHERE c.owner_id = %(owner)s AND c.kind = ANY(%(kinds)s::text[])"
 )
-"""The subscription records of one owner with their versions, the owner's kind and whether the operator's pool uses them,
-by the index (`owner_id`, `kind`) and the primary key of the uses."""
+"""The subscription records of one owner with their versions, the owner's kind and whether the operator's pool uses
+them, by the index (`owner_id`, `kind`) and the primary key of the uses."""
 POOLED = "SELECT pool FROM hub.subscription_use WHERE credential_id = %s"
 OPERATOR = "operator"
 """The platform role whose holders' records the operator's pool uses (`agent_hub.subscriptions.shared.OPERATOR`)."""

@@ -383,6 +383,9 @@ def file_row(entry: dict[str, Any]) -> Row:
     counted = state in ("usable", "exhausted")
     fetched = ms(entry["fetched_at"])
     windows = () if used is None else (Window(FULLEST, float(used), ms(entry["resets_at"])),)
+    # a token file has no report of its own about a failed read: its state names the cause
+    cause = "unopened" if state == "ignored" else "provider_error"
+    failure = None if fetched is not None else {"cause": cause, "at": None}
     return Row(
         key=f"operator:{entry['label']}",
         source="operator",
@@ -401,7 +404,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         blocked=state == limits.BLOCKED,
         deferred_until=until if state == limits.DEFERRED else None,
         asks=not entry["readable"],
-        failure=None if fetched is not None else {"cause": "unopened" if state == "ignored" else "provider_error", "at": None},
+        failure=failure,
     )
 
 

@@ -13,6 +13,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import store
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.outcome_support import seen
 
 KIND = "claude_subscription"
 
@@ -60,5 +61,6 @@ def test_a_measure_only_subscription_is_told_to_no_device(desk: Desk) -> None:
     assert told(desk) == []
     assert told_everywhere(desk) == []
     # the owner still lists all three
+    seen(desk.hub)
     listed = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
     assert {explicit, default, switched} <= {item["id"] for item in listed}

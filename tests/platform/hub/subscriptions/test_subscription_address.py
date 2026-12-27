@@ -38,7 +38,7 @@ from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.subscriptions.outcome_support import FAILED, measured
+from tests.platform.hub.subscriptions.outcome_support import measured
 from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
@@ -1017,7 +1017,6 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
             " SELECT r, %s, %s, %s, 'written', %s, now() FROM unnest(%s::uuid[]) r, generate_series(0, %s) i",
             (studio.org, epoch, text, admin.id, ids, HISTORY),
         )
-        owner.cursor().executemany(FAILED, [(rid,) for rid in ids])  # listed only with an outcome
     owner.execute("ANALYZE hub.subscription_address")
     owner.execute("ANALYZE hub.subscription_address_head")
     figures: dict[str, float] = {}

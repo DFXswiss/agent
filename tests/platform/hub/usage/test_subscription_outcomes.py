@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.subscriptions import history as samples
 from agent_hub.subscriptions import outcomes, summary
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -149,6 +150,20 @@ def test_only_the_measuring_device_reports_a_failure(meter: Meter) -> None:
     refused = meter.status("quota", _failure(writer, "unreachable", meter.time(-1), record), meter.high)
     assert refused == ("rejected", "forbidden")
     assert _pending(meter, record) == {record}
+
+
+def test_a_failed_measurement_of_the_second_program_leaves_no_sample(meter: Meter) -> None:
+    """The history samples readings: a record whose measurement gave none, one of another owner and one that is gone
+    leave no sample."""
+    writer = meter.scene.writer
+    record = _record(meter, writer, PROGRAM)
+    failed = _failure(writer, "provider_error", meter.time(-1), record, family="openai")
+    assert meter.status("quota", failed, meter.low) == ("ok", None)
+    assert set(_listed(writer)) <= {record}
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        for owner, named in ((writer.id, record), (meter.scene.reader.id, record), (writer.id, new_id())):
+            samples.record_program_reading(connection, UUID(str(owner)), "openai", UUID(named))
+    assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
 
 
 def test_no_part_of_the_figures_knows_an_unmeasured_subscription() -> None:

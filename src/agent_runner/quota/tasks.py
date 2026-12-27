@@ -6,7 +6,8 @@
 platform key
 (`openrouter.SpendPoller`) and, on a platform device with the operator's pool, the quotas of the operator's
 subscriptions and their snapshot `operator_quota` (`operator.OperatorPoller`, `operator.report`; KOR-50, ADR-081
-section 6). At its start the round writes the addresses that are due (`addresses.AddressWriter`). Each poller keeps its own 900 s schedule per owner, key or file; a tick only checks what is due.
+section 6). At its start the round writes the addresses that are due (`addresses.AddressWriter`). Each poller keeps its
+own 900 s schedule per owner, key or file; a tick only checks what is due.
 After a `429` of the provider on a subscription access the read of that access is brought forward and one round runs
 at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10). After a
 login of a subscription one round runs at once as well (`after_login`).

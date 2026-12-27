@@ -30,6 +30,7 @@ from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, st
 from tests.platform.hub.credentials.login_timing import slowest as job_slowest
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE, HubTime
+from tests.platform.hub.subscriptions.outcome_support import FAILED
 from tests.platform.hub.subscriptions.test_org_owned import (
     KIND,
     LOGIN_FEATURES,
@@ -60,6 +61,8 @@ def _seed(studio: Studio) -> tuple[str, list[str]]:
                 (rid, studio.org, KIND, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
             )
             ids.append(rid)
+        for rid in ids:
+            connection.execute(FAILED, (rid,))  # listed only with an outcome (ADR-1892 section 6d)
         job = uuid7()
         for index in range(JOBS):
             found = job if index == 0 else uuid7()

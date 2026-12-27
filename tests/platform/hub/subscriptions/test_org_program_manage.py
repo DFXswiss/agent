@@ -39,6 +39,7 @@ from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions import test_org_kas as kas
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_program_subscription import (
     OWNER_RELATIONS,
@@ -155,6 +156,7 @@ def _write(studio: Studio, record: Json, expected: int, device: Any = None, **ex
 
 
 def _list(studio: Studio, person: Any = None, query: str = "") -> Json:
+    seen(studio.hub)
     answer = (person or studio.scene.admin).browser.get(f"/v1/orgs/{studio.org}/subscriptions{query}")
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
@@ -688,6 +690,7 @@ def _fill(studio: Studio, kind: str, count: int) -> None:
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, kind, b"x" * 28, b"s" * 64, now, now),
             )
+        all_measured(connection.execute)
 
 
 def _counts(studio: Studio) -> tuple[int, int]:

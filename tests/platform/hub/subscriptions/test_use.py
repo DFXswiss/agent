@@ -12,6 +12,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.subscriptions import store
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.outcome_support import seen
 
 KIND = "claude_subscription"
 
@@ -52,6 +53,7 @@ def test_a_member_who_sees_the_owner_cannot_write_the_shared_record(desk: Desk) 
     the member's own record under its ID is `409 id_conflict`: the record, its version and its use stay the owner's."""
     writer, reader, org = desk.scene.writer, desk.scene.reader, desk.scene.org
     released = _put(desk, writer, pool=False, orgs=[org])
+    seen(desk.hub)
     listed = reader.browser.get("/v1/me/subscriptions").json()["shared"]
     assert [(row["id"], row["owner_id"]) for row in listed] == [(released, writer.id)]
     before = desk.world.rows("SELECT owner_id::text, version FROM hub.credential WHERE id = %s", released)
