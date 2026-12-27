@@ -689,6 +689,34 @@ def test_the_device_answers_busy_and_the_task_stays(moves: Moves, published: Mem
     assert later(1) == 1
 
 
+def test_the_wait_after_busy_counts_from_the_answer_also_under_the_locks(moves: Moves) -> None:
+    """The device may answer up to `RELEASE_TIMEOUT` after the request: `marks.BUSY_WAIT` counts from the answer. A
+    round that listed the session before the answer does not ask it either (`rebalance.consider`, under the locks)."""
+    task, session = moves.task()
+    moves.make_short()
+    assert moves.run() == 1
+
+    def later(seconds: float) -> None:
+        moves.desk.hub.clock.advance(seconds)
+        moves.desk.online(moves.room, ROOM)
+        moves.desk.online(moves.short, SHORT)
+
+    def consider() -> bool:
+        with transaction(moves.desk.hub.pool) as connection:
+            device = room.device(connection, moves.short.id, moves.now())
+            pair = (UUID(task), UUID(session))
+            online = moves.context.config.device_online_seconds
+            return rebalance.consider(connection, device, pair, moves.now(), online=online, effects=Effects())
+
+    later(marks.RELEASE_TIMEOUT)
+    moves.answer(session, "busy")
+    assert consider() is False
+    later(marks.BUSY_WAIT.total_seconds() - 1)
+    assert (moves.run(), consider()) == (0, False)
+    later(1)
+    assert consider() is True
+
+
 def test_a_task_that_waits_for_its_move_after_a_turn_is_asked_again_at_once_after_busy(moves: Moves) -> None:
     """`marks.BUSY_WAIT` keeps only a session that rests: a task with `move_after_turn` is asked in the next round."""
     task, session = moves.task()
@@ -2565,6 +2593,25 @@ def test_an_idle_remote_child_with_an_open_instruction_keeps_the_task_from_a_rel
     assert _reported_busy(moves, task) == (None, False)
     assert moves.run() == 1
     assert moves.mark(session).target == moves.room.id
+
+
+def test_an_idle_remote_child_that_worked_keeps_the_task_until_it_ends(moves: Moves) -> None:
+    """A child on `B` that worked may hold files git does not, and it ends with the main session: the task is neither
+    released nor cut while the child has not ended, also `idle` or `suspended`."""
+    task, session = moves.task()
+    child = _remote_child(moves, task, session, "prompt_delivering")
+    moves.desk.scene.sessions[child] = (task, moves.desk.wg)
+    _reported(moves, child, "working")
+    _reported(moves, child, "idle")
+    moves.make_short()
+    assert _reported_busy(moves, task) == ("remote_child", False)
+    assert moves.run() == 0
+    moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", child)
+    assert moves.run() == 0
+    assert moves.mark(session).requested_at is None
+    moves.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", child)
+    assert _reported_busy(moves, task) == (None, False)
+    assert moves.run() == 1
 
 
 def test_an_idle_remote_child_with_a_running_job_keeps_the_task_from_a_cut(moves: Moves) -> None:

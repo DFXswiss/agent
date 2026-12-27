@@ -49,7 +49,7 @@ from agent_hub.device.features import CAPACITY_MOVE, announced, outdated_devices
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
 from agent_hub.scheduler import diskroom, load, occupancy
-from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
+from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, delayed, judge
 
 Connection = psycopg.Connection[Any]
 MIB = 1024 * 1024
@@ -514,7 +514,8 @@ def for_moves(connection: Connection, chosen: Plan) -> Plan:
 def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | None = None) -> Placement | None:
     """The first candidate of the plan that still has room with the bookings read now (the caller holds the audit
     lock), the RAM of the live image builds among them (`with_image_memory`, with the switch `central_images` on); the
-    device `prefer` (a stored target) is tested first. None for a plan judged before the task's model was
+    device `prefer` (a stored target) is tested first, after the others only while its runner is delayed and another
+    one's is not (`core.delayed`). None for a plan judged before the task's model was
     chosen or cleared (`Plan.model`, read again now; a caller that places a session holds the task lock, so the model
     cannot change after this read): its candidates may not run the model, so `moved_to` falls back to the scheduler
     with the model and the release jobs (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
@@ -526,7 +527,8 @@ def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | N
     units = occupancy.counts(connection, list(targets))
     current = with_image_memory(connection, [replace(item, occupancy=units[item.device_id]) for item in chosen.judged])
     ranked = eligible(current, now)
-    ranked.sort(key=lambda pair: pair[0].device_id != prefer)
+    # a delayed runner stays last, also when its device is the stored target (`core.order`)
+    ranked.sort(key=lambda pair: (delayed(pair[0]), pair[0].device_id != prefer))
     # the bookings of every ranked candidate in one batch (ADR-1191: a fixed number of statements, where one read per
     # candidate read each moving task's need on its own); the first with room wins, as before
     booked = booked_many(connection, [item.device_id for item, _fit in ranked], now, without=chosen.task_id)
