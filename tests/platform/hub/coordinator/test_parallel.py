@@ -224,6 +224,32 @@ def test_a_job_after_a_prompt_whose_turn_has_not_begun_says_that_the_first_goes_
     assert not after["text"].endswith(texts.MID_TURN)
 
 
+def test_a_job_nobody_works_on_comes_again_beside_a_review_that_runs(ops: Ops) -> None:
+    """ADR-3364 with ADR-3486: both jobs went out in one prompt and the session dropped the conflict of the older pull
+    request. It is ordered again while the newest one's review runs, whose job stays as it is."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _head(ops, OLDER, mergeable="conflict")
+    _sweep(ops, now)
+    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: "conflict"}
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session, covers=job["covers"])
+    _turn(ops, session)
+    reviewer = _helper(ops, session, now + MINUTE)
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NEWEST)
+    _wrote(ops, task, reviewer, repo, number=NEWEST, at=now + 2 * MINUTE, role="read")
+    before = {number: state["order"] for number, state in _states(ops, task).items()}
+    _sweep(ops, now + 10 * MINUTE)
+    assert {number: state["order"] for number, state in _states(ops, task).items()} == before
+    _sweep(ops, now + 25 * MINUTE)
+    after = {number: state["order"] for number, state in _states(ops, task).items()}
+    assert after[NEWEST] == before[NEWEST]
+    assert (after[OLDER]["kind"], after[OLDER]["rested"], after[OLDER]["delivered_at"]) == ("conflict", 1, None)
+    [again] = _jobs(ops)
+    assert again["covers"] == [after[OLDER]["id"]]
+    assert texts.AGAIN in again["text"]
+
+
 def _began(ops: Ops, session: str, at: datetime, reason: str | None) -> None:
     """The session's turn began at `at` for the `reason` (None: a person's prompt)."""
     _session(ops, session, "working")

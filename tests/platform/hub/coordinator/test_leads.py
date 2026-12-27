@@ -428,9 +428,11 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     pushed = store.Touch(main, "o/r#2", at(-50))
     after = store.Touch(main, "o/r#2", at(-40), job=True)
 
-    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None) -> bool:
+    def may(
+        items: list[store.Item], *touches: store.Touch, moved: datetime | None = None, state: str = "idle"
+    ) -> bool:
         working = store.Working(items, store.Touches(list(touches), {}), now)
-        return store.work_on(working, "o/r#1", (main, "idle", None, moved)).may_work
+        return store.work_on(working, "o/r#1", (main, state, None, moved)).may_work
 
     def subagent(runs: bool, moved: int | None = None, reviews: bool = False) -> store.Item:
         found = store.Subagent(at(-90), runs, reviews, None if moved is None else at(moved))
@@ -463,6 +465,12 @@ def test_what_may_be_the_work_on_a_delivered_job() -> None:
     assert not may([], job, pushed)
     assert not may([], job, pushed, after, moved=at(-15))
     assert may([running], job, pushed, after)
+    # of two jobs of one prompt the turn may be on either (ADR-3486), also while it runs
+    beside = store.Touch(main, "o/r#2", at(-59), job=True)
+    assert may([], job, beside, moved=at(-15))
+    assert may([], job, beside, moved=at(-50), state="working")
+    assert not may([], job, beside, moved=at(-16))
+    assert not may([], job, after, moved=at(-50), state="working")
 
 
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
@@ -532,12 +540,13 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
 
 
 def test_writes_that_may_be_missing_leave_the_hub_unable_to_tell() -> None:
-    """The read of the task's writes reached its bound, its oldest one at minute 5: an earlier one may be missing."""
+    """The read of the task's writes reached its bound, its oldest one at step 5: an earlier one may be missing. The
+    steps lie further apart than `DELIVERY_BOUND`, so each job is of one turn."""
     now = datetime(2026, 12, 27, 12, tzinfo=UTC)
     main, early, late, writer = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
 
-    def at(minute: int) -> datetime:
-        return now + timedelta(minutes=minute)
+    def at(step: int) -> datetime:
+        return now + timedelta(minutes=20 * step)
 
     subagents = {
         early: store.Subagent(at(4), runs=True, reviews=True),
