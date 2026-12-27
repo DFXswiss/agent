@@ -270,6 +270,6 @@
   "reviews.reason.not_open": "The pull request is no longer open.",
   "reviews.reason.records_off": "The hub takes no results of reviews right now, so no review can start.",
   "reviews.no_base": "The hub does not know the state of main yet; until then no review can start.",
-  "reviews.gate": "The release gate does not count these results yet: after both reviews, a listed person still posts the two record comments on the pull request.",
+  "reviews.gate": "The release gate of some repositories does not count these results yet: there, a listed person still posts the two record comments on the pull request after both reviews.",
   "reviews.unread": "The reviews of this release could not be read. The page tries again by itself."
 }
