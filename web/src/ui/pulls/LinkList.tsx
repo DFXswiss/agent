@@ -21,7 +21,7 @@ import type { StoreState } from '../../core/store/store';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { WindowedList } from '../lists/WindowedList';
-import { PAGE, sameValue } from '../screens/members/lists';
+import { sameValue } from '../screens/members/lists';
 import { useAppEnv } from '../shell/context';
 import { BUTTON } from './look';
 import { CARD } from '../calm/Card';
@@ -36,6 +36,9 @@ const ROW =
  *  200 of a table (ADR-086 section 1, "Weight, not only rows"; 06-web.md: heavy rows fewer): 175 rows of the full list
  *  measured 6 515 elements and 200 of the tab 7 436, over the page budget of 6 000 (KOR-35). */
 export const PULLS_MAX_ROWS = 100;
+
+/** Rows a move of the task's tab adds, as on the full list (`FullListPage`); it opens with two steps. */
+const PULLS_STEP = 25;
 
 /** The links of a list in its order (the same array while neither the list nor the links changed). */
 export function selectLinks(key: string) {
@@ -183,7 +186,7 @@ export function LinkList({
             Row={LinkRow}
             same={sameValue}
             newest="start"
-            page={PAGE}
+            page={PULLS_STEP}
             maxRows={PULLS_MAX_ROWS}
             testId="pulls.list"
             className="flex flex-col divide-y divide-gray-200"

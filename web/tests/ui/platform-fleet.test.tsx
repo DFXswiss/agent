@@ -2272,6 +2272,26 @@ describe('platform overview: live', () => {
     expect(w.client.calls.some((call) => call.target.includes(unverified))).toBe(false);
   });
 
+  it('reads the whole device list of an org, to label its devices, on the full list alone (ADR-796, ADR-3033)', async () => {
+    const reads = (w: OrgWorld) => w.client.of(`GET /v1/orgs/${w.org}/devices`);
+    for (const path of ['/platform/fleet', `/platform/fleet/${DEVICE}`]) {
+      const w = await adminWorld();
+      w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [], next_before: null }));
+      mount(w, at, path);
+      // the names are read here as well
+      await waitFor(() => expect(w.client.calls.some((call) => call.target.includes(w.org))).toBe(true));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(reads(w)).toHaveLength(0);
+      cleanup();
+    }
+    const all = await adminWorld();
+    all.client.on(`GET /v1/orgs/${all.org}/devices`, () => ({ devices: [], next_before: null }));
+    mount(all, at, '/platform/fleet/all');
+    await waitFor(() => expect(reads(all)).toHaveLength(1));
+  });
+
   it('opens every page through its lazy route', async () => {
     const w = await adminWorld();
     mount(w, routes as never, '/platform/fleet');
