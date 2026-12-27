@@ -1,9 +1,5 @@
 [
-  { "file": "src/ui/chat-items/file-group.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/chat-items/file-group.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/chat-items/operation/Card.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
-  { "file": "src/ui/claude-items/file-group.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
-  { "file": "src/ui/claude-items/file-group.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/claude-items/parts/Operation.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/composer/ModeChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   { "file": "src/ui/lists/WindowedList.tsx", "kind": "control", "what": "lists.load-more", "count": 1 },
@@ -38,7 +34,6 @@
     "what": "list-markup.test.ts",
     "count": 1
   },
-  { "file": "src/ui/task-tabs/chat/Timeline.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/task-tabs/consumption/ConsumptionTab.tsx", "kind": "form", "what": "WindowedList", "count": 1 },
   { "file": "src/ui/task-tabs/consumption/ConsumptionTab.tsx", "kind": "limit", "what": "rows.length", "count": 1 },
   { "file": "src/ui/task-tabs/consumption/ConsumptionTab.tsx", "kind": "list", "what": "WindowedList", "count": 2 },

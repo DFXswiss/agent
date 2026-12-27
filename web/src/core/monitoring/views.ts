@@ -140,6 +140,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/sessions/:session/record',
     '/o/:org/t/:task/charges',
     '/o/:org/t/:task/charges/people',
+    '/o/:org/t/:task/sessions/:session/files',
     '/o/:org/t/:task/people',
     '/o/:org/t/:task/history',
     '/o/:org/t/:task/whiteboard',

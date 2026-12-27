@@ -47,6 +47,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the charges of a task per session, below its task page: "Show all" of its tab "Costs"',
   '/o/:org/t/:task/charges/people':
     'the full list of the charges of a task per person, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/sessions/:session/files':
+    'the full list of a run of file changes of a session: "Show all" of its row in the chat',
   '/o/:org/t/:task/people':
     'the full list of the people of a task, below its task page: "Show all {n}" of its tab "People"',
   '/o/:org/t/:task/history':
@@ -921,6 +923,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/people': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/PeopleScreen.tsx',
+  },
+  // a run of file changes: its row in the chat shows the newest ten
+  '/o/:org/t/:task/sessions/:session/files': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/FilesScreen.tsx',
   },
   // every link of a task to another one (ADR-455): the tab "Details" shows the newest ten
   '/o/:org/t/:task/links': {

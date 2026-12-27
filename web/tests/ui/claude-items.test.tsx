@@ -856,7 +856,7 @@ describe('file changes, tool calls and hooks', () => {
     expect(group).toHaveTextContent('Changed 3 files');
     fireEvent.click(within(group).getByTestId('chat.files.toggle'));
     expect(within(group).getAllByTestId('chat.file')).toHaveLength(3);
-    expect(within(group).getAllByTestId('chat.file')[2]).toHaveTextContent('Update()');
+    expect(within(group).getAllByTestId('chat.file')[0]).toHaveTextContent('Update()');
     fireEvent.click(within(group).getByTestId('chat.files.toggle'));
     expect(within(group).queryAllByTestId('chat.file')).toHaveLength(0);
   });

@@ -31,6 +31,7 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/screens/notifications/NotificationsScreen.tsx': 'the notifications of the user, a page of their own',
   'src/ui/screens/starts/StartsScreen.tsx': 'the one tree of the starts of an organization, a page of its own',
   'src/ui/screens/support/SupportScreen.tsx': 'the released workgroups and the tasks of one, each a page of its own',
+  'src/ui/task-tabs/chat/Timeline.tsx': 'the conversation of a task or a session, older items come by scrolling',
   'src/ui/whiteboard/BoardEntries.tsx': 'the notes of a whiteboard on its own page, nothing below them',
 };
 

@@ -1,9 +1,13 @@
 # Hub answers the lists of ten still need
 
+**Working paper: this file must not be in any web pull request.**
+It stays on the branch `lists-ten-entries-web-b` until its parts are in the hub's own documents.
+No other file of the branch names it.
+
 The web shows and loads at most ten entries of a list beside other content, with one link to its list page (06-web.md §12.3c C3).
 The number in that link and every page come from the hub alone.
 This file names the answers the web client is built against and the hub does not give yet.
-The pull request that brings them to the hub moves each part into `spec/03-api.md` and `contracts/api/` and removes it here; the file goes with the last part.
+The hub pull request that brings a part writes it into `spec/03-api.md` and `contracts/api/`.
 
 ## Rules for every part
 

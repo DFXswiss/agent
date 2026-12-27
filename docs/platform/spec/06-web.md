@@ -237,6 +237,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/sessions/:session/record`
   - Screen: the full action record of the session's platform browser (§5.4b, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/sessions/:session/files`
+  - Screen: the full list of a run of file changes of the session (§5.2, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/people`
   - Screen: the full list of the people of the task (§5.2, ADR-796)
   - Right: task:read
@@ -2780,7 +2783,7 @@ The task list links here
   `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.info`, `todos.drop.dialog`,
   `todos.drop.question`, `todos.reopen`, `todos.reopen.dialog`, `todos.reopen.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
   `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
-- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task as the hub answers them (`GET /v1/tasks/{task}/people`, `docs/platform/lists-hub-parts.md`) - who created it, its person and who started its sessions - one row each with Name and Role.
+- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task as the hub answers them (`GET /v1/tasks/{task}/people`) - who created it, its person and who started its sessions - one row each with Name and Role.
   No sessions are counted per person (rule E-58); the consumption per person is the tab "Costs".
   The tab reads and shows the first ten, and "Show all {n}" with the hub's number leads to `/o/:org/t/:task/people`, every one, read 100 at a time while scrolling (§12.3c C3).
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
@@ -3199,8 +3202,8 @@ The other task of a link row that the browser has not loaded is looked up once (
     By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `session.file` events stored before 2026-12-14 above 8192 sealed bytes, and the chat shows the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ where each stood ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents).
     Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
-    expands to its first ten files and, with more, the link "Show all {n}" to the list page of these files
-    (§12.3c C3), each with its path, size and, when stored, its patch.
+    expands to its newest ten files and, with more, the link "Show all" to the list page of the run, `/o/:org/t/:task/sessions/:session/files?from=…&to=…`, whose address names its first and last event
+    and which reads 100 at a time while scrolling (§12.3c C3), each with its path, size and, when stored, its patch.
     A link to the commit or pull request of a
     change is not shown: the event names neither, and the client derives no such link of its own (the frontend shows
     what the database holds).

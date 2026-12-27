@@ -33,6 +33,7 @@ export const COVERS = [
   'tab:chat',
   'list:task.chat',
   'list:chat.files',
+  'route:/o/:org/t/:task/sessions/:session/files',
   'chat:browser.state',
   'chat:countdown',
   'chat:file-group',
@@ -69,6 +70,8 @@ test.describe.configure({ mode: 'serial' });
 
 let small: Measurement | null = null;
 let bigResult: Measurement | null = null;
+/** The list page of the first run of file changes the chat of the volume task shows ("Show all" of the group). */
+let filesHref: string | null = null;
 
 test('scale:chat.1000', async ({ volume }, info) => {
   knownGap(info, 'scale:chat.1000');
@@ -121,10 +124,14 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
     );
     if (grouped) await group.click({ timeout: 10_000 }).catch(() => undefined);
     await expect
-      .poll(() => isShown(page, 'list:chat.files'), { timeout: 15_000 })
+      .poll(() => page.getByTestId('chat.files.list').first().isVisible(), { timeout: 15_000 })
       .toBe(true)
       .catch(() => undefined);
-    if (await isShown(page, 'list:chat.files')) shown.push('list:chat.files');
+    filesHref = await page
+      .getByTestId('chat.files.show-all')
+      .first()
+      .getAttribute('href', { timeout: 5_000 })
+      .catch(() => null);
     if ((await page.getByTestId('chat.item.subagent').count()) > 0) shown.push('chat:subagent');
     ownTime = Date.now() - waited;
   }
@@ -138,11 +145,23 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
     }
   }
   record(big, shown);
-  const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent', 'list:chat.files'].filter(
+  const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent'].filter(
     (id) => !shown.includes(id) && !(id in UNSEEDABLE),
   );
   expect.soft(missing, 'chat kinds not rendered in the volume task').toEqual([]);
   bigResult = big;
+});
+
+// the files of one run, behind "Show all" of its row in the chat
+test('route:/o/:org/t/:task/sessions/:session/files', async ({ volume }, info) => {
+  expect(filesHref, 'a run of more than ten files in the chat of the volume task').not.toBeNull();
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/sessions/:session/files',
+    path: filesHref!,
+    ready: (page) => page.getByTestId('chat.files.page.rows'),
+    primary: (page) => page.getByTestId('chat.files.page.back'),
+    also: ['list:chat.files'],
+  });
 });
 
 test('scale:chat', async ({ volume: _volume }, info) => {

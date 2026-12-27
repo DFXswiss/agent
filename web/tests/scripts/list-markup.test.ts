@@ -388,6 +388,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'facts of one operation; one GitHub page of issues or pull requests and one page of comments (per_page at most ' +
       '100) and the labels of one entry (at most 100, runner github/issues.py)',
   },
+  'src/ui/claude-items/file-group.tsx': {
+    count: 1,
+    reason: 'the newest ten files of one run of file changes (OVERVIEW_LIMIT), the rest on their list page',
+  },
   'src/ui/claude-items/parts/Operation.tsx': {
     count: 3,
     reason:
