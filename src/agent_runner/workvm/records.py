@@ -251,6 +251,17 @@ async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None
     return WorkVm(**rows[0]) if rows else None
 
 
+async def claim_stopped(db: Any, vm: WorkVm, reason: str) -> bool:
+    """Mark a VM `deleting` only while it is still stopped since the stop `vm` names; False: it is not any more."""
+    rows = await _rows(
+        db,
+        "UPDATE runner.workvm SET state = 'deleting', delete_reason = %s"
+        " WHERE id = %s AND state = 'stopped' AND stopped_at IS NOT DISTINCT FROM %s RETURNING id",
+        (reason, vm.id, vm.stopped_at),
+    )
+    return bool(rows)
+
+
 async def used_slots(db: Any) -> set[int]:
     """Slots held now: by a work VM that is not stopped (`SLOT_STATES`) and by pool entries (migration 0042)."""
     rows = await _rows(

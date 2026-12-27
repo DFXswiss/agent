@@ -987,11 +987,10 @@ refused address-independently; private ranges are in the table.
   - When a step before the forced end fails or the store does not answer within 2 seconds, the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
     While the store has not named every live VM and pool entry, those Lima lists are ended, each after at most 5 seconds for its page cache, and a slot Lima cannot list is asked again every 5 seconds.
     When the store names them within 30 more seconds, they are ended as if it had answered in time.
-    A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store.
+    A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store, and is not asked for its jobs then.
     An end Lima refuses is tried again every 5 seconds beside the deletion, and the round waits at most 30 seconds for the end and the deletion, which go on after it.
     A VM that came up since the store read its row as starting is no new VM: a session may have written to it, so it keeps its disk.
     A new VM that becomes ready only after the guard began is refused and deleted, since no session had it yet.
-    The VM is not asked for its jobs then.
     A new VM whose start the boundary refuses, or the guard ends, is answered `workvm_unavailable` with that reason, also when the boundary holds again by then.
     A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
     The clone base a deleted pool entry leaves goes with the sweep as well, so the round does not wait for the store.
@@ -1009,6 +1008,7 @@ refused address-independently; private ranges are in the table.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
   The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted for its age then.
+  A stopped VM goes for its age or for its disk only while it is still stopped since the stop that was looked at: one a call started again, one a call waits for, or one whose keep time the guard renewed meanwhile, stays with its files.
 - HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
   even when the anchor loaded once still looks right.
   Running work VMs are ended at once on every other problem;
