@@ -14,6 +14,9 @@
     ["amount_micro_chf", "bigint"]
   ],
   "primary_key": ["org_id", "n"],
+  "indexes": [
+    "(org_id, at) WHERE ((amount_micro_usd > 0) AND (balance_micro_usd > 0) AND ((balance_micro_usd - amount_micro_usd) <= 0))"
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {
@@ -27,6 +30,10 @@
     "actor": "hub"
   },
   "notes": {
+    "indexes": [
+      "(org_id, at) of the bookings that ended a used up credit: since when a paused session no longer waits for it",
+      "(agent_hub.scheduler.delivery._PAID_SINCE, migration 20261227143911_credit_entry_refilled)"
+    ],
     "append_only_sample": [
       "billing (KOR-31, ADR-062)"
     ]

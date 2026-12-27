@@ -88,7 +88,12 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      The reader reads none of them, so nothing else shows that one was lost, and a build right after a change asks GitHub for them;
    - the workflow runs of the head and the checks of the merge commit: the ledger also looked that far beyond the newest check, status or workflow run of the commit.
      The reader's state and counts of a head leave workflow runs out, and a run that ends `startup_failure` has no check run at all, so its loss would leave a red head green;
-   - a commit without a check: it has no status either, not even one that does not count (`agent/light-checks`);
+   - a commit without a check, the head or the merge commit: the mirror stores nothing of it, no check run, no status, not even one that does not count (`agent/light-checks`), and no workflow run.
+     A commit with a workflow run alone, for example one that ended `startup_failure`, waits as `action_required` or is still queued, is asked at GitHub, and the arrival of that run changes what a kept build is compared with;
+   - whatever the head lacks, an empty list or the entry `agent/light-checks`: proven as its workflow runs are.
+     The reader is no witness of it, because the hub fills the row of a head just pushed from deliveries as well;
+   - all of this of the head also from three days before the opening on, since a branch can be pushed and checked before its pull request.
+     A run of that head lost still earlier stays unseen until a build asks GitHub; no delivery says since when a commit exists;
    - comments: at least as many as the reader counts;
    - the checks of the merge commit: `hub.core_check` knows no check of it that the mirror lacks or holds with another result.
 6. One read of `GET /repos/{r}/pulls/{n}` stays in each build: no delivery says whether GitHub can merge the pull request, nor names its merge commit.
@@ -107,11 +112,11 @@ Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_uncha
 
 | Build of one pull request | Before | Now |
 |---|---|---|
-| First, right after a change of the pull request | 26 / 25 | 21 / 21 |
+| First, right after a change of the pull request | 26 / 25 | 23 / 23 |
 | Again, nothing changed | 19 / 0 | 0 / 0 |
-| A check goes from queued to running | 19 / 3 | 2 / 0, and 0 / 0 once the ledger looked beyond it |
-| The check ends | 19 / 4 | 2 / 1 |
-| A comment | 19 / 1 | 10 / 1 |
+| A check goes from queued to running | 19 / 3 | 4 / 1, and 0 / 0 once the ledger looked beyond it |
+| The check ends | 19 / 4 | 4 / 2 |
+| A comment | 19 / 1 | 12 / 1 |
 | A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
 | The reader's re-read after the push | 19 / 0 | 0 / 0 |
 

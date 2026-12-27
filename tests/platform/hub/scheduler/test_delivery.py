@@ -287,6 +287,48 @@ def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
     assert measured(two) == {}
 
 
+def booked(two: Desk, session: str, amount: int, balance: int) -> None:
+    """A booking of `amount` now that leaves the organization of the session `balance`."""
+    two.execute(
+        "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
+        " SELECT org_id, (SELECT COALESCE(max(e.n), 0) + 1 FROM hub.credit_entry e WHERE e.org_id = s.org_id), %s,"
+        " 'manual', %s, %s, NULL, 'operator' FROM hub.session s WHERE s.id = %s",
+        two.hub.clock(),
+        amount,
+        balance,
+        session,
+    )
+
+
+@pytest.mark.parametrize(
+    ("amount", "balance", "waited"),
+    [
+        (2, 1, 14.0),  # it was used up
+        (1, 1, 14.0),
+        (1, 11, 74.0),  # some was left: nothing waited for it (Review 2)
+        (1, -1, 74.0),  # still used up after it, so it ended nothing
+        (-1, 1, 74.0),
+    ],
+)
+def test_a_waiting_prompt_counts_from_the_end_of_the_used_up_credit(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, amount: int, balance: int, waited: float
+) -> None:
+    """Reviews of #3290: a session paused for model quota could take its prompt only from the booking on that filled the
+    used up credit of its organization again. Any other booking hid a prompt that waited for its runner, from the
+    placement as well."""
+    monkeypatch.setattr(credit, "exhausted_orgs", lambda _connection, orgs, _now: {str(org): False for org in orgs})
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    device = placed_on(two, session)
+    two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
+    pass_time(two, 60)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    booked(two, session, amount, balance)
+    pass_time(two, 9)
+    assert measured(two) == ({} if waited < 60 else {device.id: delivery.Waits(1, 69.0)})
+    pass_time(two, 5)
+    assert measured(two) == {device.id: delivery.Waits(1, waited)}
+
+
 def test_a_session_suspended_for_model_quota_counts_once_nothing_holds_it(
     two: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -554,7 +596,9 @@ def test_what_follows_a_late_delivery_does_not_hide_it(two: Desk, then: str) -> 
     assert taken(two, began) == {device.id: delivery.Waits(1, 14.0)}
 
 
-@pytest.mark.parametrize("hold", ["lifted before", "lifted meanwhile", "still held", "paid meanwhile"])
+@pytest.mark.parametrize(
+    "hold", ["lifted before", "lifted meanwhile", "still held", "paid meanwhile", "paid with credit left"]
+)
 def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(two: Desk, hold: str) -> None:
     """Review 2 of #3212: the reason `model_quota_exhausted` outlives the wait, so no resume from such a pause counted.
     The resume itself overwrites when the wait was lifted."""
@@ -570,7 +614,7 @@ def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(tw
             assert moves.wait(connection, UUID(session), None, False, two.hub.clock())
 
     pass_time(two, 60)
-    if hold in ("lifted before", "paid meanwhile"):
+    if hold in ("lifted before", "paid meanwhile", "paid with credit left"):
         lift()
     pass_time(two, 60)
     assert two.prompt(two.scene.writer, task).status_code == 200
@@ -578,17 +622,16 @@ def test_a_session_resumed_from_a_quota_pause_counts_from_the_end_of_its_hold(tw
     if hold == "lifted meanwhile":
         lift()
     elif hold == "paid meanwhile":
-        two.execute(
-            "INSERT INTO hub.credit_entry (org_id, n, at, kind, amount_micro_usd, balance_micro_usd, reason, actor)"
-            " SELECT org_id, (SELECT COALESCE(max(e.n), 0) + 1 FROM hub.credit_entry e WHERE e.org_id = s.org_id), %s,"
-            " 'manual', 1, 1, NULL, 'operator' FROM hub.session s WHERE s.id = %s",
-            two.hub.clock(),
-            session,
-        )
+        booked(two, session, 1, 1)
+    elif hold == "paid with credit left":
+        booked(two, session, 1, 11)
     pass_time(two, 14)
     two.transition(session, "resuming", device=device)
-    waited = {"lifted before": 74.0, "lifted meanwhile": 14.0, "paid meanwhile": 14.0}.get(hold)
-    assert taken(two, began) == ({} if waited is None else {device.id: delivery.Waits(1, waited)})
+    if hold == "still held":
+        assert taken(two, began) == {}
+    else:
+        waited = 14.0 if hold in ("lifted meanwhile", "paid meanwhile") else 74.0
+        assert taken(two, began) == {device.id: delivery.Waits(1, waited)}
 
 
 def test_a_child_whose_first_instruction_came_late_counts(two: Desk) -> None:

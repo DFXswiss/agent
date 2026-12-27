@@ -77,11 +77,13 @@ OVERLAP_SECONDS = 5
 """How far `delivered` reads back behind the last measurement: a transition received before it may commit after it."""
 _PAID_SINCE = (
     "CASE WHEN {paused} THEN (SELECT max(c.at) FROM hub.credit_entry c WHERE c.org_id = s.org_id"
-    " AND c.amount_micro_usd > 0) END"
+    " AND c.amount_micro_usd > 0 AND c.balance_micro_usd > 0 AND c.balance_micro_usd - c.amount_micro_usd <= 0) END"
 )
-"""SQL over `hub.session s`: when credit last came to the organization of a session suspended for model quota, which
-waits for it as well (`watchdog.QUOTA_PAUSED`); an organization has few such entries (primary key of
-`hub.credit_entry`)."""
+"""SQL over `hub.session s`: when the used up credit of its organization was last filled up again, for a session
+suspended for model quota, which waits for that as well (`watchdog.QUOTA_PAUSED`). Credit that comes while some is left
+ends no wait (Review 2 of #3290). An entry's balance holds every charge booked before it (`billing.credit.settle`), only
+a balance set by hand in the database is recorded before them. The newest such entry comes from the partial index
+`credit_entry_refilled`, however long the history."""
 _BEGAN = (
     "GREATEST(n.received_at, p.connected_at, s.wait_at, s.release_closed_at,"
     " (SELECT o.decided_at FROM hub.session_access o WHERE o.session_id = s.id),"
@@ -89,7 +91,7 @@ _BEGAN = (
 )
 """SQL over `hub.session s`, its newest transition `n` and `hub.device_presence p`: since when the session could take a
 prompt - the latest of its state, the connection of its device, the last change of its wait, its access order, the end
-of its mark for a move and the credit it waited for. None of these times is a delay of the runner."""
+of its mark for a move and the end of its used up credit. None of these times is a delay of the runner."""
 READY_SQL = (
     f"SELECT s.device_id::text, s.id::text, s.depth, s.state, {_BEGAN},"
     " CASE WHEN {paused} THEN s.org_id::text END FROM hub.device_presence p"
