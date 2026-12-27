@@ -13,6 +13,7 @@ Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task
 Amended by [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (2026-12-27): while the hub leads, Review 1 of a finished head is the first job, and the jobs of a task's pull requests are given in parallel; the bound of one job at a time holds per pull request.
 Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
+Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -147,6 +148,7 @@ The runner hands the kind as a mode's prompt (cause `mode`); a runner of version
     DFXswiss/agent leaves retries to a person under its default CI budget (ADR-1467 section 2).
 - Job: `conflict`
   - The session: `github.merge_base`, resolves the conflicts, commits with `merge: true` and pushes to the same branch; for a fork head it uses `github.rebase` of its own fork branch.
+    Changed by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (amendment of 2026-12-27): it merges itself at once, pushes before any test and runs the targeted tests after the push.
 - Job: `closing`
   - The session: posts the closing comment the hub wrote, filled from the review comments and the checks of the head (the owner's addition above).
     Ready follows the repository's own rules, as today: where the trusted `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`, as in DFXswiss/agent), the session requests nothing; elsewhere it requests `github.update_pull_request` with `draft: false`, which the platform grants only under ADR-1298.
@@ -528,7 +530,8 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
   Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
   It takes the place of the head's own job that no session got yet; when the conflict ends without a new head, that job comes again (`machine._overtakes`, `_withdrawn`).
 - **One conflict is ordered once.**
-  A head whose conflict got its job gets no second one, neither from the machine nor from auto-fix, whatever its label, GitHub's merge state in between or the machine's question to the person say since (`State.conflict_given`, `store.leading`).
+  A head whose conflict got its job gets no second one beside it, neither from the machine nor from auto-fix, whatever its label, GitHub's merge state in between or the machine's question to the person say since (`State.conflict_given`, `store.leading`).
+  Amended by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): the job itself comes again when nobody works on it.
   An order auto-fix gave before the hub led is waited for with the reason `auto_fix`, at most `FIX_WAIT`; then the machine asks the person with `no_push` (`machine._repaired`).
   Both sides read the other's order under the pull request's advisory lock (`autofix.store.repairing`).
   A clean merge state or a new head ends that conflict; a later one is a new conflict.

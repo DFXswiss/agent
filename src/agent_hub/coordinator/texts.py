@@ -192,7 +192,15 @@ def text(
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
+    again = (AGAIN,) if order.leads and (order.reoffered or order.rested) else ()
+    return "\n".join((head, *again, *_steps(order, cast(str, repo), cast(int, number), classes), END))
+
+
+AGAIN = (
+    "This job came before and its result is still missing: look first at what is there already (the branch, your"
+    " workspace, your subagents and operations), and go on from there."
+)
+"""The line of a job the hub offers again (`Order.reoffered`, `Order.rested`, ADR-3364)."""
 
 
 TEXT_MAX = 16_384
@@ -203,9 +211,9 @@ SEVERAL_HEAD = (
 PARALLEL = (
     "This task has several open pull requests, and the hub drives all of them at the same time: no job waits for the"
     " job of another pull request. Hand over every job of this prompt in this turn. A review job: request its review"
-    " subagent yourself, as the job says. Every other job: give it whole and unchanged to a subagent of its pull"
-    " request, which does it and pushes; while one already works on that pull request, to that one, so that two never"
-    " write one branch. At most one test run of this task runs at a time, over all its subagents:"
+    " subagent yourself, as the job says. A job `conflict`: do its merge yourself, as the job says. Every other job:"
+    " give it whole and unchanged to a subagent of its pull request, which does it and pushes; while one already works"
+    " on that pull request, to that one, so that two never write one branch. At most one test run of this task runs at a time, over all its subagents:"
     " who finds one running does everything else first. A review never waits for a test run."
 )
 """What a prompt adds while the task has several open pull requests (`prompt`, ADR-3486): the main session only hands
@@ -445,41 +453,57 @@ RECORD_FINDINGS_STEP = (
     " fix every one of them in the same push as the failed check."
 )
 """`FINDINGS_STEP` while the record decides (`Order.records`)."""
+MERGE_SELF = (
+    " Call it yourself, at once: never leave the merge to a subagent whose turn still runs, because an instruction"
+    " reaches it only when that turn ends."
+)
+"""What every conflict job says of who merges (ADR-1088, amendment of 2026-12-27)."""
+DIRTY = (
+    "workspace_dirty: neither wait nor discard anything - commit and push the named files when they are finished work"
+    " of the change, then call it once more; for any other files start a new subagent (subagent.request) at once, whose"
+    " empty workspace takes the steps of this job and which never merges, closes or force-pushes the pull request"
+)
+"""What every conflict job says of a workspace that holds other work (same amendment)."""
+PUSH_FIRST = (
+    " Do both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on"
+    " this branch that the branch moved (subagent.instruct); a subagent started for this merge reports the pushed SHA"
+    " to the session that started it instead, and that session tells the other one. Run the targeted tests of the files"
+    " you resolved and repair what the merge broke in a further commit."
+)
+"""The end of a conflict job's step of the commit and the push (same amendment)."""
 CONFLICT_STEPS = (
-    "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
-    " changed.",
-    "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
-    " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+    f"2. {DIRTY}. Else resolve every listed conflict, keeping the intent of both sides.",
+    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST} A refusal (merge_unsupported for a fork"
+    " head): use github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
 )
 PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
 PREPARED_CALL = (
-    "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
-    " change, then call it once more; call it with discard: true, which drops them for good, only after the person"
-    " of an open step for it (person.request, reason reserved_approval) approved it on the step's whiteboard in an"
-    " entry never edited (updated_at equals created_at); a closed step alone is no approval (ADR-2911)."
-    " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
-    " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
-    " head."
+    f"2. Call github.merge_base with {{call}}.{MERGE_SELF} {DIRTY}; call it with discard: true, which drops them for"
+    " good, only after the person of an open step for it (person.request, reason reserved_approval) approved it on the"
+    " step's whiteboard in an entry never edited (updated_at equals created_at); a closed step alone is no approval"
+    " (ADR-2911). merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's"
+    " own fork branch once, and when that is refused too, say so with both refusals; never call github.merge_base again"
+    " for this head."
 )
 PREPARED_RESOLVE = (
     "3. Resolve only the conflicts github.merge_base lists, keeping the intent of both sides, and remove every conflict"
     " marker. Leave every other file as the merge prepared it: a merged file you change on purpose needs a decision"
-    ' "edited" in the commit (else conflicts_unresolved). Run the targeted tests of the files you resolved.'
+    ' "edited" in the commit (else conflicts_unresolved).'
 )
 PREPARED_COMMIT = (
     "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
-    " merge_pending), and push to the same branch. merge_outdated: the base or the branch moved - call"
+    f" merge_pending), and push to the same branch.{PUSH_FIRST} merge_outdated: the base or the branch moved - call"
     " github.merge_base again and resolve anew."
 )
 CLEAN = (
     "3. When github.merge_base lists no conflict, change nothing and run no tests: commit with merge: true and without"
     " paths, and push to the same branch at once. When it lists conflicts, resolve only those, keeping the intent of"
-    " both sides, remove every conflict marker and run the targeted tests of the files you resolved; leave every other"
-    ' file as the merge prepared it (a merged file you change on purpose needs a decision "edited").'
+    " both sides, and remove every conflict marker; leave every other file as the merge prepared it (a merged file you"
+    ' change on purpose needs a decision "edited").'
 )
 CLEAN_COMMIT = (
-    "4. Commit with merge: true and without paths before any other commit, and push to the same branch."
+    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{PUSH_FIRST}"
     " merge_outdated: call github.merge_base again."
 )
 
@@ -497,11 +521,13 @@ def _conflict(order: Order, call: str) -> list[str]:
         first = (
             "1. GitHub's last answer for this head was a merge conflict, and it has not reported for"
             f" {minutes} minutes whether the head merges into its base now, so the hub orders no review: call"
-            f" github.merge_base with {call}. When it answers up_to_date, change nothing, say so and end your turn."
+            f" github.merge_base with {call}.{MERGE_SELF} {DIRTY}. When it answers up_to_date, change nothing, say so"
+            " and end your turn."
         )
         return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:
-        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+        first = f"1. GitHub reports a merge conflict: call github.merge_base with {call}.{MERGE_SELF}"
+        return [first, *CONFLICT_STEPS]
     paths, total = order.paths, cast(int, order.overlap)
     calling = PREPARED_CALL.format(call=call)
     if not paths:
@@ -866,7 +892,8 @@ end")."""
 def _ask(order: Order, repo: str, number: int) -> list[str]:
     """The steps of the job `ask`: the coordinator is stuck, and the session finds the cause and repairs it itself
     (ADR-2911: no session asks a question). A new head starts the head's steps again with the rounds at zero
-    (`machine._observed`), so the second stop for the same cause ends in an open step: the attempts stay bounded."""
+    (`machine._observed`). While the hub leads, the job comes again until there is one (ADR-3364), so an open step for
+    a person is only for what a right of a person holds, and ends no work."""
     reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
     return [
         f"1. The coordinator stopped at this head: {reason}. Ask nothing and decide yourself how it goes on.",
@@ -876,9 +903,9 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
         " again. When no file needs a change, bring the base in with github.merge_base, commit with merge: true and"
         " push; when it answers up_to_date, commit with allow_empty: true instead and push. Record the cause and"
         " your decision in the pull request.",
-        "4. When this job came for the same cause before, or only a person can remove it, push no further attempt:"
-        " finish every other work of this task and record an open step with person.request - the reason that applies,"
-        " order_conflict when the working mode cannot finish the pull request - that names"
+        "4. When this job came for the same cause before, the earlier repair did not remove it: take another way, not"
+        " the same one again. Only when a right that a person alone has is missing, finish everything else of the pull"
+        " request first and then record an open step with person.request and the reason that applies, that names"
         f" {repo}#{number}, the cause, what you tried and the exact action you recommend.",
     ]
 

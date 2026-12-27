@@ -10,6 +10,7 @@
   No job waits for one of another pull request: hand over all jobs of the prompt in that turn.
   Handing them over is one step, which you finish also when a further instruction waits.
   - A review job: request its review subagent yourself, as the job says.
+  - A job `conflict`: do its merge yourself and at once, as the job says.
   - Every other job, when the prompt says so because the task has several open pull requests: give it whole and
     unchanged to a subagent of its pull request, which does it and pushes.
     While one already works on that pull request, give it to that one: two never write one branch.
@@ -20,7 +21,8 @@
 - At most one test run of the task runs at a time, over all its subagents: do everything else first, and let no review
   wait for it.
 - When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
-  Record an open step (`person.request`) when only a person can, or when the same cause comes a second time.
+  When the same cause comes again, take another way.
+  Record an open step (`person.request`) only when only a person can remove it.
 - Never close or replace the pull request, open no second one for the same change, and request `github.merge` only when
   a job names it.
 - The light checks start by themselves after a Review 1 without a defect.

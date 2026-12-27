@@ -47,12 +47,16 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
    A job that writes the head waits while the session's own turn is on that pull request (`Order.parked`), since two would write one branch; a review does not.
    It also waits while that turn began with several jobs, one of them of this pull request, since the hub cannot tell which one the turn is on (`Facts.mixed`).
 6. **The main session hands over, subagents work.**
-   With several open pull requests the main session requests the review subagents itself and gives every other job to a subagent of its pull request.
+   With several open pull requests the main session requests the review subagents itself, does the merge of a job `conflict` itself, because that starts at once ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md), amendment of 2026-12-27), and gives every other job to a subagent of its pull request.
    One that already works on that pull request gets it, so two never write one branch.
    So its turn is short, and no pull request waits for another one's fix.
    The rule stands in the prompt (`texts.PARALLEL`) and in the topic `mode-coordinator`.
 7. **One test run of the task at a time stays**, over all its subagents, as the rules for test VMs ask.
    No review waits for one.
+
+8. **A job nobody works on comes again beside the others.**
+   The repeat of [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md) waits for no job of another pull request any more, only for work that may be for it.
+   The turn of the main session counts as such work, while it runs and 15 minutes after it, for each of the newest jobs given within `DELIVERY_BOUND` of each other.
 
 ## Consequences
 
