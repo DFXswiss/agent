@@ -1126,7 +1126,9 @@ closed tasks of a workgroup by their close, for the start tree; the partial inde
 `last_activity_at` DESC,`id` DESC) WHERE `state` <> `closed` (ADR-1191, #2892, built concurrently, hub migration
 `20261226231800_task_wg_open`): the open tasks of a workgroup in the order of that list; the partial index `task_working` (`id`) WHERE `state` in
 (`scheduling`,`starting`,`working`) (#2996, built concurrently, hub migration
-`20261227035048_task_working`): the tasks that work or are about to, for the passes of the hosted orchestrators; `audit.on_behalf_of` uuid NULL
+`20261227035048_task_working`): the tasks that work or are about to, for the passes of the hosted orchestrators; the index `task_org_activity`
+(`org_id`,`last_activity_at` DESC,`id` DESC) INCLUDE (`wg_id`) (ADR-1191, #2831, built concurrently, hub migration
+`20261227014220_task_org_activity`): the tasks of an organization in the order of its list; `audit.on_behalf_of` uuid NULL
 and the actor kinds `main_agent`, `subagent`.
 
 #### 2.4.5 Attachments of prompts (ATT-01, ADR-109)
