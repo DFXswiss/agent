@@ -201,7 +201,7 @@ hub/scheduler: occupancy,2026-12-27T04:09:41Z,73.224,4,pass,
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
-hub/sessions,2026-12-27T09:56:25Z,98.004,2,pass,
+hub/sessions,2026-12-27T11:51:32Z,117.987,4,pass,
 
 hub/sessions: device state and recovery,2026-12-27T05:21:10Z,154.665,2,pass,
 
@@ -285,7 +285,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
-repository/basics,2026-12-27T09:23:39Z,77.431,4,fail,2027-01-10T00:00:00Z
+repository/basics,2026-12-27T11:55:39Z,76.606,4,fail,2027-01-10T00:00:00Z
 
 repository/ci rules,2026-12-27T07:28:33Z,374.421,2,pass,
 
