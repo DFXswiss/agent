@@ -1723,6 +1723,7 @@ it runs on the device whose controller holds its head archive.
   `test.run`, of a CI check (`.agent/ci.json`) and of a central build rule is at most 5280, the bound less both
   windows (`run_lifetime.TIMEOUT_MAX_SECONDS`); a larger one is refused with a text that names the limit (§12.1,
   16-ci-runners.md §18.1, 04-crypto.md §4.15i), never cut.
+  The one exception is `.agent/ci.json` (addendum of 2026-12-27): a value from 5281 to 21600, the maximum before that limit, is read as 5280, since the base branch of the pull request that corrects it may still hold it.
   Stored records keep their former bounds and stay readable: the stored parameters and events of a run (86400), the
   build orders of the device state (21600), the sealed order of a placed run (86400) and a check order at the CI area
   (21600, `ci/area.py` `ORDER_TIMEOUT_MAX`); such a value from before the rule is cut by the bound like any other.
