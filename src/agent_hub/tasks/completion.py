@@ -1107,25 +1107,32 @@ def settle_watched(
 RECONCILE_MAX = 200
 """The tasks one pass of `pulls_ended` names at most (the rest in the next pass, `contexts.pulls_done`)."""
 _ENDED = (
-    "SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
+    "SELECT c.id FROM (SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
     " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL)"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = ANY(%(calm)s))"
-    " AND NOT EXISTS (SELECT 1 FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"
-    " AND p.seq = r.seq - 1 WHERE r.task_id = t.id AND p.state = 'closed' AND r.state <> 'closed'"
-    " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = t.id"
-    " AND m.session_id IS NOT NULL))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
-    " ORDER BY t.id LIMIT %(limit)s"
+    " ORDER BY t.id OFFSET 0) c"
+    # a scalar sub-select, not NOT EXISTS: the planner makes that one a join and reads every task's transitions for it
+    " WHERE (SELECT true FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"
+    " AND p.seq = r.seq - 1 WHERE r.task_id = c.id AND p.state = 'closed' AND r.state <> 'closed'"
+    " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = c.id"
+    " AND m.session_id IS NOT NULL) LIMIT 1) IS NULL"
+    " ORDER BY c.id LIMIT %(limit)s"
 )
 """The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
 session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
 outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
 brings them applies the rule itself) - the steps `complete_all` decides again under the task's lock. So a task the rule
-cannot book now is no candidate, and no such task holds a place of the pass."""
+cannot book now is no candidate, and no such task holds a place of the pass.
+
+Whether somebody reopened a task is asked last, of the tasks `c` every other condition left (`OFFSET 0` keeps the
+planner from merging the two), by the primary key of `hub.task_transition`: as one more anti join the statement read the
+transitions of every task the hub ever had, 100,000 rows and up to 1,400 pages of the disk per pass at 20,000 tasks, and
+once took 267 ms (ADR-1191; V9 of the hub call inventory)."""
 _ENDED_TODOS = _ENDED.replace(" ORDER BY t.id", " AND t.open_todos = 0 ORDER BY t.id")
 """`_ENDED` while an open to-do keeps a task open (`bind`): a task with one is no candidate either."""
 

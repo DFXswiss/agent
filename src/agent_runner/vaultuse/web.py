@@ -68,7 +68,7 @@ from urllib.parse import parse_qsl, quote, quote_plus, urlsplit
 
 import httpx
 
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import address as address_rule  # `address` is this module's checked address below
 from agent_runner.vaultuse.item import Opened
@@ -492,7 +492,7 @@ async def send(prepared: Prepared) -> dict[str, Any]:
             connect = await address(wanted)
             with _in_flight(forms):
                 async with (
-                    httpx.AsyncClient(
+                    AsyncClient(
                         timeout=httpx.Timeout(prepared.timeout),
                         follow_redirects=False,
                         trust_env=False,
