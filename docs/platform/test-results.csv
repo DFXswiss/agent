@@ -39,7 +39,7 @@ hub/automerge,2026-12-27T03:50:51Z,403.540,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T03:29:00Z,348.043,4,pass,
+hub/automerge: decisions of the hub,2026-12-27T05:12:22Z,305.834,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -185,7 +185,7 @@ hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
 hub/pull request flow,2026-12-27T04:14:03Z,186.859,4,pass,
 
-hub/pulls,2026-12-27T04:39:13Z,247.293,4,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-27T05:17:57Z,230.272,4,fail,2027-01-10T00:00:00Z
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -319,7 +319,7 @@ runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
 runner/github: merges,2026-12-27T00:40:07Z,159.733,4,pass,
 
-runner/github: pull requests and reviews,2026-12-27T03:29:52Z,242.096,2,pass,
+runner/github: pull requests and reviews,2026-12-27T05:21:37Z,118.210,4,pass,
 
 runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
@@ -397,7 +397,7 @@ tool/github,2026-12-26T23:37:00Z,202.371,4,pass,
 
 tool/identity and keys,2026-12-27T01:49:53Z,93.606,4,pass,
 
-tool/pull requests,2026-12-27T01:37:31Z,170.255,4,pass,
+tool/pull requests,2026-12-27T05:23:51Z,154.378,4,pass,
 
 tool/sessions,2026-12-27T02:33:32Z,163.349,4,pass,
 

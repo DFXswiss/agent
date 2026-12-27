@@ -162,7 +162,9 @@ describe('the page "When the hub merges"', () => {
     const rules = Array.from({ length: 10 }, (_, index) => ({ ...RULE, base: `base-${index}` }));
     const { t } = await page({ landing: true, read: () => ({ ...ANSWER, rules, total: 12 }) });
     expect(await screen.findAllByTestId('merge-rules.table.row')).toHaveLength(10);
-    expect(t.client.of(`GET /v1/orgs/${t.org}/merge-rules`)).toHaveLength(0); // never the whole list
+    // never the whole list
+    const reads = t.client.of(`GET /v1/orgs/${t.org}/merge-rules`).map((call) => call.target);
+    expect(reads).toEqual([`/v1/orgs/${t.org}/merge-rules?limit=10`]);
     expect(field('table.card.count')).toHaveTextContent('12');
     expect(field('overview.show-all')).toHaveTextContent('Show all 12');
     expect(field('overview.show-all')).toHaveAttribute('href', `/o/${t.org}/settings/merge-rules/all`);
