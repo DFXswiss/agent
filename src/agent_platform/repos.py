@@ -27,7 +27,8 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   the organization's setting per repository and base (`GET` and `PUT /v1/orgs/{org}/merge-rules`). `list` names the
   stored rules and the repositories a rule may name; without a rule the hub merges after both reviews. `set` writes one
   rule (org admins, never a session): `--merge-after review1` (Review 2 follows the merge) or `both`, and with `review1`
-  `--pulls` `all` or `admins`; the hub's next decision follows it.
+  `--pulls` `all` or `admins`; the hub's next decision follows it. For `--base main` the value is `release_gate`: a
+  release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -603,7 +604,7 @@ def register(tree: Tree) -> None:
         rules,
         "set",
         lambda account, args, context: merge_rule_set(account, args),
-        "set when the hub merges into a base of a repository (org admins); the hub's next decision follows it",
+        "set when the hub merges into a base of a repository (org admins); the hub follows it within minutes",
         writes=True,
         example="agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both",
         words="merge regel setzen nach review 1 beide reviews rule set change timing",
@@ -611,12 +612,13 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--org", required=True)
     sub.add_argument("--repo", required=True, help="a listed core repository, owner/name")
-    sub.add_argument("--base", default="develop", help="the target branch (default develop; never staging or main)")
+    sub.add_argument("--base", default="develop", help="the target branch (default develop; never staging)")
     sub.add_argument(
         "--merge-after",
         required=True,
-        choices=("review1", "both"),
-        help="after a clean Review 1 with Review 2 following, or after both reviews (as without a rule)",
+        choices=("review1", "both", "release_gate"),
+        help="after a clean Review 1 with Review 2 following, or after both reviews (as without a rule);"
+        " for main release_gate (once the status `release gate` passed) or both (without it)",
     )
     sub.add_argument(
         "--pulls",

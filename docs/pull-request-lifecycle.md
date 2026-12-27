@@ -387,6 +387,7 @@ While it is off, the rules above hold as written.
   Without a rule the hub merges after both reviews.
   A rule lets it merge after Review 1 with Review 2 following, for every pull request or only for those whose creating task belongs to an admin of the organization.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
+  A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.
   The values of 2026-12-26 are Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins.
   A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
 - **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge (ADR-1153, amendment of 2026-12-27).

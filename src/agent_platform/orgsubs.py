@@ -763,7 +763,9 @@ def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any
     """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
     had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
     another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
-    of #2266, finding 10)."""
+    of #2266, finding 10). Each entry names its `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27),
+    null when the hub names none: an older one, or a record that is gone."""
+    providers = {str(item.get("subscription_id")): item.get("provider") for item in items if isinstance(item, dict)}
     reasons = {
         str(item.get("subscription_id")): item.get("reason")
         for item in items
@@ -772,7 +774,8 @@ def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any
     found: list[dict[str, Any]] = []
     for entry in moved:
         stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
-        found.append(entry if stored is None else {**entry, "reason": stored})
+        reason = {} if stored is None else {"reason": stored}
+        found.append({**entry, "provider": providers.get(entry["id"]), **reason})
     return found
 
 

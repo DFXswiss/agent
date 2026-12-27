@@ -6,6 +6,10 @@ of 2026-12-26), never a constant of the code.
   both reviews. Without a row both reviews hold; `both` is the stored form of that default, so the hub deletes no row.
   `pulls` says for whose pull requests `review1` holds: `all`, or `admins`, those whose creating task belongs to an
   admin of the organization (`agent_hub.automerge.admins`; in doubt it is no admin's). With `both` it is `all`.
+- For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
+  the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
+  `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back; a gate
+  `inputs.DECLARED_GATES` names stays, whatever the rule says.
 - **Read at the decision.** Every statement that decides Ready or a merge reads the setting live as the fact `KEY`
   (`FACT`, part of `agent_hub.automerge.holds.FACTS`), so a change counts with the next decision, the merge executor's
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a
@@ -13,7 +17,7 @@ of 2026-12-26), never a constant of the code.
 - **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`),
   and only for a Review 2 that is not there yet: a merge blocker recorded at the head holds
   (`conditions.review2_holds`). Conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and
-  `staging` and `main` take no rule - the table and `put` refuse them.
+  `staging` and `main` take no such rule - the table and `put` refuse it.
 - `answer(connection, org)`: `GET /v1/orgs/{org}/merge-rules` (a member of the organization): the stored rules, or the
   first `limit` of them for a page that shows no more, how many there are, and the names of the listed, coordinated core
   repositories a rule may name.
@@ -43,13 +47,15 @@ from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 AUDIT = "org.merge_rule"
-REVIEW1, BOTH = "review1", "both"
-MERGE_AFTER = (REVIEW1, BOTH)
+REVIEW1, BOTH, RELEASE_GATE = "review1", "both", "release_gate"
+MERGE_AFTER = (REVIEW1, BOTH, RELEASE_GATE)
 ALL, ADMINS = "all", "admins"
 PULLS = (ALL, ADMINS)
 REFUSED_BASES = ("staging", "main")
-"""The bases that take no rule, as the check of the table names them (`agent_hub.operations.releases.RELEASE_BASES`;
-`tests/platform/hub/automerge/test_mergerules.py` keeps both equal)."""
+"""The bases that take no `review1`, as the checks of the table name them
+(`agent_hub.operations.releases.RELEASE_BASES`; `tests/platform/hub/automerge/test_mergerules.py` keeps both equal)."""
+GATED_BASE = "main"
+"""The one base `RELEASE_GATE` holds for, which takes only it and `BOTH`."""
 RULES_MAX = 100
 """The most rules an organization stores (`put`) and an answer names."""
 REPOS_MAX = 100
@@ -74,6 +80,10 @@ _FOR_ALL: LiteralString = (
     "SELECT mr.repo, mr.base FROM hub.core_merge_rule mr JOIN hub.core_repo r ON r.org_id = mr.org_id"
     " AND r.full_name = mr.repo AND r.unlisted_at IS NULL AND r.coordinated WHERE mr.org_id = %s"
     " AND mr.merge_after = 'review1' AND mr.pulls = 'all' ORDER BY mr.repo, mr.base LIMIT %s"
+)
+_GATED: LiteralString = (
+    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND merge_after = 'release_gate'"
+    " ORDER BY base LIMIT %s"
 )
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s"
@@ -138,6 +148,11 @@ def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]
     return [(str(repo), str(base)) for repo, base in kept.rows(connection, for_all_read(org_id))]
 
 
+def gated(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
+    """The bases of the repository whose releases wait for the status `release gate` by the setting: `main` or none."""
+    return tuple(str(base) for (base,) in connection.execute(_GATED, (org_id, repo, RULES_MAX)).fetchall())
+
+
 def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:
     """The answer of `GET` and `PUT /v1/orgs/{org}/merge-rules` (module docstring)."""
     rules = connection.execute(_RULES, (org_id, limit)).fetchall()
@@ -164,11 +179,16 @@ def _refused(pointer: str) -> HubError:
 
 
 def _check(connection: Connection, org_id: UUID, rule: Rule) -> None:
-    """`400 params_invalid` at the field a rule cannot take: a release branch as its base, admins alone with both
-    reviews, which hold for everybody, or a repository that is no listed, coordinated one of the organization."""
-    if rule.base.lower() in REFUSED_BASES:
+    """`400 params_invalid` at the field a rule cannot take: a release branch as its base, but for the release gate of
+    `main` and taking that back, the release gate for another base, admins alone with a value that holds for everybody,
+    or a repository that is no listed, coordinated one of the organization."""
+    if rule.base == GATED_BASE:
+        fits = rule.merge_after != REVIEW1
+    else:
+        fits = rule.base.lower() not in REFUSED_BASES and rule.merge_after != RELEASE_GATE
+    if not fits:
         raise _refused("/base")
-    if rule.merge_after == BOTH and rule.pulls != ALL:
+    if rule.merge_after != REVIEW1 and rule.pulls != ALL:
         raise _refused("/pulls")
     listed = connection.execute(_LISTED, (org_id, rule.repo)).fetchone()
     if listed is None or listed[0] is not True:

@@ -230,7 +230,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     live = false;
     await vi.advanceTimersByTimeAsync(5000);
     await refused;
-    expect(client.calls).toHaveLength(3);
+    expect(client.calls).toHaveLength(2); // replaced during its pause: it sends nothing more
   });
 
   it('asks a hub before the one list on without its parameter and reads its own login as a record', async () => {

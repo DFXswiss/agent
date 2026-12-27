@@ -151,7 +151,7 @@ def token_files(account: Account) -> bool:
 
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
-(SUB-SUMMARY-ORDER, SUB-USAGE-ORDER)."""
+(SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER)."""
 ORDER_ASKS = 120
 """How often the figures are asked for again: for about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
@@ -172,9 +172,10 @@ def ordered(
     waiting: str,
     ask: Callable[[Account, str, dict[str, str]], dict[str, Any]] = _plain,
 ) -> dict[str, Any]:
-    """The answer of `route` with the figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER): the hub makes them after the request
-    and names an `order` until they are there, by which they are asked for again - with every answer's own one, as the
-    hub starts a new order for one it no longer keeps. `hub_refused` (`waiting`) after `ORDER_ASKS` times.
+    """The answer of `route` with its figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER; SUB-HOURS-ORDER,
+    `agent_platform.subhours`): the hub makes them after the request and names an `order` until they are there, by which
+    they are asked for again - with every answer's own one, as the hub starts a new order for one it no longer keeps.
+    `hub_refused` (`waiting`) after `ORDER_ASKS` times.
     `ask`: how each of these requests is sent, for the figures in the form of the one list (`sublist.summary`)."""
     order: dict[str, str] = {}
     for turn in range(ORDER_ASKS + 1):
