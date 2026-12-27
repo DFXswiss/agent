@@ -361,6 +361,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
     TableRule("core_pull_decision", ORG_ROWS),  # E-93, ADR-1869 part 1: the stored decision of a pull request
+    TableRule("core_head_light", ORG_ROWS),  # PR-2915: the CI entry posted on a head of a pull request
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
@@ -456,6 +457,11 @@ RULES: tuple[TableRule, ...] = (
     # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
     # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
     TableRule("run_placement", SESSION_ROWS),
+    # the model access those runs asked for, the key of each run's VM and its grant of the central model relay
+    # (ADR-2970, migration 20261226141210_run_relay): appended, never changed (E-66); each after the one it names
+    TableRule("run_relay_ask", SESSION_ROWS, append_only=True),
+    TableRule("run_relay_key", SESSION_ROWS, append_only=True),
+    TableRule("run_relay_grant", SESSION_ROWS, append_only=True),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/outbox/run_usage.json",
+  "title": "outbox body run_usage",
+  "description": "Body of the outbox item kind run_usage (03-api.md section 6.1, ADR-2970).",
+  "$ref": "objects.json#/$defs/body_run_usage"
+}
