@@ -7,9 +7,10 @@ slot of `hub.subscription_usage`), session, person (`triggered_by` when that per
 session's owner - the rule of `subscription_usage`), access kind and model (`row_of`, `add`). The access
 kind (`access_of`):
 
-- a Claude subscription record named by the item (`subscription_id`): `pool` when its use names the operator's pool,
-  `own_subscription` when it is the primary record of the session's owner, `shared` when its use names the session's
-  organization (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
+- a subscription record named by the item (`subscription_id`): `pool` when its use names the operator's pool,
+  `own_subscription` when it is the primary record of the session's owner or that person's subscription of a further
+  agent program, `shared` when its use names the session's organization or that organization holds it for a further
+  agent program (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
   `devices` false, ADR-1907 section 5) - in this
   order, the rule by which `subscription_usage` keeps a row;
 - else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files, which
@@ -50,6 +51,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions.hours import Query, starts
+from agent_hub.subscriptions.shared import OWN_RECORD, PROGRAM_KIND, SERVING_KIND
 
 Connection = psycopg.Connection[Any]
 POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN = (
@@ -73,14 +75,15 @@ UPSERT = (
     f" ON CONFLICT (slot, session_id, user_id, access, model_id) DO UPDATE SET {_ADD}"
 )
 _RECORD = (
-    "SELECT COALESCE(u.pool, false), c.is_primary AND c.owner_id = %(owner)s, COALESCE({named}, false)"
+    f"SELECT COALESCE(u.pool, false), {OWN_RECORD.format(owner='%(owner)s')},"
+    f" COALESCE({{named}}, false) OR ({PROGRAM_KIND} AND {{held}})"
     " FROM hub.credential c LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
-    " WHERE c.id = %(record)s AND c.kind = 'claude_subscription'"
+    f" WHERE c.id = %(record)s AND {SERVING_KIND}"
 )
-RECORD = _RECORD.format(named="u.orgs ? %(org)s")
-"""What decides the access kind of a named record: its use names the pool, it is the primary record of the session's
-owner, its use names the session's organization."""
-RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]")
+RECORD = _RECORD.format(named="u.orgs ? %(org)s", held="c.owner_id = %(org)s::text::uuid")
+"""What decides the access kind of a named record: its use names the pool, it is an own record of the session's owner
+(`shared.OWN_RECORD`), its use names the session's organization or that organization holds it for a further program."""
+RECORD_SERVED = _RECORD.format(named="u.orgs ?| %(orgs)s::text[]", held="c.owner_id = ANY(%(orgs)s::text[]::uuid[])")
 """`RECORD` for a session of an admin's private organization while the switch `admin_private_accesses` is on
 (ADR-1907): its use names one of `orgs`, the session's organization and the organizations of the rule alone
 (`agent_hub.subscriptions.shared.admin_orgs` with `devices` false, ADR-1907 section 5). Every other session, and every
