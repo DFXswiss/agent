@@ -4,10 +4,10 @@ itself, so the statement guard counts none of them."""
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 import time
+import tracemalloc
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,7 @@ import pytest
 from tests.platform.hub import server_waits
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.io_figures import TEST_POSTGRES
-from tests.platform.hub.server_waits import Machine, Proc, Process, Sample, Sampler, Syncs, cause_of
+from tests.platform.hub.server_waits import Machine, Process, Sample, Sampler, Syncs, Watch, cause_of
 
 NOTHING = Machine({}, {})
 DISKSTATS = """\
@@ -94,21 +94,13 @@ def still(monkeypatch: pytest.MonkeyPatch) -> Iterator[Sampler]:
     sampler.stop()
 
 
-def _machine(root: Path) -> Machine:
-    proc = Proc(root)
-    try:
-        return server_waits.machine(proc)
-    finally:
-        proc.close()
-
-
 def _proc(root: Path, *, io: int, steal: int, **disk: int) -> Machine:
     (root / "pressure").mkdir(exist_ok=True)
     (root / "pressure" / "io").write_text(f"some avg10=0 total={io}\nfull avg10=0 total={io - 1000}\n", "ascii")
     (root / "pressure" / "cpu").write_text("some avg10=0 total=5000\n", "ascii")
     (root / "stat").write_text(f"cpu  1 2 3 4 5 6 7 {steal} 0 0\ncpu0 1 2 3 4 5 6 7 8 0 0\n", "ascii")
     (root / "diskstats").write_text(DISKSTATS.format(**disk), "ascii")
-    return _machine(root)
+    return server_waits.machine(root)
 
 
 def test_the_line_names_the_cause_the_log_and_the_disk(still: Sampler, tmp_path: Path) -> None:
@@ -134,29 +126,13 @@ def test_the_line_names_the_cause_the_log_and_the_disk(still: Sampler, tmp_path:
     assert still.synced(1.0, 1.1) == "syncs=2/n/a"  # a server that does not time its syncs
 
 
-def test_the_files_of_the_machine_are_read_anew_and_stay_open(tmp_path: Path) -> None:
-    (tmp_path / "stat").write_text("first\n", "ascii")
-    proc = Proc(tmp_path)
-    before = len(os.listdir("/proc/self/fd")) if os.path.isdir("/proc/self/fd") else None
-    assert proc.lines("stat") == ["first"]
-    long = [f"line {number}" for number in range(20_000)]  # more than one read
-    (tmp_path / "stat").write_text("\n".join(long), "ascii")
-    assert proc.lines("stat") == long
-    assert proc.lines("diskstats") == []
-    if before is not None:
-        assert len(os.listdir("/proc/self/fd")) == before
-    proc.close()
-    assert proc.lines("stat") == []
-
-
 def test_what_cannot_be_read_of_the_machine_is_left_out(tmp_path: Path) -> None:
-    assert _machine(tmp_path) == NOTHING
+    assert server_waits.machine(tmp_path) == NOTHING
     assert server_waits._machine_text(NOTHING, NOTHING) == "stalls n/a"
 
 
 def test_the_sampler_names_a_lock_and_the_connection_behind_it(hub_db: HubDatabase) -> None:
     """A statement that waits for an advisory lock of a session that does nothing: `lock`, never the disk."""
-    assert server_waits.start() is not None  # the one of this process, started before the test
     with hub_db.admin() as holder, hub_db.admin() as waiter:
         holder.execute("SELECT pg_advisory_lock(1)")
         release = threading.Timer(0.4, holder.execute, ("SELECT pg_advisory_unlock(1)",))
@@ -208,27 +184,72 @@ def _spied(seen: list[int], real: Callable[..., Any]) -> Callable[..., Any]:
     return spy
 
 
-def test_a_test_that_counts_statements_sees_none_of_the_sampler(
+def _slept(connection: psycopg.Connection[Any], watch: Watch) -> str:
+    """What `watch` says about a statement of `connection` that sleeps for 0.3 s."""
+    begun = time.perf_counter()
+    connection.execute("SELECT pg_sleep(0.3)")
+    ended = time.perf_counter()
+    marked = watch.mark(connection, ended - begun, ended)
+    assert marked is not None
+    return marked.text()
+
+
+def test_the_process_of_the_tests_sees_none_of_the_sampler(
     monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase
 ) -> None:
-    """Many tests replace these methods for the whole process and compare exact counts."""
+    """Tests replace psycopg's methods for the whole process and compare exact counts, and others bound the memory of
+    the process: while the sampler looks at the server, neither sees it."""
     seen: list[int] = []
-    for owner, name in (
-        (psycopg.Connection, "execute"),
-        (psycopg.Connection, "cursor"),
-        (psycopg.Cursor, "execute"),
-        (psycopg.Cursor, "fetchone"),
-    ):
+    for owner, name in ((psycopg.Connection, "execute"), (psycopg.Cursor, "execute")):
         monkeypatch.setattr(owner, name, _spied(seen, getattr(owner, name)))
-    own = Sampler(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    (watch,) = server_waits._RUNNING
+    with hub_db.admin() as admin:
+        seen.clear()
+        threads = threading.active_count()
+        tracemalloc.start()
+        try:
+            time.sleep(0.5)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert seen == []
+        assert threading.active_count() <= threads
+        assert peak < 16 * 1024
+        assert "server-waits" not in {thread.name for thread in threading.enumerate()}
+        assert _slept(admin, watch).startswith("cause=sleep ")  # it looked at the server all the time
+        assert seen  # the spy sees the statements of others
+
+
+def test_a_sampler_that_is_gone_is_named_and_fails_nothing(hub_db: HubDatabase) -> None:
+    own = Watch(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
     try:
-        assert _sampled(own, 5)
+        with hub_db.admin() as admin:
+            assert _slept(admin, own).startswith("cause=sleep ")
+            own.process.kill()
+            own.process.wait()
+            assert _slept(admin, own) == "cause=unsampled [the sampler ended with -9]"
     finally:
         own.stop()
-    assert own.thread.ident not in seen
-    with hub_db.admin() as admin:
-        admin.execute("SELECT 1").fetchone()
-    assert threading.get_ident() in seen  # the spy sees the statements of others
+
+
+def test_a_sampler_without_an_answer_is_ended(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
+    own = Watch(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    monkeypatch.setattr(server_waits, "ANSWER_SECONDS", 0.2)
+    try:
+        assert own._answer() == ""  # nothing was asked, so nothing comes
+        assert own.process.poll() == -9
+    finally:
+        own.stop()
+
+
+def test_a_server_the_sampler_does_not_look_at_is_not_explained(hub_db: HubDatabase) -> None:
+    own = Watch("host=127.0.0.1 port=1 user=nobody")
+    try:
+        with hub_db.admin() as admin:
+            assert _slept(admin, own) == "cause=unsampled [no sample of its server; OperationalError]"
+    finally:
+        own.stop()
+    assert own.process.returncode == 0  # it ends by itself once its pipe is closed
 
 
 def test_a_sample_that_fails_ends_no_sampler(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
@@ -236,7 +257,7 @@ def test_a_sample_that_fails_ends_no_sampler(monkeypatch: pytest.MonkeyPatch, hu
     own = Sampler(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
     try:
         with monkeypatch.context() as broken:
-            broken.setattr(server_waits, "_FETCHONE", lambda _cursor: ())
+            broken.setattr(server_waits, "LOOK", "SELECT 1")
             deadline = time.monotonic() + 10
             while own.failure is None and time.monotonic() < deadline:
                 time.sleep(0.01)
@@ -249,7 +270,8 @@ def test_a_sample_that_fails_ends_no_sampler(monkeypatch: pytest.MonkeyPatch, hu
 def test_without_a_test_server_nothing_is_sampled(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
     monkeypatch.setattr(server_waits, "_RUNNING", [])
     monkeypatch.delenv(TEST_POSTGRES)
-    assert server_waits.start() is None
+    server_waits.start()
+    assert server_waits._RUNNING == []
     with hub_db.admin() as connection:
         assert server_waits.of(connection, 0.2, time.perf_counter()) is None
     server_waits.stop()

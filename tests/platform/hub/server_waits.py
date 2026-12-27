@@ -2,8 +2,8 @@
 
 The statement guard (`tests/platform/hub/statement_budget.py`) fails a test on every hub statement over 100 ms. The
 statement's own time does not say what it waited for, and the shares of the last 10 s the guard adds do not either. So
-every test process with a test server keeps one connection of its own that looks at the server and at the machine every
-`BEAT_SECONDS` and keeps the last samples (`Sampler`):
+every test process with a test server has a sampler: a process of its own (`Watch`) with one connection that looks at
+the server and at the machine every `BEAT_SECONDS` and keeps the last samples (`Sampler`):
 
 - each process of the server at work, with its wait event and, for a lock, the processes that hold it;
 - how much WAL the server wrote so far, and how many WAL syncs it counted with their time;
@@ -21,7 +21,8 @@ For a slow statement `Sampler.waits` reads what lay between its start and its en
   purpose. `unsampled`: no sample was taken, because the machine or the test's process stood still, or the sampler
   failed: then the line names its last failure;
 - `wal`: what the whole server wrote into its log in that time and the syncs it counted until a second after the end (a
-  process adds its counters at most once per second). A long sync of a few kB is the disk's, not the statement's;
+  process adds its counters at most once per second), or until the line is read where that is sooner: then the last
+  ones can be missing. A long sync of a few kB is the disk's, not the statement's;
 - `stalls` and `disk`: the same span as the machine saw it, below the server.
 
 A wait event is a sample: a wait shorter than a beat can be missed, and a part is exact to about one beat. It decides
@@ -29,9 +30,9 @@ nothing and exempts nothing: the statement fails its test whatever the line says
 reads as `unsampled`. It reads the functions below the server's statistics views, so a lock a test takes on such a view
 does not hold it.
 
-No test sees the sampler. Many replace `execute` of psycopg's connection or cursor for the whole process and count the
-statements, so it calls the methods psycopg had when this module was imported. One counts the open files of the process,
-so the files of the machine are opened once and stay open (`Proc`).
+It is a process of its own because tests measure theirs: they replace `execute` of psycopg for the whole process and
+count the statements, bound its memory (`tracemalloc`) or compare its open files and threads. In the test's process
+there are only the two pipes to the sampler, and nothing runs there but for a slow statement.
 
 `ServerWatch` (`tests/platform/hub/monitoring/server_watch.py`) records one test's statements over 50 ms with every
 process of the server, for whoever looks into that test. This one runs beside every test, so it reads only the processes
@@ -41,24 +42,23 @@ at work, and its result is one line of the failure.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import select
+import subprocess
+import sys
 import threading
 from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TextIO
 
 import psycopg
 
 from tests.platform.hub.io_figures import TEST_POSTGRES
 
-_CONNECT = psycopg.Connection.connect
-_CURSOR = psycopg.Connection.cursor
-_EXECUTE = psycopg.Cursor.execute
-_FETCHONE = psycopg.Cursor.fetchone
-"""psycopg's own methods, whatever a test puts in their place (module docstring)."""
 BEAT_SECONDS = 0.02
 GAP_SECONDS = 3 * BEAT_SECONDS
 """A sample speaks for at most this much time before it; more between two samples is `unsampled`."""
@@ -67,6 +67,12 @@ KEPT = 1_500
 LATE_SECONDS = 1.0
 """How long after a statement's end a process may add the counters of its WAL syncs (`PGSTAT_MIN_INTERVAL`)."""
 RETRY_SECONDS = 1.0
+MARKS = 1_000
+"""Slow statements the sampler keeps for a line that is not read yet."""
+ANSWER_SECONDS = 10.0
+"""How long the test's process waits for its sampler, at its start and for a line; then it goes on without it."""
+ROOT = Path(__file__).resolve().parents[3]
+PROC = Path("/proc")
 CAUSES = {"IO": "disk", "Lock": "lock", "LWLock": "lock", "Client": "client", "Timeout": "sleep"}
 """The cause a kind of wait event stands for; any other kind stands for itself."""
 SECTOR_KB = 0.5
@@ -126,28 +132,11 @@ class Syncs(NamedTuple):
     ms: float | None
 
 
-class Proc:
-    """The files of the machine the sampler reads, opened once; one that cannot be opened or read is empty."""
-
-    NAMES = ("pressure/io", "pressure/cpu", "stat", "diskstats")
-
-    def __init__(self, root: Path = Path("/proc")) -> None:
-        self._files: dict[str, int] = {}
-        for name in self.NAMES:
-            with contextlib.suppress(OSError):
-                self._files[name] = os.open(root / name, os.O_RDONLY | os.O_CLOEXEC)
-
-    def lines(self, name: str) -> list[str]:
-        """The lines of the file now, read from its start without a shared position: two threads may read at once."""
-        found = b""
-        with contextlib.suppress(OSError, KeyError):
-            while part := os.pread(self._files[name], 65_536, len(found)):
-                found += part
-        return found.decode("ascii", "replace").splitlines()
-
-    def close(self) -> None:
-        while self._files:
-            os.close(self._files.popitem()[1])
+def _lines(path: Path) -> list[str]:
+    """The lines of a file of the machine; none where it cannot be read."""
+    with contextlib.suppress(OSError):
+        return path.read_text(encoding="ascii").splitlines()
+    return []
 
 
 def _total(lines: Iterable[str], kind: str) -> float | None:
@@ -190,16 +179,16 @@ def _disks(lines: Iterable[str]) -> dict[str, Disk]:
     return found
 
 
-def machine(proc: Proc) -> Machine:
+def machine(root: Path = PROC) -> Machine:
     """The machine now; what cannot be read is left out."""
-    io = proc.lines("pressure/io")
+    io = _lines(root / "pressure" / "io")
     stalls = {
         "io_some": _total(io, "some"),
         "io_full": _total(io, "full"),
-        "cpu_some": _total(proc.lines("pressure/cpu"), "some"),
-        "steal": _steal(proc.lines("stat")),
+        "cpu_some": _total(_lines(root / "pressure" / "cpu"), "some"),
+        "steal": _steal(_lines(root / "stat")),
     }
-    return Machine({name: ms for name, ms in stalls.items() if ms is not None}, _disks(proc.lines("diskstats")))
+    return Machine({name: ms for name, ms in stalls.items() if ms is not None}, _disks(_lines(root / "diskstats")))
 
 
 def cause_of(processes: Mapping[int, Process], pid: int, seen: frozenset[int] = frozenset()) -> tuple[str, str]:
@@ -281,8 +270,8 @@ def _machine_text(before: Machine, after: Machine) -> str:
 
 @dataclass(frozen=True)
 class Waits:
-    """What `Sampler.waits` found for one statement, put into words when the line is read: only then has the server
-    counted the syncs of the statement's last second."""
+    """What `Sampler.waits` found for one statement, put into words when the line is read: until then the server
+    counts the syncs of the statement's last second."""
 
     sampler: Sampler
     pid: int
@@ -313,11 +302,10 @@ class Waits:
 
 
 class Sampler:
-    """The connection and the thread of the module docstring, for the life of the test process. A connection that broke
-    is opened again, and so is one whose sample failed for any other reason: the thread ends with the run alone."""
+    """The connection and the thread of the sampler's process. A connection that broke is opened again, and so is one
+    whose sample failed for any other reason: the thread ends with its process alone."""
 
     def __init__(self, url: str) -> None:
-        self.proc = Proc()
         self.failure: str | None = None
         """The class of the last error that ended a connection."""
         self.samples: deque[Sample] = deque(maxlen=KEPT)
@@ -327,37 +315,37 @@ class Sampler:
         """The host and the port of the server it looks at: a statement of another server is not explained."""
         self._url = url
         self._stop = threading.Event()
+        self.tried = threading.Event()
+        """The first connection is open, or failed."""
         self.thread = threading.Thread(target=self._run, name="server-waits", daemon=True)
         self.thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self.thread.join(timeout=5)
-        if not self.thread.is_alive():
-            self.proc.close()
 
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
-                with _CONNECT(
+                with psycopg.connect(
                     self._url, autocommit=True, connect_timeout=3, options="-c statement_timeout=2000"
                 ) as connection:
                     self.server = (connection.info.host, connection.info.port)
-                    cursor = _CURSOR(connection)
+                    self.tried.set()
                     while not self._stop.wait(BEAT_SECONDS):
-                        self.look(cursor)
+                        self.look(connection)
             except Exception as error:  # a thread that died would leave every later line without its cause
                 self.failure = type(error).__name__
+            self.tried.set()
             self._stop.wait(RETRY_SECONDS)
 
-    def look(self, cursor: psycopg.Cursor[Any]) -> None:
+    def look(self, connection: psycopg.Connection[Any]) -> None:
         """Take one sample."""
-        _EXECUTE(cursor, LOOK)
-        row = _FETCHONE(cursor)
+        row = connection.execute(LOOK).fetchone()
         assert row is not None
         at, (wal_bytes, number, ms, processes) = perf_counter(), row
         found = {pid: Process(wait, tuple(behind or ())) for pid, wait, behind in processes}
-        self.samples.append(Sample(at, found, wal_bytes, machine(self.proc)))
+        self.samples.append(Sample(at, found, wal_bytes, machine()))
         if not self.syncs or self.syncs[-1].number != number:
             self.syncs.append(Syncs(at, number, ms))
 
@@ -372,30 +360,139 @@ class Sampler:
         spent = "n/a" if first.ms is None or last.ms is None else f"{last.ms - first.ms:.1f}ms"
         return f"syncs={last.number - first.number}/{spent}"
 
-    def waits(self, connection: psycopg.Connection[Any], seconds: float, ended: float) -> Waits | None:
-        """What the statement of `connection` that took `seconds` until `ended` (`time.perf_counter`) waited for; None
-        for one of another server or of a connection that is gone."""
-        try:
-            pid = connection.info.backend_pid
-            if not pid or (connection.info.host, connection.info.port) != self.server:
-                return None
-        except psycopg.Error:
+    def waits(self, server: tuple[str, int], pid: int, begun: float, ended: float) -> Waits | None:
+        """What the statement of the process `pid` of `server` between the two times (`time.perf_counter`, one clock for
+        every process of the machine) waited for; None for one of another server."""
+        if server != self.server:
             return None
-        begun = ended - seconds
         kept = [sample for sample in list(self.samples) if sample.at <= ended]
         start = max((index for index, sample in enumerate(kept) if sample.at <= begun), default=0)
-        return Waits(self, pid, begun, ended, tuple(kept[start:]), machine(self.proc))
+        return Waits(self, pid, begun, ended, tuple(kept[start:]), machine())
 
 
-_RUNNING: list[Sampler] = []
+def serve(url: str, requests: TextIO, answers: TextIO) -> None:
+    """The sampler's process: it says once that it looks at the server, then takes one request per line until its test's
+    process closes the pipe or ends. `[number, host, port, pid, begun, ended]` keeps a statement right after its end;
+    `[number]` is answered with its text."""
+    sampler = Sampler(url)
+    kept: dict[int, Waits | None] = {}
+    try:
+        sampler.tried.wait(ANSWER_SECONDS / 2)
+        print("ready", file=answers, flush=True)
+        for line in requests:
+            number, *statement = json.loads(line)
+            if statement:
+                host, port, pid, begun, ended = statement
+                kept[number] = sampler.waits((host, port), pid, begun, ended)
+                if len(kept) > MARKS:
+                    del kept[next(iter(kept))]
+                continue
+            found = kept.get(number)
+            text = found.text() if found else _nothing(f"no sample of its server; {sampler.failure or 'no failure'}")
+            print(json.dumps(text), file=answers, flush=True)
+    finally:
+        sampler.stop()
 
 
-def start() -> threading.Thread | None:
-    """The thread of this process's sampler, started once where there is a test server; None where there is none."""
+def _nothing(reason: str) -> str:
+    return f"cause=unsampled [{reason}]"
+
+
+class Watch:
+    """The sampler of this test process: its process and the pipes to it. Nothing here fails a test: a sampler that is
+    gone or gives no answer is named in the line."""
+
+    def __init__(self, url: str) -> None:
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", "from tests.platform.hub import server_waits; server_waits.main()"],
+            cwd=ROOT,
+            env={**os.environ, TEST_POSTGRES: url},
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,  # no signal to the group of the test's process reaches it
+            text=True,
+        )
+        self._owner = os.getpid()
+        self._lock = threading.Lock()
+        self._number = 0
+        self._answer()
+
+    def mark(self, connection: psycopg.Connection[Any], seconds: float, ended: float) -> Marked | None:
+        """Let the sampler keep the statement of `connection` that took `seconds` until `ended`
+        (`time.perf_counter`); None for a connection that is gone and in a fork of the test's process."""
+        try:
+            info = connection.info
+            pid, host, port = info.backend_pid, info.host, info.port
+        except psycopg.Error:
+            return None
+        if not pid or os.getpid() != self._owner:
+            return None
+        with self._lock:
+            self._number += 1
+            self._send([self._number, host, port, pid, ended - seconds, ended])
+            return Marked(self, self._number)
+
+    def read(self, number: int) -> str:
+        with self._lock:
+            self._send([number])
+            line = self._answer()
+        return str(json.loads(line)) if line else _nothing(f"the sampler ended with {self.process.poll()}")
+
+    def stop(self) -> None:
+        assert self.process.stdin is not None
+        assert self.process.stdout is not None
+        with contextlib.suppress(OSError):
+            self.process.stdin.close()
+        try:
+            self.process.wait(timeout=ANSWER_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        self.process.stdout.close()
+
+    def _send(self, request: list[object]) -> None:
+        assert self.process.stdin is not None
+        with contextlib.suppress(OSError, ValueError):  # the sampler is gone, or stopped: `read` says so
+            self.process.stdin.write(json.dumps(request) + "\n")
+            self.process.stdin.flush()
+
+    def _answer(self) -> str:
+        """The next line of the sampler; empty when it is gone. One that is late is ended, so that no later line gets
+        its answer."""
+        assert self.process.stdout is not None
+        with contextlib.suppress(OSError, ValueError):
+            if select.select([self.process.stdout], [], [], ANSWER_SECONDS)[0]:
+                return self.process.stdout.readline()
+            self.process.kill()
+            self.process.wait()
+        return ""
+
+
+@dataclass(frozen=True)
+class Marked:
+    """A slow statement the sampler keeps; its text is asked for when the line is read."""
+
+    watch: Watch
+    number: int
+
+    def text(self) -> str:
+        return self.watch.read(self.number)
+
+
+_RUNNING: list[Watch] = []
+
+
+def main() -> None:
+    """The program of the sampler's process (`Watch`)."""
+    serve(os.environ[TEST_POSTGRES], sys.stdin, sys.stdout)
+
+
+def start() -> None:
+    """Start the sampler of this test process, once, where there is a test server."""
     url = os.environ.get(TEST_POSTGRES)
     if not _RUNNING and url:
-        _RUNNING.append(Sampler(url))
-    return _RUNNING[0].thread if _RUNNING else None
+        _RUNNING.append(Watch(url))
 
 
 def stop() -> None:
@@ -404,6 +501,6 @@ def stop() -> None:
         _RUNNING.pop().stop()
 
 
-def of(connection: psycopg.Connection[Any], seconds: float, ended: float) -> Waits | None:
-    """`Sampler.waits` of this process's sampler; None without one."""
-    return _RUNNING[0].waits(connection, seconds, ended) if _RUNNING else None
+def of(connection: psycopg.Connection[Any], seconds: float, ended: float) -> Marked | None:
+    """`Watch.mark` of this process's sampler; None without one."""
+    return _RUNNING[0].mark(connection, seconds, ended) if _RUNNING else None

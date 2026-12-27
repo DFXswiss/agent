@@ -156,7 +156,7 @@ class Origin:
     tests: tuple[str, ...]
     machine: str | None = None
     process: str | None = None
-    waits: server_waits.Waits | None = None
+    waits: server_waits.Marked | None = None
 
     def text(self) -> str:
         where = f"hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}"
@@ -248,7 +248,7 @@ def batched(frame: FrameType | None) -> bool:
     return caller is not None and caller.f_code is timing.TimedCursor.executemany.__code__
 
 
-def waited(record: logging.LogRecord, frame: FrameType | None, now: float) -> server_waits.Waits | None:
+def waited(record: logging.LogRecord, frame: FrameType | None, now: float) -> server_waits.Marked | None:
     """What the statement of `record`, which ended at `now` (`time.perf_counter`), waited for (module docstring,
     "Waits"); None when its duration or its connection cannot be read."""
     caller, args = timed_by(frame), record.args
@@ -827,9 +827,7 @@ def begin(item: pytest.Item) -> None:
     """Open the window of `item` before the first of its fixtures is set up (`pytest_runtest_setup`); it fails on
     every slow statement made outside any window before it."""
     install()
-    sampler = server_waits.start()
-    if sampler is not None:
-        _BASELINE.add(sampler)  # it runs no statement of the hub and lives as long as the process
+    server_waits.start()
     collector = SlowStatements()
     ROUTER.open(collector)
     collector.started = over_budget()  # after the window opened: a statement counted is also one it sees
