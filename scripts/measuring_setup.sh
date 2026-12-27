@@ -10,7 +10,12 @@ env=/opt/measuring/env
 python3 -m venv /opt/measuring
 echo 'export PATH=/opt/measuring/bin:$PATH' > "$env"
 . "$env"
-if [ "$KIND" = enter ]; then exit 0; fi # the scripts that enter need no package
+if [ "$KIND" = enter ]; then # the scripts that enter need no package
+  # the hub takes over the lines of the files, so a row only an entry has needs one (ADR-3245)
+  python3 scripts/last_test_results.py --new
+  python3 scripts/response_times.py --new
+  exit 0
+fi
 
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends postgresql git curl build-essential

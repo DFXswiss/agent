@@ -39,6 +39,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.subscriptions.shared import SERVING_KIND
+
 Connection = psycopg.Connection[Any]
 
 HOUR = timedelta(hours=1)
@@ -117,22 +119,23 @@ SUBSCRIPTION_USAGE = Source(
     ),
     oldest=f"SELECT id FROM hub.subscription_usage_late ORDER BY id LIMIT {LATE_ROWS}",
     drop="DELETE FROM hub.subscription_usage_late WHERE id = ANY(%(ids)s)",
-    # only a record of this kind has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the primary key
+    # only a subscription that serves sessions has such rows (`agent_hub.subscriptions.outbox`): its oldest slot by the
+    # primary key
     first=(
         "SELECT min(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
-        " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE c.kind = 'claude_subscription'"
+        " WHERE u.credential_id = c.id ORDER BY u.slot LIMIT 1) m WHERE " + SERVING_KIND
     ),
     before=(
         "SELECT max(m.slot) FROM hub.credential c CROSS JOIN LATERAL (SELECT u.slot FROM hub.subscription_usage u"
         " WHERE u.credential_id = c.id AND u.slot < %(hour)s ORDER BY u.slot DESC LIMIT 1) m"
-        " WHERE c.kind = 'claude_subscription'"
+        " WHERE " + SERVING_KIND
     ),
     days=(
         Days("hub.subscription_usage_org_day", ("credential_id", "org_id")),
         Days("hub.subscription_usage_person_day", ("user_id", "credential_id", "org_id")),
     ),
     held=(
-        "SELECT c.id FROM hub.credential c WHERE c.kind = 'claude_subscription' AND EXISTS (SELECT 1"
+        f"SELECT c.id FROM hub.credential c WHERE {SERVING_KIND} AND EXISTS (SELECT 1"
         " FROM hub.subscription_usage u WHERE u.credential_id = c.id AND u.slot >= %(hour)s AND u.slot < %(next)s)"
     ),
     late_held="SELECT DISTINCT l.credential_id FROM hub.subscription_usage_late l WHERE l.id = ANY(%(ids)s)",

@@ -53,7 +53,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.subscriptions import usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import usable_by
-from agent_hub.subscriptions.store import owner_records
+from agent_hub.subscriptions.store import family_records, owner_records
 
 Connection = psycopg.Connection[Any]
 HOUR = timedelta(hours=1)
@@ -193,6 +193,8 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
         else VIEW
         for identity in stored
     }
+    # the caller's own subscription of a further agent program serves the caller's sessions without a release
+    own.update((record.identity.id, WORKSPACE) for record in family_records(connection, caller))
     shared = {item.id: item.workspace() for item in usable_by(connection, caller, platform)}
     return Listed(own, shared)
 

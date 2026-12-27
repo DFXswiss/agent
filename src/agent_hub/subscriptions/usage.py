@@ -1,4 +1,4 @@
-"""Who used how much of which Claude subscription (ADR-103 section 2; 03-api.md section 4.8): the answer of `GET
+"""Who used how much of which subscription (ADR-103 section 2; 03-api.md section 4.8): the answer of `GET
 /v1/me/subscriptions/usage`.
 
 Periods (`period`):
@@ -39,7 +39,8 @@ organization's member list; the owner's client opens its own records for names; 
 by its owner, one of `shared` of `GET /v1/me/subscriptions` by its ID instead - ADR-703 section 6: every further one of
 another owner, which the clients tell by its `primary` flag alone, also one that list does not hold).
 
-Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first), then the
+Order: the caller's own subscriptions in the order of `GET /v1/me/subscriptions` (newest change first, those of the
+further agent programs after the first program's), then the
 workspace's in the order of `shared` (newest change first), then the others by owner and ID; people by tokens
 (descending), then user ID.
 
@@ -105,7 +106,7 @@ from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
 from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
-from agent_hub.subscriptions.store import owner_records, reading_of, readings_of
+from agent_hub.subscriptions.store import family_records, owner_records, reading_of, readings_of
 from agent_hub.subscriptions.usagehours import USED_SPANS, hour_of, whole_from
 
 Connection = psycopg.Connection[Any]
@@ -157,7 +158,8 @@ USED = (
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary FROM hub.subscription_usage u"
+    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary AND c.kind = 'claude_subscription'"
+    " FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
 )
@@ -359,8 +361,10 @@ def answer(
 
     found = []
     pairs: dict[str, set[str]] = {}
-    for identity in owner_records(connection, caller):
-        span = span_of(identity.id, caller, identity.primary)
+    owned = [(item, span_of(item.id, caller, item.primary)) for item in owner_records(connection, caller)]
+    for record in family_records(connection, caller):
+        owned.append((record.identity, fixed if fixed is not None else window_span(name, record.reading, now)))
+    for identity, span in owned:
         entry = subscription_usage(
             connection,
             record=identity.id,

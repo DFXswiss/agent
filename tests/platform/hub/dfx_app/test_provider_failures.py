@@ -233,8 +233,31 @@ def test_an_absurd_rate_limit_reset_is_bounded(made: DfxAppProvider, github: Git
         {"x-ratelimit-remaining": "10", "x-ratelimit-limit": "5000", "x-ratelimit-reset": "999999999999999"},
     )
     made.role("reader").client("pulls.read", "DFXswiss/agent", tenant=TENANT).request("GET", "/repos/DFXswiss/agent")
-    assert made.guard.reset_at is not None
-    assert made.guard.reset_at <= github.clock[0] + MAX_WAIT_SECONDS
+    reset_at = made.guard.reading("core", github.clock[0]).reset_at
+    assert reset_at is not None
+    assert reset_at <= github.clock[0] + MAX_WAIT_SECONDS
+
+
+def test_the_apps_own_bucket_never_stands_for_the_installations_quota(made: DfxAppProvider, github: GitHub) -> None:
+    """GitHub names the bucket of the App's JWT `core` as well: its answers (every mint) go into a reading of their own,
+    and neither they nor the headers of a `401` replace the installation's, however late their window ends."""
+
+    def rated(remaining: int, seconds: int, limit: int) -> httpx.Headers:
+        reset = str(int(github.clock[0]) + seconds)
+        named = {"x-ratelimit-resource": "core", "x-ratelimit-limit": str(limit), "x-ratelimit-reset": reset}
+        return httpx.Headers({**named, "x-ratelimit-remaining": str(remaining)})
+
+    now = github.clock[0]
+    made._observe(rated(1541, 600, 7850))
+    made._observe(rated(4900, 3000, 5000), app=True)
+    made._observe(rated(59, 3600, 60), status=401)
+    assert {name: made.guard.reading(name, now).remaining for name in made.guard.windows} == {
+        "core": 1541,
+        "graphql": None,
+        "app": 4900,
+    }
+    assert made.guard.left_below(0.5, now)
+    assert made.guard.admits(now)
 
 
 # --- the identity reads ----------------------------------------------------------------------------------------------
