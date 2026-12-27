@@ -77,7 +77,7 @@ def no_secret(found: FKit, items: list[tuple[str, dict[str, Any]]]) -> None:
 def test_a_start_carries_the_sealed_grant_and_no_credential(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         store_record(found.env, "claude_subscription", subscription_body())
-        await relay_golden(found)
+        await relay_golden(found, ("ADR-538-P3-relay", "USAGE-SERVED-BY"))
         found.guest.create_answer = {"state": "sandbox_ready", "boot_key": KEY}
         answer_relay(found, {"grant": "opened", "boot_key": KEY})
         given = order(1, "subscription", "own")
@@ -89,6 +89,7 @@ def test_a_start_carries_the_sealed_grant_and_no_credential(store_dsn: str, tmp_
         assert credential["relay"] == {"grant_id": GRANT, "sealed": SEALED}
         assert credential["access"] == "subscription"
         assert {"upstream_base_url", "auth_value", "auth_header"}.isdisjoint(credential)
+        assert "subscription_id" not in credential  # the relay names the record with every answer (`relay.server`)
         items = await found.kit.outbox()
         assert (
             "relay_key",
