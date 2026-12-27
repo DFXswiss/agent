@@ -200,7 +200,7 @@ The session does not decide the next step; it ends its turn after each job.
   The machine works on the pull requests of `hub.core_pull`; for another repository it stays in `start`.
 - **An ended main session.**
   A job waits until the task has a live main session again (a person's next instruction starts one); the hub does not start a session for it.
-  Superseded by the addendum of 2026-12-21 ("No silent stall"): the hub starts one main session per job.
+  Superseded by the addendum of 2026-12-21 ("No silent stall"): the hub starts one main session per job, and since [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md) a further one when that one did not take it.
 
 ### 7. What stays as it is
 
@@ -299,8 +299,10 @@ A new session took the job at 09:45:52Z (audit seq 16890399).
   A job not confirmed within `DELIVERY_BOUND` (15 minutes, the bound the hub's supervision gives a wake for its delivery, `agent_hub.supervision.rules`, ADR-1490, reused) no longer holds the machine silently (`machine._unconfirmed`).
   - When the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery, at the job's own time, and the machine decides on.
   - Otherwise the job becomes `overdue` once: the hub audits it and tells the device of the newest main session again; it stays listed for every newest main session whose turn has ended, as before (one prompt per job and session, so the same session takes it once).
+    Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): the device is told again without an end, at growing intervals.
 - **The wake.**
   A job that is not delivered while the task's newest main session ended (`stopped`, `failed`; not `stopping`) or the task has none starts one main session per job (`store.wake`, `Order.woken`).
+  Amended by [ADR-3370](3370-a-job-no-session-takes-starts-a-session.md): a further one starts when that one ended without taking the job, and a session that rests beside its job for one hour is replaced.
   The start is ADR-1517's (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`, which takes over the prompts its predecessor did not deliver); ADR-1517's own guard leaves a task in this mode to this driver (its rule 2), so no pull request gets two starts.
   Amended by the addendum "The hand-back": the guard decides a pull request the task handed back as for a task without the mode, and both starts read the task's newest main session under its prompt lock, so a session one of them started holds the other.
   As ADR-1517's guard, it waits until the session ended at least `GUARD_AFTER` (10 minutes) ago, so HOT-51 and the conflict watch start their own attempts first and a person who just stopped the session can still act.

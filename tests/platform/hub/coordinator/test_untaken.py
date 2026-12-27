@@ -15,6 +15,7 @@ from agent_hub import features
 from agent_hub.coordinator import machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.failover import outdated
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import HubDatabase
@@ -134,6 +135,48 @@ def test_a_resting_session_that_never_takes_its_job_is_replaced(ops: Ops, both: 
     _sweep(ops, later + timedelta(minutes=1))
     assert len(_main_sessions(ops, task)) == 2
     assert _post(ops, str(job.id), session).status_code == 404
+
+
+@pytest.mark.parametrize("online", [True, False], ids=["online", "offline"])
+def test_a_session_on_an_own_device_never_moves_to_a_dfx_device(ops: Ops, online: bool) -> None:
+    """ADR-087 section 3: beside a DFX device with more room the session is replaced on its organization's own device,
+    and while that one is away it stays."""
+    task, session, now = _ordered(ops)
+    ops.desk.execute(
+        "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", str(ops.scene.other_device.id)
+    )
+    later = now + HOUR
+    _online(ops, later)
+    if online:
+        ops.desk.measure(ops.device, 60, 60, at=later)
+    else:
+        ops.desk.offline(ops.device)
+    _sweep(ops, later)
+    sessions = _main_sessions(ops, task)
+    if online:
+        assert [row[1] for row in sessions] == ["stopped", "requested"]
+        assert _device(ops, sessions[-1][0]) == str(ops.device.id)
+    else:
+        assert sessions == [(session, "idle", None)]
+
+
+def test_a_session_on_a_device_being_updated_stays_for_the_grace(ops: Ops) -> None:
+    """ADR-1299 section 3: a device below the minimum runner version is listed no job, so its session is replaced only
+    after `outdated.GRACE`."""
+    task, session, now = _ordered(ops)
+    ops.desk.execute(
+        "UPDATE hub.device SET runner_version = NULL, runner_below_since = %s WHERE id = %s", now, str(ops.device.id)
+    )
+    later = now + HOUR
+    _online(ops, later)
+    _sweep(ops, later)
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+    past = now + outdated.GRACE + timedelta(minutes=1)
+    _online(ops, past)
+    _sweep(ops, past)
+    old, new = _main_sessions(ops, task)
+    assert (old[:2], new[1]) == ((session, "stopped"), "requested")
+    assert _device(ops, new[0]) == str(ops.scene.other_device.id)
 
 
 def test_the_new_session_takes_the_job(ops: Ops) -> None:

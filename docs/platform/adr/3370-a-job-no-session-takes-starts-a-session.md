@@ -30,11 +30,14 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 2. **A resting session is replaced.**
    A main session that is `idle` or `suspended` and has not taken its job one hour (`TAKE_WAIT`) after the order, or after it came to rest if that is later, ends as `stopped` with the reason `stalled`.
    In the same transaction the hub starts the task's next main session, on another device where one can take it, else on the same one.
+   Another device is one the failover may move the session to: from an organization's own device never a DFX device ([ADR-087](087-device-failure.md) section 3).
    One hour is the bound of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) for the next prompt to a session that did not react (`REPEAT_AFTER`).
 3. **It stays** while one of these holds:
    - A subagent of the task runs, or an operation of it is pending.
    - The session holds its prompts on purpose: a credit or budget stop, or a wait for the model quota.
      Each of them ends by an event of its own.
+   - Its device is below the minimum runner version for less than two hours (`outdated.GRACE`, [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) section 3).
+     The hub lists such a device no job until its runner is updated, and then the session takes the job in place.
    - No device can take a new session.
      The placement is decided before anything ends, and the next pass decides anew.
 4. **Never two sessions.**
