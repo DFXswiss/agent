@@ -440,8 +440,7 @@
    "MAX_LIST": "page"
   },
   "src/agent_guest/policy.py": {
-   "MAX_SYMLINKS": "integer",
-   "QUESTION_MAX": "size"
+   "MAX_SYMLINKS": "integer"
   },
   "src/agent_guest/routing.py": {
    "MAX_JSON_BODY": "size",
@@ -3965,6 +3964,9 @@
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
   },
+  "contracts/api/me-open-steps.response.json": {
+   "/properties/items/maxItems": "page"
+  },
   "contracts/api/me-orchestrator-get.response.json": {
    "/properties/orchestrators/maxItems": "page"
   },
@@ -5427,6 +5429,9 @@
   "contracts/audit/github_hook.create.json": {
    "/properties/app_id/maximum": "integer",
    "/properties/rotated/maximum": "answer"
+  },
+  "contracts/api/vnc-pass.response.json": {
+   "/properties/expires_in/maximum": "time"
   },
   "contracts/api/vault-item-vm-put.request.json": {
    "/properties/minutes/maximum": "time"
