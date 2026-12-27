@@ -134,7 +134,9 @@
                   null
                 ]
               },
-              "unknown": { "type": ["string", "null"], "maxLength": 64 },
+              "unknown": {
+                "anyOf": [{ "type": "string", "maxLength": 64 }, { "type": "null" }]
+              },
               "by": {
                 "anyOf": [
                   {
