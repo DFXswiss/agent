@@ -8,10 +8,16 @@
     ["ended_by", "uuid"],
     ["ended_at", "timestamp with time zone"]
   ],
+  "indexes": [
+    "(org_id, set_at DESC, id DESC) WHERE (ended_at IS NOT NULL)"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)"
+    ],
+    "indexes": [
+      "the ended managers of an organization in the order of the list (migration 20261227134100_merge_list_ended)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261218190121_merge_managers)"

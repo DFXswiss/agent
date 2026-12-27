@@ -108,7 +108,7 @@ On 2026-12-26 #2802 (ML-18, the device a placed work VM runs on) added the modul
 On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agent_runner/install/` (#2774, neither names an item) were added and the figures counted again from the summary and the module table, with what no count above included: 602 items, 1016 module lines, of which 513 name no item.
 They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
 On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
-On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and counted the module table again, with module lines no count above included: 1041 module lines, of which 528 name no item.
+On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and #3209 counted the module table again, with module lines no count above included: 1041 module lines, of which 528 name no item.
 On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
@@ -5248,6 +5248,8 @@ covers that.
   - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
+- Module: `src/agent_runner/central/imagerun.py`
+  - Items: none - the central executor's pass of the images of the VMs (ML-05 part 2 step 2): it hands the stores the hub names to the archive channel, reports `stored` and `refused` (again after the hub's `Retry-After`) and keeps the images the hub names; nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
 - Module: `src/agent_runner/central/operations.py`
@@ -6060,7 +6062,7 @@ covers that.
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`
-  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`)
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4); a bound continuation of an early stop is settled by the guest's acceptance, or by its refusal only when that names the attempt bound with it, an identity match and no decision (#2335, `credentials.acting.prompt_refused`); a prompt the guest accepted before is reported `delivered`, a fact
 - Module: `src/agent_runner/notices/hints.py`
   - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/notices/tasks.py`
@@ -6786,6 +6788,8 @@ covers that.
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
   - Items: VM-30, VM-40
+- Module: `src/agent_runner/vm/golden_chroot.py`
+  - Items: none - carries out the golden's own steps in a chroot of a build VM, in a fixed order, for a build the hub places (ML-05); called by nothing yet
 - Module: `src/agent_runner/vm/golden_cleanup.py`
   - Items: VM-36
 - Module: `src/agent_runner/vm/golden_switch.py`
@@ -6877,7 +6881,7 @@ covers that.
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
 - Module: `src/agent_runner/workvm/placed_source.py`
-  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM and ends the VM when the hub says that the placement ended; the idle time is the hub's figure (WV-15)
+  - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
   - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
 - Module: `src/agent_runner/workvm/proof.py`

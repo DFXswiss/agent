@@ -14,7 +14,7 @@ import ssl
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from email.message import Message
 from http.server import BaseHTTPRequestHandler
@@ -403,6 +403,48 @@ def test_a_new_opening_waits_for_a_last_part_being_committed(
     reopening.join(5)
     assert rig.final.read_bytes() == rig.data
     assert list(rig.served._uploads(kind)) == [(BUILD, 1)]  # the new opening's upload
+
+
+@pytest.mark.parametrize("kind", [archive.IMAGE, archive.VM_IMAGE])
+def test_an_attempt_replaced_during_its_opening_never_takes_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The hub replaces the attempt after the opening's first check and before it takes the build's partial file: the
+    opening is `not_placed` and neither cuts nor holds that file, so the next update unlinks no file of the new attempt
+    (Review 1 of #3292)."""
+    if kind == archive.VM_IMAGE:
+        served, folder = channel(tmp_path), tmp_path / "images"
+        body = envelope()[0]
+
+        def replace_attempt() -> None:
+            served.update_stores([store(placements=2)])
+
+        def open_it() -> object:
+            return opened(served, body)
+    else:
+        folder = tmp_path / "builds"
+        folder.mkdir()
+        served = build_channel(folder, order("upload"))
+        body = build_envelope()[0]
+
+        def replace_attempt() -> None:
+            served.update([order("upload", placement=2)])
+
+        def open_it() -> object:
+            return served.open_image(BUILD, DEVICE, 1, body, build_sig(kind=archive.IMAGE, body=body))
+
+    bounds = served._bounds
+
+    def replaced_meanwhile(found_kind: str, found: Mapping[str, Any]) -> tuple[int, object, object]:
+        found_bounds = bounds(found_kind, found)
+        replace_attempt()
+        return found_bounds
+
+    monkeypatch.setattr(served, "_bounds", replaced_meanwhile)
+    with pytest.raises(builds.Refused, match=archive.NOT_PLACED):
+        open_it()
+    assert served._uploads(kind) == {}
+    assert list(folder.iterdir()) == []
 
 
 def test_a_failure_of_the_metadata_is_no_missing_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

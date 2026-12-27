@@ -364,6 +364,11 @@ def test_the_totals_of_a_category() -> None:
         ("f", "no-figure"),
         ("g", "unverifiable"),
     ]
+    # what no client counts itself: how many it holds, how many ask the caller, how many are left out and why
+    assert (found["total"], found["asking"]) == (7, 0)
+    assert found["left_out"] == {"unverifiable": 1, "unmeasured": 1, "unreadable": 1, "no-figure": 1}
+    asking = summary.totals([replace(item, asks=item.key in "ad") for item in workspace], NOW)
+    assert (asking["total"], asking["asking"]) == (7, 2)
     view = summary.totals([found for found in _rows() if found.category == VIEW], NOW)
     assert view["headline"]["free_percent"] == 80.0
     assert view["headline"]["accounts"] == 1

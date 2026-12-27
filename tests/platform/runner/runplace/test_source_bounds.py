@@ -364,14 +364,71 @@ def test_a_run_stopped_after_its_attempt_cancels_it_with_its_reason(reason: str,
     assert logs == ["runner.runplace cancel_failed error=HubTransportError"]
 
 
-def test_a_duplicate_start_never_runs_twice() -> None:
+@pytest.mark.parametrize(
+    ("state", "message"), [("accepted", source.CARRIED), ("lost", source.STARTED), ("cancelled", source.STARTED)]
+)
+def test_a_duplicate_start_never_runs_twice_and_says_what_became_of_the_other(state: str, message: str) -> None:
     """The attempt belongs to the other start's ticket, so only the ticket of this one ends."""
-    hub = Hub([placed("accepted", duplicate=True)])
+    hub = Hub([placed(state, duplicate=True)])
     made, _logs = make(hub)
     with pytest.raises(OperationFailed) as failed:
         go(made, Path("unused"))
-    assert (failed.value.code, "does not run twice" in str(failed.value.message)) == ("upstream_error", True)
+    assert (failed.value.code, failed.value.retryable, failed.value.message) == ("upstream_error", False, message)
     assert hub.actions() == ["poll", "close"]
+
+
+@pytest.mark.parametrize("goes_on", [True, False])
+def test_a_daemon_that_stops_leaves_the_attempt_alone_only_where_the_ticket_is_kept(goes_on: bool) -> None:
+    """PR 3021: the next daemon asks with the same ticket and finds the attempt; without it nobody follows the run."""
+    hub = Hub([placed("running")])
+    made, _logs = make(hub)
+    made.sleep = lambda _seconds: asyncio.sleep(0)
+
+    async def main() -> None:
+        run = made.run("run-1", ORDER, Path("unused"), stopped=lambda: None, ticket="a" * 16, goes_on=goes_on)
+        task = asyncio.ensure_future(run)
+        while len(hub.sent) < 3:
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(main())
+    ended = [action for action in hub.actions() if action != "poll"]
+    assert ended == ([] if goes_on else ["cancel:operation_ended", "close"])
+    assert {body["ticket"] for path, body in hub.sent if path == source.WORK_START} == {"a" * 16}
+
+
+def test_a_wait_during_a_rollout_does_not_count_for_the_queue() -> None:
+    """PR 3021: the hub says that a rollout holds the device closed; the queue's bound counts from its end."""
+    waits = {"state": "unplaced", "reason": "ineligible"}
+    hub = Hub([{**waits, "rollout": True}] * 50 + [waits, placed("lost")])
+    made, _logs = make(hub, queue_seconds=10.0)
+    assert go(made, Path("unused"))["reason"] == "vm_lost"
+    made, _logs = make(Hub([waits]), queue_seconds=10.0)
+    with pytest.raises(OperationFailed) as failed:
+        go(made, Path("unused"))
+    assert failed.value.code == "timeout"
+
+
+def test_a_workspace_that_is_gone_ends_the_attempt_before_its_start(tmp_path: Path) -> None:
+    """A run taken up after a restart whose workspace could not be kept, while the attempt still waits for it."""
+    hub = Hub([placed("accepted")])
+    made, _logs = make(hub, connect=streams(End([])))  # the target joins: it waits for the workspace
+    with pytest.raises(OperationFailed) as failed:
+        go(made, tmp_path / "gone.tar")
+    assert (failed.value.code, failed.value.retryable, failed.value.message) == ("upstream_error", True, source.GONE)
+    assert hub.actions()[-2:] == ["cancel:operation_ended", "close"]
+
+
+def test_a_target_that_holds_the_workspace_already_is_never_cancelled_because_it_is_gone_here(tmp_path: Path) -> None:
+    """Between the target's `S` and its `started` the hub still says `accepted`: the target does not join the stream
+    any more, and a cancel would end a run that is about to start."""
+    hub = Hub([placed("accepted"), placed("accepted"), placed("running"), placed("lost")])
+    made, logs = make(hub)
+    assert go(made, tmp_path / "gone.tar")["reason"] == "vm_lost"
+    assert hub.actions() == ["poll"] * 4
+    assert sum("workspace_gone" in line for line in logs) == 2
 
 
 def test_a_target_without_verified_keys_gets_no_order_and_the_hub_decides_the_end(tmp_path: Path) -> None:
