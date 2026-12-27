@@ -491,7 +491,8 @@ def write_checked(
     named = set(changes)
     trees.lock_fields(connection, changes, place)
     # a move in the rank writes a key of the task (`task_rank_unique`): its row `FOR UPDATE` from the start, after the
-    # audit lock and without waiting (`taskstate.KEY_ROWS`; held by another transaction: `409 conflict`, `rank`), never
+    # audit lock and without waiting (`taskstate.KEY_ROWS`; held by another transaction: `409 conflict`, `rank`, which
+    # the web client sends again by itself, at most twice: `withRankResend` of `web/src/core/work/dnd.ts`), never
     # a writer's lock that the update would upgrade while holding it
     key = trees.RANK_FIELD in named
     with ranks.concurrent() if key else nullcontext():

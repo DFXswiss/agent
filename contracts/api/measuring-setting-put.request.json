@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/measuring-setting-put.request.json",
+  "title": "PUT /v1/orgs/{org}/measuring-setting request",
+  "description": "body of PUT /v1/orgs/{org}/measuring-setting (03-api.md section 4.22, ADR-2852): the task of the organization the VMs of its measuring runs belong to and are billed to, and the percentage of every device's VM memory they leave free for other work",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "free_percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90
+    }
+  },
+  "required": [
+    "task_id",
+    "free_percent"
+  ],
+  "additionalProperties": false
+}

@@ -503,6 +503,7 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
   Before each pass, `coordinator.sweep` switches the mode on for the responsible task of every open pull request in a listed, coordinated core repository (`agent_hub.coordinator.enrol`; `hub.core_pull.responsible_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
   The record names the way `hub` and the task's owner as its chooser, and the audit row `task.mode_on` has the hub as its actor.
   A task whose mode a person switched off stays off, and so does a task with the mode `monitor` or a pull request that waits for a person by its label `waits-for:<login>`.
+  The task of a running review of a release takes no working mode at all ([pull request records](../pull-request-records.md), "How a release is recorded").
   A device reads the way `inherited` for it, because an older device does not know the value `hub`.
 - **Quick checks before Review 1.**
   The first job of a head is `quick_checks`: lint, format and types with `test.run` on exactly the head, in DFXswiss/agent also `tests/platform/test_ci_plan.py` (`light.QUICK_TESTS`).
@@ -554,6 +555,25 @@ When that session stopped before its first push, no job came, and the early-stop
   This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
 - **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request held by its label `waits-for:<login>`, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`) - unless that conflict was ordered on this head before (addendum "The hub leads every pull request").
 - None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
+
+## Addendum 2026-12-26: Work for another pull request holds no job
+
+The owner's order of 2026-12-26: only work that can still change a head holds back its review, work for another pull request of the task never does.
+On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 waited `work_running` behind test runs of two other pull requests of their task, because the store asked for any operation of the task.
+
+- While the hub leads, an operation and a running subagent count for one pull request alone (`store.work_on`): for the first job, for the end of the quick checks, for a review beside a running one and for a review run that ended without a result.
+- The parameters of an operation are sealed for the hub and a `test.run` names neither repository, branch nor commit in the clear.
+  So it belongs to the pull request its session worked on last when it started: the one whose head the session wrote (`created`, `adopted`, `pushed`, `rebased` or `resolved_conflicts` of `hub.core_pull_task`), or whose job the hub delivered to it, whichever is newer (`store.Touches`).
+  A subagent with the profile `review` that did neither works on the job that was the task's newest turn to a pull request when it was created.
+- Any other subagent that did neither holds no pull request, and neither do its operations but a push that runs: only its first push makes a head, and from then on it holds that one.
+  On that day a development subagent for the follow-up of a merged pull request kept DFXswiss/agent#2666 and #2757 on `review_running`, although no review of them ran.
+- Work the hub can tie to no pull request holds each one of the task as before, at most `FIX_WAIT`.
+  A push that runs is such work until it ended, because its parameters do not say which pull request it writes.
+- Only a review counts as a running review (`Work.busy_since`): a helper that writes the head holds the quick checks (`Work.helping`), but no review.
+- A review run that ended without a result is judged by the state changes on its own pull request (`Work.quiet_since`): those of its subagents, and those of the main session while it works on that pull request.
+- While the record decides, every review job names the profile `review`, also a Review 2 outside the central policy, so the hub knows each review.
+  Without the record such a Review 2 posts its own comment and has no profile: a subagent created right after its job, which wrote no head, counts as the review.
+- One case stays: a session that pushed one pull request and then tests uncommitted work of another one holds the first until it pushes the other, gets a job of it or `FIX_WAIT` passed.
 
 ## Addendum 2026-12-24: An early stop no job continues
 

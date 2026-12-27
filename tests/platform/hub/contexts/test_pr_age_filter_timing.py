@@ -2,7 +2,7 @@
 contracts/changes/PULLS-AGE-FILTER.md): `GET /v1/workgroups/{wg}/pr-links?state=open&age=<age>` - alone and with
 `person` - as the one page "Pull Requests" reads it while an age is chosen: its first page with every figure, every
 further page, and the first page of one row the filter at the top reads for its numbers per person; and
-`?state=obligation&age=<age>` beside it.
+`?state=obligation&age=<age>` beside it, both with `person` as well: the page starts with the reader and `24h`.
 
 The volume is the one of `test_pr_stale_people_timing` (620 open links of which 400 are older than 24 hours, over 1000
 tasks of several persons and agents, beside 6000 links that ended), and every link whose tag has the form of the
@@ -122,13 +122,19 @@ def test_the_links_of_one_age_answer_within_100_ms(
     numbers: list[float] = []
     pages: list[float] = []
     owed: list[float] = []
+    # a person with an age, for the person of the reader the page's default
+    mine_numbers: list[float] = []
+    mine_owed: list[float] = []
     for choice in age.AGES:
         for _ in range(RUNS):
             first.append(read({"state": "open", "age": choice})[1])
             numbers.append(read({"state": "open", "age": choice, "limit": "1"})[1])
             owed.append(read({"state": "obligation", "age": choice})[1])
         for person in persons:
-            mine.append(read({"state": "open", "age": choice, "person": person})[1])
+            both = {"age": choice, "person": person}
+            mine.append(read({"state": "open", **both})[1])
+            mine_numbers.append(read({"state": "open", "limit": "1", **both})[1])
+            mine_owed.append(read({"state": "obligation", **both})[1])
         cursor: str | None = None
         while True:
             params = {"state": "open", "age": choice, "limit": str(LIMIT), **({"cursor": cursor} if cursor else {})}
@@ -143,9 +149,18 @@ def test_the_links_of_one_age_answer_within_100_ms(
         f"{ROUTE}?state=open&age: {len(first)} first pages, slowest {max(first):.1f} ms; with person {len(mine)},"
         f" slowest {max(mine):.1f} ms; figures {len(numbers)}, slowest {max(numbers):.1f} ms; {len(pages)} pages of"
         f" {LIMIT}, slowest {max(pages):.1f} ms; obligations {len(owed)}, slowest {max(owed):.1f} ms;"
-        f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
-        f" ({longest.shape.text!r})"
+        f" with person figures {len(mine_numbers)}, slowest {max(mine_numbers):.1f} ms, obligations {len(mine_owed)},"
+        f" slowest {max(mine_owed):.1f} ms; {sum(kept.count for kept in statements)} statements,"
+        f" the longest {longest.largest * 1000:.1f} ms ({longest.shape.text!r})"
     )
-    for name, took in (("first", first), ("person", mine), ("figures", numbers), ("pages", pages), ("owed", owed)):
+    for name, took in (
+        ("first", first),
+        ("person", mine),
+        ("figures", numbers),
+        ("pages", pages),
+        ("owed", owed),
+        ("figures of a person", mine_numbers),
+        ("owed of a person", mine_owed),
+    ):
         assert max(took) <= BOUND_MS, f"a read ({name}) took {max(took):.1f} ms ({sorted(took)})"
     assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"

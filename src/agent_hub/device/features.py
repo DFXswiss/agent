@@ -153,6 +153,10 @@ primary record and logs that one in, as before.
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
 every hint as before.
+
+`loki.pending` (ADR-1191, ADR-775): the runner takes the answer `pending` of `POST /v1/device/loki/query` and asks again
+(`LOKI_PENDING`); the hub answers it only to such a device, and the request of a device without it waits for the log
+store as before.
 """
 
 from __future__ import annotations
@@ -310,6 +314,11 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
+LOKI_PENDING = "loki.pending"
+"""The runner takes `{outcome: "pending"}` as the answer of `POST /v1/device/loki/query` and asks again with the same
+body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
+(`agent_hub.loki.pending`). An older runner ends the operation at that answer, so its request waits for the log
+store."""
 MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -369,7 +378,12 @@ tokens once were under 48; 60 leaves room for four, at most 1,979 bytes of heade
 sorted tokens of a fully configured central executor and a hub of 48 the last eight, `task.model` beside the seven of
 before (`tests/platform/hub/device/test_features.py` names them). The booking a Mac's runtime item names needs no token:
 the item says itself that the runner metered it towards `billing.api >= 4` (`names_booking`,
-contracts/changes/MAC-BOOKING-RUNTIME.md)."""
+contracts/changes/MAC-BOOKING-RUNTIME.md).
+
+Since `loki.pending` (ADR-1191, contracts/changes/LOKI-PENDING.md) `agent_runner.sync.ws.FEATURES` holds 41, so the
+largest valid announcement is 57 tokens and 60 still leaves room for three. The token sorts early and stays; a hub of 56
+cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a fully configured central executor every
+hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

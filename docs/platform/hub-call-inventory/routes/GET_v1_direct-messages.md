@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/direct-messages` | browser | plain | not measured |
+| GET | `/v1/direct-messages` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |

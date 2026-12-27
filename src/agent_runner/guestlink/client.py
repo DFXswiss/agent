@@ -37,7 +37,8 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `profile(request)` | `POST /v1/profile` (a py-spy profile of the control or API process, 05-runner.md section 5.6) |
 
 The tar answers go chunk by chunk to an awaitable `write`: the caller writes them outside the event loop's thread
-(`bulkio.FileSink`, HOT-49), never with a blocking call in it.
+(`bulkio.FileSink`, HOT-49), never with a blocking call in it. A streamed body goes out piece by piece in the turns
+all transfers share (`bulkio.in_turn`), so no number of transfers holds up the calls of the sessions.
 
 A client is made per call (`async with await env.client(vm) as client:`); every client of one socket uses the
 socket's shared transport (`httpshare.guest_transport`, HOT-63), so a call builds no TLS context and no connection
@@ -61,8 +62,9 @@ from typing import Any
 import httpx
 
 from agent_guest import profiler
+from agent_runner.bulkio import in_turn
 from agent_runner.guestlink.errors import GuestProtocolError, GuestRefused, GuestUnauthorized, GuestUnreachable
-from agent_runner.httpshare import guest_transport
+from agent_runner.httpshare import AsyncClient, guest_transport
 
 DEFAULT_TIMEOUT_S = 10.0
 # Long poll: the guest waits at most 25 s (03-api.md section 7.1); the read limit adds a margin for the answer.
@@ -223,7 +225,7 @@ class GuestClient:
         self.socket_path = socket_path
         # The socket's shared transport (HOT-63, `httpshare`): a client per call builds no TLS context and no
         # connection pool. No environment: no proxy transport (with a TLS context of its own) for a Unix socket.
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=transport if transport is not None else guest_transport(socket_path),
             base_url=BASE_URL,
             headers={"Authorization": f"Bearer {token}"},
@@ -374,7 +376,7 @@ class GuestClient:
                 "replace": "true" if replace else "false",
                 **({"changes": "true"} if changes else {}),
             },
-            content=data,
+            content=data if isinstance(data, bytes) else in_turn(data),
             headers=headers,
             timeout=FILES_TIMEOUT_S,
         )
@@ -469,7 +471,9 @@ class GuestClient:
         headers = {"Content-Type": "application/x-tar", "Content-Length": str(size)}
         if folder_key is not None:
             headers[FOLDER_KEY_HEADER] = folder_key
-        return await self._json("context_stage", "POST", path, content=data, headers=headers, timeout=CONTEXT_TIMEOUT_S)
+        return await self._json(
+            "context_stage", "POST", path, content=in_turn(data), headers=headers, timeout=CONTEXT_TIMEOUT_S
+        )
 
     async def journal(
         self, after: int, *, limit: int = DEFAULT_JOURNAL_LIMIT, wait: int = JOURNAL_WAIT_MAX_S

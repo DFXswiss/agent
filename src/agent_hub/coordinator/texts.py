@@ -263,7 +263,8 @@ HAND_BACK_OUTSIDE_HUB = (
     " Request no github.merge there: the hub may ask its merge executor for the merge itself, but only while that"
     " executor runs, only into a base the trusted .github/pr-guard.json lists in auto_merge.bases (develop where it"
     " lists none or the repository has no such file), never into a release base - a base main, master or staging"
-    " always stays with a person -, and only for a head the auto-merge rules let it merge without a person; a"
+    " always stays with a person -, only for a pull request a task of an admin of the organization created, and only"
+    " for a head the auto-merge rules let it merge without a person; a"
     " repository with a trusted .github/pr-guard.json waits for its guard's status. In a repository without that file"
     " the review records stand in for the guard, so the hub merges there into develop; a file that exists but cannot"
     " be read or judged holds the head for a person. Unless"
@@ -764,12 +765,13 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
             )
     # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
     # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
-    # policy keeps the job before it; the base's model where the pull request's task cannot start the preferred one
+    # policy keeps the job before it while its subagent posts a comment of its own; the base's model where the pull
+    # request's task cannot start the preferred one
     # (`Order.review2`, ADR-1882 second amendment of 2026-12-23)
     model = (order.review2 or review2_model(repo, order.base)) if run == 2 else None
     if model is not None:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
-    elif run == 1:
+    elif run == 1 or order.records:  # a record needs no write at GitHub, and the profile tells the hub the review
         chosen = f'an explicit model_id, the profile "{REVIEW2_PROFILE}"'
     else:
         chosen = "an explicit model_id"

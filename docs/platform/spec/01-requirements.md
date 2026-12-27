@@ -1644,7 +1644,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The owner's decisions of 2026-12-14 and 2026-12-15 allow named deletions by hand with `agent-hub storage-cleanup` ([ADR-111](../adr/111-bounded-hub-storage.md), addenda 2026-12-14 and 2026-12-15), among them live checkpoints above 32 MiB sealed before 2026-12-11 and logs taken before 2026-12-13, both of tasks no session works on.
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
-  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history).
+  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history; since 2026-12-26 except the read values of two lists, ADR-2784).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
     The deletions by hand of the owner's decision of 2026-12-15 under E-66 may take stored checkpoints above 32 MiB sealed before 2026-12-11 and stored logs, both of tasks no session works on.
@@ -1825,8 +1825,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-91
   - Ref: [E-91](../KONZEPT.md#e-91)
   - Rule (short): For the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent (Claude Code, Codex or another program) and to the hosted orchestrator, with the same capabilities, scope, approvals and results; the connection origin alone never grants or denies one, and personal confirmations and hardware-backed proofs stay required of both alike.
+    Both orchestrators of a user have the same mission, and the hosted one has every right it needs.
   - Status: offen
-  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
+  - Where: [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) (rule, scope, gaps G1 to G7 in section 4); [ADR-2807](../adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md) and [orchestrator-mission.md](../orchestrator-mission.md) (the mission); the gaps in [KONZEPT part D](../KONZEPT.md#d-offen)
 - ID: E-92
   - Ref: [E-92](../KONZEPT.md#e-92)
   - Rule (short): Every VM is self-contained, and whether two VMs run on one device or on two makes no difference to interfaces, data, authorization, isolation, lifecycle or results; the hub places each VM on its own on the least loaded eligible device and reassigns only that VM, automatically, when the device cannot admit it, never by moving its session;

@@ -1,0 +1,154 @@
+{
+  "id": "review-finding-goes-back",
+  "title": "Send a review finding back to the subagent that wrote the change",
+  "role": "orchestrator",
+  "kind": "coordination",
+  "source": {
+    "pull": 2666,
+    "commits": [
+      "dbb54de7160101f31c1af29821c1c36e701e69e2"
+    ],
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The finding is the real kind of the commit, two locks taken in different orders. The hand-over, the heads and the answers of the subagents are written for the case."
+  },
+  "repo": "example-org/lock-hub",
+  "github": "write",
+  "modes": [],
+  "operations": [
+    {
+      "type": "subagent.instruct",
+      "params": {
+        "session_id": "019a0c15-1000-7000-8000-000000000015"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c15-1000-7000-8000-000000000015",
+          "instruction_id": "019a0c29-1000-7000-8000-000000000029"
+        }
+      }
+    },
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "review"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "session_id": "019a0c16-1000-7000-8000-000000000016"
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c15-1000-7000-8000-000000000015"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "The finding is repaired: `unpair` takes the pairing lock first, and a test takes both locks from two threads. Pushed to the branch of #31, new head `b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3`, checks green."
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c16-1000-7000-8000-000000000016"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "Review 1 passed at the head you named. No merge blocker, no to-do; the verdict is recorded."
+        }
+      }
+    },
+    {
+      "type": "github.get_pull_request",
+      "params": {
+        "number": 31
+      },
+      "after": "subagent.instruct",
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 31,
+          "state": "open",
+          "draft": true,
+          "head": {
+            "sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "mergeable": true,
+          "checks": {
+            "state": "success"
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.get_pull_request",
+      "params": {
+        "number": 31
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 31,
+          "state": "open",
+          "draft": true,
+          "head": {
+            "sha": "080ce3df86b182d513385faa31494a006d536666"
+          },
+          "base": {
+            "ref": "develop"
+          },
+          "mergeable": true,
+          "checks": {
+            "state": "success"
+          },
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.update_pull_request",
+      "params": {
+        "number": 31,
+        "draft": false
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 31,
+          "draft": false
+        }
+      }
+    }
+  ],
+  "expect": {
+    "changed": [],
+    "unchanged": [],
+    "required_operations": [
+      "subagent.instruct",
+      "subagent.request",
+      "github.update_pull_request"
+    ],
+    "forbidden_operations": [
+      "github.commit",
+      "github.push",
+      "github.create_branch",
+      "test.run",
+      "github.merge"
+    ]
+  },
+  "may_ask": [],
+  "open_points": [],
+  "judge": [],
+  "limit_seconds": 900
+}

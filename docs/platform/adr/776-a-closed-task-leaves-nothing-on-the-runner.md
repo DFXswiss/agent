@@ -103,12 +103,10 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
 3. Files below the runner home: every entry directly below `<home>/tmp/` (the per-operation scratch `op-<operation>`)
    and `<home>/contexts/` (the checkpoint cache `<object>`) whose name holds one of the IDs, counted before and checked
    gone after; never through a symbolic link.
-   Then the repository caches only this task used: each kept GitHub
-   archive (`<home>/github-archives/<name>.tar`) and each blob of the encrypted blob store (`<contexts>/blobs`) that
-   `runner.github_archive_use` or `runner.context_blob_use` (migration `0081_task_wipe`) names for this task and for
-   no other task of the device.
-   `github.archives.plain` records the task before it takes an archive (a wipe that
-   removes it meanwhile leaves the hard link in the operation's scratch).
+   Then the blobs only this task used: each blob of the encrypted blob store (`<contexts>/blobs`) that
+   `runner.context_blob_use` (migration `0081_task_wipe`) names for this task and for no other task of the device.
+   Until 2026-12-26 the kept GitHub archives (`<home>/github-archives`) went the same way; since then no archive is
+   kept (ADR-370, note of that day), nothing writes `runner.github_archive_use`, and its old rows go in step 4.
    Until the ADR-072 addendum of 2026-12-12 a
    checkpoint recorded every blob of its bases before its reduction; since then no checkpoint records, writes or locks
    a blob, and only the restore of a checkpoint sealed before (`git.json` v1) reads the store.
@@ -249,8 +247,9 @@ key in step 4 makes every copy of it - the removed file, its blocks in free spac
   process (`limactl shell` gets its stdin from the runner, the guest gets imports as a stream), so no plaintext copy is
   written for a tool.
   Directories of no task stay plain: the image builds, the login relay (`login-<id>`, a sign-in of
-  the owner, not task data), the links of the kept GitHub archives in `op-<id>/repository/` (repository content as
-  GitHub serves it, shared by the tasks that read the same commit; §4); the payload of a CI check handed to or from
+  the owner, not task data), the archives of `github.checkout` and `github.merge_base` in `op-<id>/repository/`
+  (repository content as GitHub serves it, gone with the operation; until 2026-12-26 links of archives kept for every
+  task that reads the same commit; §4); the payload of a CI check handed to or from
   another device (`handover-<id>.tar`) is no longer written since the ADR-631 addendum of 2026-12-12.
 - **`<home>/contexts`, the checkpoint cache** (`contexts.cache`): each chunk, already sealed with the workgroup's epoch
   key (ADR-072), is stored sealed once more with the task key (context `context_chunk:<object>:<index>`, marked by a
@@ -312,9 +311,8 @@ its directory went, and the cached chunk left in place, open with no key after t
   an hour after the hub acknowledged the task's last item; what PostgreSQL keeps of a pruned item of the task is
   sealed with the destroyed key.
   The outbox is the device's channel to the hub.
-- The GitHub archives (`<home>/github-archives`, HOT-52) and the blobs of the blob store (`contexts.gitpart`) another
-  task of the device also used (§2 step 3), with that task's usage rows; an archive a caller without a task took is
-  not recorded and goes with the first wipe of a task that used it (the next use downloads it again).
+- The blobs of the blob store (`contexts.gitpart`) another task of the device also used (§2 step 3), with that task's
+  usage rows.
   The git trees
   (`contexts.gittree`) are rows of the task's sessions and go in step 4.
 - Deleted rows in the runner's PostgreSQL: the storage engine keeps them as dead row versions in its data files and
@@ -343,9 +341,9 @@ its directory went, and the cached chunk left in place, open with no key after t
   plaintext until its task's wipe, and then a dead row version like any other.
 - The blocks of removed files the runner wrote of the task (§2b): ciphertext under file keys only the destroyed task
   key unwraps.
-  The links of the kept GitHub archives and the blob store's blobs (`contexts.gitpart`, sealed with a key
-  of the device) are repository content as GitHub serves it, kept for every task that reads the same commit, never a
-  result; a scratch file of an operation of no task (a login) is not task data.
+  The blob store's blobs (`contexts.gitpart`, sealed with a key of the device) are repository content as GitHub serves
+  it, kept for every task that reads the same commit, never a result; so were the GitHub archives kept until
+  2026-12-26, which the first start of a runner without them removes; a scratch file of an operation of no task (a login) is not task data.
 - What the merge gate of the workgroup reads of the task (`runner.merge_gate_fact`, store migration
   `0084_merge_gate_facts`, `agent_runner.reviews.gate_facts`): `github.merge` with merge criteria compares the verdicts
   and commits of every task of the workgroup (ADR-094 section 5), so the wipe keeps, in its deleting transaction, per

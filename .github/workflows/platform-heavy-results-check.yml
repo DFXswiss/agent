@@ -7,16 +7,14 @@
 #
 # The result is the commit status `heavy results check` on that head, which no ruleset requires. The status belongs to
 # the commit, so a newer head has none and needs a new start. The limit holds at the moment of judging
-# (ADR-2559 point 10). A green status names the time until which it holds; the first run of the release gate
-# (platform-release-gate.yml) after that time ends it, and the gate never sets one green. Until that run it stands, so
-# whoever reads it compares the time with the clock (ADR-2559 point 14). The run posts `pending` before it judges, so
-# one that is killed or breaks leaves that, never the green status of an earlier run.
+# (ADR-2559 point 10). A green status names no time and nothing ends it, so whoever needs it later starts the check
+# again (ADR-2559 point 14). The run posts `pending` before it judges, so one that is killed or breaks leaves that,
+# never the green status of an earlier run.
 #
 # The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
 # can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch
-# whose file lacks the first step, and post `heavy results check` with the source GitHub Actions. The gate
-# ends a green status by the time in its description, so one with a forged time far ahead is never ended. That opens
-# nothing, since no merge waits for this status (ADR-2559 point 20).
+# whose file lacks the first step, and post `heavy results check` with the source GitHub Actions. That opens nothing,
+# since no merge waits for this status (ADR-2559 point 20).
 #
 # The script comes from the commit of this workflow file and reads the head as data: nothing of the head runs. For
 # staging -> main the release gate makes the same check by itself.

@@ -41,6 +41,24 @@ def _platform(ops: Ops, *devices: str) -> None:
     )
 
 
+def _executors(monkeypatch: pytest.MonkeyPatch, *devices: str) -> None:
+    """`devices` are the valid central executors, the one read the section asks (`central.executor_facts`); they
+    announce no function and hold no central secret."""
+    facts = {
+        UUID(device): central.Executor(
+            device=UUID(device),
+            seq=1,
+            sig=b"",
+            features=frozenset(),
+            current=True,
+            heartbeat=None,
+            kinds=frozenset(),
+        )
+        for device in devices
+    }
+    monkeypatch.setattr(central, "executor_facts", lambda _connection, _root: facts)
+
+
 def _section(ops: Ops, device: str, now: datetime) -> dict[str, Any]:
     """The section `central` of the device's desired state at `now`."""
     with ops.hub.pool.connection() as connection:
@@ -64,7 +82,7 @@ def test_the_desired_state_lists_routed_operations(ops: Ops, monkeypatch: pytest
     operation, executor, device = body["operation_id"], ops.scene.other_device.id, ops.device.id
     # the scene's org devices stand in for a platform device and a central executor
     _platform(ops, executor, device)
-    monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: str(found) == executor)
+    _executors(monkeypatch, executor)
     now = ops.hub.clock()
     taken = _section(ops, executor, now)
     assert (taken["executor"], taken["routed"]) == (True, [])
@@ -101,7 +119,7 @@ def test_the_bound_of_routed_cuts_only_ended_operations(ops: Ops, monkeypatch: p
     newer = ops.request(session, "github.comment", dedupe="central-bound-2")
     assert ops.register(newer).json()["executor_id"] == ops.scene.other_device.id
     _platform(ops, ops.device.id)
-    monkeypatch.setattr(central, "is_executor", lambda _connection, _found, _root: False)
+    _executors(monkeypatch)
     now = ops.hub.clock()
     both = _section(ops, ops.device.id, now)["routed"]
     assert [(item["operation_id"], item["state"]) for item in both] == [
@@ -111,6 +129,29 @@ def test_the_bound_of_routed_cuts_only_ended_operations(ops: Ops, monkeypatch: p
     monkeypatch.setattr(device_state, "PAGE", 1)
     [kept] = _section(ops, ops.device.id, now)["routed"]
     assert (kept["operation_id"], kept["state"]) == (newer["operation_id"], "accepted")
+
+
+@pytest.mark.usefixtures("routed")
+def test_of_too_many_ended_operations_those_that_ended_first_are_listed(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ended half of `routed` is cut by the end, the order of its index (`device_state.ROUTED`), and listed by the
+    decision: of three ended operations the two that ended first, the older decision first."""
+    _task, session = ops.session()
+    decided = [ops.request(session, "github.comment", dedupe=f"central-ended-{number}") for number in range(3)]
+    for body in decided:
+        ops.hub.clock.advance(1)
+        assert ops.register(body).json()["executor_id"] == ops.scene.other_device.id
+    first, second, third = (str(body["operation_id"]) for body in decided)
+    for operation in (third, second, first):
+        ops.hub.clock.advance(1)
+        ops.step(operation, "expired", error_code="timeout")
+    _platform(ops, ops.device.id)
+    _executors(monkeypatch)
+    now = ops.hub.clock()
+    assert [item["operation_id"] for item in _section(ops, ops.device.id, now)["routed"]] == [first, second, third]
+    monkeypatch.setattr(device_state, "PAGE", 2)
+    assert [item["operation_id"] for item in _section(ops, ops.device.id, now)["routed"]] == [second, third]
 
 
 def test_a_routed_operation_names_its_executor(

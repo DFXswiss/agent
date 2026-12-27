@@ -459,6 +459,8 @@ def test_task_show_names_the_agent_state_and_the_last_change(tool: Tool, hub: Hu
     assert (asked["agent_state"], asked["next_action"]) == ("question", "answer")
     assert show(record("blocked", "session_failed"))["agent_state"] == "failed"
     assert show(record("done", "idle"))["agent_state"] == "result"
+    lacking = show(record("done", "pull_checks_red"))
+    assert (lacking["agent_state"], lacking["agent_reason"]) == ("pull", "pull_checks_red")
     assert show(record("done", "unstarted"))["next_action"] is None
     # no usable record: another task's, one of an older hub without the field, none at all
     assert show(record("working", "working", uuid7()))["agent_state"] is None

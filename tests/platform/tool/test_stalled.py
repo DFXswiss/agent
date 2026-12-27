@@ -131,23 +131,24 @@ def test_an_idle_task_that_announced_its_next_step_is_stalled(tool: Tool, hub: H
     board.task("Done: the pull request is merged.")
     board.task(None)
     merge = board.task("Sobald die Checks grün sind, poste ich den Review.", situation="merge")
+    pull = board.task("I'll post the review once the checks finish.", situation="pull")
     board.task("I'll continue once you answered.", situation="answer")
     found = board.stalled()
     marked = _stalled(found)
-    assert set(marked) == {waiting, merge}
+    assert set(marked) == {waiting, merge, pull}
     assert marked[waiting] == {
         "reason": "announced",
         "said": "I'll continue once the checks finish.",
         "next": f"agent-platform task prompt --task {waiting} --text 'continue'",
     }
-    assert (found["stalled"], found["stalled_complete"]) == (2, True)
+    assert (found["stalled"], found["stalled_complete"]) == (3, True)
     # its own category: only the stalled tasks, in the list's order (the newest activity first)
-    assert [row["task_id"] for row in found["tasks"]] == [merge, waiting]
+    assert [row["task_id"] for row in found["tasks"]] == [pull, merge, waiting]
     # `task list --wg` names it on the row and lists the category alone
     code, listed = tool.run("task", "list", "--wg", board.wg, "--overview", "stalled")
     assert code == 0, listed
-    assert [row["task_id"] for row in listed["tasks"]] == [merge, waiting]
-    assert (listed["tasks"][1]["stalled"]["reason"], listed["stalled"]) == ("announced", 2)
+    assert [row["task_id"] for row in listed["tasks"]] == [pull, merge, waiting]
+    assert (listed["tasks"][2]["stalled"]["reason"], listed["stalled"]) == ("announced", 3)
     # a working task, or one whose main session works again, is not stalled
     hub.tasks[waiting]["task"]["state"] = "working"
     assert waiting not in _stalled(board.stalled())

@@ -35,6 +35,7 @@ from agent_runner import cli, files, lifecycle, registry, rlimits
 from agent_runner.__main__ import main
 from agent_runner.cli import Output, run_cli
 from agent_runner.errors import RunnerError
+from agent_runner.github import archives
 from agent_runner.host import Account
 from agent_runner.identity import Device, generate_keys, load_identity, write_device, write_keys
 from agent_runner.logstamp import Background
@@ -602,6 +603,18 @@ def test_the_start_names_every_left_over_setting_with_its_reason() -> None:
         ("config_ignored", {"name": "POOL_SIZE", "reason": "decided_by_hub"}),
         ("config_moved", {"name": "SESSION_IDLE_SECONDS", "reason": "decided_by_hub"}),
     ]
+
+
+def test_the_start_removes_what_an_earlier_version_kept(tmp_path: Path) -> None:
+    """KONZEPT E-96: the GitHub archives an earlier version kept go at the start; an entry that is not there is fine."""
+    home = tmp_path / "home"
+    config: Any = SimpleNamespace(home=home, log_dir=home / "log", tmp_dir=home / "tmp")
+    kept = home / archives.FORMER_DIRECTORY
+    kept.mkdir(parents=True)
+    (kept / "a.tar").write_bytes(b"plain tar")
+    for _ in range(2):
+        lifecycle.prepare_home(config)
+        assert sorted(path.name for path in home.iterdir()) == ["log", "tmp"]
 
 
 def test_run_enrolled_json(

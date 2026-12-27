@@ -5,6 +5,7 @@ Status: Accepted (2026-12-10, the owner's decision of the same day); amends [ADR
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): when every device is strained the least strained one comes first, and the gate `AGENT_HUB_CAPACITY_MOVE` this text names is removed (the moves of ADR-631 are always on).
 Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, rule E-71 as changed): the order after this point is the occupancy once the device takes the work, then the score, then the devices in turn.
 Corrected by the owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14): "A work VM still starts on its session's device" below is today's state, an open deviation, never a rule; packages ML-18 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end it.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26): no free slot, pool VM or number of waiting VMs makes a device strained.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no

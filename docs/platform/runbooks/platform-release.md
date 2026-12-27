@@ -30,8 +30,8 @@ the release pull requests `develop` -> `staging` and `staging` -> `main`, which 
 (`.github/workflows/auto-release-pr.yaml`); never open one by hand or from a session.
 
 The runner devices of an environment follow the commit its hub runs (ADR-758 section 6).
-The timer that makes a
-device do so by itself is not built yet: until it is, the devices are released with the release command of §1, which
+In production a device installs the approved release by itself when the rollout orders it (§2.4).
+In DEV and STG, and once per device to set that up, the devices are released with the release command of §1, which
 lives with the hub stack in the operator's infrastructure repository and fetches the device side,
 `scripts/release/runner_update.py`, from the release commit itself.
 It ships only the commit the environment's hub
@@ -223,12 +223,13 @@ Each phase below runs only for what the plan names.
   - Runner devices: -
 - Phase: runners
   - Hub: -
-  - Runner devices: only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, start, new hub connection, end of the drain; red: way back.
+  - Runner devices: only devices whose runner changes - the first of them alone, then the others in parallel: drain, stop the daemon and its PostgreSQL, store clone, switch, `workvm install` when its own code changed, start, new hub connection, end of the drain; red: way back.
+    Then, on a device with work VMs, the proof that a work VM starts (§2.5); red: no further device is switched
     A device whose runner does not change is not drained and not restarted
 - Phase: images
   - Hub: -
   - Runner devices: golden and work image, each only when its bundle changes since it was built; the runner serves meanwhile.
-    Then the host parts, each only when it differs: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with,
+    Then the host parts, each only when it differs, and the proof of §2.5 once more: `workvm install` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device), on a device with work VMs) when its own code (`workvm_host`, §1.1) changed since the release it last ran with and the switch did not run it already,
     and Claude Code on the host ([runner-installation.md §1](runner-installation.md#1-prerequisites)) when its version is not the golden's pin (one that is there and does not answer counts as another version) or, on a device of the legacy path (its login browser exists), when it is missing;
     a stripped host without Claude Code gets none: rule [E-62](../KONZEPT.md#e-62), a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none ([ADR-618](../adr/618-platform-release-in-minutes.md), amendment 2026-12-08)
 - Phase: cleanup
@@ -332,6 +333,7 @@ They run on the hub's host with the hub's environment, like `agent-hub migrate`,
 ```sh
 agent-hub release devices                                  # one JSON line: every runner device of the platform
 agent-hub release pause  <device_id> <commit> <request>    # close it for new sessions
+agent-hub release update <device_id> <commit> <request>    # let the closed device install the approved release
 agent-hub release runs   <device_id> <commit>              # prove that it runs this release
 agent-hub release canary <device_id> <commit> <request>    # run the release's canary task on the closed device
 agent-hub release reopen <device_id> <commit> <request>    # open it again
@@ -359,6 +361,20 @@ When the runner restarts on the release it already ran, exit 0 alone proves no r
 A runner from before these commands names no commit, so the first release that brings them proves nothing about a device before that device runs it.
 A device closed for new sessions keeps what runs on it (no drain, §2.2).
 
+`update` lets a closed device install the approved release by itself (§2.4, [ADR-1821 section 14](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#14-the-devices-install-the-approved-release)); the first call orders it, every further one answers how it stands.
+
+| Exit code | `update` |
+|---|---|
+| 0 | the device installed the release and is connected with it |
+| 1 | it refused, failed, passed a time limit (§2.4) or did not come back; the sentence says why and what runs now |
+| 2 | an argument or the hub's configuration is wrong |
+| 3 | the database is not reachable or refused the work: repeat the call |
+| 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it |
+| 75 | no result yet: repeat the call |
+| 76 | an operator closed the device: it stays as it is, go on with the next one |
+
+An update that ended is not ordered again for the same request: remove the cause, then update that device with the release command of §1 or release again.
+
 `canary` runs the one task the approving person created with the release on the named device ([ADR-1821 section 13](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#13-the-canary-task-of-a-rollout)); it needs a hub that serves.
 
 | Exit code | `canary` |
@@ -370,7 +386,7 @@ A device closed for new sessions keeps what runs on it (no drain, §2.2).
 | 70 | an unexpected error, a defect of the command: the outcome is unknown, stop the rollout and report it |
 | 75 | no result yet: repeat the call |
 
-Call it after `runs` answered 0 for the device and before the first `reopen` of the rollout: a `reopen` that is done ends a canary that has not started.
+Call it after `update` answered 0 for the device (after `runs` where the release command updated it) and before the first `reopen` of the rollout: a `reopen` that is done ends a canary that has not started.
 A canary that ended or failed is not started again; a new one needs a new release request.
 Once it is bound to the device ("The canary may start on the device now.") it ends within one hour while the hub serves.
 Before that exit 75 means that the hub has no read of the canary branch from the last 180 seconds, so the rollout sets its own limit for the wait; the command itself never reads GitHub.
@@ -410,9 +426,9 @@ the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
 call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
-(`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+(`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent|left>`):
 `workvm install --runner-account <account>` (no quota, #1855) as root with the
-daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
+daemon's settings and the command of `current` (with `--exact` the source of root's own clone, §2.4), when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
@@ -437,8 +453,12 @@ its build folders, [runner-installation.md §7](runner-installation.md#7-strip-a
 `/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
 login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with
 the pin; an architecture without a pinned build is exit 4 (`program_architecture`, `program_not_pinned`).
+A device that updates itself (§2.4) leaves that program as it is (`program=left`): it gets nothing but its own release from GitHub ([E-93](../KONZEPT.md#e-93) point 11), and the next run of the release command brings the program to the pin.
+It runs `workvm install` with every update, from the update service's own clone of the approved commit, never from the release's directory, which belongs to the runner account (`workvm_source`: that source could not be read; exit 4).
+The version of Claude Code and the checksum of the service's script come from that clone too, so nothing the runner account can write chooses them.
 A changed `EXTRAS` takes effect with the next
 release that switches the runner.
+When the switch changes the runner, the release command runs `workvm install` between the stop of the old runner and the start of the new one, never after it (§2.5).
 Exit 0 green, 1 red before the switch (the old release runs on, started again if the stop got that far), 2 red
 after the switch (the previous release runs again), 3 the daemon did not stop, could not be started again, the way
 back failed or a fault left the switch's state unknown, 4 an image build or a host part failed (the new runner runs,
@@ -495,7 +515,7 @@ An
 installed device is then one line in the command's device list, and no release needs a step on it.
 That access and
 the command's key and settings outside agent.dfx.swiss are an open deviation from
-[E-50](../KONZEPT.md#e-50) (KONZEPT, Offene Abweichungen), closed by the signed pull deployment of D-1 (c).
+[E-50](../KONZEPT.md#e-50) (KONZEPT, Offene Abweichungen), closed by the signed pull deployment of D-1 (c); production has it with §2.4, which needs that access once per device.
 
 ### 2.2 Drain by hand
 
@@ -529,6 +549,104 @@ A green switch removes
 switch: stop the daemon and its PostgreSQL (`pg_ctl -D <runner home>/pg/data -m fast stop`), move `pg` aside and
 `pg.before-release` to `pg` as the runner account, link `current` to the release before (the link `previous` is only
 written by a green switch) and start; what the new runner recorded since the switch is lost.
+
+### 2.4 The update service: one step per Mac, once
+
+In production a Mac installs the approved release by itself ([ADR-1821 section 14](../adr/1821-one-step-production-release-of-dfxswiss-agent.md#14-the-devices-install-the-approved-release)).
+For that it needs the LaunchDaemon `swiss.dfx.agent-runner.update` and the list of the approval keys it accepts.
+
+**Condition: nobody sets up the update service on any Mac until pull request #3053, the follow-up of #3016, and the proof of the work VMs (§2.5) are merged and live and the Review 2 of both is clean.**
+Live means that production runs a release that contains both.
+When Review 2 names a merge blocker after the merge, the step waits for the release that holds its repair as well.
+An earlier version of the service can start an update whose approval ran out while it waited, can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, can end running work VMs when a lookup of their accounts fails, and can end green on a Mac that starts no work VM.
+Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
+
+```bash
+git show <sha>:scripts/release/self_update.py | grep -q '^def again' &&
+  git show <sha>:scripts/release/runner_update.py | grep -q '^def workvm_proof' && echo ok
+```
+
+One ordinary run of the release command of §1 sets up both on every Mac:
+
+1. Read the fingerprint of each approval passkey from the person who holds it, over a way outside the platform, and compare it with the one the hub's trust folder names.
+   A fingerprint has the form `SHA256:` and 43 characters.
+2. Set `RELEASE_APPROVERS` in the settings of the release command, several keys (at most 100) separated by a comma without a space: `RELEASE_APPROVERS=SHA256:<43 characters>`.
+   A value of another form is `conf_invalid` before anything changes.
+3. Run the release command for the commit production runs, or with a later release, once the condition above holds.
+   A Mac without the service, or with another list, plans `host=do`, also when nothing else changes; it is not drained and its runner is not restarted for this.
+   The line `release.host update=installed` proves it; a later run says `update=current`.
+4. Check each Mac once:
+
+```sh
+sudo launchctl print system/swiss.dfx.agent-runner.update | grep -E 'state|last exit'   # last exit code 0
+cat "/Library/Application Support/DFXAgentRunner/update/config.json"                      # the keys and this device's ID
+ls -l "/Library/Application Support/DFXAgentRunner/update"                                # all owned by root
+```
+
+From then on every rollout updates the Macs without a command on them, and a release brings a new version of the service along.
+An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the service there keeps the list it has.
+
+- **Another key.**
+  Set the new list and run the release command again; the service is loaded anew with it.
+  A release the service installs never changes the list.
+- **A lost or withdrawn key.**
+  Retire the passkey on the platform and take it off the hub's trust folder first, then replace the list on the Macs in the same way.
+- **Ending it on a Mac.**
+  `sudo launchctl bootout system/swiss.dfx.agent-runner.update` and remove `/Library/LaunchDaemons/swiss.dfx.agent-runner.update.plist` and the directory above; the next rollout then stops at this Mac with `service_missing`.
+- **Where to look.**
+  The release page and the output of `agent-hub release update` name the reason.
+  On the Mac `result.json` in the same directory holds the state, the reason and the exit code of the last order, and `/var/log/agent-runner-release.log` the lines of the update itself.
+  `floor` beside it names the last release the release command of §1 started to install, and `floor` in `result.json` the last one the service did; the service takes no release older than either.
+  `/var/log/agent-runner-update.log` is the service's own log: one line per order, one per minute while it waits (`state=waiting`), or why the service is not ready.
+  `state=started` in `result.json` while no update runs and the release lock is held means that another release run is at work.
+  A report can get lost, so after `not_started` the state in `result.json` counts.
+
+| Reason | What to do |
+|---|---|
+| `service_missing` | set the service up (this section) |
+| `service_not_ready` | its own files are damaged or writable by others: set it up again, see below |
+| `not_started` | no start within 15 minutes: check the runner's connection, the LaunchDaemon, the service's log and `result.json` |
+| `not_ended` | no end reported within 70 minutes after the start: it may still run, so read `result.json` and the release log first |
+| `key_not_allowed` | the list on this Mac does not hold the approving key: compare the fingerprint, then set the list |
+| `signature_missing`, `signature_invalid` | do not install by hand: find out where the approval was changed first |
+| `approval_expired`, `approval_future` | approve again; for `approval_future` check the clock of the Mac |
+| `commit_mismatch`, `tree_mismatch`, `other_device`, `order_invalid`, `order_unreadable` | do not install by hand: the hub handed out something nobody approved, or the file was changed on the Mac |
+| `older_than_installed` | a newer release runs on the Mac or was last started there: ignore an old request, else compare the commits |
+| `installed_unknown` | `current` names no release or could not be read for six minutes: §4, `not_switched_over` |
+| `already_run` | this Mac tried this request before: release again, or use the release command of §1 |
+| `fetch_failed` | the Mac did not reach GitHub in several tries over six minutes: check its network, then use the release command of §1 |
+| `check_unanswered` | `git` or `ssh-keygen` gave no answer for six minutes: check the Mac's load and disk, then use the release command of §1 |
+| `start_failed` | the update's process could not start for six minutes: check the Mac's load and memory, then as above |
+| `busy` | another release run held the Mac for 20 tries a minute apart: wait until it ended, then compare the commits |
+| `interrupted` | the Mac or the service ended during the update: look at the release log, then use the release command of §1 |
+| `update_timeout` | the update hung for two hours and was ended: check that the runner runs, see below |
+| another reason | a line of `runner_update.py`, see §4 (a `+` in it reads `_` here) |
+
+- After `service_not_ready`: read the service's log, then run the release command of this section with the commit production runs and the keys; it writes every file of the service anew.
+- After `update_timeout`, or exit code 3 in `result.json`: read the last lines of the release log, then `sudo launchctl print system/swiss.dfx.agent-runner`.
+  The service starts a stopped runner itself, also after another release run gave the release lock back.
+  It tries again every minute until that succeeds; until then the file `runner-owed` lies in the directory above.
+  It starts none while `<base>/.switch-pending` exists: then act as §4 says for `switch_unfinished` before `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`.
+
+### 2.5 The slots and the proof of the work VMs
+
+A runner counts its work VM slots once, at its start.
+On 2026-12-26 a release ran `workvm install` after it had started the new runner, the installation added slots, and every device refused every work VM (`anchor_mismatch`) until its next restart, while the runner was healthy and connected.
+Two rules prevent that:
+
+- **Installed before the start.**
+  A switch of the release command runs `workvm install` of the new release while no runner runs; its way back runs the one of the previous release.
+  When the installation runs beside a runner that runs on (phase `images`) and changes the slot accounts, the runner is drained and restarted right afterwards (`release.restart commit=<sha12> drain=<…> state=running`).
+  An update the device starts itself (§2.4) installs after its restart, because it never changes the slots its new runner counted.
+- **Proved after the update.**
+  On every device with work VMs the running runner proves with `agent-runner workvm prove` that its network boundary holds, that a real work VM starts and answers, and that the boundary still holds beside it; the VM is deleted again.
+  This ends the phase `switch`, the phase `images` and every update of §2.4: `release.proof workvm=proven`.
+  Without the proof the step is red with exit 4 (`workvm_proof_<cause>`, §4), and no further device is updated.
+  A rollout of §1.3 stops the same way, because `update` answers 1.
+  A release from before this proof answers `release.proof workvm=unsupported`.
+
+Run by hand as the runner account it changes nothing: `agent-runner workvm prove` prints `runner.workvm.proof state=<proven|failed> cause=<cause|-> seconds=<n>` and ends with exit 1 unless it is `proven`.
+It takes about a minute, and waits up to five minutes for a device that is not ready yet.
 
 ## 3. The hub's side
 
@@ -581,6 +699,23 @@ The daily backup and the organization exports
 - Line: `reason=store_restore` (exit 3)
   - Meaning: the new release never started (its link failed) and `pg.before-release` did not become the store again
   - Action: the store is the new one or, while `pg.after-release` exists, there; put `pg.before-release` in place as the runner account, then start the previous release
+- Line: `reason=workvm_install` (phase `switch`, exit 2)
+  - Meaning: `workvm install` of the release ended red before its runner started (§2.5); the previous release runs again with its own installation
+  - Action: the line `release.host workvm_install_output <cause>` before it names the reason; act as work-vms.md §3 says for it, then release again
+- Line: `reason=way_back_workvm` (exit 3)
+  - Meaning: the previous release runs again, but its `workvm install` ended red, so nobody knows whether its network boundary holds
+  - Action: run `workvm install` by hand as root, restart the runner, then `agent-runner workvm prove`; finish as for `switch_unfinished`
+- Line: `reason=workvm_proof_<cause>` / `workvm_proof_unanswered` (phases `switch`, `images` and `all`, exit 4)
+  - Meaning: the new runner runs, but did not prove that it starts work VMs (§2.5).
+    `boundary`: its network boundary does not hold; `slots`: it counts no slot; `image`: no work image is ready; `volume`: the volume of the slot homes is away;
+    `no_room`: no slot or memory for a VM within five minutes; `start`: the VM did not start; `starting`: the runner still sorts its VMs after its start; `silent`: the runner did not answer within 15 minutes; `unanswered`: the command failed
+  - Action: no further device is updated; close this one for new sessions.
+    `boundary`: `agent-runner workvm firewall check` names the problem; for `anchor_mismatch` restart the runner once, for another one act as work-vms.md §5 says.
+    `start` and `no_room`: `agent-runner doctor` and `runner.workvm` in the runner's log.
+    Then `agent-runner workvm prove`; once it says `proven`, release again
+- Line: `reason=restart_unhealthy` (phase `images`, exit 3)
+  - Meaning: the runner was restarted for other work VM slots (§2.5) and did not connect to the hub in time
+  - Action: as exit 3 below
 - Line: `reason=workvm_install` / `workvm-installed_record` (phase `images`, exit 4)
   - Meaning: `workvm install` of `current` ended red, or its record could not be written; the runner runs
   - Action: read the install's lines in `/var/log/agent-runner-release.log` and act as work-vms.md §3 says for its reason; the next release that changes the device runs it again
@@ -593,6 +728,46 @@ The daily backup and the organization exports
 - Line: `reason=claude_download` / `claude_digest` / `claude_archive` (phase `images`, exit 4, the hub host only)
   - Meaning: the native package `images/versions.json` pins could not be downloaded, is not the pinned one, or holds no program; the program that was there stays
   - Action: the new runner runs; check the host's way to the package's address, or the pin of the release, then release again
+- Line: `reason=update_python` (phase `images`, exit 4)
+  - Meaning: root does not start the Python of the release command for the update service (§2.4): it, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there
+  - Action: the new runner runs, the update service stays as it was; sign in as the administrator who owns the Python (Homebrew's owner), or correct owner and mode of the path, then release again
+- Line: `reason=update_path` (phase `images`, exit 4)
+  - Meaning: root does not look programs up in the daemon's `PATH` for the update service (§2.4): one of its directories, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there; a directory that does not exist is fine
+  - Action: the new runner runs, the update service stays as it was; correct owner and mode of the directory, or take it out of the daemon's `PATH` (runner-installation.md §1), then release again
+- Line: `reason=update_floor` (exit 1, or 4 in phase `images` once the runner runs the release)
+  - Meaning: the release could not be noted beside the update service's configuration (§2.4)
+  - Action: with exit 1 nothing changed, with exit 4 the images and the host parts stay as they were; check the disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
+- Line: `reason=switch_too_late` (phase `all`, exit 1)
+  - Meaning: an update the device started itself needed more than an hour before its switch, so it began none (§2.4)
+  - Action: nothing changed and the release is prepared; find in the release log what took so long, then release again
+- Line: `reason=older_than_installed` (phase `all`, exit 1)
+  - Meaning: a release command started another release on the device after the update service had checked its order (§2.4)
+  - Action: nothing changed; compare the two commits and release the newer one
+- Line: `reason=workvm_slots_busy` (phase `all`, exit 1 or 4)
+  - Meaning: the settings on disk give the device fewer work VM slots than it serves now (for example a larger memory reserve without a restart), or one its boundary blocks, and a VM runs; an update the device started itself ends none for that (§2.4).
+    The line before it names the slot, or `unknown` when the processes could not be read, the installed slot wrapper names none of the slots of the settings or is an older one without their UIDs, that wrapper is gone while the boundary is installed, or an account the wrapper names or the boundary blocks did not answer `id -u` with its UID
+  - Action: with exit 1 nothing changed: close the device, wait until its work VMs ended, then release again.
+    With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change.
+    When the wrapper names none of the slots, has no UIDs or is gone, `workvm install` by hand is the way in both cases.
+    When an account does not answer, release again once `id -u <account>` answers; for an account that was deleted, `workvm install` by hand
+- Line: `reason=workvm_slots_changed` (phase `all`, exit 1)
+  - Meaning: the runner already runs the release, so it is not restarted, and the settings on disk give the device another number of work VM slots than are installed; the runner would not know the new boundary, end its work VMs and start none
+  - Action: nothing changed: close the device, wait until its work VMs ended, run `workvm install` by hand as root and restart the runner right afterwards ([work-vms.md §3](work-vms.md)), then release again
+- Line: `reason=workvm_check` (phase `all`, exit 1)
+  - Meaning: the check of the work VM slots failed; the line `release.host workvm_check_output` before it holds the error
+  - Action: nothing changed; correct what the error names in the daemon's settings, then release again
+- Line: `reason=update_config_untrusted` (phase `images`, exit 4)
+  - Meaning: the configuration of the update service (§2.4) is a link, writable by others, not root's or not in the form a release command writes, so nobody knows whose approval keys it names; it stays as it is
+  - Action: the runner runs; find out who changed it, then run the release command of §2.4 with the keys, which writes it anew
+- Line: `reason=update_download` (phase `images`, exit 4)
+  - Meaning: `self_update.py` of the release did not come from GitHub
+  - Action: the new runner runs, the update service stays as it was; check the device's way to `raw.githubusercontent.com`, then release again
+- Line: `reason=update_checksum` (phase `images`, exit 4)
+  - Meaning: the downloaded `self_update.py` is not the file the release commit names, or the device's clone does not name it
+  - Action: the new runner runs, the update service stays as it was; do not copy the file by hand - find out what changed the download or the clone, then release again
+- Line: `reason=workvm_source` (phase `all`, exit 1 before the switch, when nothing changed, or 4)
+  - Meaning: a device that updates itself could not take the source of `workvm install` from the update service's own clone (§2.4), also not in three tries
+  - Action: with exit 4 the new runner runs; the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own

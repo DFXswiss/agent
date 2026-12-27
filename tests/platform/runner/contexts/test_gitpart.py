@@ -714,7 +714,7 @@ def test_a_blob_of_a_sha256_repository_is_checked_against_its_sha256_id(tmp_path
         store.path("c" * 63)
 
 
-def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path) -> None:
+def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = blobs(tmp_path, limit=10 * 1024)
     data = os.urandom(2 * gitpart.PIECE + 5)
     sha = gitobj.blob_sha(data)
@@ -746,6 +746,21 @@ def test_blobs_are_encrypted_checked_and_evicted(tmp_path: Path) -> None:
     assert store.has(empty)
     assert (store.root / gitpart.LOCK).is_file()
     assert Blobs(tmp_path / "nothing", b"k" * 32, 0).evict() == 0
+    # within its limit the store is walked once, and again only after a blob was written (intern#800)
+    walks: list[int] = []
+    walk = store._evict
+
+    def counted() -> int:
+        walks.append(1)
+        return walk()
+
+    monkeypatch.setattr(store, "_evict", counted)
+    assert [store.evict() for _ in range(3)] == [0, 0, 0]
+    assert len(walks) == 0  # the walk above already found it within its limit
+    data = b"written later"
+    store.put(gitobj.blob_sha(data), io.BytesIO(data), len(data))
+    store.evict()
+    assert len(walks) == 1
     empty_store = Blobs(tmp_path / "empty", b"k" * 32, 0)
     empty_store.root.mkdir()
     assert empty_store.evict() == 0  # nothing stored: nothing to remove

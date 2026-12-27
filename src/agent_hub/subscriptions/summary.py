@@ -96,10 +96,8 @@ subscription of a member counts: it serves only its owner's sessions. No other m
 
 from __future__ import annotations
 
-import gc
 import hashlib
 import re
-import threading
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -110,6 +108,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import collector
+from agent_hub.audit.period import query_time
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
@@ -193,6 +193,9 @@ class Query:
     the other one is null in the answer."""
     cursor: tuple[str, int] | None = None
     """The page of the course asked for (`cursor`, only with a span; `coursepages.cursor_of`), None: the first."""
+    open_end: bool = False
+    """The span was asked for without `until`: it ends at the time of the request, and every page of a pass at the
+    end of its first one (`coursepages.Pass.span`, `coursepages.end_of`)."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -226,11 +229,14 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
             raise HubError("request_invalid", detail={"pointers": ["/names"]})
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
-    span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
     cursor = coursepages.cursor_of(params.get("cursor"))
+    # a further page without `until` ends where its pass does, so a span at the upper limit stays within it
+    end = coursepages.end_of(cursor, query_time(params, "since"), step) or now
+    span = None if since is None and until is None and step is None else history.checked(since, until, step, end)
     if cursor is not None and span is None:
         raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
-    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), cursor)
+    ahead, variants = _ahead(params.get("ahead"), span), _variants(params.get("variant"))
+    return Query(names, span, ahead, variants, cursor, span is not None and until is None)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}
@@ -1064,6 +1070,7 @@ def _records(
     platform: PlatformState | None,
     *,
     stored: list[Identity] | None = None,
+    check: bool = True,
 ) -> list[Row]:
     shared = {
         str(row[0])
@@ -1071,7 +1078,8 @@ def _records(
     }
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user) if stored is None else stored
-    verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
+    judged = verdict_rule.verdicts(connection, user, stored, platform, check=check)
+    verdicts = {str(key): found for key, found in judged.items()}
     # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
     # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
     own = limits.own_key(user)
@@ -1405,18 +1413,18 @@ def read(
     )
     if query.span is None:
         return Inputs(rows)
-    span = query.span
     page = coursepages.select(
         user,
         query.cursor,
-        span=span,
+        span=query.span,
+        open_end=query.open_end,
         variants=query.variants,
         names=query.names,
         countable=[row for row in rows if not unverifiable(row)],
         lines=lines_of(rows, ms_of(now)),
         now=now,
     )
-    held = stepcourse.held(span, page.run.now)
+    held = stepcourse.held(page.run.span, page.run.now)
     return Inputs(rows, stepcourse.read(connection, user, page.rows, orgs, span=held, now=page.run.now), page)
 
 
@@ -1452,9 +1460,34 @@ def org_owner_keys(
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
     organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
     those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
-    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin."""
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "My subscriptions" lists to every admin
+    (`org_asking`)."""
+    return owner_keys(_org_records(connection, org, platform, now, programs=programs))
+
+
+def org_asking(
+    connection: Connection, org: UUID, platform: PlatformState | None, now: datetime, *, programs: bool = False
+) -> tuple[list[str], list[str]]:
+    """`org_owner_keys` for the organization's list, which checks no signature in its request (ADR-1882, "Built: a limit
+    per program" point 7): beside the keys of the subscriptions that ask, the keys of those whose signature check is
+    not made yet (`verdict_rule.UNCHECKED`). One of the latter is never among the former: whether it asks is known once
+    its check is made."""
+    rows = _org_records(connection, org, platform, now, programs=programs, check=False)
+    return owner_keys(rows), [row.key for row in rows if row.verdict == verdict_rule.UNCHECKED]
+
+
+def _org_records(
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    now: datetime,
+    *,
+    programs: bool,
+    check: bool = True,
+) -> list[Row]:
+    """The rows of the organization's own records (`org_owner_keys`)."""
     stored = orgowned.asked_records(connection, org, programs=programs)
-    return owner_keys(subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored), []))
+    return subscription_rows(_records(connection, org, Query({}, None), now, platform, stored=stored, check=check), [])
 
 
 def org_requests(
@@ -1522,40 +1555,12 @@ def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure 
     return OrgFigure(headline["free_percent"], parse_time(headline["measured_at"]), headline["accounts"])
 
 
-class _CollectorPause:
-    """The cyclic garbage collector paused while at least one summary is computed (`compute`), and on again after the
-    last one only if it was on before the first (another pause of the process is kept). A summary builds many small
-    objects that form no cycle - rows, windows, figures -, and each collection the allocations trigger walks the
-    objects of the process: about half of the summary's time in a test process, more in one that holds more. The
-    objects are freed by their reference counts as before; only the search for cycles waits until the summary ends.
-    `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock."""
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.depth = 0
-        self.restore = False
-
-    def __enter__(self) -> None:
-        with self.lock:
-            if self.depth == 0:
-                self.restore = gc.isenabled()
-                gc.disable()
-            self.depth += 1
-
-    def __exit__(self, *_: object) -> None:
-        with self.lock:
-            self.depth -= 1
-            if self.depth == 0 and self.restore:
-                gc.enable()
-
-
-_PAUSE = _CollectorPause()
-
-
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring), with the collector of cycles paused
-    (`_CollectorPause`)."""
-    with _PAUSE:
+    (`agent_hub.collector.PAUSE`): a summary builds many small objects that form no cycle - rows, windows, figures -,
+    and each collection the allocations trigger walks the objects of the process: about half of the summary's time in a
+    test process, more in one that holds more. `compute` runs in a thread of its own (`routes.py`)."""
+    with collector.PAUSE:
         return _compute(inputs, query, now)
 
 

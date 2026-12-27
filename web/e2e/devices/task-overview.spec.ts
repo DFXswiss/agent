@@ -11,6 +11,7 @@ import { navigateInApp, onboard } from '../helpers/onboard.ts';
 import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
+import { explained } from '../helpers/explained';
 
 /**
  * Opens "Tasks" the way a user does: the bottom bar on a phone, else the main navigation. Since the DFX Work design
@@ -89,7 +90,8 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
   const nav = page.getByTestId('shell.bottom.tasks').or(page.getByTestId('shell.nav.work'));
   await expect(nav.filter({ visible: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('shell.nav.home')).not.toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('tasks.empty')).toContainText('To create a task, open Home');
+  await expect(page.getByTestId('tasks.empty')).toContainText('There are no tasks yet.');
+  expect(await explained(page, 'tasks.overview.info')).toContain('To create a task, open Home');
   await page.getByTestId('tasks.overview.create').click();
   await sendPrompt(page, 'Summarize the open invoices');
   await openTasks(page);
