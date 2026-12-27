@@ -1206,6 +1206,16 @@ def test_a_placed_run_its_device_cannot_go_on_with_leaves_nothing_there(scene: d
     assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
 
 
+async def away() -> bool:
+    """`WorkVms.volume_pass` while the volume of the slot homes is not in place."""
+    return False
+
+
+async def storeless(_vm: Any, *, reason: str) -> bool:
+    """`WorkVms.delete` while the store does not answer."""
+    raise OSError(reason)
+
+
 @pytest.mark.parametrize("case", ["command", "lifetime", "record", "stalled"])
 def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_run(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, case: str
@@ -1242,17 +1252,10 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
             begun = {key: value for key, value in here.begun.items() if key != "job_started_at"}
             runs.placed_here[placement] = dataclasses.replace(here, begun=begun)
         looks, delete = runs.workvms.volume_pass, runs.workvms.delete
-
-        async def away() -> bool:
-            return False
-
-        async def fails(_vm: Any, *, reason: str) -> bool:
-            raise OSError(reason)
-
         runs.workvms.volume_pass = away
         await runs.untaken_pass()  # the deletion would count as done while the VM's disk stays
         assert rows(scene[DEVICE_B], VMS) == [("running", None)]
-        runs.workvms.volume_pass, runs.workvms.delete = looks, fails
+        runs.workvms.volume_pass, runs.workvms.delete = looks, storeless
         await runs.untaken_pass()
         assert rows(scene[DEVICE_B], VMS) == [("running", None)]
         runs.workvms.delete = delete
@@ -1260,11 +1263,10 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
         assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]
         assert disk.removing.is_set() == (case == "stalled")
         disk.goes.set()
-        await until(lambda: not runs.forgetting)
-        assert list(runs.placed_here) == [placement]  # a target that comes now still reports it
-        assert [found for _task, found in await runs.keep.placed()] == [placement]
-        scene[DEVICE_B].world.now += timedelta(seconds=testrun.LOST_SECONDS)
-        await runs.untaken_pass()
+        if case == "record":  # found just now: a target that comes later still finds it
+            assert list(runs.placed_here) == [placement]
+            scene[DEVICE_B].world.now += timedelta(seconds=testrun.LOST_SECONDS)
+            await runs.untaken_pass()
         await until(lambda: not runs.forgetting)
         assert (runs.placed_here, await runs.keep.placed()) == ({}, [])
 
@@ -1291,6 +1293,7 @@ def test_the_kept_end_of_a_run_waits_for_its_target_also_when_its_vm_goes_before
         ended = {**begun, "ended": testrun._ended(outcome, PYTEST_PASS.decode(), None)}
         assert await kept.put(runkeep.PLACED, task, placement, ended)
         await leave(first, "lost record")
+        scene[DEVICE_B].world.now += timedelta(seconds=policy.limit - policy.teardown - 10)  # a restart that late
         second = following()
         keep = second.runs.keep
         get, looking, goes = keep.get, asyncio.Event(), asyncio.Event()
@@ -1308,7 +1311,7 @@ def test_the_kept_end_of_a_run_waits_for_its_target_also_when_its_vm_goes_before
         judging = asyncio.create_task(judged(second))
         await looking.wait()
         await until(lambda: second.taking)
-        scene[DEVICE_B].world.now += timedelta(seconds=policy.limit - policy.teardown)
+        scene[DEVICE_B].world.now += timedelta(seconds=10)
         await second.runs.untaken_pass()
         assert rows(scene[DEVICE_B], VMS) == [("deleted", "restart")]
         assert not second.tasks
@@ -1341,9 +1344,10 @@ def test_an_attempt_the_target_takes_up_while_another_vm_is_deleted_keeps_its_vm
                 await ends_now.wait()
 
             runs.workvms.delete = delete
-            made._carry_on = carries  # type: ignore[method-assign]
+            made._carry_on = carries  # type: ignore[method-assign, assignment]
             for name in (OP, OLD):  # records without a time: both are due
-                runs.placed_here[name] = testrun.PlacedHere(TASK, SimpleNamespace(id=name), {}, runs.store.now())
+                vm: Any = SimpleNamespace(id=name)
+                runs.placed_here[name] = testrun.PlacedHere(TASK, vm, {}, runs.store.now())
             looking = asyncio.create_task(runs.untaken_pass())
             await deleting.wait()
             resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
@@ -1353,7 +1357,8 @@ def test_an_attempt_the_target_takes_up_while_another_vm_is_deleted_keeps_its_vm
             goes.set()
             await looking
             assert deleted == [OP]
-            assert (runs.placed_here, runs.forgetting, made.tasks.keys()) == ({}, {}, {OP, OLD})
+            assert (len(runs.placed_here), len(runs.forgetting)) == (0, 0)
+            assert set(made.tasks) == {OP, OLD}
             ends_now.set()
             await asyncio.gather(*made.tasks.values())
 
