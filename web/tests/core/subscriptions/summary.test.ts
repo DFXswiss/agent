@@ -190,7 +190,7 @@ describe('the order of the figures (SUB-SUMMARY-ORDER)', () => {
     live = false;
     await vi.advanceTimersByTimeAsync(5000);
     await refused;
-    expect(client.calls).toHaveLength(3);
+    expect(client.calls).toHaveLength(2); // replaced during its pause: it sends nothing more
   });
 
   it('gives up after about a minute and refuses a malformed order', async () => {

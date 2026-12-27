@@ -19,8 +19,7 @@ day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): 
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
 not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
 `subscriptions.fill_usage_hours`), for at most `DAY_START_SECONDS` - what is left then follows in the passes, and until
-then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
-(`prepared`, `usagedays.WHOLE`);
+then an answer says that it is missing (`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
 first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again some seconds later and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
