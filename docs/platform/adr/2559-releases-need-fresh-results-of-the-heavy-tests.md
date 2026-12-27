@@ -12,6 +12,7 @@ Its points 1 and 2 are amended by [ADR-2852](2852-the-hub-measures-develop-every
 Its point 2 is amended by [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md): a person may also order exactly the heavy test runs a branch touches, on one GitHub runner.
 Changed by the [amendment of 2026-12-24](#amendment-of-2026-12-24-the-working-rule-stands-in-one-place): the working rule stands in ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone, and the sentences of this decision that restated or contradicted it are replaced.
 Changed by the [amendment of 2026-12-26 in ADR-1065](1065-a38-test-and-review-protocol.md#13-amendment-of-2026-12-26-the-release-gate-is-an-ordinary-check): the release gate runs like an ordinary check and on no schedule; points 10, 13, 14, 16, 19 and 20 state that.
+Its points 1 and 2 and point 3 of the amendment of 2026-12-24 are amended by [ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy run starts only after a Review 1 without a defect and green light checks of the head.
 Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): the light checks judge both lists on every pull request into `develop` and on `develop`, and a red row holds `develop` -> `staging`.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
@@ -167,7 +168,7 @@ This decision keeps what was decided for this repository and why:
 1. A pull request answers for what it touches, and the release `staging` -> `main` for every row of both lists.
    That ends a run of all suites as the only way to results (points 2 and 7) and the sentence that the author of a feature pull request has nothing to do (point 8).
 2. What a pull request touches is cut to one level, because tracing every import made most pull requests of another repository touch nearly every endpoint, a whole suite through the back door.
-3. The touched runs come before Review 1 and outside GitHub, so "no CI before Review 1" ([ADR-902](902-no-ci-before-review-1.md)) stays unbroken.
+3. The touched runs come after Review 1 and after green light checks of the head, wherever they run ([ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md)), so "no CI before Review 1" ([ADR-902](902-no-ci-before-review-1.md)) stays unbroken.
 4. The release pull request `develop` -> `staging` waits for no result; points 18 to 20 state the check as a voluntary one.
    `docs/platform/runbooks/ci-rules/staging.json` no longer names `heavy results check`.
    Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): this merge waits for both lists through `check`, and that file stays as it is.

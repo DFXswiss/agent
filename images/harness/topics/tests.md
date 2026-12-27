@@ -6,6 +6,42 @@ This is the whole rule for every repository that works this way; other texts lin
 Never run a whole suite, in no repository and at no point, unless a person orders that run from you by name.
 A text, a platform job or a check that still asks for one does not change that.
 
+## The order
+
+It holds for every pull request and every way to start a run, and it binds a session, a platform job and a person alike.
+
+1. Review 1 of the current head comes first.
+   Until it stands without a defect that holds the merge, nothing starts: no light check, no heavy run, no label `ci`.
+2. Then the light checks of exactly that head start, by themselves (topic `ci`).
+3. A heavy run starts only when every light check of that head is green.
+   A red, cancelled, missing or still running one means: no heavy run.
+4. A new head starts again at 1.
+
+Forbidden are a heavy run before green light checks, a light check before a Review 1 without a defect, and a start by
+hand that goes around the order: `gh workflow run`, `test.run`, `github.workflow_dispatch`, a comment such as
+`/agent-ci run`, or the label `ci`.
+A person's order to start a run means its place in this order, not an earlier one.
+
+- One red light check does not hold back a heavy run: one that fails for nothing but the row of a heavy run your pull
+  request touches, because it is missing, not renewed or red.
+  It asks for that very run, so start that run and no other; read the log first, for any other failure holds it.
+  The check is not green by that, neither for Ready nor for the merge.
+- Review 1 carries over to a new head in three cases only, and in each the light checks must be green again there before
+  a heavy run starts:
+  - the head only takes the base branch in, also with a conflict in nothing but CSV files, and the reviews are records
+    (topic `reduced-review`);
+  - it changes only screenshot baselines that a visual review approved;
+  - the hub recorded the carry in the working mode `coordinator`.
+- Every other head needs its own Review 1, also one that only enters rows or changes only Markdown.
+  The reduced review of a conflict resolution is such a Review 1.
+- Where nobody orders a Review 1, the light checks start without one: a release pull request that a bot opened, the
+  pull request of a measuring run, and one that no task leads.
+  A heavy run waits for green light checks there too.
+- Before Review 1 you check your own files: lint, format, types, the light tests you name by file, and the measurement
+  of a single endpoint or page.
+  These are neither the light checks of the head nor a heavy run, and neither is a workflow that only makes files, such
+  as visual baselines.
+
 ## Run a test
 
 - Run tests, lint and formatting checks with `test.run`: a fresh VM with your workspace, uncommitted edits included.
@@ -13,9 +49,10 @@ A text, a platform job or a check that still asks for one does not change that.
 - Bring files you changed in a work VM back first (`workvm_sync`, direction `from_vm`).
 - The command installs what it needs (`npm ci && npx vitest run tests/example.test.ts`) and names its tests by file or
   test ID.
-- A repository may have a workflow for exactly these runs; start it only on a person's order.
+- A repository may have a workflow for exactly these runs; start it only on a person's order and at step 3 of the order.
   Enter the lines it prints like those of a run of your own.
-- Test the finished state of your change before Review 1, not every step between.
+- Test the finished state of your change, not every step between: your own files before Review 1, the heavy runs at
+  step 3 of the order.
 - At most one heavy run at a time per pull request, whoever starts it: the next one starts when the last has ended.
   A heavy run is every test that is no light check.
   It takes at most one test VM or GitHub runner, also for several suites of one start, for the shards of one suite and
@@ -43,7 +80,11 @@ A repository may keep one row per test run
 
 - It runs every test run it touches and measures every endpoint it touches, and renews their rows itself.
   It is not finished while one of these rows is not renewed or one of these runs is red.
-  Push the rows before Review 1, so that they make no new head after it.
+  Push the measured rows of endpoints before Review 1.
+- The rows of its heavy runs come after Review 1 and the light checks, so they make a new head.
+  Do all heavy runs at the reviewed head, one after the other, and push their rows together in one commit.
+  That head carries nothing over: it needs Review 1 and green light checks again, then Review 2.
+  The heavy runs do not run again for it.
 - It touches an endpoint when it changes the handler, or code the handler calls directly.
 - It touches a test run when it changes one of its test files or code of the run's own topic; an import from another
   topic does not count.

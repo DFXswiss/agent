@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-24), on the owner's order of that day.
 It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) points 4 to 9.
+Amended by [ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md): a pull request starts the runs it touches after Review 1 and the light checks, so its rows make a new head.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -77,6 +78,7 @@ These jobs test nothing by themselves and have no row:
 
 - The release into `main` stays red until each run has a pass, as before with a missing row.
 - The light check of a pull request into `develop` fails while a run it touches is not renewed or did not pass (`scripts/due_tests.py check`); the other rows hold nothing there.
+  When that is the only failure, the touched runs may start ([ADR-3476](3476-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - A release no longer needs a pass of the coverage gates of the pytest and browser suites (point 8).
 - A new test in the path of a run needs no change of the definition, and an older pass of its run stays valid until its limit ends.
 - A test that is renamed or removed changes no row.
