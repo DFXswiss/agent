@@ -390,7 +390,7 @@ def test_a_file_in_place_of_the_folder_holds_no_list_back(held: Scene, text: str
     """It has no entries, as for the scripts, and both lists of the query are taken over."""
     folder = TEST_PATH.removesuffix(".csv")
     held.github.repos[NAME].files["develop", folder] = text
-    named = {"cursor": None, "first": False, "guard": False, "entries0": f"refs/heads/develop:{folder}"}
+    named = {"cursor": None, "first": True, "guard": False, "entries0": f"refs/heads/develop:{folder}"}
     named["entries1"] = f"{named['entries0']}-none"
     answer = held.github._reconcile(held.github.repos[NAME], named)
     assert (answer["entries0"], answer["entries1"]) == ({"oid": blob_id(text)}, None)
