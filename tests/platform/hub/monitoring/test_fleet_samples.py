@@ -466,7 +466,7 @@ def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
         ("kind", "platform"): lambda item: item["kind"] == "platform",
         ("attention", "1"): fleet_pages.needs_attention,
         ("device", watch.own.id): lambda item: item["device_id"] == watch.own.id,
-        ("q", "STUDIO x"):lambda item: item["device_id"] == watch.own.id,
+        ("q", "STUDIO x"): lambda item: item["device_id"] == watch.own.id,
         ("q", watch.shared.id[-12:]): lambda item: item["device_id"].endswith(watch.shared.id[-12:]),
     }
     for (name, value), keep in kept.items():
