@@ -42,7 +42,7 @@ class Spec:
     url: str
     """`http://127.0.0.1:<port>` of the hub's server."""
     host: str
-    """The hub's public host, which the hub puts into the signed text (`agent_hub.auth.gate.verify_with`)."""
+    """The hub's public host, which the hub puts into the signed text (`agent_hub.auth.gate`)."""
     route: str
     rounds: int
     key_id: str

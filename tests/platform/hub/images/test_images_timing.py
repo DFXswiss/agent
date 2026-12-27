@@ -26,7 +26,7 @@ take it (`V7`):
 Before every pass the heartbeats of every device are renewed at the hub's clock (`renew`), and the launcher reports
 name the 16 newest retired images again (`HOLDERS`), so no device ages out of the online window and every pass has
 retired images to delete; the builds a pass placed end after it, outside the clock, so the executor stays below its
-bound of `store.DEVICE_BUILDS`.
+bound of `store.LISTED_BUILDS`.
 
 Calls, each measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2), `CALLS` after `WARM`:
 `GET /v1/device/images` of the device and of the executor - the executor's also with the cache of the verified platform
@@ -77,7 +77,8 @@ from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED as ES
 from tests.platform.hub.scheduler.test_runner_version_timing import V7, _estate
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-PUBLISHED, PLACED, WAITING = 20_000, 6, 50
+PUBLISHED, PLACED, WAITING = 20_000, 250, 50
+"""`PLACED`: as many builds as a device can hold work VMs (`agent_runner.workvm.accounts.MAX_SLOTS`)."""
 CERTIFICATES = 100_000
 """Stored central certificates of 1,000 devices that are no executors, 100 each (the history of their renewals, E-66):
 `agent_hub.central.store.EXECUTORS` reads every one of them, the routes none."""
@@ -596,8 +597,8 @@ class Scene:
             "RAM of the live image builds, read again under the lock": (diskroom.IMAGE_MEMORY_SQL, {"ids": devices}),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
-            "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),
-            "builds of an executor": (store._ON_EXECUTOR, (executor, store.DEVICE_BUILDS)),
+            "builds on a device": (store._ON_DEVICE, (device, store.LISTED_BUILDS)),
+            "builds of an executor": (store._ON_EXECUTOR, (executor, store.LISTED_BUILDS)),
             "newest builds": (store._NEWEST_BUILDS, (store.LIST_LIMIT,)),
             "current images of a kind": (store._CURRENT, ("golden", store.KEPT)),
             "images of a device's read": (store._VIEW_IMAGES, {"device": device}),

@@ -197,7 +197,7 @@ def test_every_device_route_requires_an_active_device(fleet: Fleet) -> None:
             dependant = pending.pop()
             calls.add(dependant.call)
             pending.extend(dependant.dependencies)
-        expected = keys.any_device if route.path == "/v1/device/state" else keys.active_device
+        expected = keys.admits_any if route.path == "/v1/device/state" else keys.admits_active
         assert expected in calls, route.path
         checked.append(route.path)
     assert "/v1/device/pull" in checked
