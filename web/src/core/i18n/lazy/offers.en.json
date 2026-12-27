@@ -1,6 +1,5 @@
 {
   "title": "Offers and prices",
-  "lead": "Everything an agent needs to work on its own – and what it costs.",
   "environments.title": "What an agent gets",
   "environments.ubuntu.title": "An Ubuntu VM on request",
   "environments.ubuntu.body": "Root access and internet: install, build, test and run services.",
@@ -30,7 +29,7 @@
   "mac.task.minimum": "Because of the macOS licence, each assignment of a Mac mini is charged for at least {hours} hours, so one assignment costs at least {charge}.",
   "calc.title": "What do your agents cost?",
   "calc.open": "Calculate the cost of your agents",
-  "calc.lead": "Choose how much RAM one agent needs and how many agents should run on their own. The platform calculates the packages and the cost.",
+  "calc.lead": "The platform calculates the packages and the cost from the RAM one agent needs and the number of agents.",
   "calc.ram": "RAM per agent",
   "calc.agents": "Number of agents",
   "calc.agents.invalid": "Enter a whole number from {min} to {max}.",
