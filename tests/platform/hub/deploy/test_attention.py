@@ -322,7 +322,7 @@ def test_the_total_is_bounded(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> 
     scene = bench.desk.scene
     contract = Path(__file__).resolve().parents[4] / "contracts/api/orgs-deploy-attention.response.json"
     maximum = json.loads(contract.read_text(encoding="utf-8"))["properties"]["total"]["maximum"]
-    assert attention.MINE_TOTAL_MAX + 1 == maximum
+    assert maximum == attention.MINE_TOTAL_MAX + 1
     monkeypatch.setattr(attention, "MINE_TOTAL_MAX", 2)
     for total in (1, 2, 3, 3):
         target, device = bench.created()
