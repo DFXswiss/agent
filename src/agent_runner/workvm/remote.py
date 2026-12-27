@@ -100,7 +100,8 @@ stream, opens the stream again and repeats the call under the same ID (`RemoteSh
 placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
 opens each file it writes with the seal itself, and the VM's shell reads the input through the same seal. A crash
 leaves ciphertext only, and none of it opens once the task's wipe destroyed the key. While the directory is bound to no
-task - the wipe dropped the binding before the placement ended - every call is refused `call_refused`, so nothing is ever written in plaintext.
+task - the wipe dropped the binding before the placement ended - every call is refused `call_refused`, so
+nothing is ever written in plaintext.
 
 **Sealed end to end (rule E-67).** Each record is AES-256-GCM sealed with the placement's call key (`RecordSeal`, a
 fresh random nonce per record, the placement, the direction, the call ID and the number in the associated data). The
