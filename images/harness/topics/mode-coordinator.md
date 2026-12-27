@@ -5,6 +5,19 @@
 - A job names the pull request, its head and the steps, for example a review run, a fix of findings or red checks, a
   conflict or the closing comment.
   Do exactly that on the same pull request and its branch, then end your turn: the hub reads the result itself.
+- The hub drives every open pull request of the task at the same time, so one prompt may hold the jobs of several, and
+  it may come while you work on something else.
+  No job waits for one of another pull request: hand over all jobs of the prompt in that turn.
+  Handing them over is one step, which you finish also when a further instruction waits.
+  - A review job: request its review subagent yourself, as the job says.
+  - Every other job, while the task has several open pull requests: give it whole and unchanged to a subagent of its
+    pull request, which does it and pushes.
+    With one open pull request do it yourself.
+  - Then go on with the work the prompt interrupted.
+- A finished head gets its Review 1 at once: end your turn after the last push, or go on with another pull request.
+  Review 1 waits for no test run, no check and no test VM.
+- At most one test run of the task runs at a time, over all its subagents: do everything else first, and let no review
+  wait for it.
 - When a job asks to remove what holds the pull request, it names the reason: repair the cause yourself.
   Record an open step (`person.request`) when only a person can, or when the same cause comes a second time.
 - Never close or replace the pull request, open no second one for the same change, and request `github.merge` only when

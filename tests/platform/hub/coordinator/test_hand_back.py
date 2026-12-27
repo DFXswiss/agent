@@ -891,7 +891,7 @@ def test_a_hand_back_whose_delivered_turn_may_still_run_holds_after_its_pull_req
     now = _now(ops)
     _sweep(ops, now)
     [job] = _hand_backs(ops)
-    assert list(_driver(ops, task)[store.OTHERS]) == [KEY]  # one job at a time: the other place waits
+    assert list(_driver(ops, task)[store.OTHERS]) == [KEY]  # a hand-back waits for the task's other jobs
     assert _post(ops, job["id"], session).status_code == 200
     ops.desk.execute(
         "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now() WHERE tag = %s", TAG

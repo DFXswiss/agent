@@ -1187,7 +1187,7 @@ def test_the_hubs_next_job_waits_for_the_continuation_of_an_early_stop(ops: Ops)
     assert len(coordinated._jobs(ops)) == 1
 
 
-@pytest.mark.parametrize("kind", ["hand_back", "conflict", "review_2", "quick_checks"])
+@pytest.mark.parametrize("kind", ["hand_back", "conflict", "review_2"])
 @pytest.mark.parametrize("other", [False, True], ids=["own-pull", "other-pull"])
 def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: Ops, kind: str, other: bool) -> None:
     """Review 1 of #2683: a hand-back, an urgent job and a job ordered before the person's instruction do not wait for
