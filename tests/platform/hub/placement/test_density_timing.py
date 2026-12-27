@@ -30,7 +30,6 @@ import pytest
 
 from agent_hub.http import timing
 from agent_hub.placement import density
-from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -114,14 +113,8 @@ def _vms(owner: psycopg.Connection[Any], desk: Desk, *, elsewhere: bool) -> None
         owner.execute(_VM_SAMPLES, values)
         owner.execute(_SESSION_SAMPLES, values)
         owner.execute(_LATEST)
-        # one VM under real pressure and no ready pool VM: the route reads the device's room as well (`density.room`)
         owner.execute(
-            "UPDATE hub.metric_latest SET mem_psi_some_avg60 = 0.5 WHERE entity_kind = 'vm' AND entity_id = %s",
-            (f"vm-{OWN_FIRST:08x}",),
-        )
-        owner.execute(
-            'UPDATE hub.device SET capacity = \'{"vm_memory_budget_mib": 262144, "memory_free_mib": 200000,'
-            ' "memory_measured_free_mib": 200000, "pool_ready": 0}\'::jsonb WHERE id = %s',
+            "UPDATE hub.device SET capacity = '{\"pool_ready\": 0}'::jsonb WHERE id = %s",
             (desk.scene.device.id,),
         )
     owner.execute("ANALYZE " + ", ".join(TABLES))
@@ -186,13 +179,6 @@ def test_the_hubs_order_of_session_vms_and_the_device_state_stay_within_100_ms_a
         shape: (count - before.get(shape, (0, 0, 0.0))[0], over - before.get(shape, (0, 0, 0.0))[1], largest)
         for shape, (count, over, largest) in _route_statements().items()
     }
-    # every request of the scene read the device's room (`density.room`), so its statements are measured as well; they
-    # are found by their digest, as the timing keeps only the start of a statement's text
-    room = [density.LOAD, diskroom.RESERVED_SQL]
-    if occupancy.counting_images():
-        room.append(diskroom.IMAGE_RESERVED_SQL)
-    ran = {shape.split(" ", 1)[0]: count for shape, (count, _, _) in statements.items()}
-    assert min(ran.get(timing.shape_of(text).digest, 0) for text in room) > TRIES, "the device's room was not read"
     lines = [
         f"{scene}: {listed} sessions listed for the measured device",
         f"{scene} density statement: slowest {max(seconds) * 1000:.1f} ms, cold {seconds[0] * 1000:.1f} ms,"

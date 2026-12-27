@@ -39,6 +39,7 @@ from tests.platform.hub.conftest import (
 )
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+from tests.platform.hub.seeding import storing
 
 Json = dict[str, Any]
 CAPACITY = {
@@ -118,7 +119,7 @@ class Fleet:
             draft.founder, kind="device", wgs={draft.default_wg: "device"} if wgs is None else wgs, expires=expires
         )
         draft.append(draft.founder)
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             connection.execute(
                 "INSERT INTO hub.invite (id, scope, kind, org_id, log_seq, created_by, created_at, expires_at,"
                 " package_ct) VALUES (%s, 'org', 'device', %s, %s, %s, %s, %s, %s)",
@@ -248,7 +249,7 @@ class Fleet:
         return self.world.rows(query, *params)
 
     def execute(self, query: str, *params: object) -> None:
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             connection.execute(query, params)
 
 
@@ -256,7 +257,7 @@ def org_device_scene(world: World) -> Scene:
     """The events scene (`tests/platform/hub/events/support.py`) with its devices bound to the scene's org, as an org
     enrollment stores them (`owner_org`), so that they pass the device resolver."""
     scene = Scene.build(world)
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute(
             "UPDATE hub.device SET owner_org = %s WHERE id = ANY(%s::uuid[])",
             (scene.org, [scene.device.id, scene.other_device.id]),

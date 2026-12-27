@@ -282,7 +282,7 @@ and the agent tool.
   - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device whose RAM for VMs is taken away while the wg's VM is stopped there
   - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
     only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
-    a running VM of the wg attracts nothing when the other device's score is not higher; a device without RAM for a VM takes no session, with the wg's stopped VM as well: the task waits with `capacity_exhausted` and starts there once the RAM is free
+    a device where a running VM of the wg and the session's program has room goes before that order (ADR-3028); a device without RAM for a VM takes no session, with the wg's stopped VM as well: the task waits with `capacity_exhausted` and starts there once the RAM is free
 - ID: E2E-39
   - Name: Existing user joins a further org
   - Topology: both

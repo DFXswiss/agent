@@ -2084,6 +2084,10 @@
   "src/agent_runner/vm/golden.py": {
    "MAX_SUFFIX": "size"
   },
+  "src/agent_runner/vm/golden_chroot.py": {
+   "MAX_IMAGE_BYTES": "size",
+   "max_bytes": "size"
+  },
   "src/agent_runner/vm/golden_switch.py": {
    "MAX_HOLDS": "answer",
    "MAX_HOLDS_SHOWN": "answer",
@@ -2708,6 +2712,9 @@
    "LOGS_TOTAL_MAX": "page",
    "LOG_MAX": "time"
   },
+  "src/agent_hub/workplace/routes.py": {
+   "HELD_MAX": "answer"
+  },
   "src/agent_hub/glance/read.py": {
    "LIMIT": "answer"
   },
@@ -2730,7 +2737,10 @@
   },
   "src/agent_hub/pulls/read.py": {
    "CHANGES_MAX": "answer",
-   "PULLS_MAX": "answer"
+   "PULLS_MAX": "answer",
+   "ROWS_MAX": "page",
+   "TOTAL_MAX": "page",
+   "limit": "page"
   },
   "src/agent_hub/pulls/linked.py": {
    "NAMES_MAX": "answer",
@@ -5660,6 +5670,9 @@
    "/properties/valid_seconds/maximum": "time",
    "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   },
+  "contracts/api/device-work-placements-cancel.request.json": {
+   "/oneOf/1/properties/held/maxItems": "answer"
+  },
   "contracts/api/device-loki-claim.request.json": {
    "/properties/position/maximum": "integer"
   },
@@ -6157,9 +6170,13 @@
    "/properties/ignores/items/properties/number/maximum": "integer",
    "/properties/ignores/maxItems": "open"
   },
+  "contracts/api/pulls-summary.response.json": {
+   "/properties/blocked_repos/maxItems": "answer"
+  },
   "contracts/api/pulls.response.json": {
    "/properties/pulls/items/properties/number/maximum": "integer",
-   "/properties/pulls/maxItems": "answer"
+   "/properties/pulls/maxItems": "answer",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/subscription-limits.response.json": {
    "/properties/limits/maxItems": "page",
