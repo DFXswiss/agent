@@ -517,10 +517,10 @@ web ui/task page,2026-12-26T12:16:01Z,23.734,4,pass,
 
 web ui/tasks,2026-12-26T20:37:43Z,29.827,4,pass,
 
-web ui/work management,2026-12-26T18:36:52Z,31.027,4,pass,
+web ui/work management,2026-12-27T01:27:43Z,35.296,4,pass,
 
 web/build lint and types,2026-12-24T15:56:44Z,148.000,4,pass,
 
 web/static checks of the end-to-end tests,2026-12-24T15:56:46Z,130.000,4,pass,
 
-web/unit test coverage,2026-12-24T15:56:44Z,338.000,4,fail,2027-01-24T00:00:00Z
+web/unit test coverage,2026-12-27T01:14:47Z,288.866,4,fail,2027-01-24T00:00:00Z
