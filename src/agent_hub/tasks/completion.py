@@ -50,8 +50,9 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
 1. it is not closed (`closed` otherwise);
 2. it opened at least one pull request (a link with a session) and every one of them is `merged` or `closed`
    (`pulls_open` otherwise);
-3. no agent works on it and nobody is asked: its attention record is `done` or `blocked` - the overview's "No agent"
-   (`agent_hub.attention.derive.OVERVIEW`) - and no session of it is in a running state (`RUNNING`); `agent` otherwise;
+3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
+   (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, and no session of it is in a
+   running state (`RUNNING`); `agent` otherwise;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -501,8 +502,13 @@ _REOPENED = (
 task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
 read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
 the planner scan every task's `closed` transitions)."""
-_CALM = "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) AND category = ANY(%s)"
-"""The tasks whose attention record is one of the overview's \"No agent\" (`_busy_all`)."""
+_OLD_QUESTION = "reason IN ('question', 'approval')"
+"""The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
+_CALM = (
+    "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
+    f" AND (category = ANY(%s) OR {_OLD_QUESTION})"
+)
+"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`)."""
 _RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
 """The tasks with a session in a running state (`_busy_all`)."""
 _PULLS = (
@@ -1091,7 +1097,8 @@ _ENDED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
-    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = ANY(%(calm)s))"
+    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
+    f" AND (a.category = ANY(%(calm)s) OR a.{_OLD_QUESTION}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"

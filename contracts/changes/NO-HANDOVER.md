@@ -19,7 +19,7 @@ Decision: [ADR-2911](../../docs/platform/adr/2911-sessions-ask-nothing-open-step
 - The hub's decision knows neither a question nor an open step as a legitimate reason any more; the stored reasons stay readable.
 
 ## Booking of a finished task
-- `task.complete` is booked also while a question or an open step from before is open.
+- `task.complete` is booked also while a question or an open step from before is open, and so is a task whose pull requests all ended while such a question is open.
 
 ## Compatibility
 - A new hub with an older runner: its sessions still read of the open step in their rules; the hub refuses the operation with a code the runner knows.

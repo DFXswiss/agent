@@ -103,6 +103,58 @@ def test_a_request_waits_while_github_has_not_answered_for_its_repository(estate
     assert estate.stored() == [("sent", None), ("sent", None)]
 
 
+def queue(estate: Estate, count: int, *, ago: timedelta = timedelta(minutes=5), repo: str = AGENT) -> None:
+    """`count` further queued requests of `repo`, copies of the one that was asked for, each asked `ago` before it."""
+    estate.desk.execute(
+        "INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, head_sha, heavy, actor_id,"
+        " idempotency_key, state, created_at) SELECT gen_random_uuid(), org_id, %s, action, workflow, branch, head_sha,"
+        " heavy, actor_id, 'copy-' || %s || '-' || n, 'queued', created_at - %s FROM hub.workflow_run_request,"
+        " generate_series(1, %s) n WHERE idempotency_key NOT LIKE 'copy-%%'",
+        repo,
+        repo.replace("/", "-"),
+        ago,
+        count,
+    )
+
+
+def test_waiting_requests_never_hold_one_of_another_repository(estate: Estate) -> None:
+    """Red before: a pass read the `LIMIT` oldest requests alone, so as many waiting ones held every newer request."""
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    queue(estate, 3 * jobs.LIMIT)
+    provider = Provider()
+    # one page of the waiting repository, never all of its requests
+    assert estate.sweep(sender(estate, provider, undecided=AGENT)) == {"waiting": jobs.LIMIT, "sent": 1}
+    assert [repo for _role, _operation, repo in provider.clients] == [APP]
+    assert sorted(estate.stored()) == [("queued", None)] * (3 * jobs.LIMIT) + [("sent", None)]
+
+
+def test_an_expired_request_ends_although_its_repository_waits(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The repository is found waiting on the first page; what expired of it is still read and ended."""
+    monkeypatch.setattr(jobs, "LIMIT", 2)
+    estate.start(estate.scene.admin)
+    queue(estate, 1, ago=store.OPEN_FOR)
+    provider = Provider()
+    assert estate.sweep(sender(estate, provider, undecided=AGENT)) == {"refused": 1, "waiting": 1}
+    assert estate.stored() == [("refused", "expired"), ("queued", None)]
+    position = (jobs.FIRST, {(UUID(estate.org), AGENT)}, estate.hub.clock())
+    assert jobs._page(estate.hub.pool, *position) == []
+    estate.hub.clock.advance(store.OPEN_FOR.total_seconds())
+    assert len(jobs._page(estate.hub.pool, *position[:2], estate.hub.clock())) == 1
+
+
+def test_a_pass_handles_no_more_than_its_limit(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A waiting request does not count; `LIMIT` others end the pass, also in the middle of a page."""
+    monkeypatch.setattr(jobs, "LIMIT", 2)
+    estate.start(estate.scene.admin)
+    queue(estate, 1, repo=APP)
+    queue(estate, 3, ago=timedelta(minutes=1))
+    counted = estate.sweep(sender(estate, Provider(), undecided=APP))
+    assert counted.pop("waiting") == 1
+    assert sum(counted.values()) == 2
+    assert estate.stored().count(("queued", None)) == 3
+
+
 def test_a_request_without_an_answer_for_its_repository_expires(estate: Estate) -> None:
     estate.start(estate.scene.admin)
     provider = Provider()

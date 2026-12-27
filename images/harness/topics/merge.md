@@ -28,8 +28,8 @@ it, and why.
 
 - The hub merges by itself only a pull request that an admin's merge order covers, or one that a task of an admin of the
   organization created and whose head is in an auto-merge class.
-  Else a person merges it, or you ask for the merge on instruction; when it waits `not_eligible`, ask without one too,
-  unless an instruction says draft only, no merge or Ready only (an orchestrator session asks on instruction alone).
+  Else a person merges it, or you ask for the merge on instruction.
+  The state `not_eligible` asks for no merge: without such an instruction say in your answer that it is not merged.
   The classes: tests only, or one line in the text, inside `<details>`, that both reviews confirm:
   `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 - Take a finished draft out of draft yourself, unless an instruction says draft only.

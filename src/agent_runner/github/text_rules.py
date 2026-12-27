@@ -831,9 +831,11 @@ def _unfilled(body: str, rule: Rule) -> list[Broken]:
 
 def _worded(line: str) -> bool:
     """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
-    inline code and an answer that is no answer (`_PLACEHOLDER`)."""
-    text = _REFERENCE.sub(" ", _answer_text(line)).replace("`", "")
-    return _PLACEHOLDER.match(text.strip()) is None
+    inline code, the address of a link or an image, the marks the line starts with (`_MARKERS`) and an answer that is
+    no answer (`_PLACEHOLDER`)."""
+    text = _TARGET.sub(r"\1", _TARGET.sub(r"\1", _answer_text(line)))  # twice: an image may be the text of a link
+    text = _REFERENCE.sub(" ", text).replace("`", "").strip()
+    return _PLACEHOLDER.match(_MARKERS.sub("", text)) is None
 
 
 def _above_unclosed(body: str) -> str:
@@ -1328,6 +1330,10 @@ punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctua
 a long run in every way before they failed (quadratic time)."""
 _REFERENCE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 """An HTML character reference (`&nbsp;`, `&#160;`): alone it is no word (`_worded`)."""
+_TARGET = re.compile(r"!?\[([^\[\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)")
+"""A link or an image with its address, which nobody sees; its text is group 1 (`_worded`)."""
+_MARKERS = re.compile(r"^(?:(?:[-+>]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?:\s+|$))+")
+"""The marks a line starts with: list items, block quotes, headings and check boxes, also nested (`_worded`)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,

@@ -36,10 +36,10 @@ WINS = (
     " merge."
 )
 UNASKED = (
-    "when it waits `not_eligible`, ask without one too, unless an instruction says draft only, no merge or Ready only"
-    " (an orchestrator session asks on instruction alone)"
+    "The state `not_eligible` asks for no merge: without such an instruction say in your answer that it is not merged."
 )
-"""The one merge a session asks for without an instruction, only where the hub does not merge every finished one."""
+"""What a session does with a finished pull request the hub leaves waiting, only where the hub does not merge every
+finished one: no state asks for a merge, only an instruction (docs/pull-request-lifecycle.md)."""
 
 
 @pytest.fixture(scope="module")

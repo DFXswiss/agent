@@ -146,6 +146,22 @@ def test_a_question_of_the_same_turn_does_not_keep_the_task_open(ops: Ops) -> No
     assert _task(ops, task) == ("closed", "completed", "agent")
 
 
+def test_an_old_question_does_not_keep_a_merged_task_open(ops: Ops) -> None:
+    """ADR-2911: a question recorded before the hub refused them holds the booking of an ended pull request neither, on
+    the outcome's arrival and for the job that applies the rule again (`completion.pulls_ended`)."""
+    task, session = ops.session()
+    _link(ops, session)
+    ops.finish(ops.asked(session))
+    _end_turn(ops, session)
+    assert _attention(ops, task)[:2] == ("needs_decision", "question")
+    ops.desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
+    with ops.hub.pool.connection() as connection:
+        assert completion.pulls_ended(connection) == [UUID(task)]
+    ops.desk.execute("UPDATE hub.pr_link SET outcome = NULL, outcome_at = NULL, outcome_seen_at = NULL")
+    assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
+    assert _task(ops, task) == ("closed", "completed", "system")
+
+
 def test_a_turn_without_the_report_leaves_the_result_to_a_person(ops: Ops) -> None:
     task, session = ops.session()
     _end_turn(ops, session)
