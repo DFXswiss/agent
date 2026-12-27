@@ -34,7 +34,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.ghmirror import ci
+from agent_hub.ghmirror import checks, ci
 
 from . import catalog
 from .target import Refused, Repository
@@ -95,7 +95,7 @@ UNSETTLED = (
     " OR EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = %(github)s AND s.head_sha IS NOT NULL"
     " AND (s.closed_at IS NULL OR s.kind = 'delivery') AND (s.owner = %(owner)s OR s.owner IS NULL)"
     " AND s.opened_at > %(since)s AND CASE s.kind WHEN 'workflow_run' THEN s.cause <> 'tie' AND COALESCE((SELECT"
-    " w.head_branch FROM hub.gh_workflow_run w WHERE w.id = s.object_id AND w.owner = %(owner)s"
+    f" w.head_branch FROM hub.gh_workflow_run w WHERE w.id = s.object_id / {checks.ATTEMPTS} AND w.owner = %(owner)s"
     " ORDER BY w.attempt DESC LIMIT 1) = %(branch)s::text, true)"
     " WHEN 'delivery' THEN (SELECT d.event FROM hub.github_delivery_raw d WHERE d.seq = s.seq) = 'workflow_run'"
     " ELSE false END)"
@@ -103,9 +103,10 @@ UNSETTLED = (
 """Whether a delivery the projector could not apply may hide a run of the branch: an open reason of the repository, or
 within `ENDED_AFTER` one of a workflow run not known to be of another branch, or the record of a run's delivery whose
 ID could not be read (`ci.UNHELD` reads the same rows for one commit). A tie hides nothing: the run is held, and an
-ended attempt never goes on. The run and the delivery are looked up by their keys as values: as an `EXISTS` the planner
-hashes the whole table instead. A failed delivery that names no commit or repository is not seen
-(`agent_hub.ghmirror.ci`, "What is not covered")."""
+ended attempt never goes on. A reason of a run names its run and attempt as one number (`checks.reason_object`), of
+which the run is looked up, so any kept attempt of it tells the branch. The run and the delivery are looked up by their
+keys as values: as an `EXISTS` the planner hashes the whole table instead. A failed delivery that names no commit or
+repository is not seen (`agent_hub.ghmirror.ci`, "What is not covered")."""
 NOBODY = UUID(int=0)
 
 

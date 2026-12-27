@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.ghmirror.checks import reason_object
 from agent_hub.workflowruns import slots, store, target
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.merging.support import (
@@ -530,7 +531,8 @@ REASON = (
 
 
 def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(estate: Estate) -> None:
-    """Red before: a run whose delivery the projector could not apply was missing, and its branch counted as free."""
+    """Red before: a run whose delivery the projector could not apply was missing, and its branch counted as free; then
+    the run was looked up by the whole object of the reason, so a run of one branch held every other one."""
     admin, desk, now = estate.scene.admin, estate.desk, estate.hub.clock()
 
     def unsettled(kind: str, ident: int | None, cause: str, ago: timedelta = timedelta(0)) -> None:
@@ -543,15 +545,16 @@ def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(est
         desk.execute("DELETE FROM hub.workflow_run_request")
         return status if status == 200 else body["detail"]["reason"]
 
-    elsewhere = estate.run(branch="main")
-    unsettled("workflow_run", 5, "failed")  # the mirror holds no row of it: it may be any branch's
+    unkept, elsewhere = reason_object(5, 1), estate.run(branch="main")
+    unsettled("workflow_run", unkept, "failed")  # the mirror holds no row of it: it may be any branch's
     assert (answers("develop"), answers("main")) == ("runs_unknown", "runs_unknown")
     assert estate.overview(admin)[1]["current"] is False
-    unsettled("workflow_run", elsewhere, "failed")
-    assert (answers("develop"), answers("main")) == (200, "runs_unknown")
-    unsettled("workflow_run", 5, "tie")
+    for attempt in (1, 2, None):  # the kept attempt, one the mirror lacks, one the delivery did not name readably
+        unsettled("workflow_run", reason_object(elsewhere, attempt), "failed")
+        assert (answers("develop"), answers("main")) == (200, "runs_unknown"), attempt
+    unsettled("workflow_run", unkept, "tie")
     assert answers("develop") == 200
-    unsettled("workflow_run", 5, "failed", slots.ENDED_AFTER)
+    unsettled("workflow_run", unkept, "failed", slots.ENDED_AFTER)
     assert answers("develop") == 200
     unsettled("repository", 4711, "moved")
     assert answers("develop") == "runs_unknown"
