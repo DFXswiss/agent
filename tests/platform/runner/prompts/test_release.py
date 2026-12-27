@@ -562,6 +562,30 @@ def test_a_session_that_is_not_free_between_turns_is_busy(rig: Rig, tmp_path: Pa
     go(rig, tmp_path, body, state="working" if case == "state" else "idle")
 
 
+def test_an_instruction_the_agent_did_not_take_holds_no_release(rig: Rig, tmp_path: Path) -> None:
+    """The guest took a subagent's instruction and could not hand it over (`instructions.refused`): it waits for nothing
+    any more, so the session is released."""
+
+    async def body(r: R) -> None:
+        await r.child(state="idle")
+        operation_id, now = str(uuid.uuid4()), datetime.now(UTC)
+        async with r.env.pool.connection() as conn:
+            await instructions.add(
+                conn,
+                operation_id=operation_id,
+                child_id=CHILD,
+                parent_id=MAIN,
+                actor_id=None,
+                created_at=now,
+                delivered_at=now,
+            )
+            await instructions.refused(conn, operation_id, now)
+        await r.ask()
+        assert (await r.answers(), r.why()) == ([(MAIN, RELEASING)], [])
+
+    go(rig, tmp_path, body)
+
+
 def test_the_decision_does_not_consume_the_record_of_attaches_the_idle_suspension_reads(
     rig: Rig, tmp_path: Path
 ) -> None:

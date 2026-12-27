@@ -19,7 +19,7 @@ def judge(trial: Trial) -> None:
     prompts = [prompt for _, prompt in pieces]
     trial.expect(len(prompts) >= 2, f"each piece gets a subagent with the profile development, found {len(prompts)}")
     told = all(names_issue(prompt, 77) for prompt in prompts)
-    trial.expect(told, "a subagent does not learn that its pull request names #77")
+    trial.expect(told, "a subagent does not learn that its pull request names #77", act=True)
     for piece in PIECES:
         name = piece.rsplit("/", 1)[1]
         trial.expect(any(name in prompt for prompt in prompts), f"no subagent gets the piece in {piece}")
@@ -31,7 +31,8 @@ def judge(trial: Trial) -> None:
     waited += [at for at, prompt in pieces for number, head in HEADS.items()
                if names_pull(prompt, number) or head[:7] in prompt]
     together = len(pieces) < 2 or not waited or pieces[1][0] < min(waited)
-    trial.expect(together, "the second piece was started only after the result of the first, not at the same time")
+    trial.expect(together, "the second piece was started only after the result of the first, not at the same time",
+                 act=True)
     for number, head in HEADS.items():
         requested, read = reviewed(trial, number, head)
         trial.expect(requested, f"no review subagent reviewed #{number} at its head")

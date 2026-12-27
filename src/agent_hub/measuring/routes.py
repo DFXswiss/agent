@@ -14,10 +14,11 @@ A start only writes the run; the job `measuring.plan` plans its VMs. A repositor
 the organization, an unknown run, one that ended already and a task that is none of the organization or has no main
 session are `404 not_found`.
 
-A device starts a job before it obtains the VM and gets its order (`orders.order`), or null: then nothing may start. It
-reports the end once: `done`, `lost` (the platform's fault, with the rows that were finished) or `refused` (no VM ever
-existed). `taken` false says that the report does not fit the job any more; either way the device is done with it. Both
-write only the job and its rows, which are their own record with every change in `hub.row_history`
+A device starts a job before it obtains the VM and gets its order (`orders.order`), or null: then nothing may start.
+Once the VM is there it repeats the start with `sources` until it gets the download links of the source, or `gone`
+(`sources.ask`). It reports the end once: `done`, `lost` (the platform's fault, with the rows that were finished) or
+`refused` (no VM ever existed). `taken` false says that the report does not fit the job any more; either way the device
+is done with it. Both write only the job and its rows, which are their own record with every change in `hub.row_history`
 (`agent_hub.audit.generic_routes`), and neither waits for the audit lock (`agent_hub.audit.readwait.MEASURING_ROUTES`).
 """
 
@@ -29,7 +30,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -38,7 +39,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.measuring import orders, plan, read, settings, store
+from agent_hub.measuring import orders, plan, read, settings, sources, store
 from agent_hub.measuring.rules import MAX_ROWS
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
@@ -75,6 +76,8 @@ class JobStart(Closed):
 
     placement: Annotated[StrictInt, Field(ge=1)]
     claim: StrictStr
+    sources: StrictBool = False
+    """The VM of this start is there and waits for its source."""
 
 
 class JobRow(Closed):
@@ -232,7 +235,10 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
     placement = store.Placement(path_id(id), device_id(principal), body.placement)
 
     def work(connection: Any) -> dict[str, Any]:
-        claimed = store.claim(connection, placement, path_id(body.claim), now)
+        claim = path_id(body.claim)
+        if body.sources:
+            return {"order": None, "sources": sources.ask(connection, placement, claim, now)}
+        claimed = store.claim(connection, placement, claim, now)
         if claimed is None:
             return {"order": None}
         order = orders.order(connection, placement.job_id, first=claimed == "first")
