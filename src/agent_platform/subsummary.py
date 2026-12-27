@@ -188,6 +188,8 @@ def ordered(
             if ELAPSED() + pause > end:
                 break
             SLEEP(pause)
+            if ELAPSED() > end:  # a pause may end late, as on a suspended machine
+                break
         answer = ask(account, route, {**params, **order})
         if "order" not in answer:
             return answer
