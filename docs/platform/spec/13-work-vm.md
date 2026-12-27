@@ -952,7 +952,7 @@ refused address-independently; private ranges are in the table.
   - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
     It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
     Its running jobs and processes end (`lost`).
-    One that Lima cannot end stays `stopping`, and the next round tries again;
+    One that Lima cannot end stays `stopping`, closed to every call, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold;
   - a pool entry, a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
@@ -1100,7 +1100,10 @@ machine-id at first boot (cloud-init new instance-id).
   homes as a new start does (a `workvm.request` up to 90 s, a call not), and the VM stays stopped: a `workvm.request`
   is answered `workvm_unavailable` with the volume's sentence, a call the tool error `unavailable` with "The stopped
   work VM could not start yet: " and that sentence (§6.1).
-  A VM that does not start and may hold unsaved work stays stopped with its disk: the call or request is refused (`workvm_unavailable` or `unavailable`) with a sentence that says so and that only `workvm.release` gives it and its files up.
+  A VM that does not start and may hold unsaved work stays stopped with its disk: the call or request is refused (`workvm_unavailable` or `unavailable`) with a sentence that says so and that `workvm.release` gives it and its files up.
+  Without that it goes as every stopped VM does: after `decisions.idle.workvm_keep_stopped_s` since its last stop (a failed start does not renew it), when the disk is short and no VM without unsaved work is left, or with its session.
+  When neither `limactl stop` nor the end by force is confirmed after a failed start and Lima names the instance as running or cannot list its slot, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it.
+  An instance Lima does not name (the volume went away) leaves the row `stopped`; should it run after all, the next slot pass that finds it running makes the row `stopping`.
   One that held nothing unsaved at its stop, or whose instance is gone, is deleted (`failed`) and a new one obtained -
   unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
   already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is

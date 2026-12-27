@@ -1900,19 +1900,37 @@ def test_a_failing_boundary_deletes_the_vms_that_hold_nothing_of_a_session(world
 
 
 def test_a_vm_lima_cannot_end_is_tried_again_and_never_deleted(world: World) -> None:
-    async def body(vms: WorkVms) -> tuple[list[str], str, list[str]]:
+    """The slot pass of the same round sees that it still runs and leaves it closed to calls."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], str, list[str]]:
         await request(vms)
         world.boundary = False
         world.fail = {"halt"}
-        first = await vms.guard_pass()
+        first, settled = await vms.guard_pass(), await vms.slot_pass()
         state = rows(world)[0]["state"]
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
         world.fail = set()
-        return first, state, await vms.guard_pass()
+        return first, settled, state, await vms.guard_pass()
 
-    first, state, second = world.run(body)
-    assert (first, state, len(second)) == ([], "stopping", 1)
+    first, settled, state, second = world.run(body)
+    assert (first, settled, state, len(second)) == ([], [], "stopping", 1)
     assert [row["state"] for row in rows(world)] == ["stopped"]
     assert not any(name == "delete" for name, _ in world.calls)
+
+
+def test_a_vm_the_guard_could_not_end_goes_on_once_the_boundary_holds(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], str]:
+        created = await request(vms)
+        world.boundary = False
+        world.fail = {"halt"}
+        await vms.guard_pass()
+        world.boundary = True
+        return await vms.slot_pass(), created["workvm_id"]
+
+    settled, vm_id = world.run(body)
+    assert settled == [vm_id]
+    assert [row["state"] for row in rows(world)] == ["running"]
 
 
 def test_a_vm_the_watcher_ended_before_keeps_its_disk(world: World) -> None:
