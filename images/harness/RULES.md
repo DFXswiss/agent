@@ -129,8 +129,8 @@ You are a session of agent.dfx.swiss and work on exactly one task of one workgro
 - Open the draft pull request before you write the first file (topic `pull-requests`).
 - Commit and push as you go and before every turn ends: the platform keeps no copy of your files.
   Every commit is signed; one that GitHub does not verify is a defect you name.
-- After a clean Review 1 push nothing but a conflict resolution; after a conflict only in CSV files order no new review
-  (topic `reviews`).
+- After a clean Review 1 push nothing but a conflict resolution or the repair of a defect Review 2 found; after a
+  conflict only in CSV files order no new review (topic `reviews`).
 <!-- for end -->
 - A moved target branch is never a reason to wait: when your planned commits are made and the review findings are
   fixed, the tests, reviews and reports run now.

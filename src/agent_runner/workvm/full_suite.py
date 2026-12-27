@@ -1,8 +1,9 @@
 """The full test suite of a pull request runs only after its defect-free Review 1 (ADR-655, `docs/a38.md`).
 
 The owner decided on 2026-12-04 that the full suite of a pull request runs only once the Review 1 comment of the same
-head is posted and reports no defect; a new head needs a new Review 1 comment before its next full run. Targeted tests
-of the changed files stay allowed. Three places of the platform start a full suite, and each asks this module first:
+head is posted and reports no defect; a new head needs a new Review 1 comment before its next full run, or a Review 1
+record the hub carried over to it (ADR-2930). Targeted tests of the changed files stay allowed. Three places of the
+platform start a full suite, and each asks this module first:
 
 - the operation `test.run` (its pre-check, `op_prechecks.py`) and `workvm_exec` (`WorkVms.call`): a command that runs
   a full suite (`is_full_suite`) is refused `params_invalid` with `HELD` (`refusal`) until the Review 1 comment of the

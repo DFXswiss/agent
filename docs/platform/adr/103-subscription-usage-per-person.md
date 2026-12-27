@@ -47,11 +47,13 @@ The provider measures the quota per subscription only; nobody measures it per pe
 
 - The `usage` outbox item gains `subscription_id` (record ID or null), sent only to a hub whose device state has
   `subscriptions.api >= 2` (an older hub refuses unknown fields).
-  The runner takes it from the session's access
-  (`agent_runner.model.served`): a pool entry `sub-<id>` gives that record; a token file of the operator gives null (no
-  record); a session once provisioned from the pool whose binding ended gives the entry its stored access key names
-  (section 5, since 2026-12-04; before, and still for a session without a stored label, null: its late usage is not
-  the owner's own); otherwise the owner's own subscription gives the ID of the cached primary record.
+  Corrected on 2026-12-27: the record is the one whose credential served the very request (`agent_runner.model.served`).
+  Every delivered credential names the record it was opened from, the guest's gateway names it in the `usage` record of each request that credential served, and the central relay names it in its answer (guest change `USAGE-SERVED-BY`).
+  Until then the runner read what the session ran on when it processed the record, so usage that came after a move counted for the subscription the session had moved to.
+  The runner takes a named record only when it delivered or resolved that record for the session (`runner.session.held_records`), as far as it knows the whole set; any other gives null.
+  An access without a record (a token file of the operator, a key) gives null.
+  An older guest or relay names nothing: its usage counts for the session's record while the session held exactly one, else for none, because the session may have moved since; nothing is guessed.
+  Where the runner cannot name the subscription, the item says so (`subscription_unknown`, to a hub with `subscriptions.usage_unknown`), and the hub keeps the access kind `unknown` instead of deriving a wrong one from `access_origin`.
   Deltas of different
   subscriptions are never merged into one item.
 - The hub (handler after the usage base handler) adds the item's requests and four token counts to
@@ -210,6 +212,7 @@ although `hub.subscription_usage` keeps every row per session.
   session.
   The record is still taken when a request is handed over, not when it was sent: a request of the pool period
   handed over after the session moved to another access counts for the access it moved to (before: for none).
+  Replaced on 2026-12-27 (section 1): the request itself names the record that served it, so neither the binding, the label nor the session's present access decides any more.
 - `hub.subscription_usage` gains an index on `session_id` (hub migration `0078_subscription_usage_session`), so the
   session and task reads do not scan the table.
 

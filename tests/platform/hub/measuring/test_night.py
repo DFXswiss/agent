@@ -142,6 +142,17 @@ def test_a_night_that_cannot_even_start_is_kept_with_its_reason(
     assert begun(desk, late.replace(minute=46)) == 0
 
 
+def test_a_night_without_any_known_commit_is_named_in_the_log(
+    desk: Desk, seed: Seed, caplog: pytest.LogCaptureFixture
+) -> None:
+    seed.run("UPDATE hub.core_branch SET head_sha = NULL, lists_sha = NULL", {})
+    with caplog.at_level("INFO", logger="agent_hub.measuring"):
+        assert begun(desk, datetime(2027, 1, 14, 3, 45, tzinfo=UTC)) == 0
+    assert listed(desk)["runs"] == []
+    [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
+    assert f"the night's run of repository {found[0]} waits: {plan.NOT_READ}" in caplog.text
+
+
 def test_a_run_by_hand_that_came_first_is_joined(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     def held(*_: Any) -> None:
         start(desk, CORE)

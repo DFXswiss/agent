@@ -881,7 +881,8 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 ### Built: the use of a subscription and the family of a session
 
 1. The runner named no record for the requests of a second-program session, and the hub kept only records of the first program, so every view of the use left these subscriptions out.
-   Now the runner keeps the record its last carried out order names or was opened from (`runner.session.served_record`) and names it with each `usage` item, also in the relay form.
+   Now each `usage` item names the record whose credential served its request, also in the relay form ([ADR-103](103-subscription-usage-per-person.md) section 1 as corrected on 2026-12-27).
+   The first form of this change named the record of the session's last order instead (`runner.session.served_record`, no longer used), which booked late usage to the subscription the session had moved to.
 2. The hub keeps the use of a second-program record its owner's sessions run on, a person's or an organization's (`agent_hub.subscriptions.shared.OWN_RECORD`, `agent_hub.subscriptions.outbox`), and counts it as `own_subscription` or `shared`.
    The use of the time before stays without a record: no stored fact names it.
 3. A session row names the provider family of the session's combination, else of its task's ([ADR-791](791-one-model-and-provider-family-per-session.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
