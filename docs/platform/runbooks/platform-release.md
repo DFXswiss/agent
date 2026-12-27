@@ -441,7 +441,7 @@ alone; a stripped device without it stays without (`claude=absent`, rule E-62).
 The hub host has no npm: there the step writes the pinned native package to `/usr/local/bin/claude` instead ([central-executor.md §12](central-executor.md#12-update-with-every-release)).
 A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
 A host red with another exit code after a failed image build is the red line instead.
-A device has work VMs when the daemon's settings carry the retired quota setting or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image and installs the work VM host part on both, never with a quota (#1855).
+A device has work VMs when the daemon's settings carry the retired quota setting the volume of the slot homes is mounted at `/var/agent-workvm`, or the wrapper `/usr/local/libexec/agent-runner-workvm-limactl` is installed; the release builds the work image and installs the work VM host part on all of them, never with a quota (#1855).
 A volume made before #1855 keeps its quota until a person moves it with `workvm unquota` ([work-vms.md §3](work-vms.md#3-installation-root-runner-device)); the release never touches a volume.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
@@ -564,7 +564,8 @@ With fewer slots than installed `<n>` is 0, because the runner would end every w
    Busy or `unknown` now: start no runner and install nothing, because either could end that VM.
    Leave the daemon stopped, repeat the question until it answers `result=ok`, and only then go on.
    To give the way back up instead, wait for the same answer, then start the daemon as in step 6 without step 5.
-5. Run `workvm install` of the previous release and link `current` to it.
+5. Remove `<base>/.workvm-installed`, run `workvm install` of the previous release and link `current` to it.
+   Without that record the next release installs its part again; with it, a release of the same installation code would start its runner beside the previous release's boundary.
    When the installation fails, ask `workvm idle --from 0`; start the daemon only when that is `result=ok`.
 6. Start it: `launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`, then `agent-runner operations resume` as the runner account.
 7. Prove it as the runner account with `agent-runner workvm prove`, then close the shell.
@@ -680,6 +681,7 @@ Three rules prevent that:
   So the release command first asks both releases how many slots they set up (`workvm install --plan`) and whether a work VM runs beyond the smaller number, or in any slot when that is less than the installed number (`workvm idle --from <n>`): before the switch, after the drain and once the runner stopped.
   A work VM there is `workvm_slots_busy`, and nothing changes.
   When it started right before the stop and the number shrinks, no runner starts while it runs (exit 3).
+  Before it stops the runner for an installation, the command writes `<base>/.switch-pending`, and drops it once a start can end no work VM: beside it neither the update service (§2.4) nor another release command starts a runner.
   The same holds in any slot when the installation of the way back failed, or one in the phase `images` after it had changed the slot accounts.
   A slot account that was deleted looks like a lookup that failed, so it is `workvm_slots_busy` with `unknown` as well (§4).
 - **Proved after the update.**
@@ -731,8 +733,10 @@ The daily backup and the organization exports
   - Meaning: the release `current` names has no `.release-prepared` (neither `adopt` nor `prepare` made it), and the release asks for it again; the script never rebuilds the release the daemon runs from
   - Action: nothing changed; release a newer commit, whose `prepare` builds a complete release beside it
 - Line: `reason=switch_unfinished` (exit 3)
-  - Meaning: `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection
-  - Action: look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending`
+  - Meaning: `<base>/.switch-pending`: an earlier switch moved `current` and neither ended green nor went back; the store may still show the old daemon's hub connection.
+    Or a run stopped the runner for an installation of the work VM part and did not end well (§2.5): then `current` is as before
+  - Action: look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending`.
+    On a device with work VMs start no runner before `workvm idle --from 0` answers `result=ok` (§2.3); when `current` is as before, leave `previous` as it is
 - Line: `reason=current_not_running` (exit 3)
   - Meaning: `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (phase `plan`, which every release runs on every device, or `switch` with `unchanged`) and the daemon of `current` does not run
   - Action: as exit 3 below
@@ -761,8 +765,9 @@ The daily backup and the organization exports
   - Meaning: a work VM runs in a slot that `workvm install` of the release, or of the previous one on the way back, would take away, or in any slot while the number shrinks (§2.5), or that could not be told (`unknown`)
   - Action: with exit 1 nothing changed, with exit 4 the runner runs on: close the device, wait until its work VMs ended, then release again.
     With exit 3 the runner is stopped and the VM still runs: wait until it ended or end it, with `workvm idle --from 0` as in §2.3.
-    Then, without `<base>/.switch-pending`, start the runner of `current` as in §2.3 step 6 and release again.
-    With that file the new runner did not connect or never started: run `workvm install` of the previous release, link `current` to it and start it as in §2.3; finish as for `switch_unfinished`.
+    `<base>/.switch-pending` is there, so nothing else starts the runner.
+    Without a line `release.switch … way_back=<old>` in the run's log `current` is as before: start its runner as in §2.3 step 6, remove the file once the runner has connected to the hub, and release again.
+    With that line the new runner did not connect or never started: run `workvm install` of the previous release, link `current` to it and start it as in §2.3; finish as for `switch_unfinished`.
     With `unknown` because a slot account was deleted (`id -u <account>` finds none), no wait helps: act as the entry for phase `all` below says for it, and restart the runner right after that `workvm install`
 - Line: `reason=way_back_unapproved` (phase `all`, exit 1)
   - Meaning: an update the device started itself found no note of root that names the approved work VM installation of the running release (§2.4): it is missing, or `current` was changed by hand since
@@ -825,9 +830,10 @@ The daily backup and the organization exports
 - Line: `reason=workvm_slots_changed` (phase `all`, exit 1)
   - Meaning: the runner already runs the release, so it is not restarted, and the settings on disk give the device another number of work VM slots than are installed; the runner would not know the new boundary, end its work VMs and start none
   - Action: nothing changed: close the device, wait until its work VMs ended, run `workvm install` by hand as root and restart the runner right afterwards ([work-vms.md §3](work-vms.md)), then release again
-- Line: `reason=workvm_check` (phase `all`, exit 1)
+- Line: `reason=workvm_check` (phase `all`, exit 1 or 3)
   - Meaning: the check of the work VM slots failed; the line `release.host workvm_check_output` before it holds the error
-  - Action: nothing changed; correct what the error names in the daemon's settings, then release again
+  - Action: with exit 1 nothing changed; correct what the error names in the daemon's settings, then release again.
+    With exit 3 the check failed once the runner had stopped: act as `workvm_slots_busy` says for exit 3
 - Line: `reason=update_config_untrusted` (phase `images`, exit 4)
   - Meaning: the configuration of the update service (§2.4) is a link, writable by others, not root's or not in the form a release command writes, so nobody knows whose approval keys it names; it stays as it is
   - Action: the runner runs; find out who changed it, then run the release command of §2.4 with the keys, which writes it anew
@@ -837,9 +843,10 @@ The daily backup and the organization exports
 - Line: `reason=update_checksum` (phase `images`, exit 4)
   - Meaning: the downloaded `self_update.py` is not the file the release commit names, or the device's clone does not name it
   - Action: the new runner runs, the update service stays as it was; do not copy the file by hand - find out what changed the download or the clone, then release again
-- Line: `reason=workvm_source` (phase `all`, exit 1 before the switch, when nothing changed, or 4)
+- Line: `reason=workvm_source` (phase `all`, exit 1 before the switch, when nothing changed, 3 or 4)
   - Meaning: a device that updates itself could not take the source of `workvm install` from the update service's own clone (§2.4), also not in three tries
-  - Action: with exit 4 the new runner runs; the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
+  - Action: with exit 3 the runner had stopped already: act as `workvm_slots_busy` says for exit 3.
+    With exit 4 the new runner runs; the work VM part stays as it was, because its installation did not start; check the device's way to GitHub and its free disk, then run the release command for this device
 - Line: `reason=unexpected_<error>`
   - Meaning: a fault of the script or the device
   - Action: exit 1: nothing switched; exit 3 (during a switch): as exit 3 below; exit 4 (after a green switch, in `all` or in `images`/`cleanup` while `current` is the release): the new release runs - run `images` and `cleanup` again on their own
