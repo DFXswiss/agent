@@ -55,7 +55,8 @@
 // ever read: a task only by its ID (behind its copy control), beside the check names and work images the hub sends.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
-// a page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
+// a page is visible (`useFleet.ts`: an answer the hub is still building is no failure, one it marks outdated is read
+// again soon and shown as not live, `LiveLine.tsx`); values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
 // own cells. The groups and their counts, every share (CPU, memory, disk), the network rates and the summary are the
 // hub's (`core/platform/fleet.ts`).
 import '../../../core/i18n/lazy/monitoring';
@@ -66,7 +67,6 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { freshness, netRates } from '../../../core/monitoring/overview';
-import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
@@ -83,7 +83,6 @@ import {
   type HardwareTotal,
   type KnownNames,
   orgName,
-  readFleet,
   readRetired,
   type Retired,
   retireDevice,
@@ -158,9 +157,11 @@ import {
 } from './WorkStarts';
 import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
+import { LiveLine } from './LiveLine';
+import { POLL_MS, useFleet } from './useFleet';
 
-/** The overview is read again this often while the page is visible (the runners sample every 15 s). */
-export const POLL_MS = 15_000;
+/** The overview is read again this often while the page is visible (`useFleet.ts`). */
+export { POLL_MS };
 
 /** The VMs of one group shown at first – few, so a device whose groups need attention still fits the height of a
  *  calm page (ADR-796) –, added per move, and the most rendered (ADR-086 section 1). */
@@ -194,37 +195,6 @@ function useKnownNames(): { readonly orgs: readonly string[]; readonly names: Kn
   const orgs = useMemo(() => (key === '' ? [] : key.split(' ')), [key]);
   const select = useMemo(() => selectKnownNames(orgs), [orgs]);
   return { orgs, names: useStore(select, app.store) };
-}
-
-interface Loaded {
-  readonly fleet: Fleet | null;
-  readonly code: string | null;
-}
-
-/** The overview, read now and every `POLL_MS` while the page is visible. */
-function useFleet(enabled: boolean): Loaded {
-  const { app } = useAppEnv();
-  const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null });
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    const load = () => {
-      if (document.visibilityState === 'hidden') return;
-      readFleet(app.client).then(
-        (next) => alive && setLoaded({ fleet: next, code: null }),
-        (failure: unknown) => alive && setLoaded((before) => ({ ...before, code: actionErrorCode(failure) })),
-      );
-    };
-    load();
-    const timer = setInterval(load, POLL_MS);
-    document.addEventListener('visibilitychange', load);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', load);
-    };
-  }, [app, enabled]);
-  return loaded;
 }
 
 /** What every page of the overview reads: the admin right (null while the platform log is not verified yet), the
@@ -267,9 +237,7 @@ function Status({ page }: { readonly page: FleetPage }) {
       {page.orgs.map((org) => (
         <NameSource key={org} org={org} />
       ))}
-      <p className="text-xs text-gray-600" data-testid="platform-fleet.live">
-        {t('platform-fleet.live', { seconds: String(POLL_MS / 1000) })}
-      </p>
+      <LiveLine fleet={fleet} />
       {code !== null && (
         <div
           role="alert"

@@ -6,6 +6,7 @@
   "failed.detail": "Technisches Detail",
   "empty": "Noch keine Geräte.",
   "live": "Live: alle {seconds} s aktualisiert",
+  "outdated": "Wird aktualisiert. Stand",
   "figure.devices": "Geräte",
   "figure.online": "Online",
   "figure.vms": "VMs insgesamt",

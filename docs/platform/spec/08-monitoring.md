@@ -1266,6 +1266,9 @@ Names of orgs, workgroups and members are end-to-end
 encrypted; the web shows one only where the admin decrypts it itself (`06-web.md` §7.6).
 The screen reads the
 overview again every 15 s while it is visible (the sampling interval); ages count every second as in §6.
+The hub builds the answer outside the request and stores it (`03-api.md` §4.11, `agent_hub.platform.fleet_store`): once when it starts, and for 20 s after each read again whenever the newest build is 3 s old.
+So at a read every 15 s the answer is at most 3 s and one build old and never `outdated`.
+The first read after a pause in reading gets the answer stored last, `outdated` with its `built_at`, and asks for a build at once.
 
 ### 6.3 Device capacity charts (feature `device_capacity_charts`)
 
