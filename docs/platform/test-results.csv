@@ -65,7 +65,7 @@ hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,20
 
 hub/capacity: work start,2026-12-27T02:39:53Z,593.306,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-26T23:47:38Z,342.522,4,pass,
+hub/central,2026-12-27T04:52:43Z,199.260,4,pass,
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-27T03:05:50Z,225.991,2,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
-hub/deploy and release,2026-12-27T02:50:17Z,699.302,4,fail,2027-01-10T00:00:00Z
+hub/deploy and release,2026-12-27T04:41:38Z,1045.177,4,fail,2027-01-10T00:00:00Z
 
 hub/devices,2026-12-27T03:48:00Z,146.547,8,fail,2027-01-10T00:00:00Z
 
@@ -195,7 +195,7 @@ hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
 
 hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
-hub/scheduler,2026-12-27T00:13:49Z,277.849,2,pass,
+hub/scheduler,2026-12-27T04:55:20Z,232.616,4,pass,
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
