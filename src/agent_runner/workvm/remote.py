@@ -1253,12 +1253,13 @@ async def _pieces(output: Path, seal: sealfile.Seal) -> AsyncGenerator[tuple[byt
         raise _Unreadable(type(error).__name__) from None
 
 
-def _remove(path: Path) -> None:
-    """Remove a scratch file and its directory, unless that holds another one. What cannot be removed stays until the
-    placement's directory goes: a cleanup that fails never takes a call its answer."""
-    with contextlib.suppress(OSError):
-        path.unlink(missing_ok=True)
-        path.parent.rmdir()
+def _remove(*paths: Path) -> None:
+    """Remove scratch files and the directory of each, unless that holds another one. What cannot be removed stays until
+    the placement's directory goes: a cleanup that fails never takes a call its answer. File work: in the pool."""
+    for path in paths:
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+            path.parent.rmdir()
 
 
 def _input_file(scratch: Path, seal: sealfile.Seal) -> tuple[Path, BinaryIO]:
@@ -1443,9 +1444,9 @@ class RemoteServer:
                     if failure is not None:
                         # kept as if it had run, so a repetition gets this answer too; the output's name is never made
                         self.ran.add(call)
-                        found = self._keep(call, _Kept(-1, False, self.scratch / call / "out", failure))
+                        found = await self._keep(call, _Kept(-1, False, self.scratch / call / "out", failure))
                     else:
-                        run = self._run(call, argv, timeout, limit, stdin, self._files())
+                        run = self._run(call, argv, timeout, limit, stdin, seal=self._files())
                         self.ran.add(call)
                         task = self.running[call] = asyncio.ensure_future(run)
                         stdin = None  # the run removes it
@@ -1520,7 +1521,7 @@ class RemoteServer:
         return argv, float(timeout), limit, has_input
 
     async def _run(
-        self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None, seal: sealfile.Seal
+        self, call: str, argv: list[str], timeout: float, limit: int, stdin: Path | None, *, seal: sealfile.Seal
     ) -> _Kept:
         """Run the call in the VM once and keep its answer (`KEPT_CALLS`). `seal` seals its output and is dropped before
         the VM runs, so no key of a wiped task stays here for the length of a call."""
@@ -1543,22 +1544,28 @@ class RemoteServer:
                     await bulkio.run(file.close)
             except Exception as error:
                 # kept like a result: this answer and every repetition under the ID say `call_failed` at once
-                _remove(output)
+                await bulkio.run(_remove, output)
                 kept = _Kept(-1, False, output, type(error).__name__)
             else:
                 kept = _Kept(result.returncode, result.truncated, output)
-            return self._keep(call, kept)
+            return await self._keep(call, kept)
         finally:
-            self.running.pop(call, None)
-            if stdin is not None:
-                _remove(stdin)  # its directory stays while it holds the output
+            # running until its files are gone: the end of the placement waits for it, and a repetition finds it kept
+            try:
+                if stdin is not None:
+                    await bulkio.run(_remove, stdin)  # its directory stays while it holds the output
+            finally:
+                self.running.pop(call, None)
 
-    def _keep(self, call: str, kept: _Kept) -> _Kept:
-        """Keep the answer of a call; beyond `KEPT_CALLS` the oldest go."""
+    async def _keep(self, call: str, kept: _Kept) -> _Kept:
+        """Keep the answer of a call; beyond `KEPT_CALLS` the oldest go. The table is changed before the first wait, so
+        no other call sees an answer whose file is being removed."""
         self.kept[call] = kept
+        dropped: list[Path] = []
         while len(self.kept) > KEPT_CALLS:
-            _old, dropped = self.kept.popitem(last=False)
-            _remove(dropped.output)
+            dropped.append(self.kept.popitem(last=False)[1].output)
+        if dropped:
+            await bulkio.run(_remove, *dropped)
         return kept
 
     async def _answer(self, call: str, kept: _Kept, put: Put) -> None:
@@ -1583,8 +1590,8 @@ class RemoteServer:
         closing = {"call": call, "returncode": kept.returncode, "truncated": kept.truncated, "count": number}
         await put(call, number, record(CLOSE, closing))
 
-    def forget(self) -> None:
+    async def forget(self) -> None:
         """The placement ended: every kept output goes (the VM is deleted with it)."""
-        for kept in self.kept.values():
-            _remove(kept.output)
+        dropped = [kept.output for kept in self.kept.values()]
         self.kept.clear()
+        await bulkio.run(_remove, *dropped)

@@ -311,7 +311,7 @@ class PlacedTarget:
         for task in running:
             task.cancel()
         await asyncio.gather(*running, return_exceptions=True)
-        server.forget()
+        await server.forget()
 
     # -- the VM's shell --------------------------------------------------------------------------------------------
 

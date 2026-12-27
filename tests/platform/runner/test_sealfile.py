@@ -219,6 +219,24 @@ def test_nothing_is_sealed_after_a_write_that_failed(tmp_path: Path) -> None:
         sealfile.read_bytes(path, seal)
 
 
+@pytest.mark.parametrize("error", [RuntimeError("cipher"), OSError("no number")], ids=["no-os-error", "no-number"])
+def test_a_write_that_failed_without_an_error_number_counts_as_an_io_error(tmp_path: Path, error: Exception) -> None:
+    """A segment that failed for another reason than the system's, or without its number: the close says `EIO`."""
+    path = tmp_path / "f"
+
+    def failing() -> None:
+        raise error
+
+    out = sealfile.open_write(path, sealfile.task_seal(TASK))
+    watched = Watched(out, failing)
+    with pytest.raises(type(error), match=str(error)):
+        out.write(b"x" * (sealfile.SEGMENT + 1))
+    with pytest.raises(OSError, match="an earlier write") as refused:
+        out.close()
+    assert refused.value.errno == errno.EIO
+    assert watched.indexes == [0]
+
+
 def test_a_refusal_carries_no_context(tmp_path: Path) -> None:
     """`crypto.errors.fail`: a refusal is raised outside the `except` block, so it holds nothing of the input."""
     seal = sealfile.task_seal(TASK)

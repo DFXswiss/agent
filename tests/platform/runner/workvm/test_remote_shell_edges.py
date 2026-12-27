@@ -539,6 +539,131 @@ def test_a_kept_answer_that_cannot_be_read_is_answered_as_failed(
     asyncio.run(scene())
 
 
+@pytest.mark.parametrize("state", ["running", "kept", "expired"])
+def test_an_input_another_stream_made_needless_goes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """While the input of a call comes on a slow stream, a second stream brings the same call whole: when the slow input
+    is complete, the call runs, was answered, or its answer was given up already. The VM runs it once, the slow stream
+    gets the one answer or `call_expired`, and its input goes."""
+    monkeypatch.setattr(remote, "KEPT_CALLS", 1)
+    scratch = tmp_path / "kept"
+    seen: list[str] = []
+
+    async def scene() -> None:
+        go = asyncio.Event()
+
+        async def vm(argv: Any, **_options: Any) -> ShellResult:
+            seen.append(argv[3])
+            await go.wait()
+            return ShellResult(0, b"once", False)
+
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        keys, call = hub.server.seal, "8" * 32
+        common: dict[str, Any] = {"timeout": 5.0, "limit": 64}
+        opening = {"call": call, "kind": "browser.call", "argv": argv_of("browser.call"), "input": True, **common}
+
+        async def answered(link: remote.Link) -> list[bytes]:
+            return [(await next_answer(link, keys))[0] for _ in range(2)]
+
+        async with hub.opener() as slow, hub.opener() as fast:
+            await slow.send(remote.sealed(keys, "source", 0, remote.OPEN, opening))
+            await slow.send(remote.sealed(keys, "source", 1, remote.DATA, {"call": call, "more": True}, body=b"in"))
+            await until(lambda: any(scratch.rglob("in")))
+            await fast.send(remote.sealed(keys, "source", 0, remote.OPEN, opening))
+            whole = {"call": call, "more": False, "count": 1}
+            await fast.send(remote.sealed(keys, "source", 1, remote.DATA, whole, body=b"input"))
+            await until(lambda: seen == ["call"])
+            if state != "running":
+                go.set()
+                assert await answered(fast) == [remote.OUT, remote.CLOSE]
+            if state == "expired":
+                later = {"call": "9" * 32, "kind": "crypt", "argv": argv_of("crypt"), "input": False, **common}
+                await fast.send(remote.sealed(keys, "source", 0, remote.OPEN, later))
+                assert await answered(fast) == [remote.OUT, remote.CLOSE]
+            last = {"call": call, "more": False, "count": 2}
+            await slow.send(remote.sealed(keys, "source", 2, remote.DATA, last, body=b"put"))
+            if state == "running":
+                await until(lambda: len(list(scratch.iterdir())) == 1)  # the input of the call that runs stays
+                go.set()
+                assert await answered(fast) == [remote.OUT, remote.CLOSE]
+            if state == "expired":
+                assert await next_answer(slow, keys) == (remote.REFUSED, "call_expired", None, 0)
+            else:
+                assert await answered(slow) == [remote.OUT, remote.CLOSE]
+            await until(lambda: len(list(scratch.iterdir())) == 1)
+            assert not any(scratch.rglob("in"))
+        await shell.close()
+
+    asyncio.run(scene())
+    assert seen == (["call", "crypt"] if state == "expired" else ["call"])
+
+
+def test_a_kept_answer_given_up_while_it_is_read_is_answered_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another call's answer takes the place of a kept one (`KEPT_CALLS`) just before the target opens its file: the
+    source hears `call_failed`, and the answer given up stays given up, so a repetition gets `call_expired`."""
+    monkeypatch.setattr(remote, "KEPT_CALLS", 1)
+    begun, go = threading.Event(), threading.Event()
+    open_read = sealfile.open_read
+
+    def slowed(path: Path, seal: sealfile.Seal) -> BinaryIO:
+        if not begun.is_set():
+            begun.set()
+            go.wait(5.0)
+        return open_read(path, seal)
+
+    async def scene() -> None:
+        shell, hub = placed(Recorder(), tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(sealfile, "open_read", slowed)
+        first = asyncio.ensure_future(shell(argv_of("crypt"), stdin=None, timeout=60.0, limit=1024))
+        await until(begun.is_set)
+        [given_up] = hub.server.kept
+        second = shell(argv_of("memory"), stdin=None, timeout=60.0, limit=1024)
+        assert (await asyncio.wait_for(second, 5.0)).returncode == 0
+        go.set()
+        with pytest.raises(remote.CallFailed, match="FileNotFoundError"):
+            await asyncio.wait_for(first, 5.0)
+        assert len(hub.server.kept) == 1
+        assert given_up not in hub.server.kept
+        common: dict[str, Any] = {"timeout": 5.0, "limit": 64, "input": False}
+        header = {"call": given_up, "kind": "crypt", "argv": argv_of("crypt"), **common}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            expired = (remote.REFUSED, "call_expired", None, 0)
+            assert await next_answer(link, hub.server.seal) == expired
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+def test_the_files_of_a_call_are_removed_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every removal runs in the pool: the input after the run, the output of a call that failed, an answer given up
+    for a newer one, and the kept ones at the placement's end."""
+    monkeypatch.setattr(remote, "KEPT_CALLS", 1)
+    removing: list[threading.Thread] = []
+    remove = remote._remove
+
+    def noted(*paths: Path) -> None:
+        removing.append(threading.current_thread())
+        remove(*paths)
+
+    async def scene() -> None:
+        shell, hub = placed(Recorder(raises=("crypt",)), tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(remote, "_remove", noted)
+        assert (await shell(argv_of("browser.call"), stdin=b"in", timeout=5.0, limit=1024)).returncode == 0
+        with pytest.raises(remote.CallFailed, match="OSError"):
+            await shell(argv_of("crypt"), stdin=None, timeout=5.0, limit=64)
+        await hub.server.forget()
+        await shell.close()
+
+    asyncio.run(scene())
+    assert len(removing) == 4
+    assert threading.current_thread() not in removing
+    assert list((tmp_path / "kept").iterdir()) == []
+
+
 def test_a_cleanup_that_fails_takes_no_call_its_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The input cannot be removed after the call ran: the source gets the call's answer, and nothing stays running."""
     vm = Recorder()
@@ -583,7 +708,7 @@ def test_a_call_whose_directory_cannot_be_made_is_answered_as_failed(
             assert isinstance(message, bytes)
             kind, answer, _body, number = remote.opened(hub.server.seal, "target", message)
         assert (kind, answer["error"], answer["detail"], number) == (remote.REFUSED, "call_failed", "OSError", 0)
-        hub.server.forget()
+        await hub.server.forget()
         assert (tmp_path / "kept").is_dir()  # the placement's own directory is not the call's
         await shell.close()
 
@@ -807,6 +932,6 @@ def test_forget_removes_every_kept_answer(tmp_path: Path) -> None:
     server = asyncio.run(scene())
     assert len(server.kept) == 3
     assert len(list((tmp_path / "kept").rglob("out"))) == 3
-    server.forget()
+    asyncio.run(server.forget())
     assert server.kept == {}
     assert list((tmp_path / "kept").rglob("*")) == []
