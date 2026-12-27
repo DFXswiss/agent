@@ -60,8 +60,8 @@ It amends [ADR-111](111-bounded-hub-storage.md) (sections 2 and 7), [ADR-063](06
 - A checkpoint removed by mistake can be taken from the archive for 72 hours, after that only from a backup.
   Take the chunks out before the restored hub starts: its job removes again what is older than 72 hours.
 - The full view of a session shows no hook records older than 14 days; its conversation, tool calls and files stay.
-- A person sees no more which commands ran in a work VM.
-  The session's own transcript names them.
+- A person sees no more the exit code, the time and the size of the output of a command in a work VM.
+  The session's tool call (`session.tool`) still names its program, because sessions stay logged.
 - The first pass after the release starts on the backlog: at most 200 chunks per ten minutes and 2,000 events per minute, so both are at their bound after about a day.
 - The files shrink only with `agent-hub storage-reclaim` ([runbook](../runbooks/hub-storage.md) section 4); a dump holds the live rows alone and shrinks at once.
 

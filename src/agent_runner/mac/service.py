@@ -4,8 +4,8 @@
 a device without boxes simply answers `workvm_unavailable`. The runner's SSH key and the pinned host keys are in
 `<home>/mac/`; the erasers are the MDM erase over the operator's MDM connector (`MAC_MDM_COMMAND`) and the DFU
 restore from this controller (`build_erasers`). The one event is
-`mac.state` (`session_event` of the session that the Mac belongs to), no command writes one (ADR-3022); a long output stays on the Mac, like a work VM
-job's (the hub stores no full log, ADR-080 addendum of 2026-12-12).
+`mac.state` (`session_event` of the session that the Mac belongs to), no command writes one (ADR-3022); a long output
+stays on the Mac, like a work VM job's (the hub stores no full log, ADR-080 addendum of 2026-12-12).
 """
 
 from __future__ import annotations
