@@ -22,7 +22,7 @@ not summed, at the first one the whole past, before the hub serves a request (`a
 then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
 (`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
-first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again after the jobs' start window and every hour after
+first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again after the start window and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
