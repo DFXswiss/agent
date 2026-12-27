@@ -128,9 +128,9 @@ class _Output:
 class PlacedShell:
     """The `jobs.Shell` of a placed VM: `remote.RemoteShell`, opened with the first call, with the answers of
     `shell.VmShell` where no VM answers - `EXIT_TIMEOUT` after the call's time or while the target cannot be reached -,
-    so every caller of `Deps.shell_for` reads both alike; such an answer names in `lost` what is known of the call. While
-    a call has no stream it asks `ended` every `QUEUE_POLL` whether the hub ended the placement: nobody answers it then,
-    so it ends at once. A long-lived process (`argv`) is no call of the stream."""
+    so every caller of `Deps.shell_for` reads both alike; such an answer names in `lost` what is known of the call.
+    While a call has no stream it asks `ended` every `QUEUE_POLL` whether the hub ended the placement: nobody answers it
+    then, so it ends at once. A long-lived process (`argv`) is no call of the stream."""
 
     def __init__(
         self,
