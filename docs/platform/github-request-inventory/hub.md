@@ -4,7 +4,7 @@ This document is part of [ADR-2032](../adr/2032-webhook-deliveries-replace-githu
 It was read from the code at commit `a3896471`.
 
 It lists every request that `src/agent_hub`, `src/agent_platform` and `src/agent_core` send to GitHub, without tests and without `src/agent_doubles`.
-The IDs H-01 to H-114 are stable; H-67 to H-70 are not used.
+The IDs H-01 to H-115 are stable; H-67 to H-70 are not used.
 
 Three findings shape the plan:
 
@@ -76,7 +76,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E1 and E2, the reader client:**
   - Job `pulls.read` → `reader.read_pulls` → `Reader._pass` → `reconcile` and `read_pull`.
   - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
-    It begins no pass while less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`).
+    While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls whose merge or Ready waits for these facts alone (`hubfacts._AWAITED`, #3336).
     It sends the rows of a build of the facts, no new exit and no new request row.
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
@@ -277,6 +277,7 @@ One row per distinct call site: one endpoint in one function.
 | H-112 | src/agent_hub/workflowruns/sender.py | `send` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` or `…/rerun` | `workflowruns.send` for a stored re-run | Once per request, never retried | WRITE; `actions.runs` | Run a finished run again | Not replaceable |
 | H-113 | src/agent_hub/measuring/writer.py | `Repository.standing`, `Repository.write` | REST | Two branches, a commit, the open pull, the lists and their blobs, then the writes of section 6 | `measuring.publish` 30 s, a finished measuring run (#3152) | ≤ 12 per run and pass, at most six hours | DFX Agent App `measuring.results` | Commit and pull request of a run | Seconds |
 | H-114 | src/agent_hub/measuring/sources.py | `SourceReader.link` | REST | `GET /repos/{o}/{r}/tarball/{sha}`, redirect not followed | `measuring.source` 5 s, a VM that waits (#3205) | Once per repository and group of waiting VMs | DFX Agent App `measuring.source` | The download links the VM gets | Seconds: a link ends after minutes |
+| H-115 | src/agent_hub/automerge/hubfacts.py | `AppRead.merge_settings` | GraphQL | `repository { mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed }` | Facts build, only when H-52 names no merge setting (a token without contents write, #3336) | Once per repository and `standing.STANDS_S` 300 s | Reader, graphql bucket | Fact `merge_methods` | Hours |
 
 Notes:
 
@@ -532,8 +533,10 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-102 | Once per blob SHA of a new migration |
 | H-104 | About 5 per head of an open pull request: Review 1 ordered, runs, checks started, run, ended; ≤ 60 per minute |
 | H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
+| H-111, H-112 | One per request a user's agent stored, ≤ 20 per pass of 5 s |
 | H-113 | ≤ 12 per finished measuring run: one per repository and night, and those started by hand |
 | H-114 | ≤ 1 per measuring VM and repository it needs |
+| H-115 | ≤ 12 per hour and repository that hides its settings |
 
 Notes to the formulas:
 
@@ -740,6 +743,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-112 | `none` | A user's order; its attempt arrives as `workflow_run` | None; a write confirmed by `workflow_run` | - |
 | H-113 | `c-event` | `push` to the two branches and `pull_request` give the heads and the open pull request; no delivery carries a file | Once per run; a gap of E-93 until the hub's own rows answer it | - |
 | H-114 | `c-key` | No delivery carries a link, which ends after minutes | Once per VM; a gap of E-93 until the owner decides | - |
+| H-115 | `b` | The repository object of every payload | A field of the anchor reconciliation's repository query | S8 |
 
 Notes to the verdicts:
 

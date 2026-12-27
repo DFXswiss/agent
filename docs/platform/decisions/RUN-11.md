@@ -46,6 +46,9 @@ The architecture-level points are ADR-038.
    When nothing of the answer is remembered any more -
    the device state lists the child already, or the daemon restarted - the model is the one the child's entry names
    (`subagents.controller.listed_model`), and only without either the parent's model.*
+   *Changed (2026-12-27, #3318): the hub decides the access with the registration only for a child on its parent's device.
+   For a child placed on another device it decides right after the answer, and for one that waits without a device once it is placed.
+   Such a child starts from its own device's state, never from the answer.*
    *Changed (2026-12-02, ADR-075 addendum 9): the child is placed by the rules of every session and may get another
    VM of the workgroup; the amender no longer compares the VM.*
 5. Initial prompt ID = the operation ID (a UUID the guest registers for the prompt-origin check); text

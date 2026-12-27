@@ -119,6 +119,7 @@ every pull request: a required workflow that a path filter skips would hold ever
 stay GitHub checks of the pull requests they concern, and `develop` runs them on every push.
 Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` runs for every change now and is a required workflow of every pull request into `develop`.
 It is required by the platform's merges (`lifecycle` of `.github/pr-guard.json`), not by GitHub: since the correction of ADR-1921 of 2026-12-21 (owner order) no ruleset of `develop` requires a status check.
+Changed by the amendment of 2026-12-27 of ADR-1921: GitHub requires it as well once an administrator applied the ruleset of `develop`.
 The guard already
 reconciles when any of these workflows completes (`workflow_run`).
 
@@ -240,6 +241,7 @@ above about `test` and `platform-runner` among the required workflows of `.githu
 this addendum: its `lifecycle` names `platform-pr-check` alone, which auto-merge (ADR-695) requires.
 Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `lifecycle` names `platform-pr-check` and `platform-static`, and the gate dispatches `platform-static` for every change, so it is a required workflow of every pull request into `develop`.
 Since the correction of ADR-1921 of 2026-12-21 (owner order) that holds for the platform's merges only: no ruleset of `develop` requires a status check, and GitHub does not block a person's merge by hand on it.
+Changed by the amendment of 2026-12-27 of ADR-1921: the ruleset of `develop` requires both and holds a person's merge by hand as well, once an administrator applied it.
 
 ## Addendum 2026-12-12: the excerpts reach the session only
 

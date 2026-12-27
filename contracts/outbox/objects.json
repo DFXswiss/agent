@@ -501,7 +501,12 @@
               "type": "null"
             }
           ],
-          "description": "the Claude subscription record that served the requests (ADR-103 section 1): the primary record of the session's owner or the record of a shared pool entry sub-<id>; null for any other access; sent only to a hub whose device state has subscriptions.api >= 2"
+          "description": "the subscription record that served the requests (ADR-103 section 1): the primary record of the session's owner or the record of a shared pool entry sub-<id>; null for any other access and when the record is not known (subscription_unknown); sent only to a hub whose device state has subscriptions.api >= 2"
+        },
+        "subscription_unknown": {
+          "type": "boolean",
+          "const": true,
+          "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: beside subscription_id null, a subscription the runner cannot name may have served the requests; the hub then keeps the access kind unknown (hub.token_usage) instead of deriving it from access_origin; sent only to a hub whose device state has subscriptions.usage_unknown"
         }
       },
       "required": [

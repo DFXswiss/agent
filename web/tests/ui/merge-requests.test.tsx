@@ -539,6 +539,33 @@ describe('merge by the hub', () => {
     expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
   });
 
+  it('keeps the stop of a merge against a read that had begun before it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const t = await taskWorld();
+    serveEmpty(t);
+    let lists = 0;
+    let settle: () => void = () => undefined;
+    t.client.on(`GET ${requestsPath(t)}`, () => {
+      lists += 1;
+      const queued = { requests: [request(t)], cut: false };
+      // the second read is on its way while the person stops the merge
+      return lists === 2 ? new Promise((resolve) => (settle = () => resolve(queued))) : queued;
+    });
+    t.client.on(`POST ${requestsPath(t)}/${REQUEST_ID}/cancel`, () =>
+      request(t, { state: 'cancelled', reason: 'cancelled' }),
+    );
+    renderSection(t);
+    expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await waitFor(() => expect(lists).toBe(2));
+    confirmDanger('merge.cancel');
+    await waitFor(() => expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'cancelled'));
+    // the older answer still says "queued": the stop stays shown
+    await act(async () => settle());
+    expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'cancelled');
+    expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
+  });
+
   it('keeps the request when the audit is not readable for the person', async () => {
     const t = await taskWorld();
     serveEmpty(t);
@@ -1166,7 +1193,8 @@ describe('merge grants', () => {
     const { unmount } = renderGrants(t, others(25));
     expect(await screen.findAllByTestId('merge.grants.person.choice')).toHaveLength(10);
     expect(screen.getByTestId('merge.grants.person.more')).toHaveTextContent('Showing 10 of 25');
-    expect(screen.queryByTestId('merge.grants.person.chosen')).toBeNull();
+    // the first person is chosen from the start, and named
+    expect(screen.getByTestId('merge.grants.person.chosen')).toHaveTextContent(others(25)[0]!);
     fireEvent.click(screen.getAllByTestId('merge.grants.person.choice')[3]!);
     const search = screen.getByTestId('merge.grants.person.search');
     expect(search).toHaveAccessibleName('Search persons');

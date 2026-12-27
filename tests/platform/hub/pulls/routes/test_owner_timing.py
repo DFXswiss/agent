@@ -20,6 +20,7 @@ from agent_hub.http import timing
 from agent_hub.pulls import lists, owner
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.operations.test_task_todos_timing import BOUND_MS, V7, Clock
 from tests.platform.hub.pulls.routes.support import SHA_A, Seed
@@ -131,10 +132,11 @@ def test_the_page_and_its_lists_answer_within_100_ms_at_volume(
         "skipped of one repository": {"state": owner.SKIPPED, "repo": "repo-1", "after": str(MARKERS - owner.PAGE)},
     }
     for _run in range(RUNS):
-        assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
-        for name, params in filters.items():
-            found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
-            assert found["entries"] or name in ("never", "invalid"), name
+        with contracts_after():  # the client's checks after the timed calls: the first one loads `contracts/`, 0.4 s
+            assert clock(OVERVIEW, partial(reader.get, path))["totals"]["repos"] == REPOS
+            for name, params in filters.items():
+                found = clock(f"{ENTRIES} {name}", partial(reader.get, rows, params=params))
+                assert found["entries"] or name in ("never", "invalid"), name
     statements = [kept for kept in figures.snapshot().statements if kept.owner in {OVERVIEW, ENTRIES}]
     assert {kept.owner for kept in statements} == {OVERVIEW, ENTRIES}
     lines = [

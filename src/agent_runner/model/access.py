@@ -11,11 +11,11 @@ no crossing rule, no estimate and no fallback - they were here until ADR-818 and
 
 What `model.ordered` and the renewal (`model.gateways`) build an ordered access from:
 
-- `owner_status(env, owner, credential_kind)`: the owner's `claude_subscription` / `anthropic_api_key` credential as
-  it opens on this device (`credentials.cache.opened`: cached record, else fetched on demand; verified, decrypted for
-  this call only) - `MISSING` without such a record, `UNUSABLE` for a record this device cannot open (no `CK`), a
-  malformed body or a hub/transport failure while fetching. An own `claude_subscription` record with the body of a
-  further subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
+- `owner_opened(env, owner, credential_kind)`: the owner's `claude_subscription` / `anthropic_api_key` credential as
+  it opens on this device (`credentials.cache.opened_header`: cached record, else fetched on demand; verified,
+  decrypted for this call only) - `MISSING` without such a record, `UNUSABLE` for a record this device cannot open (no
+  `CK`), a malformed body or a hub/transport failure while fetching. An own `claude_subscription` record with the body
+  of a further subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
 - `on_entry(env, desired, base, name, held)`: the provisioning of a subscription of the organization - a token file
   of the operator or a further subscription (`model.operator`, KOR-23, ADR-052). It is reported as `subscription`
   like the owner's own; the session is bound to the entry (`operator.bind`) and the stamp carries the entry's name
@@ -175,9 +175,10 @@ class Stamp:
     and another one moved in - are two provisionings (ADR-1882 amendment). None for every other access."""
     opened: str | None = field(default=None, compare=False)
     """The ID of the owner's own first-program record the provisioning was opened from (`ordered._own`,
-    `cache.opened_header`), read only by `record_present`: a resume delivers it only while this very record is cached,
-    never a record of the same kind cached after its purge (Review 2 of #2365). Neither compared by the refresh nor part
-    of the holder (`holder_of`)."""
+    `model.gateways._opened_target`, `cache.opened_header`), read by `record_present` - a resume delivers it only while
+    this very record is cached, never a record of the same kind cached after its purge (Review 2 of #2365) - and by
+    `model.served.record_of`, which names it to the guest for the usage of the requests it serves. Neither compared by
+    the refresh nor part of the holder (`holder_of`)."""
 
 
 @dataclass
@@ -309,12 +310,6 @@ MISSING = "missing"
 UNUSABLE = "unusable"
 
 
-async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | None:
-    """`(secret, record version)` of the owner's credential when it opens on this device, else None (`owner_status`)."""
-    found = await owner_status(env, owner, credential_kind)
-    return None if isinstance(found, str) else found
-
-
 def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str | None = None) -> dict[str, Any]:
     """The provisioning of the owner's own record of the access kind `kind` for the session's program family
     (`provision.owner_credential`): the first program's catalog and `MODEL_UPSTREAM_ANTHROPIC`, or for the second
@@ -334,20 +329,9 @@ def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str 
     )
 
 
-async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
-    """`(secret, record version)` of the owner's credential when it opens on this device, `MISSING` when the owner has
-    no such record, when the record carries the body of a further subscription (measured only, or shared: never the
-    owner's own access) or when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body,
-    the hub or the transport failed while fetching). The version is the cached one before and after opening; when they
-    differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
-    does not hold."""
-    found = await owner_opened(env, owner, credential_kind)
-    return found if isinstance(found, str) else (found.secret, found.version)
-
-
 @dataclass(frozen=True, repr=False)
 class Opened:
-    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`), for an
+    """An owner's credential as it opened on this device: the secret, the record version (`owner_opened`), for an
     `openai_subscription` the login's account (`provision.owner_account`), the ID of the record it opened from for a
     further program's family (`record`, the stamp's) and for every family (`source`, `cache.opened_header`)."""
 
@@ -362,7 +346,12 @@ class Opened:
 
 
 async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
-    """`owner_status` with the account of an `openai_subscription` (`Opened`)."""
+    """The owner's credential when it opens on this device (`Opened`), `MISSING` when the owner has no such record, when
+    the record carries the body of a further subscription (measured only, or shared: never the owner's own access) or
+    when there is no daemon context to ask, else `UNUSABLE` (no `CK`, another malformed body, the hub or the transport
+    failed while fetching). The version of a first-program record is the cached one before and after opening; when they
+    differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
+    does not hold."""
     if env.context is None:
         return MISSING
     return await _opened(env, owner, credential_kind)
