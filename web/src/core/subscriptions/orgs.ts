@@ -44,9 +44,10 @@ import {
   PROGRAM_KIND,
   programEmail,
   recordSig,
+  storedAddress,
   writeAddresses,
 } from './addresses';
-import { type Listed, listedItems, type Need, type Reading } from './subscriptions';
+import { type Failure, type Listed, listedItems, type Need, type Reading } from './subscriptions';
 
 export const ORG_SUBSCRIPTIONS = 'org_subscriptions';
 
@@ -79,6 +80,8 @@ export interface OrgSubscriptionRow {
   /** The hub's need of the record, null when nothing. */
   readonly need: Need | null;
   readonly reading: Reading | null;
+  /** Why it has no reading (`failureOf`). */
+  readonly failure: Failure | null;
   /** The code of a record that does not open here, null when it opened. */
   readonly code: string | null;
 }
@@ -169,20 +172,23 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
   const keys = nothing ? [] : await orgKeys(context, org);
   const rows: OrgSubscriptionRow[] = [];
   const versions = new Map<string, OpenedAddress>();
+  const opening = opener(context, entries);
   for (const item of programs) {
     const base = {
       key: item.id,
       org,
       need: item.need,
       reading: item.reading,
+      failure: item.failure,
       program: 'openai',
       mailbox: null,
     } as const;
     const record = sealed.program.get(item.id);
     try {
       const { header, body: opened } = await openProgramRecord(context, org, record, keys);
-      const email = programEmail(opened);
-      versions.set(item.id, opening(header, record, email));
+      const found = await opening(header, record, programEmail(opened), item.id);
+      const { email } = found;
+      versions.set(item.id, found);
       rows.push({
         ...base,
         byId: !item.primary || opened.name !== undefined || opened.note !== undefined,
@@ -201,6 +207,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       org,
       need: item.need,
       reading: item.reading,
+      failure: item.failure,
       program: 'claude',
       byId: true,
     } as const;
@@ -210,11 +217,12 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     try {
       const found = await openSubscription(context, item.id, { owner_id: org, record }, keys, org);
       const opened = found.body;
-      versions.set(item.id, opening(found.header, record, opened.email));
+      const version = await opening(found.header, record, opened.email, item.id);
+      versions.set(item.id, version);
       rows.push({
         ...base,
         name: text(opened.name, 64),
-        email: text(opened.email, 254),
+        email: version.email,
         mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,
         token: typeof opened.token === 'string',
         code: null,
@@ -231,12 +239,16 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
 const addressOf = (value: unknown): string | null => (isAddress(value) ? value : null);
 
 /** What the admin opened of a record whose body passed its contract (`OpenedAddress`): the version of its verified
- *  header, its signature and the address it names. */
-const opening = (header: Fields, record: unknown, email: unknown): OpenedAddress => ({
-  version: header.version as number,
-  sig: recordSig(record),
-  email: addressOf(email),
-});
+ *  header, its signature and the address it names, else the one the hub holds sealed for it in `entries` of the same
+ *  answer (`storedAddress`). */
+function opener(context: Pick<RequestsContext, 'store'>, entries: readonly AddressEntry[]) {
+  const stored = new Map(entries.map((entry) => [entry.id, entry]));
+  return async (header: Fields, record: unknown, email: unknown, id: string): Promise<OpenedAddress> => {
+    const version = header.version as number;
+    const found = addressOf(email) ?? (await storedAddress(context.store.getState(), stored.get(id), version));
+    return { version, sig: recordSig(record), email: found };
+  };
+}
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
  *  its record of the second program (`program_records`), by ID. */
@@ -281,18 +293,6 @@ export async function openProgramRecord(
   return { header: checked, body };
 }
 
-/** The version of the verified header, the signature and the address (`programEmail`, null when it names none) of one
- *  of the organization's records of the second program (`openProgramRecord`). */
-async function programAddress(
-  context: RequestsContext,
-  org: string,
-  record: unknown,
-  keys: readonly OrgKey[],
-): Promise<OpenedAddress> {
-  const { header, body } = await openProgramRecord(context, org, record, keys);
-  return opening(header, record, programEmail(body));
-}
-
 /**
  * Writes the address of every record of the organization whose address the hub names due for its members (missing,
  * cleared by a login with a new account, sealed under an older epoch; ADR-1892 section 6c,
@@ -302,7 +302,7 @@ async function programAddress(
  * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
  * stores it under the version in the signed header of the record it opened - never the `version` of `addresses`, which
  * the hub reads apart from the records -, in requests of at most `MAX_WRITE` addresses, each only while `live()`. No
- * further read: the requests are the writes alone. A verified record that names no address ends the stored ones; a
+ * further read: the requests are the writes alone. A verified record that names no address keeps the stored one; a
  * record that does not open is written nothing (`unreadable`), and its rows keep saying why the address is missing.
  * Returns the outcome of every record with work (`stale` when the hub refused a record a login replaced since the
  * read); nothing for a non-admin or while the switch is off. `opened` receives, by ID, every record that opened (its
@@ -318,16 +318,19 @@ export async function syncOrgAddresses(
   const { org } = found;
   if (!adminOrgIds(context.store.getState()).includes(org)) return [];
   const { entries, sealed, keys } = found.addresses;
+  const opening = opener(context, entries);
   for (const [id, record] of found.addresses.opened) opened.set(id, record);
   for (const entry of entries) {
     if (opened.has(entry.id)) continue;
     const program = sealed.program.get(entry.id);
     const record = sealed.records.get(entry.id);
     try {
-      if (program !== undefined) opened.set(entry.id, await programAddress(context, org, program, keys));
-      else if (record !== undefined) {
+      if (program !== undefined) {
+        const { header, body } = await openProgramRecord(context, org, program, keys);
+        opened.set(entry.id, await opening(header, program, programEmail(body), entry.id));
+      } else if (record !== undefined) {
         const { header, body } = await openSubscription(context, entry.id, { owner_id: org, record }, keys, org);
-        opened.set(entry.id, opening(header, record, body.email));
+        opened.set(entry.id, await opening(header, record, body.email, entry.id));
       }
     } catch {
       // not opened: nothing of it is written (`unreadable`), and its rows keep the hub's reason

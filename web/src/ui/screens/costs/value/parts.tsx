@@ -38,6 +38,8 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
+import { absentReason, useSubscriptionRows } from '../../../subscriptions/served';
+import { useTexts } from '../../../subscriptions/texts';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
 import { LINK, TaskName, useMoney, usePersonName } from '../parts';
@@ -324,17 +326,33 @@ export const modelAttributes = (item: ViewItem<ValueModel>) => ({ 'data-model': 
 export const tierName = (t: (key: string) => string, tier: Tier | null): string =>
   t(tier === null ? 'value.tier.none' : `value.tier.${tier}`);
 
-/** A subscription for an admin: its owner by the organization's member list, the operator's pool, or the plain
- *  wording of a record whose owner is no active member of the organization (`owner_id` null). No part of its ID
- *  is shown (C9, ADR-796): the row's tier and the creation of its record tell two of one owner apart, and
- *  `NameWithId` hands out the ID on request. */
-export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
+/** A counted subscription as its row names it. */
+export interface SubscriptionLabel {
+  /** Its e-mail address, else the sentence why there is none. */
+  readonly title: string;
+  /** Whose it is: its owner by the organization's member list, the operator's pool, or the plain wording of a record
+   *  whose owner is no active member of the organization (`owner_id` null). */
+  readonly owner: string;
+}
+
+/** A subscription for an admin by the one name every place uses (`subscriptionNames`): its e-mail address. The hub's
+ *  answer of this page carries none, so the reader's own list "My subscriptions" names it (`wanted`: read only when
+ *  the answer lists subscriptions); one that list does not hold says so with its ID and the step. */
+export function useSubscriptionLabel(org: string, wanted: boolean): (row: ValueSubscription) => SubscriptionLabel {
   const { t } = useI18n();
+  const { title, missingText } = useTexts();
   const person = usePersonName(org);
+  const rows = useSubscriptionRows(wanted);
   return (row) => {
-    if (row.pool) return t('value.subscription.pool');
-    if (row.ownerId === null) return t('value.subscription.no-member');
-    return person(row.ownerId);
+    const found = rows === null || rows === 'failed' ? undefined : rows.get(row.subscriptionId);
+    return {
+      title: found === undefined ? missingText(absentReason(rows), row.subscriptionId) : title(found),
+      owner: row.pool
+        ? t('value.subscription.pool')
+        : row.ownerId === null
+          ? t('value.subscription.no-member')
+          : person(row.ownerId),
+    };
   };
 }
 

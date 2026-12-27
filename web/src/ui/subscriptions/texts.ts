@@ -5,6 +5,8 @@
 import { untilLabel } from '../../core/calm/time';
 import {
   ageParts,
+  type Failure,
+  FAILURE_CAUSES,
   FULLEST,
   opening,
   providerName,
@@ -36,7 +38,7 @@ export type { MissingReason };
  * placeholder name is not allowed; ADR-1892 section 6c as amended on 2026-12-23), for every
  * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
  * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
- * the address it names, the own login of the second program by the address its opened record names, a subscription of
+ * the address it names (else the one stored for it, `storedAddress`), the own login of the second program by the address its opened record names, a subscription of
  * another owner (an organization's, a person's share, the operator's pool) by the address its record carries sealed
  * for the reader's organization, which the load of the row opened (`core/subscriptions/addresses.ts`). Never a
  * person's name and never a placeholder: where no address can be shown the title says exactly why, with the
@@ -128,6 +130,21 @@ export function useTexts() {
     row.status === 'unverifiable' && row.code === null
       ? t('subscriptions.row.unverifiable')
       : t(`subscriptions.status.${row.status}`, { code: row.code ?? '' });
+  /** Why a subscription has no reading, as a sentence (the twin of `FAILURE_TEXTS` of the agent tool); without a cause
+   *  (an older hub) or with one this client does not know, that its measurement failed. */
+  const failureText = (failure: Failure | null): string =>
+    t(
+      failure !== null && FAILURE_CAUSES.some((cause) => cause === failure.cause)
+        ? `subscriptions.failure.${failure.cause}`
+        : 'subscriptions.failure.other',
+    );
+  /** The same with the age of the failed measurement, where the hub names its time. */
+  const failureLine = (failure: Failure | null, now: number): string => {
+    const at = failure?.at ?? null;
+    return at === null
+      ? failureText(failure)
+      : `${failureText(failure)} · ${t('subscriptions.checked', { age: age(at, now) })}`;
+  };
   /** A share left as text: "82% free". */
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
@@ -153,6 +170,8 @@ export function useTexts() {
     detail,
     fullName,
     statusText,
+    failureText,
+    failureLine,
     freeText,
     netText,
     since,

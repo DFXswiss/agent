@@ -1,15 +1,19 @@
 // What the lists of "Manage subscriptions" share - the user's own subscriptions (`SubscriptionManager.tsx`) and those of
 // an organization (`OrgManager.tsx`): the list read when shown and again after every change (the rows stay while it is
-// read, so an open dialog and its outcome stay visible), one row (`SubscriptionCard`), and "Loading" or the failure with
-// "Try again".
+// read, so an open dialog and its outcome stay visible), one row (`SubscriptionCard`), what was just logged in and is not
+// listed yet (`useAdded`, `AddedNote`), and "Loading" or the failure with "Try again".
 import { useCallback, useEffect, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { requestErrorCode } from '../../core/requests/client';
+import { useFreshReload } from '../hooks/useFreshReload';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
+import { useAppEnv } from '../shell/context';
+import { RELOAD_MS } from './addedPace';
 import { useRefusal } from './refusal';
 import { SubscriptionCard } from './SubscriptionCard';
+import { REFRESH_MS } from './useSubscriptions';
 import '../../core/i18n/lazy/subscription-login';
 
 export type Loaded<T> =
@@ -17,9 +21,10 @@ export type Loaded<T> =
   | { readonly kind: 'ready'; readonly found: T }
   | { readonly kind: 'error'; readonly code: string };
 
-/** What `load` (a stable function) reads, when shown and again on `reload`; the found one stays while it is read
- *  again. */
+/** What `load` (a stable function) reads, when shown, again on `reload` and every `REFRESH_MS` like "My subscriptions";
+ *  the found one stays while it is read again. */
 export function useLoaded<T>(load: () => Promise<T>): { readonly state: Loaded<T>; readonly reload: () => void } {
+  const { app } = useAppEnv();
   const [state, setState] = useState<Loaded<T>>({ kind: 'loading', found: null });
   const reload = useCallback(
     () => setState((current) => ({ kind: 'loading', found: current.kind === 'error' ? null : current.found })),
@@ -37,10 +42,61 @@ export function useLoaded<T>(load: () => Promise<T>): { readonly state: Loaded<T
       current = false;
     };
   }, [load, state]);
+  useFreshReload(app.store, reload, REFRESH_MS);
   return { state, reload };
 }
 
 export const foundOf = <T,>(state: Loaded<T>): T | null => (state.kind === 'error' ? null : state.found);
+
+/** How long a list is read every `RELOAD_MS`: the hub names a record without any outcome after two minutes at the latest
+ *  (ADR-1892 section 6d). Afterwards the refresh of the page (`useLoaded`) goes on alone. */
+const ADDED_MS = 180_000;
+/** Stands for the ID of an organization's primary login of the second program, which its device chooses. */
+export const PRIMARY_LOGIN = 'primary';
+
+const isAdded = (item: Subscription, id: string): boolean =>
+  item.id === id || (id === PRIMARY_LOGIN && item.primary && item.owned?.program === 'openai');
+
+/** The subscriptions just logged in (`expect` with their IDs) that the list does not name yet: a record is listed once
+ *  its first measurement ended, seconds after its login, so the list is read again until it is there. */
+export function useAdded(
+  state: Loaded<unknown>,
+  items: readonly Subscription[] | null,
+  reload: () => void,
+): { readonly waiting: readonly string[]; readonly expect: (ids: readonly string[]) => void } {
+  const [added, setAdded] = useState<{ readonly ids: readonly string[]; readonly since: number }>({
+    ids: [],
+    since: 0,
+  });
+  // one that was listed is not waited for again, also when it is removed later (state derived during render)
+  const waiting = added.ids.filter((id) => !(items ?? []).some((item) => isAdded(item, id)));
+  if (waiting.length < added.ids.length) setAdded({ ...added, ids: waiting });
+  const expect = useCallback(
+    (ids: readonly string[]) => {
+      setAdded((current) => ({ ids: [...current.ids, ...ids], since: Date.now() }));
+      reload();
+    },
+    [reload],
+  );
+  const due = waiting.length > 0 && state.kind === 'ready';
+  useEffect(() => {
+    if (!due || Date.now() - added.since > ADDED_MS) return;
+    const timer = setTimeout(reload, RELOAD_MS);
+    return () => clearTimeout(timer);
+  }, [due, state, added.since, reload]);
+  return { waiting, expect };
+}
+
+/** Says that the platform reads what was just logged in and that it appears in the list by itself. */
+export function AddedNote({ waiting, testId }: { readonly waiting: readonly string[]; readonly testId: string }) {
+  const { t } = useI18n();
+  if (waiting.length === 0) return null;
+  return (
+    <p role="status" data-testid={`${testId}.reading`}>
+      {t('subscription-login.added.reading')}
+    </p>
+  );
+}
 
 /** One subscription of a list with what its row needs to read the lists again. */
 export interface Managed {

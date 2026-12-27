@@ -267,7 +267,7 @@ export function WhyTotal({
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, title, netText, percent, statusText } = useTexts();
+  const { t, title, netText, percent, statusText, failureText } = useTexts();
   // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
   const parts = totals.parts.flatMap((part) => {
     const entry = entries.get(part.key);
@@ -316,11 +316,13 @@ export function WhyTotal({
             {LEFT_OUT.flatMap((reason) =>
               left(reason).map((part) => (
                 <Item key={part.key} testId="subscriptions.why.left">
-                  {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
+                  {/* never "not readable" (2026-12-01): one whose reading was refused says what it needs, one without a
+                      reading why its measurement failed */}
                   <Named row={part.entry.row}>
                     {t(`subscriptions.why.left.${reason}`, {
                       name: title(part.entry.row),
                       status: statusText(part.entry.row),
+                      failure: failureText(part.entry.account.failure),
                     })}
                   </Named>
                 </Item>

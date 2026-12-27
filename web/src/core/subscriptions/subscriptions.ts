@@ -59,6 +59,7 @@ import {
   PROGRAM_KIND,
   recordSig,
   type RowAddress,
+  storedAddress,
   writeAddresses,
 } from './addresses';
 
@@ -169,7 +170,7 @@ export interface SubscriptionRow {
   readonly primary: boolean;
   readonly name: string | null;
   readonly note: string | null;
-  /** The address the subscription signed in with. */
+  /** The address the subscription signed in with, of a record that names none the one the hub holds for it. */
   readonly email: string | null;
   readonly status: Status;
   /** The code of an `unverifiable` record. */
@@ -236,6 +237,32 @@ export function need(value: unknown): Need | null {
   return { cause: value.cause, blocker, since };
 }
 
+/** Why a subscription has no reading (`subscription_failure` of the contracts): the hub names it exactly when there is
+ *  none, so a row without a reading always shows it. */
+export interface Failure {
+  /** One of `FAILURE_CAUSES`; one this client does not know is shown as a failed measurement without a cause. */
+  readonly cause: string;
+  /** Unix ms of the failed measurement, null when the hub names no time. */
+  readonly at: number | null;
+}
+
+export const FAILURE_CAUSES = [
+  'rate_limited',
+  'unreachable',
+  'provider_error',
+  'invalid_answer',
+  'no_windows',
+  'unopened',
+  'no_login',
+  'no_device',
+] as const;
+
+/** The hub's `failure`, null without one (there is a reading, or an older hub) or for a malformed one. */
+export function failureOf(value: unknown): Failure | null {
+  if (!isRecord(value) || typeof value.cause !== 'string') return null;
+  return { cause: value.cause, at: time(value.at) };
+}
+
 /** An item of `GET /v1/me/subscriptions`. */
 export interface Listed {
   readonly id: string;
@@ -244,6 +271,8 @@ export interface Listed {
   readonly updatedAt: number | null;
   /** The hub's `need`, null without one (nothing needed, an older hub). */
   readonly need: Need | null;
+  /** Why it has no reading (`failureOf`). */
+  readonly failure: Failure | null;
 }
 
 /** The checked items of the list (a malformed answer is `unavailable`, a malformed item and a repeated ID are left
@@ -264,6 +293,7 @@ export function listedItems(body: unknown): Listed[] {
             reading: reading(item.reading),
             updatedAt: time(item.updated_at),
             need: need(item.need),
+            failure: failureOf(item.failure),
           },
         ]
       : [],
@@ -363,8 +393,8 @@ export async function openSharedAddresses(
  * Each write names the version in the verified header of the record the load opened and its signature (`opened`,
  * filled by `openSubscriptions`), never the `version` of `own_addresses`: the list and the records are read apart.
  * `opened` names only a record whose body passes its contract (`isSubscriptionRecord`): a verified record that names
- * no address (`email` null) ends its stored ones; a record that did not open, or whose body the lenient display reads
- * but the contract refuses, is written nothing (`unreadable`).
+ * no address keeps the one the hub holds for it (`addressWrites`); a record that did not open, or whose body the
+ * lenient display reads but the contract refuses, is written nothing (`unreadable`).
  * Returns the outcome of every record with work (`AddressOutcome`); `stale` when the hub refused a version a login
  * replaced since the load: the page loads again.
  */
@@ -379,8 +409,8 @@ export async function syncOwnAddresses(
   if (entries.length === 0) return [];
   const writable = new Map<string, OpenedAddress>();
   for (const row of rows) {
-    // a verified, opened own record whose body passes its contract: its version, its signature and its address, or
-    // null when it names none (`shownEmail` checks it opened); any other row is never written
+    // a verified, opened own record whose body passes its contract: its version, its signature and the address it
+    // shows, or null when there is none (`shownEmail` checks it opened); any other row is never written
     const found = opened.get(row.key);
     if (found === undefined) continue;
     if (row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row))
@@ -588,7 +618,7 @@ export interface ProgramLogin {
   readonly key: string;
   /** Its provider family. */
   readonly provider: string;
-  /** Unix ms of its newest reading, null before the first one. */
+  /** Unix ms of its newest reading, null without one. */
   readonly measuredAt: number | null;
   readonly unreadable: boolean;
   /** What it needs (the hub's `need`), null when nothing. */
@@ -738,12 +768,11 @@ function listedRow(item: Listed): SubscriptionRow {
 /** A row whose record the load is still opening (`listedRow`). */
 export const opening = (row: SubscriptionRow): boolean => row.opening === true;
 
-/** The address of its account a row shows: the one its own opened record names (`email`), the same through an expired
- *  or refused login (a renewal and its refusal keep the record's address). A record without one - a setup token, whose
- *  account the provider never names, or a login whose program reported none - shows nothing: no placeholder such as
- *  "e-mail unknown", which read as a lost account beside "login needed", and never an address taken from another
- *  record or account. A row still opening, one the browser could not load now, one that does not verify and a row of
- *  another owner show none either. */
+/** The address of its account a row shows: the one its own opened record names, the same through an expired or refused
+ *  login (a renewal and its refusal keep the record's address), else the one the hub holds sealed for this record
+ *  (`storedAddress`: the measuring device stores what the provider names, also for a setup token). Never an address
+ *  taken from another record or account. A row still opening, one the browser could not load now, one that does not
+ *  verify and a row of another owner show none here. */
 export const shownEmail = (row: SubscriptionRow): string | null =>
   row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row) ? row.email : null;
 
@@ -809,6 +838,11 @@ export async function openSubscriptions(
   // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
   // otherwise no verdict now
   const logsMissing = logsIncomplete(context.store.getState().orgs, own);
+  // a record whose body names no address shows the one the hub holds sealed for it, opened with the member keys the
+  // logs of this load brought (`storedAddress`)
+  const stored = new Map(
+    addressEntries(isRecord(body) ? body.own_addresses : undefined).map((entry) => [entry.id, entry]),
+  );
   const rows = await Promise.all(
     listed.map(async (item, index): Promise<SubscriptionRow | null> => {
       const { answer, error } = read[index]!;
@@ -819,7 +853,9 @@ export async function openSubscriptions(
       try {
         const found = await openSubscription(context, item.id, answer, opened);
         if (found.contract) writable?.set(item.id, { version: found.version, sig: found.sig });
-        return recordRow(item, found, null);
+        const email =
+          found.email ?? (await storedAddress(context.store.getState(), stored.get(item.id), found.version));
+        return recordRow(item, { ...found, email }, null);
       } catch (failure) {
         const code = requestErrorCode(failure);
         // the record itself does not verify - unless only the session, the own keys or the logs were missing

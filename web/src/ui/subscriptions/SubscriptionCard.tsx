@@ -1,7 +1,7 @@
 // One Claude subscription with its actions (KOR-69, ADR-090), one row of "Manage subscriptions" (calm pages,
 // ADR-796): one line with its name and address, its state in one word with a tone and its use in one word; the long
 // explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens below
-// that line. The actions are one group
+// that line. One without a reading says below its line why its measurement failed. The actions are one group
 // (`ActionGroup`): one primary action – "Log in now" for a subscription that needs a login –, the harmless ones in the
 // quiet menu (log in again, label and note, use, mailbox) and the destructive ones in its separated last group (log
 // out, remove; remove asks for confirmation as before). The primary subscription (own sessions) is shown only; it is
@@ -280,6 +280,11 @@ export function SubscriptionCard({
           </span>
         )}
       </div>
+      {item.failure !== null && item.status !== 'unverifiable' && item.status !== 'unchecked' && (
+        <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.failure">
+          {names.failureText(item.failure)}
+        </p>
+      )}
       {owned !== undefined && owned.sameAs !== null && (
         <p className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="subcard.same-account">
           {t('subscription-login.org.same-account-listed', { title: owned.sameAs })}

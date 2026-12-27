@@ -40,9 +40,9 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
-import { PROGRAM_KIND, programEmail } from './addresses';
+import { addressEntries, PROGRAM_KIND, programEmail, storedAddress } from './addresses';
 import { openProgramRecord } from './orgs';
-import { need as listedNeed } from './subscriptions';
+import { failureOf, need as listedNeed } from './subscriptions';
 
 /** Where the user ends a login of the second program at its provider (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -72,6 +72,10 @@ export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean
   one.email !== null &&
   one.email === other.email &&
   (one.account === null || other.account === null || one.account === other.account);
+
+/** How another login of the same account is named: by its address, its own name beside it (both logins have that
+ *  address, the name tells which one is meant). */
+const accountTitle = (email: string, name: string | null): string => (name === null ? email : `${email} (${name})`);
 
 /** An organization's subscriptions of both programs (module comment). */
 export interface OrgManaged {
@@ -120,10 +124,18 @@ const textOr = (value: unknown): string | null => (typeof value === 'string' ? v
 
 type Keys = Awaited<ReturnType<typeof orgKeys>>;
 
-async function bodyOf(context: RequestsContext, org: string, row: Row, keys: Keys): Promise<Record<string, unknown>> {
-  if (row.program === 'openai')
-    return { ...(await openProgramRecord(context, org, row.record, keys)).body } as Record<string, unknown>;
-  return (await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org)).body;
+/** The opened body of a row's record and the version of its verified header. */
+async function openedRow(
+  context: RequestsContext,
+  org: string,
+  row: Row,
+  keys: Keys,
+): Promise<{ readonly body: Record<string, unknown>; readonly version: number }> {
+  const { header, body } =
+    row.program === 'openai'
+      ? await openProgramRecord(context, org, row.record, keys)
+      : await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org);
+  return { body: { ...body } as Record<string, unknown>, version: header.version as number };
 }
 
 /** The organization's subscriptions of both programs as its admin manages them (module comment). */
@@ -136,11 +148,15 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   const incomplete = logsIncomplete(context.store.getState().orgs, [org]);
   const accounts: { readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
+  // a login whose body names no address shows the one the hub holds sealed for it (`storedAddress`)
+  const stored = new Map(addressEntries(body.addresses).map((entry) => [entry.id, entry]));
   for (const row of rows) {
-    const base = { id: row.id, primary: row.primary, reading: readingOf(row.meta.reading), use: null };
+    const reading = readingOf(row.meta.reading);
+    const base = { id: row.id, primary: row.primary, reading, failure: failureOf(row.meta.failure), use: null };
     let opened: Record<string, unknown>;
+    let version: number;
     try {
-      opened = await bodyOf(context, org, row, keys);
+      ({ body: opened, version } = await openedRow(context, org, row, keys));
     } catch (error) {
       const code = requestErrorCode(error);
       // an author the logs do not name is no verdict while a log is missing (ADR-082 section 9.14)
@@ -150,12 +166,14 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       continue;
     }
     const second = row.program === 'openai';
-    const email = second ? programEmail(opened) : textOr(opened.email);
+    const own = second ? programEmail(opened) : textOr(opened.email);
+    const email = own ?? (await storedAddress(context.store.getState(), stored.get(row.id), version));
     let sameAs: string | null = null;
     if (second) {
+      // two logins are compared by what each login itself names, as the tool does
       const account = accountOf(opened);
       sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
-      if (email !== null) accounts.push({ title: textOr(opened.name) ?? email, account });
+      if (own !== null) accounts.push({ title: accountTitle(own, textOr(opened.name)), account });
     }
     // whether a login is needed is the hub's `need`, never a guess of the browser (owner rule 2026-12-10)
     const need = listedNeed(row.meta.need);
@@ -278,6 +296,9 @@ export interface NotCompared {
 /** What the check after a login found: the title of the record this login was taken back for (null: the login stays),
  *  and the records it was not compared with. */
 export interface AccountCheck {
+  /** The organization's list names the login's record: false until its first measurement ended (ADR-1892 section 6d),
+   *  so nothing was compared yet and the caller checks again. */
+  readonly listed: boolean;
   readonly refused: string | null;
   readonly notCompared: readonly NotCompared[];
 }
@@ -287,9 +308,9 @@ export interface AccountCheck {
  *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
  *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
  *  other one was written since, both stay and the list marks them. A login whose own record does not open is compared
- *  with none, so the check fails with its code. One whose record the list does not name is compared with none either:
- *  the answer names the records that do not open here, as the tool does. A record that holds no login any more has no
- *  account to compare, so nothing is named. */
+ *  with none, so the check fails with its code. One whose record the list does not name yet is compared with none either
+ *  (`listed` false): the caller asks again. A record that holds no login any more has no account to compare, so nothing
+ *  is named. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,
@@ -299,6 +320,7 @@ export async function refuseSameAccount(
   if (!isRecord(body) || !Array.isArray(body.program_records)) throw new HubError('unavailable', 200);
   const rows = programRows(body.program_records);
   const own = rows.find((row) => (id === null ? row.primary : row.id === id));
+  if (own === undefined) return { listed: false, refused: null, notCompared: [] };
   const keys = await orgKeys(context, org);
   const logins = [];
   const notCompared: NotCompared[] = [];
@@ -315,15 +337,15 @@ export async function refuseSameAccount(
     if (opened.body.token === undefined) continue;
     const account = accountOf(opened.body);
     const { version, ts } = opened.header as { version: number; ts: string };
-    logins.push({ row, version, ts, account, title: opened.body.name ?? account.email });
+    const email = programEmail(opened.body);
+    const title = email === null ? null : accountTitle(email, opened.body.name ?? null);
+    logins.push({ row, version, ts, account, title });
   }
-  // the login's record is not in the list, so nothing was compared: the ones that do not open here are still named
-  if (own === undefined) return { refused: null, notCompared };
   const mine = logins.find(({ row }) => row === own);
-  if (mine === undefined) return { refused: null, notCompared: [] };
+  if (mine === undefined) return { listed: true, refused: null, notCompared: [] };
   const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
-  if (other === undefined) return { refused: null, notCompared };
+  if (other === undefined) return { listed: true, refused: null, notCompared };
   if (mine.version === 1) await removeSubscription(context, mine.row.id);
   else await changeProgram(context, org, mine.row.id, refusedLogin);
-  return { refused: other.title, notCompared };
+  return { listed: true, refused: other.title, notCompared };
 }

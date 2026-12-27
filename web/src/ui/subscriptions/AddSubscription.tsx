@@ -69,7 +69,14 @@ export function addInput(
   };
 }
 
-export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => void; readonly onClose: () => void }) {
+export function AddSubscription({
+  onAdded,
+  onClose,
+}: {
+  /** The login ended: the ID of the new subscription, which its list names seconds later (`useAdded`). */
+  readonly onAdded: (ids: readonly string[]) => void;
+  readonly onClose: () => void;
+}) {
   const { t } = useI18n();
   // until the device is known the form is the single login of KOR-69; the new fields appear with a parallel device
   const offered = useParallel();
@@ -88,7 +95,7 @@ export function AddSubscription({ onAdded, onClose }: { readonly onAdded: () => 
     event.preventDefault();
     setStarted(input);
   };
-  if (started !== null) return <SubscriptionLogin input={started} onDone={onAdded} onClose={onClose} />;
+  if (started !== null) return <SubscriptionLogin input={started} onDone={() => onAdded([id])} onClose={onClose} />;
   return (
     <form className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" onSubmit={submit} data-testid="subadd">
       <label htmlFor="subadd-name">{t('subscription-login.name')}</label>

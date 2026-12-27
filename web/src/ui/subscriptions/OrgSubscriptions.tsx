@@ -131,7 +131,7 @@ function EntryRow({ item }: RowProps<Entry>) {
 
 function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
   const { t } = useI18n();
-  const { recordTitle } = useTexts();
+  const { recordTitle, failureLine } = useTexts();
   const reason = useReason();
   const running = open !== null && open.key === row.key ? open : null;
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
@@ -162,6 +162,11 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}
       </div>
+      {row.code === null && row.failure !== null && (
+        <p className="text-gray-700" data-testid="orgsubs.row.failure">
+          {failureLine(row.failure, now)}
+        </p>
+      )}
       <AddressNote id={row.key} issues={issues} testId="orgsubs.row.address" />
       {row.code !== null ? (
         <p className="text-gray-700" data-testid="orgsubs.row.unopened" data-code={row.code}>
@@ -219,7 +224,7 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
 /** The search and the order of the full list of the waiting ones (`/subscriptions/all?waiting=1`). */
 export interface OrgView {
   readonly query: string;
-  /** `name`: by name; anything else: the longest waiting first (the order the hub's set is shown in). */
+  /** `name`: by the address the rows are titled with; anything else: the longest waiting first (the order the hub's set is shown in). */
   readonly order: string;
 }
 
@@ -231,7 +236,9 @@ function viewed(waiting: readonly OrgSubscriptionRow[], view: OrgView, locale: s
       needle === '' ||
       [row.name, row.email].some((text) => text !== null && text.toLocaleLowerCase(locale).includes(needle)),
   );
-  if (view.order === 'name') shown.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', locale));
+  // by what the row is titled with: its address, else its own name
+  const named = (row: OrgSubscriptionRow) => row.email ?? row.name ?? '';
+  if (view.order === 'name') shown.sort((a, b) => named(a).localeCompare(named(b), locale));
   return shown;
 }
 
@@ -296,6 +303,7 @@ function addressRow(org: string, key: string, opened: OpenedAddress | undefined)
     token: false,
     need: null,
     reading: null,
+    failure: null,
     code: opened === undefined ? 'unverifiable' : null,
   };
 }

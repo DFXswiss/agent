@@ -5,7 +5,8 @@
 // each status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need
 // attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
 // the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by use and state). The
-// list is the one of `loadSubscriptions`, read again after every change; the rows stay while it is read, so an open
+// list is the one of `loadSubscriptions`, read again after every change and, after a login, until the new subscription
+// is listed (`useAdded`); the rows stay while it is read, so an open
 // dialog and its outcome stay visible. ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its
 // subscriptions of both agent programs below the own ones (`OrgManager`), with the same rows; their full list is the
 // same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
@@ -26,6 +27,7 @@ import { AddSeveral } from './AddSeveral';
 import { AddSubscription } from './AddSubscription';
 import { useParallel } from './fields';
 import {
+  AddedNote,
   compactRow,
   foundOf,
   type Loaded,
@@ -35,6 +37,7 @@ import {
   ManagedRow,
   managedText,
   sameManaged,
+  useAdded,
   useLoaded,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
@@ -62,17 +65,21 @@ export function SubscriptionManager() {
   const { state, reload } = useManaged();
   const [adding, setAdding] = useState<'none' | 'one' | 'several'>('none');
   const parallel = useParallel();
-  const added = useCallback(() => {
-    setAdding('none');
-    reload();
-  }, [reload]);
+  const items = foundOf(state);
+  const { waiting, expect } = useAdded(state, items, reload);
+  const added = useCallback(
+    (ids: readonly string[]) => {
+      setAdding('none');
+      expect(ids);
+    },
+    [expect],
+  );
   const [round, setRound] = useState(0);
   // a move changes the own list and the organization's
   const moved = useCallback(() => {
     reload();
     setRound((value) => value + 1);
   }, [reload]);
-  const items = foundOf(state);
   // the ones that need attention first
   const rows = useMemo(
     () => [...(items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload, onMoved: moved })),
@@ -97,7 +104,7 @@ export function SubscriptionManager() {
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid="submanage.manager">
       {adding === 'one' && <AddSubscription onAdded={added} onClose={() => setAdding('none')} />}
-      {adding === 'several' && <AddSeveral onAdded={reload} onClose={() => setAdding('none')} />}
+      {adding === 'several' && <AddSeveral onAdded={expect} onClose={() => setAdding('none')} />}
       {adding === 'none' && (
         <div className="flex flex-wrap gap-2">
           <button type="button" className={PRIMARY} onClick={() => setAdding('one')} data-testid="submanage.add">
@@ -115,8 +122,9 @@ export function SubscriptionManager() {
           )}
         </div>
       )}
+      <AddedNote waiting={waiting} testId="submanage" />
       <LoadState state={state} reload={reload} />
-      {state.kind === 'ready' && state.found.length === 0 && (
+      {state.kind === 'ready' && state.found.length === 0 && waiting.length === 0 && (
         <p data-testid="submanage.empty">{t('subscription-login.empty')}</p>
       )}
       {rows.length > 0 && (
@@ -169,7 +177,8 @@ function OwnAll() {
       {
         id: 'name',
         label: t('subscription-login.sort.name'),
-        compare: (a, b) => (a.item.name ?? '').localeCompare(b.item.name ?? '', locale),
+        // titled by the address, as the rows are
+        compare: (a, b) => (a.item.email ?? a.item.name ?? '').localeCompare(b.item.email ?? b.item.name ?? '', locale),
       },
       // the order the list is read in: the most room of the week first
       { id: 'room', label: t('subscription-login.sort.room'), compare: () => 0 },

@@ -5,12 +5,12 @@
 // locale's format, and the time to its reset (usable) or until it is usable again. A row in the state `needs`
 // (`rowState`) says what in its word (its status); with a need it says why in place of the time (the cause of the
 // hub's `need`, or of the one the browser builds for a token file that a device read and found not readable), without
-// one nothing stands there. A record that asks its owner to act has that one action as a button ("log in now", "check
+// one nothing stands there. A row without a reading says below its name why its measurement failed. A record that asks its owner to act has that one action as a button ("log in now", "check
 // now"), a further record that holds no token its login (`rowAction`); its windows, facts and formulas are on the full
 // list.
 // Every figure is the hub's (`core/subscriptions/summary.ts`).
 import { formatPercent } from '../../core/monitoring/units';
-import { type RowState, rowAction, rowState } from '../../core/subscriptions/overview-view';
+import { measurementFailed, type RowState, rowAction, rowState } from '../../core/subscriptions/overview-view';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import type { Entry } from '../../core/subscriptions/summary';
 import '../../core/i18n/lazy/calm';
@@ -49,13 +49,13 @@ const STATE_TONE: Readonly<Record<RowState, Tone>> = {
   view: 'neutral',
   needs: 'bad',
   'no-data': 'neutral',
-  'not-measured': 'neutral',
+  failed: 'warn',
   usable: 'good',
   unusable: 'bad',
 };
 
 /** The words and the tone of a row's state (a ring with its word): what it needs in its status' words, else usable or
- *  not, else what it is (view only, no data, not measured). */
+ *  not, else what it is (view only, no data, measurement failed). */
 export function useRowState(): (entry: Entry) => {
   readonly label: string;
   readonly tone: Tone;
@@ -77,6 +77,17 @@ export function useRowState(): (entry: Entry) => {
   };
 }
 
+/** Why a row has no reading (`account.failure`), below its name; nothing for a row with one. */
+function RowFailure({ item }: { readonly item: OverviewEntry }) {
+  const { failureLine } = useTexts();
+  if (!measurementFailed(item.entry)) return null;
+  return (
+    <span className="basis-full text-sm font-normal text-gray-700" data-testid="subscriptions.row.failure">
+      {failureLine(item.entry.account.failure, item.now)}
+    </span>
+  );
+}
+
 /** The columns of the card table "Subscriptions" of the landing page (the prototype's `subTable`): the subscription
  *  (title), its state as a ring with its word - the ones that wait for their owner's login or check say so here -,
  *  the hub's share left as the design's meter, the time to its reset or until it is usable again, and the row menu
@@ -91,12 +102,13 @@ export function useOverviewColumns(): Column<OverviewEntry>[] {
       header: t('subscriptions.col.name'),
       kind: 'title',
       sortable: true,
-      cell: ({ entry }) => {
-        const { row } = entry;
+      cell: (item) => {
+        const { row } = item.entry;
         // the address (`title`), then the own name or use as its second line (`detail`)
         const name = title(row);
         const more = detail(row);
-        // below it, why its address was not stored for the members by this page's writes (`AddressNote`)
+        // below it, why it has no reading (`RowFailure`) and why its address was not stored for the members by this
+        // page's writes (`AddressNote`)
         return (
           <span className="flex min-w-0 flex-wrap items-center gap-x-2 [overflow-wrap:anywhere]">
             <span data-testid="subscriptions.row.name">{name}</span>
@@ -105,6 +117,7 @@ export function useOverviewColumns(): Column<OverviewEntry>[] {
                 {more}
               </span>
             )}
+            <RowFailure item={item} />
             <AddressNote id={row.key} testId="subscriptions.row.address" />
           </span>
         );
@@ -241,6 +254,7 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
             {more}
           </span>
         )}
+        <RowFailure item={item} />
         <AddressNote id={row.key} testId="subscriptions.row.address" />
       </span>
       <StateLabel label={label} tone={tone} testId="subscriptions.row.state" />

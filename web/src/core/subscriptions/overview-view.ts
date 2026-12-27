@@ -30,21 +30,29 @@ export function waiting(
  * readability), also with a figure: one the provider refused has the figure 0 % until a new login or, for a further
  * record whose block is not confirmed, until a reading or an answered request shows its current version works, the
  * own subscription only once it has a reading –, or it has no figure and the platform renews its login), `view` (only
- * to look at: never "usable", it shows what is left), `no-data` or `not-measured` (no figure otherwise: with counted
- * windows, or none yet), else `usable` or `unusable` by the hub's figure.
+ * to look at: never "usable", it shows what is left), `no-data` or `failed` (no figure otherwise: with a reading, or
+ * without one - then its measurement failed, and `account.failure` names why), else `usable` or `unusable` by the hub's
+ * figure.
  */
-export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';
+export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'failed' | 'usable' | 'unusable';
 
 export function rowState({ row, account }: Entry): RowState {
   if (unverifiable(row)) return 'unverifiable';
   if (asksOwner(row.status)) return 'needs';
   if (account.figure === null) {
     if (row.need !== null) return 'needs';
-    return account.factors.length > 0 ? 'no-data' : 'not-measured';
+    return account.factors.length > 0 || account.measuredAt !== null ? 'no-data' : 'failed';
   }
   if (account.category === 'view') return 'view';
   return account.figure.usable ? 'usable' : 'unusable';
 }
+
+/** Whether a row says that and why its measurement failed (`account.failure`): one without a reading, also one that asks
+ *  for a login or counts 0 % beside it; never one that does not verify, of which the page shows nothing else. */
+export const measurementFailed = (entry: Entry): boolean =>
+  !unverifiable(entry.row) &&
+  entry.account.measuredAt === null &&
+  (entry.account.failure !== null || rowState(entry) === 'failed');
 
 /** The login a row offers: `check` or `login` for one that asks its owner (a record or the second agent program's own
  *  login: a token file is replaced by the operator on the device), `login` for a further subscription that holds no

@@ -63,7 +63,8 @@ import {
 import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
-import { need as listedNeed } from '../subscriptions/subscriptions';
+import { type AddressEntry, addressEntries, storedAddress } from '../subscriptions/addresses';
+import { type Failure, failureOf, need as listedNeed } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
@@ -144,6 +145,8 @@ export interface Subscription {
   /** `null` for the primary record (own sessions) and for an unverifiable one. */
   readonly use: SubscriptionUse | null;
   readonly reading: SubscriptionReading | null;
+  /** Why it has no reading (`failureOf`). */
+  readonly failure: Failure | null;
   /** The address of the subscription's own mailbox (never its password), null without one. */
   readonly mailbox: string | null;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
@@ -254,6 +257,8 @@ interface Meta {
   readonly reading: unknown;
   /** The hub's `need` of the record (`GET /v1/me/subscriptions`), absent from an older hub. */
   readonly need?: unknown;
+  /** Why the record has no reading, absent from an older hub. */
+  readonly failure?: unknown;
 }
 
 const isMeta = (value: unknown): boolean =>
@@ -286,11 +291,21 @@ export function readingOf(value: unknown): SubscriptionReading | null {
 /** `GET /v1/me/subscriptions` (its own records only: the rows of other owners without their use and tasks,
  *  `shared=brief`, SUB-SHARED-BRIEF); a malformed answer is `unavailable`. */
 export async function listSubscriptions(context: RequestsContext): Promise<Meta[]> {
+  return (await readList(context)).metas;
+}
+
+/** The list with the addresses the hub holds sealed for the own records (`own_addresses`), by record ID. */
+async function readList(
+  context: RequestsContext,
+): Promise<{ readonly metas: Meta[]; readonly stored: ReadonlyMap<string, AddressEntry> }> {
   const body = await context.client.request('GET', '/v1/me/subscriptions?shared=brief');
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !body.subscriptions.every(isMeta)) {
     throw new HubError('unavailable', 200);
   }
-  return body.subscriptions as Meta[];
+  return {
+    metas: body.subscriptions as Meta[],
+    stored: new Map(addressEntries(body.own_addresses).map((entry) => [entry.id, entry])),
+  };
 }
 
 /** `GET /v1/subscriptions/{id}`, or null when the record is gone. */
@@ -346,11 +361,12 @@ async function entryOf(
   meta: Meta,
   keys: readonly OwnKey[],
   incomplete: boolean,
+  stored: AddressEntry | undefined,
 ): Promise<Subscription | null> {
   const answer = await fetchSubscription(context, meta.id);
   if (answer === null) return null;
   const reading = readingOf(meta.reading);
-  const base = { id: meta.id, primary: meta.primary, reading };
+  const base = { id: meta.id, primary: meta.primary, reading, failure: failureOf(meta.failure) };
   let opened: OpenedSubscription;
   try {
     opened = await openSubscription(context, meta.id, answer, keys);
@@ -369,13 +385,16 @@ async function entryOf(
   if (body.token === undefined) status = 'not_logged_in';
   else if (found !== null && found.blocker !== null) status = 'login_needed';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+  // a record that names no address (a setup token) shows the one the hub holds sealed for it
+  const version = opened.header.version as number;
+  const email = textOr(body.email) ?? (await storedAddress(context.store.getState(), stored, version));
   return {
     ...base,
     status,
     code: null,
     name: textOr(body.name),
     note: textOr(body.note),
-    email: textOr(body.email),
+    email,
     use: meta.primary ? null : use,
     mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
   };
@@ -383,18 +402,18 @@ async function entryOf(
 
 /** Every own subscription (module comment), most room first. */
 export async function loadSubscriptions(context: RequestsContext): Promise<Subscription[]> {
-  const listed = await listSubscriptions(context);
+  const { metas, stored } = await readList(context);
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
-  const keys = listed.length === 0 ? [] : await ownKeys(context, userId, identity);
+  const keys = metas.length === 0 ? [] : await ownKeys(context, userId, identity);
   const { me, orgs } = context.store.getState();
   const incomplete = logsIncomplete(
     orgs,
     meOrgs(me.profile).map((item) => item.org_id),
   );
   const found: Subscription[] = [];
-  for (const meta of listed) {
-    const entry = await entryOf(context, meta, keys, incomplete);
+  for (const meta of metas) {
+    const entry = await entryOf(context, meta, keys, incomplete, stored.get(meta.id));
     if (entry !== null) found.push(entry);
   }
   const room = (item: Subscription) => item.reading?.weekPercent ?? Number.POSITIVE_INFINITY;

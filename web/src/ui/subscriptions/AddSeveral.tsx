@@ -24,6 +24,7 @@ import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { RELOAD_MS } from './addedPace';
 import {
   AccountFields,
   type AccountDraft,
@@ -38,8 +39,6 @@ import {
 import '../../core/i18n/lazy/subscription-login';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
-/** The least time between two reads of the list after finished rows of a batch. */
-const RELOAD_MS = 5000;
 
 interface Row {
   readonly key: number;
@@ -73,7 +72,7 @@ function Started({
   readonly device: string;
   readonly entry: BatchEntry;
   readonly started: BatchStarted;
-  readonly onDone: () => void;
+  readonly onDone: (id: string) => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -83,10 +82,13 @@ function Started({
   const [done, setDone] = useState(false);
   const own = entry.record.mailbox !== undefined;
   // stable: the login calls it from an effect each time it changes
+  const id = started.subscriptionId;
   const finished = useCallback(() => {
     setDone(true);
-    onDone();
-  }, [onDone]);
+    onDone(id);
+  }, [onDone, id]);
+  // titled by its address like every row of a subscription, once one was entered; the entered name is the second line
+  const email = (entry.record.email ?? '').trim();
   const again = async () => {
     setError(null);
     setPrepared(null);
@@ -108,7 +110,8 @@ function Started({
       className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
-      <h4 className="font-semibold">{entry.record.name}</h4>
+      <h4 className="font-semibold [overflow-wrap:anywhere]">{email === '' ? entry.record.name : email}</h4>
+      {email !== '' && <p className="text-sm text-gray-700 [overflow-wrap:anywhere]">{entry.record.name}</p>}
       {error !== null && (
         <>
           <p role="alert" data-testid="subbatch.start-failed" data-code={error}>
@@ -129,7 +132,14 @@ function Started({
   );
 }
 
-export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void; readonly onClose: () => void }) {
+export function AddSeveral({
+  onAdded,
+  onClose,
+}: {
+  /** Logins of the batch ended: the IDs of the new subscriptions, which the list names seconds later (`useAdded`). */
+  readonly onAdded: (ids: readonly string[]) => void;
+  readonly onClose: () => void;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
@@ -151,14 +161,21 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   // closing the dialog reads it at once when a read is due, and starts no further login of the batch
   const mounted = useRef(false);
   const reload = useRef<{ timer: ReturnType<typeof setTimeout>; run: () => void } | null>(null);
-  const added = useCallback(() => {
-    if (reload.current !== null) return;
-    const run = () => {
-      reload.current = null;
-      onAdded();
-    };
-    reload.current = { timer: setTimeout(run, RELOAD_MS), run };
-  }, [onAdded]);
+  const ended = useRef<readonly string[]>([]);
+  const added = useCallback(
+    (id: string) => {
+      ended.current = [...ended.current, id];
+      if (reload.current !== null) return;
+      const run = () => {
+        const ids = ended.current;
+        reload.current = null;
+        ended.current = [];
+        onAdded(ids);
+      };
+      reload.current = { timer: setTimeout(run, RELOAD_MS), run };
+    },
+    [onAdded],
+  );
   useEffect(() => {
     mounted.current = true;
     return () => {

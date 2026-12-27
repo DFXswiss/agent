@@ -36,6 +36,8 @@ import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import { ownProgramAddress, programAddress } from './addresses';
 import {
   byName,
+  type Failure,
+  failureOf,
   need,
   type Need,
   operatorOrgs,
@@ -139,6 +141,8 @@ export interface Account {
   /** Unix ms of the reading the figure is computed from, null without one. */
   readonly measuredAt: number | null;
   readonly unreadable: boolean;
+  /** Why there is no reading (`measuredAt` null); null with one, and from an older hub. */
+  readonly failure: Failure | null;
   /** The hub's state: `other` a token file that is neither usable nor used up. */
   readonly state: 'usable' | 'exhausted' | 'other' | null;
   readonly release: number | null;
@@ -156,9 +160,12 @@ export interface Account {
   readonly byFile: boolean;
 }
 
-/** Why a subscription is not counted in the headline of its category. */
-export type LeftOut = 'unverifiable' | 'unmeasured' | 'unreadable' | 'no-figure';
-export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'];
+/** Why a subscription is not counted in the headline of its category: it does not verify, its measurement failed
+ *  (`Account.failure`), its reading was refused, or its reading gives no figure. */
+export type LeftOut = 'unverifiable' | 'failed' | 'unreadable' | 'no-figure';
+export const LEFT_OUT: readonly LeftOut[] = ['unverifiable', 'failed', 'unreadable', 'no-figure'];
+/** What an older hub calls `failed`. */
+const OLDER_FAILED = 'unmeasured';
 
 /** One subscription in the mean of a headline: its figure, or why it is left out. */
 export interface Part {
@@ -530,6 +537,7 @@ export function parseAccount(value: unknown): Account | null {
     verdict: verdict as Verdict,
     measuredAt,
     unreadable: value.unreadable,
+    failure: measuredAt === null ? failureOf(value.failure) : null,
     state: value.state as Account['state'],
     release,
     figure: found,
@@ -544,7 +552,7 @@ export function parseAccount(value: unknown): Account | null {
 function part(value: unknown): Part | null {
   if (!isRecord(value) || typeof value.key !== 'string') return null;
   const free = value.free_percent;
-  const left = value.left;
+  const left = value.left === OLDER_FAILED ? 'failed' : value.left;
   if (left === null) return isPercent(free) ? { key: value.key, freePercent: free, left: null } : null;
   return LEFT_OUT.includes(left as LeftOut) && free === null
     ? { key: value.key, freePercent: null, left: left as LeftOut }

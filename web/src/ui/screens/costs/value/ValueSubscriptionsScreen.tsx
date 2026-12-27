@@ -1,9 +1,9 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
-// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
-// the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
-// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
-// it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
+// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its e-mail
+// address like everywhere (`useSubscriptionLabel`), below it its owner from the organization's member list, the
+// operator's pool or that no member of the organization owns it, the ID on request - its stored tier, when its record
+// was created, its active days and cost, and why it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
 // admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
 // stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
 // only: every other member is told so, asks for no settings and finds the sums per tier on the assumptions page. The
@@ -22,13 +22,13 @@ import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
 import { PeriodBar, ReadState, StaleFailure, Truncated, useMoney } from '../parts';
 import { useCostPeriod } from '../useCosts';
-import { QUIET, tierName, useDays, useSubscriptionLabel, ValueInfo } from './parts';
+import { QUIET, type SubscriptionLabel, tierName, useDays, useSubscriptionLabel, ValueInfo } from './parts';
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
 /** What a row needs beside its subscription: its name, the stored tiers (null while not read), and the save. */
 interface Editing {
-  readonly label: (row: ValueSubscription) => string;
+  readonly label: (row: ValueSubscription) => SubscriptionLabel;
   readonly tiers: Readonly<Record<string, Tier | null>> | null;
   readonly busy: boolean;
   readonly choose: (subscription: string, tier: Tier | null) => void;
@@ -48,12 +48,17 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const money = useMoney();
   const days = useDays();
   const editing = useContext(EditingContext)!;
-  const name = editing.label(item);
+  const { title, owner } = editing.label(item);
   // a subscription without a stored row has no tier
   const tier = editing.tiers === null ? null : (editing.tiers[item.subscriptionId] ?? null);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
-      <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
+      <span className="flex min-w-0 flex-col">
+        <NameWithId name={title} id={item.subscriptionId} testId="value.subscription.name" />
+        <span className={QUIET} data-testid="value.subscription.owner">
+          {owner}
+        </span>
+      </span>
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <span className={QUIET}>{t('value.col.tier')}</span>
         <select
@@ -97,8 +102,8 @@ export function ValueSubscriptionsScreen() {
   const read = useValueRead(org, period.query, view);
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
-  const label = useSubscriptionLabel(org);
   const answer = read.answer;
+  const label = useSubscriptionLabel(org, (answer?.subscriptions ?? []).length > 0);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -132,7 +137,10 @@ export function ValueSubscriptionsScreen() {
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
-        text={label}
+        text={(row) => {
+          const { title, owner } = label(row);
+          return `${title} ${owner}`;
+        }}
         searchLabel={t('value.subscriptions.search')}
         localSearch
         ready={answer !== null}

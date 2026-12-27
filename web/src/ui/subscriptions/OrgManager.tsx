@@ -18,6 +18,7 @@ import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
 import {
+  AddedNote,
   compactRow,
   foundOf,
   type Loaded,
@@ -25,6 +26,8 @@ import {
   type Managed,
   managedKey,
   ManagedRow,
+  PRIMARY_LOGIN,
+  useAdded,
   useLoaded,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
@@ -85,6 +88,7 @@ function OrgList({
   const { state, reload } = useOrgManaged(org, round);
   const [adding, setAdding] = useState(false);
   const found = foundOf(state);
+  const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
   const rows = useMemo(
     () => [...(found?.items ?? [])].sort(attention).map((item): Managed => ({ item, onChanged: reload, onMoved })),
     [found, reload, onMoved],
@@ -105,17 +109,21 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
-          onAdded={() => {
+          // a primary login the list does not name yet is held too: a second plain one would replace it
+          primaryHeld={found.primaryHeld || waiting.includes(PRIMARY_LOGIN)}
+          onAdded={(ids) => {
             setAdding(false);
-            reload();
+            expect(ids);
           }}
           onClose={() => setAdding(false)}
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
+      <AddedNote waiting={waiting} testId="orgmanage" />
       <LoadState state={state} reload={reload} testId="orgmanage" />
-      {found !== null && rows.length === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      {found !== null && rows.length === 0 && waiting.length === 0 && (
+        <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+      )}
       {rows.length > 0 && (
         <Overview total={rows.length} limit={limit} allTo={allTo} testId="orgmanage.overview">
           {limit > 0 && (

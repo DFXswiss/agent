@@ -25,15 +25,17 @@
 //   Each request names the version in the signed header of the record the writer opened and that record's signature
 //   (`sig`), never the version a list names beside it (that list and the record are read apart, so a login may store a
 //   new version in between); a stored record other than that one - also the same version of a record deleted and
-//   created again under the same ID - is refused (`409 version_conflict`) and the page loads again. A verified record
-//   whose body passes its contract and names no address ends the stored ones (`sealed` null); a record that did not
-//   open, or whose body does not pass its contract, is never written.
-// - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
-//   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
-// - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
-//   such an organization (`outside`), and the hub shows none stored before the operator left: only the operator who
-//   owns the subscription can store it, once a member again.
-// - `absent`: the writer's verified record names no address (a setup token), so the stored one ended.
+//   created again under the same ID - is refused (`409 version_conflict`) and the page loads again. A record that did
+//   not open, or whose body does not pass its contract, is never written.
+// - The device that measures a subscription stores its address as well, with the address the provider names for the
+//   login: so a record whose body names none (a setup token) has one all the same. The reader who opened such a record
+//   takes the stored address (`storedAddress`): it titles the record, is written for every organization still due, and
+//   is never ended. Only where no stored address opens is the record written without one (`sealed` null).
+// - Limit 1: a login with a new account clears the stored addresses with the record's write (`admins_login`,
+//   `owner_login`); the next measurement or the next visit of the writer stores new ones.
+// - Limit 2: an organization with devices of its own keeps the platform's devices out, so there only the writer stores
+//   the address; for the operator's pool that is the operator who owns the subscription, once a member (`outside`).
+// - `absent`: neither the login nor the provider names an address.
 import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
 import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { epochKey, ORG } from '../log/state';
@@ -176,6 +178,23 @@ export function addressEntries(value: unknown): AddressEntry[] {
   });
 }
 
+/** The address the hub holds sealed for a record whose opened body names none (the twin of `stored_address` of
+ *  `agent_platform.subaddresses`): the first one that opens with a member key the browser holds, null without one.
+ *  `version` is the one of the opened record: an entry read for another version may name the account a login replaced
+ *  in between, so it names nothing. */
+export async function storedAddress(
+  state: StoreState,
+  entry: AddressEntry | undefined,
+  version: number,
+): Promise<string | null> {
+  if (entry === undefined || entry.version !== version) return null;
+  for (const sealed of entry.sealed) {
+    const found = await openAddressOf(state, entry.id, { sealed });
+    if (found.status === 'found' && isAddress(found.email)) return found.email;
+  }
+  return null;
+}
+
 /** The exact record a writer opened: the version in its verified, signed header and its signature (`sig`), which a
  *  record deleted and created again under the same ID and version never repeats. */
 export interface OpenedRecord {
@@ -197,7 +216,7 @@ export type OpenedAddresses = ReadonlyMap<string, OpenedAddress>;
 export const recordSig = (record: unknown): string => String((record as { readonly sig: unknown }).sig);
 
 /** The addresses of one record to write: the record the writer opened (`OpenedRecord`), the organizations, and the
- *  address that record names - null when it names none, which ends the stored ones. */
+ *  address that record names or the hub holds for it (`storedAddress`) - null when there is neither. */
 export interface AddressWrite extends OpenedRecord {
   readonly id: string;
   readonly email: string | null;
@@ -209,7 +228,7 @@ export interface AddressWrite extends OpenedRecord {
 export const MAX_WRITE = 50;
 
 /** What became of the addresses of one record: `written`; `stale` - the hub holds another record than the one the
- *  writer opened (`409 version_conflict`), so the page loads again; `unreadable` - its record did not open, so nothing
+ *  writer opened (`409 version_conflict`, or its list named another version), so the page loads again; `unreadable` - its record did not open, so nothing
  *  was written and its rows keep the hub's reason; `unwritable` - the browser holds no current member key of an
  *  organization it is due in; `failed` - the hub refused or did not answer (`code`). */
 export type AddressOutcome =
@@ -219,13 +238,14 @@ export type AddressOutcome =
 /**
  * What the writer's browser writes (module comment): for every entry whose record it opened (`opened`), the
  * organizations the hub names due and those whose stored address opens to another one or not at all - only those
- * whose current member key the browser holds. For a record that names no address, every organization that still holds
- * one, only those whose current epoch the browser knows from the verified log. Each write names the version of the
- * record it opened (`OpenedAddress`), never the entry's: a list whose `version` is newer than the record the writer
- * opened makes the hub refuse the write (`409 version_conflict`) instead of storing the former account's address.
- * For a record that names no address the due organizations are written as well (`sealed` null, `absent`), so they are
- * no longer due. An entry with work whose record did not open is `unreadable`; one with an organization the browser
- * cannot write is `unwritable` (its other organizations are written).
+ * whose current member key the browser holds. A record that names no address is written with the one the hub holds for
+ * it (`storedAddress`), so that one is never ended. Where none opens, `sealed` null is written for every organization
+ * due or still holding one (`absent`), only those whose current epoch the browser knows from the verified log. Each
+ * write names the version of the record it opened (`OpenedAddress`), never the entry's: a list whose `version` is newer
+ * than the record the writer opened makes the hub refuse the write (`409 version_conflict`) instead of storing the
+ * former account's address. A record without an address whose entry holds one of another version is `stale`: whose
+ * address it is, the next load knows. An entry with work whose record did not open is `unreadable`; one with an
+ * organization the browser cannot write is `unwritable` (its other organizations are written).
  */
 export async function addressWrites(
   state: StoreState,
@@ -240,7 +260,12 @@ export async function addressWrites(
       if (entry.due.length > 0 || entry.sealed.length > 0) outcomes.push({ id: entry.id, status: 'unreadable' });
       continue;
     }
-    const email = isAddress(found.email) ? found.email : null;
+    const own = isAddress(found.email) ? found.email : null;
+    if (own === null && entry.sealed.length > 0 && entry.version !== found.version) {
+      outcomes.push({ id: entry.id, status: 'stale' });
+      continue;
+    }
+    const email = own ?? (await storedAddress(state, entry, found.version));
     const orgs = new Set(entry.due);
     for (const item of entry.sealed) {
       if (email === null) {
