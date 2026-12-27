@@ -44,8 +44,9 @@ export interface OverviewProps {
   /** The first rows of the list, rendered by the caller. */
   readonly children?: ReactNode;
   /** The size of the whole list as the hub names it, never a number the page counted itself: the link to the sub-page
-   *  (`allTo`) names it and appears when it is above `limit`. Null: the hub's answer has no total yet; the link then
-   *  names no number and appears while the hub has more than it delivered (`more`). */
+   *  (`allTo`) names it and appears when it is above `limit`. Null: the hub's answer has no total, or one past the
+   *  bound of its count, which is no number of the list; the link then names no number and appears while the hub has
+   *  more than it delivered (`more`). */
   readonly total?: number | null;
   readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */

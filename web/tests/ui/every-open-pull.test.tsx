@@ -255,6 +255,9 @@ describe('every open pull request on the one page', () => {
     });
     expect(within(feature).getByTestId('pulls.every.feature.capped')).toHaveTextContent(`first ${MAX_PAGES}`);
     expect(within(feature).queryByTestId('pulls.every.feature.all')).toBeNull();
+    // the hub has more: no control reads on, and the rows are not announced as the whole list
+    expect(within(feature).queryByTestId('pulls.every.feature.rows.older')).toBeNull();
+    expect(feature.querySelector('[aria-setsize]')).toHaveAttribute('aria-setsize', '-1');
   });
 
   it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {

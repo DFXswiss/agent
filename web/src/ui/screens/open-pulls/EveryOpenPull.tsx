@@ -303,10 +303,11 @@ function OpenList({
               testId={`${testId}.rows`}
               className="flex flex-col divide-y divide-gray-200"
               rowClassName="min-w-0 px-4 py-3"
-              hasMore={more}
+              // also at the most pages, where nothing reads on: the rows are never announced as the whole list
+              hasMore={next}
               loading={loading}
               failed={failed}
-              onLoadMore={() => (failed ? reload() : ask(pages + 1))}
+              {...(more && { onLoadMore: () => (failed ? reload() : ask(pages + 1)) })}
               empty={
                 <p className="px-4 py-3 text-sm text-gray-600" data-testid={`${testId}.empty`}>
                   {t(release ? 'pulls.every.release.empty' : 'pulls.every.empty')}
