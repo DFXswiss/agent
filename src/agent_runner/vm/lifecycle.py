@@ -136,8 +136,8 @@ the lock is released, so two starts of one workgroup never both take the last pl
 decision only: a clone, a restart, a replacement and every stop or deletion run without it, their VMs held by a claim
 (`vm.claims`, ADR-2928). A start that finds no running VM with room while another one is making a VM it could use waits
 for that one, `JOIN_WAIT_S` in all, then it makes its own; one the hub places again that does not get its turn within
-`LOCK_WAIT_S` is refused (`workgroup_busy`) and goes to another device. A restart or a clone needs a free slot (section
-3.4): when none is free, a pool VM is given up first, then the least recently used idle VM of another workgroup is
+`LOCK_WAIT_S` is refused (`workgroup_busy`) and goes to another device. A restart or a clone needs room (section
+3.4): when there is none, a pool VM is given up first, then the least recently used idle VM of another workgroup is
 stopped, else the request fails with `capacity_exhausted`. Failures are `RunnerError`s with the session failure
 reasons `vm_start_failed` and `capacity_exhausted`.
 
@@ -2126,7 +2126,7 @@ class VmManager:
     async def rebuild_pass(self) -> list[str]:
         """Make the fresh VM of every workgroup VM whose instance was found missing (`_lost`): from the pool or a
         clone of the newest golden, recorded as the lost VM's successor (`runner.golden_switch`); without a golden or
-        a free slot (no other workgroup's VM is stopped for it) it waits for the next pass. A lost VM on which no
+        room (no other workgroup's VM is stopped for it) it waits for the next pass. A lost VM on which no
         session lives that has not ended gets none (`vm.rebuild_unneeded`): nothing waits to continue, and the
         workgroup's next session start makes its VM. Returns the new VM IDs."""
         env = self.env

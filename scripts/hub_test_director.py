@@ -360,8 +360,14 @@ class Director:
             "agent_version": "0.1.0",
             "os": "darwin",
             "arch": "arm64",
-            # the signed form names the three figures alone (contracts/changes/VM-SLOTS.md)
-            "capacity": {key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
+            # signed as a runner signs it until step 2 of contracts/changes/VM-SLOTS.md, both counters 0: a
+            # certification with the three figures alone waits until every active device announced `log.capacity`,
+            # which a device enrolled a moment ago has not yet
+            "capacity": {
+                **{key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
+                "vm_slots_total": 0,
+                "vm_slots_free": 0,
+            },
         }
         signed = enroll_text.sign_enrollment(body, identity.sig, found.signing)
         raw = json.dumps(signed).encode("utf-8")

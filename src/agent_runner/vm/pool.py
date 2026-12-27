@@ -910,7 +910,7 @@ class Pool:
         self._reserved = reserved
         self._on_take = on_take  # the start that takes a warm VM holds it until it booked it (`vm.claims`)
         # Held from a capacity check to its claim (`filling` here, `VmManager.reserved` for clones and restarts): the
-        # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
+        # check awaits the store, so without it two claimants could both take the last free room. It is the device's
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
         self._pool_disks: dict[str, int] = {}

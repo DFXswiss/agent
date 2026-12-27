@@ -49,9 +49,9 @@ claim (`vm.claims`), so no session start chooses the VM meanwhile (one a start w
    request by hand. They continue from that checkpoint (`vm.guest_outgrown` is logged);
 2. a stopped VM held only by a due or missing checkpoint (e.g. a checkpoint of before migration `0034_golden_switch`,
    whose completeness is unknown, or a final checkpoint the stop did not finish in time) is started to take fresh
-   checkpoints, when a slot is free without stopping another workgroup's VM (`capacity` otherwise); attempts follow
+   checkpoints, when there is room without stopping another workgroup's VM (`capacity` otherwise); attempts follow
    `retry_delay`, at most `MAX_REFRESHES` until a new request by hand or until the VM ran for its sessions (a start
-   without a free slot counts no attempt). The attempts and the requests taken over are kept in the store
+   without room counts no attempt). The attempts and the requests taken over are kept in the store
    (`runner.golden_switch_attempt`, `runner.golden_switch_request`), so a restart neither starts the VM again nor
    counts a request still listed as new (HOT-24);
 3. a running VM is stopped first (`VmManager._stop`: the retire hooks take the final checkpoints of its sessions) and
@@ -475,7 +475,7 @@ class GoldenSwitch:
         return None
 
     async def _refresh(self, row: VmRow, golden: GoldenRef, verdict: Verdict) -> VmRow | None:
-        """Start the stopped VM so its checkpoints can be taken; None when no slot is free (reported)."""
+        """Start the stopped VM so its checkpoints can be taken; None when there is no room (reported)."""
         env = self.env
         before = await records.attempt(env.db, row.id, "refresh")
         count = 1 if before is None else before.count + 1
@@ -485,7 +485,7 @@ class GoldenSwitch:
             if exc.code != "capacity_exhausted":
                 raise
             await self._report(row, golden, "waiting", verdict, Hold("capacity"))
-            return None  # no slot: no attempt counted
+            return None  # no room: no attempt counted
         next_at = env.now() + timedelta(seconds=retry_delay(count))
         await records.put_attempt(env.db, row.id, "refresh", records.Attempt(count, "refresh", next_at))
         env.log("vm.golden_refresh", {"vm_id": row.id, "attempt": count})
