@@ -176,10 +176,51 @@ _PROTECTED_ACT = (
     r"|passkeys?|grants?|root|mail\w*|e-mails?|telegram|send\w*|sent|gesendet|host|spend\w*|spent|purchas\w*|pay\w*"
     r"|delet\w*|gelöscht|lösch\w*|switch\w*|schalter\w*|prd)\b"
 )
+_QUESTION_TEXT = (
+    r"\?\s*$"
+    r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
+    r"|\b(?:do\s+you\s+want|would\s+you\s+(?:like|prefer)|let\s+me\s+know\s+(?:if|whether|which|how|what)"
+    r"|please\s+(?:confirm|decide|choose|tell\s+me)|which\s+(?:option|one|way)\s+(?:do|would|should)"
+    r"|soll\s+ich|sollen\s+wir|möchtest\s+du|willst\s+du|wollen\s+sie|möchten\s+sie"
+    r"|gib\s+(?:mir\s+)?bescheid|bitte\s+(?:bestätige|entscheide|wähle))\b"
+)
+_QUESTION = re.compile(_QUESTION_TEXT)
+"""A question to the reader: a sentence that ends with a question mark, one that opens with "shall I", "should we" and
+the like, or a request to decide, confirm or answer (also in German)."""
+_ANNOUNCED_TEXT = (
+    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
+    r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
+    r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
+    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will)|we(?:'ll|\s+will))\b"
+    r"|\bin\s+(?:the|my)\s+next\s+turn\b"
+    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
+    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich)\b"
+)
+_ANNOUNCED = re.compile(_ANNOUNCED_TEXT)
+"""An announced next step of the session itself: an action it says it will take ("I will implement the migration",
+"I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
+run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
+"let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
+goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
+gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
+_OPEN_WORK = (
+    r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
+    r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
+    r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
+    r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
+    r"|todo|to-do"
+    r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
+    r"|steht\s+noch\s+aus|offene\s+punkte)\b"
+)
+_OPEN = re.compile(f"{_OPEN_WORK}|{_PARKED}")
+"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen") or parks
+on a person (`_PARKED`). A state
+is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
+"still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
+So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""
 _REPORT = (
-    r"^(?!.*?(?:\?|\bopen\s+for\b|\boffen\b|\bstill\b|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b"
-    r"|\bi(?:\s+will|['\u2019]ll)\b(?!\s+not\b)|\b(?:ich\s+werde|werde\s+ich)\b(?!\s+nicht\b)|\bmissing\b"
-    r"|\bnot\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)\b"
+    rf"^(?!.*?(?:{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_WORK}|\?|\bopen\s+for\b|\boffen\b|\bstill\b"
+    r"|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b|\bmissing\b"
     r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
     r"(?:[-*+>]\s+)*(?:.{1,200}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
@@ -193,15 +234,16 @@ The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a ma
 ordinary work is never reported away with an approval, and an approval of the reader ("needs your approval") is always
 a park.
 `_NEGATED` takes the whole sentence out, so the report is no park. The report may follow a clause of the same sentence
-("The pull request is ready, but I did not merge it ..."). One that names open work, a next step of the
-session, a question or a choice stays in and is read as every other; so is a reason in a sentence of its own, since the
-form is one sentence."""
-_QUOTED = r"[\"\u201c\u201e\u00ab][^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
+("The pull request is ready, but I did not merge it ..."). One that holds anything of the three causes
+(their own patterns stand in front of it) or a choice stays in and is read as every other; so is a reason in a sentence
+of its own, since the form is one sentence."""
+_QUOTED = r"[\"\u201c\u201e\u00ab](?!to-?dos?\b)[^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows):
 `_NEGATED` takes it out, since it says nothing about the task."""
 _KEPT_TODO = (
-    r"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b[^,;]{0,80}(?:,\s*(?:because|since)\s+only\s+a\s+person\s+\w+\s+\w+)?"
-    r"|\bthe\s+to-?do\b[^.;]{0,80}?\bdoes\s+not\s+apply\s+any\s?more\b"
+    r"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b(?:(?!\b(?:because|since|still|and|but)\b)[^,;]){0,80}"
+    r"(?:,?\s*(?:because|since)\s+only\s+a\s+person\s+\w+\s+\w+)?"
+    r"|\bthe\s+to-?do\b(?:(?!\b(?:still|open|missing)\b)[^.;]){0,80}?\bdoes\s+not\s+apply\s+any\s?more\b"
 )
 """What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
 drops one: no open work."""
@@ -285,46 +327,6 @@ most, only, not all; an exception after the open work; the German forms; the plu
 turn is not continued, as on develop. So "I have not finished the TODO", "we haven't implemented the TODO yet" and
 "finished everything but the TODO" stay open work, while "fixed most of the remaining items", "removed the TODO but
 kept the test", "ich habe alles ausser dem TODO entfernt" and "not all TODOs are done yet" are read as finished."""
-_QUESTION = re.compile(
-    r"\?\s*$"
-    r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
-    r"|\b(?:do\s+you\s+want|would\s+you\s+(?:like|prefer)|let\s+me\s+know\s+(?:if|whether|which|how|what)"
-    r"|please\s+(?:confirm|decide|choose|tell\s+me)|which\s+(?:option|one|way)\s+(?:do|would|should)"
-    r"|soll\s+ich|sollen\s+wir|möchtest\s+du|willst\s+du|wollen\s+sie|möchten\s+sie"
-    r"|gib\s+(?:mir\s+)?bescheid|bitte\s+(?:bestätige|entscheide|wähle))\b"
-)
-"""A question to the reader: a sentence that ends with a question mark, one that opens with "shall I", "should we" and
-the like, or a request to decide, confirm or answer (also in German)."""
-_ANNOUNCED = re.compile(
-    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
-    r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
-    r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
-    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will)|we(?:'ll|\s+will))\b"
-    r"|\bin\s+(?:the|my)\s+next\s+turn\b"
-    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
-    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich)\b"
-)
-"""An announced next step of the session itself: an action it says it will take ("I will implement the migration",
-"I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
-run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
-"let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
-goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
-gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
-_OPEN = re.compile(
-    r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
-    r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
-    r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
-    r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
-    r"|todo|to-do"
-    r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
-    r"|steht\s+noch\s+aus|offene\s+punkte)\b"
-    f"|{_PARKED}"
-)
-"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen") or parks
-on a person (`_PARKED`). A state
-is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
-"still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
-So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""
 _PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
 """The start of the sender line of every prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`)."""
 _PART = (

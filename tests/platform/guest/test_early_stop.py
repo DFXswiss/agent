@@ -206,6 +206,14 @@ def cause(text: str) -> str | None:
             "announced",
         ),
         ("I did not merge it, because the merge needs a person's approval, and the tests are not done.", "open"),
+        ("I did not merge it, because the merge needs a person's approval, and we will add the tests.", "announced"),
+        ("We will add the tests, but I did not merge it, because it needs a person's approval.", "announced"),
+        ("I did not merge it, because it needs a person's approval, and the tests are outstanding.", "open"),
+        ("I did not merge it, because it needs a person's approval, and the tests are unfinished.", "open"),
+        ("I did not merge it, because it needs a person's approval, so let me know whether that fits.", "question"),
+        ("I did not drop the to-do 42 since the migration is still missing.", "open"),
+        ("The to-do 42 is still open and does not apply any more.", "open"),
+        ('The "TODO" is not removed.', "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
