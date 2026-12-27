@@ -379,7 +379,10 @@ def list_org_tasks(
     if ticket.closed_since is not None:
         clauses.append(DONE_SINCE_ORG_SQL)
         params += [org, DONE, CLOSED, ticket.closed_since]
-    attention = " LEFT JOIN hub.task_attention a ON a.task_id = t.id" if joins else ""
+    attention = ""
+    if joins:  # the records of this organization alone, as `TicketFilter.clauses` reads them
+        attention = " LEFT JOIN hub.task_attention a ON a.org_id = %s AND a.task_id = t.id"
+        params.insert(0, org)
     source = f"hub.task t{attention}{''.join(f' {join}' for join in joins)}"
     after = ""
     if before is not None:
