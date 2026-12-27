@@ -55,6 +55,8 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    sends none, so the listener orders by `scope_seq` (since #3300): it keeps its place in every scope, reads what lies
    between that place and the event it learns of, ignores what it has passed, and sends the streams of the scope
    `resync {buffer_overflow}` for an event before the first one it saw or more than 100 events ahead.
+   Of what lies between, the database leaves out an event of a watched kind whose session no local stream watches, so
+   its content is not read there either (13-work-vm.md, 13.6).
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.

@@ -288,8 +288,11 @@ def test_the_listener_restores_the_order_of_a_scope(hub: HubHarness, monkeypatch
     service = StreamService(hub.app.state.hub)
     got: list[Any] = []
     missing: set[int] = set()
+    asked: list[int] = []
 
-    def read(_connection: Any, scope: uuid.UUID, seq: int) -> LiveEvent | None:
+    def read(_connection: Any, scope: uuid.UUID, seq: int, watching: sse.Watching) -> LiveEvent | None:
+        assert watching is service._watching
+        asked.append(seq)
         return None if seq in missing else _event(seq, scope=scope)
 
     def call(function: Any, *args: Any) -> None:
@@ -311,7 +314,8 @@ def test_the_listener_restores_the_order_of_a_scope(hub: HubHarness, monkeypatch
     assert arrive(11, 9, 10) == [9, 10, 11]  # 11 overtook two
     assert arrive(12, kind="browser.action") == []  # nobody here watches it: passed without a read
     assert arrive(13) == [13]
-    assert arrive(15, kind="browser.action") == [14, 15]  # 14 is missing: read with it, the streams filter
+    assert arrive(15, kind="browser.action") == [14]  # 14 is missing: read, 15 itself is not
+    assert asked == [7, 8, 9, 10, 11, 13, 14]
     missing.add(16)
     assert arrive(16) == []  # not found: the place stays, and the next event looks again
     missing.clear()

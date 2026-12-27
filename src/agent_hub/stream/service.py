@@ -274,17 +274,19 @@ class StreamService:
             places[scope] = Place(0, seq)
             self._call(self._resync_scope, org, scope)
             return
+        watching = self._watching
         spec = watched_kinds.BY_KIND.get(appended.kind)
-        unwatched = spec is not None and appended.session_id not in self._watching.get(spec.param, frozenset())
-        if unwatched and seq == place.last + 1:
-            places[scope] = Place(place.first, seq)
-            return  # a watched kind nobody here watches: not read
-        with self.context.pool.connection() as connection:
-            found = [read_event(connection, scope, number) for number in range(place.last + 1, seq + 1)]
+        unwatched = spec is not None and appended.session_id not in watching.get(spec.param, frozenset())
+        # a watched kind nobody here watches is not read: this event by its notification, one before it by `read_event`
+        numbers = range(place.last + 1, seq if unwatched else seq + 1)
+        found: list[LiveEvent | None] = []
+        if numbers:
+            with self.context.pool.connection() as connection:
+                found = [read_event(connection, scope, number, watching) for number in numbers]
         for event in found:
             if event is not None:
                 self._call(self._deliver_event, event)
-        if found[-1] is not None:
+        if unwatched or found[-1] is not None:
             places[scope] = Place(place.first, seq)
 
     def _on_message(self, message: BusMessage) -> None:
