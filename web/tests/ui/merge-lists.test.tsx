@@ -86,6 +86,19 @@ describe('the list page of the merge grants', () => {
     expect(screen.queryByTestId('merge.grants.revoke.actions.more')).toBeNull();
   });
 
+  it('reads every page before it orders the grants by name', async () => {
+    const t = await taskWorld();
+    t.client.on(route(t), (_body, target) =>
+      target.includes('before=')
+        ? { grants: many(t, 1, 2), next_before: null }
+        : { grants: [grant(t, 0, { person_id: OTHER }), grant(t, 1)], next_before: 'p2', total: 3 },
+    );
+    open(t, page(t, '?sort=name'));
+    // nobody scrolls: an order is one of the whole list, never of the rows read so far
+    await waitFor(() => expect(rows('merge.grants.row')).toHaveLength(3));
+    expect(queries(t, route(t))).toHaveLength(2);
+  });
+
   it('asks the hub for the state of the address, and shows every state for an unknown one', async () => {
     const t = await taskWorld();
     const revoked = grant(t, 1, { revoked_by: t.me.id, revoked_at: TIME });
@@ -133,9 +146,8 @@ describe('the list page of the merge grants', () => {
     expect(t.client.of(route(t))).toHaveLength(0);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
     expect(await screen.findByTestId('merge.grants.all.failed')).toHaveAttribute('role', 'alert');
-    cleanup();
     t.client.on(route(t), () => ({ grants: [] }));
-    open(t, page(t));
+    fireEvent.click(screen.getByTestId('merge.grants.all.retry'));
     await waitFor(() => expect(screen.getByTestId('merge.grants.all.empty')).toHaveAttribute('data-status', 'ready'));
   });
 });
@@ -243,6 +255,23 @@ describe('the list page of the decision history', () => {
       [REQUEST_ID, '50', undefined],
       [REQUEST_ID, '50', 'p2'],
     ]);
+  });
+
+  it('shows the oldest first once every page is read, and searches the words of a row', async () => {
+    const t = await taskWorld();
+    t.client.on(requests(t), () => ({ requests: [request(t)], total: 1 }));
+    t.client.on(audit(t), (_body, target) =>
+      target.includes('before=')
+        ? { rows: [auditRow('queued', 1)], next_before: null }
+        : { rows: [auditRow('refused', 3), auditRow('running', 2)], next_before: 'p2' },
+    );
+    open(t, page(t));
+    await waitFor(() => expect(rows('merge.history.row')).toHaveLength(2));
+    const states = () => rows('merge.history.row').map((row) => row.dataset.state);
+    fireEvent.change(screen.getByTestId('merge.history.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(states()).toEqual(['queued', 'running', 'refused']));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'refused' } });
+    await waitFor(() => expect(states()).toEqual(['refused']));
   });
 
   it('says a history the reader may not see, a pull request without a merge, and a malformed address', async () => {

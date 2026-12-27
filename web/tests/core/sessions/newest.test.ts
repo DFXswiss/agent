@@ -1,9 +1,9 @@
 // The newest sessions of a task for the preview of the situation view (`core/sessions/newest.ts`): the hub is asked for
-// no more than are shown, its number of all of them is kept (none at the end of its count), the rows enter the store,
+// no more than are shown, its number of all of them is kept, the rows enter the store,
 // and an answer of another form fails the read.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { loadNewestSessions, TOTAL_MAX } from '../../../src/core/sessions/newest';
+import { loadNewestSessions, SESSIONS_COUNTED } from '../../../src/core/sessions/newest';
 import { sessionRow, taskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000101';
@@ -18,9 +18,9 @@ describe('the newest sessions of a task', () => {
     expect(await loadNewestSessions(t.context, TASK, 2)).toEqual({ ids: ['b', 'a'], total: 12, more: true });
     expect(t.client.of(ROUTE)[0]!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=2`);
     expect(Object.keys(t.store.getState().tasks.sessions).sort()).toEqual(['a', 'b']);
-    // the end of the hub's count: that many or more, so no number
-    answer = { sessions: [row('b')], next_before: 'c1', total: TOTAL_MAX };
-    expect(await loadNewestSessions(t.context, TASK, 1)).toEqual({ ids: ['b'], total: null, more: true });
+    // one past the bound of the hub's count: more than that
+    answer = { sessions: [row('b')], next_before: 'c1', total: SESSIONS_COUNTED + 1 };
+    expect(await loadNewestSessions(t.context, TASK, 1)).toEqual({ ids: ['b'], total: 10_001, more: true });
     answer = { sessions: [], next_before: null, total: 0 };
     expect(await loadNewestSessions(t.context, TASK, 10)).toEqual({ ids: [], total: 0, more: false });
   });

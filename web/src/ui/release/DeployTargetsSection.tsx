@@ -29,12 +29,14 @@ import {
   storeTarget,
   type TargetPage,
   type TargetRequest,
+  TARGETS_COUNTED,
   targetsPage,
 } from '../../core/deploy/targets';
 import { type OrgState, USER, WG } from '../../core/log/state';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
+import { NameWithId } from '../calm/NameWithId';
 import { OVERVIEW_LIMIT, Overview, OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -82,6 +84,19 @@ export const readersOf = (state: OrgState, wg: string): readonly string[] =>
 /** The section for every reader of the workgroup: the hub serves the deploy targets without a switch (#1827). */
 export function DeployTargetsSection(props: SectionProps) {
   return <Section {...props} />;
+}
+
+/** The label of a target, or words for one whose sealed record does not open, its ID only on demand (calm pages C9). */
+export function TargetName({
+  target: { id, secret },
+  testId,
+}: {
+  readonly target: DeployTarget;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  if (secret === null) return <NameWithId name={t('release.targets.unnamed')} id={id} testId={testId} />;
+  return <span data-testid={testId}>{secret.label}</span>;
 }
 
 /** The three fingerprints of section 3.1. */
@@ -373,7 +388,7 @@ function TargetItem({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const { secret } = target;
-  const name = secret?.label ?? target.id;
+  const name = secret?.label ?? t('release.targets.unnamed');
   const retire = async () => {
     setBusy(true);
     setFailed(null);
@@ -394,7 +409,9 @@ function TargetItem({
       data-retired={target.retiredAt === null ? 'false' : 'true'}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 className="m-0 min-w-0 text-sm font-semibold text-gray-900 [overflow-wrap:anywhere]">{name}</h3>
+        <h3 className="m-0 min-w-0 text-sm font-semibold text-gray-900 [overflow-wrap:anywhere]">
+          <TargetName target={target} testId="release.targets.name" />
+        </h3>
         <StateLabel
           label={t(target.retiredAt === null ? 'release.targets.active' : 'release.targets.retired')}
           ring={target.retiredAt === null ? 'done' : 'cancel'}
@@ -709,6 +726,7 @@ function Section({ org, wg, writer, members }: SectionProps) {
       {load.kind === 'ready' && load.targets.length > 0 && (
         <Overview
           total={load.total}
+          bound={TARGETS_COUNTED}
           more={load.next !== null}
           allTo={targetsPath(org, wg)}
           testId="release.targets.first"

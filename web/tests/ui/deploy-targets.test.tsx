@@ -307,8 +307,15 @@ describe('the deploy targets section', () => {
     await waitFor(() =>
       expect(screen.getByTestId('release.targets.unopened')).toHaveAttribute('data-code', 'header_invalid'),
     );
+    expect(screen.getByTestId('release.targets.name')).toHaveTextContent('Deploy target without a readable name');
+    expect(document.body.textContent).not.toContain(hub.rows[0]!.id);
     expect(screen.getByTestId('release.targets.ask')).toHaveTextContent('Nobody');
     expect(screen.getByTestId('release.targets.no_write')).toBeVisible();
+    // one past the bound of the hub's count: more than that bound, never the number past it
+    cleanup();
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: true, total: 201 }));
+    show(t, false);
+    expect(await screen.findByText('Show all, more than 200')).toHaveAttribute('data-over', '200');
     expect(screen.queryByTestId('release.targets.form')).toBeNull();
     expect(screen.queryByTestId('release.targets.retire.actions.more')).toBeNull();
   });

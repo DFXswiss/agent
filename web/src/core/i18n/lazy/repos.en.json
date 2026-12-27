@@ -44,7 +44,6 @@
   "repo.loading": "Reading the pull requests…",
   "repo.empty": "No pull request matches.",
   "repo.list": "Open pull requests of {repo}",
-  "repo.show-all.over": "Show all, more than {count}",
   "repo.author.field": "Author (GitHub name)",
   "repo.author.set": "Filter",
   "filter.show": "Show",

@@ -661,6 +661,49 @@ def test_the_pages_of_the_repositories_of_pull_requests_answer_within_100_ms(
         assert max(durations) < BOUND_SECONDS, path
 
 
+LIST_PAGES = (
+    "/o/0193002d-0000-7000-8000-000000000001/situation/organizations",
+    "/o/0193002d-0000-7000-8000-000000000001/people/0193002d-0000-7000-8000-000000000002",
+    "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
+    "/o/0193002d-0000-7000-8000-000000000001/repos/DFXswiss/agent/pulls",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/merge-grants",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/merge-managers",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/deploy-targets",
+    "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/settings/deploy-targets"
+    "/0193002d-0000-7000-8000-000000000003/people",
+    MERGE_HISTORY,
+    RELEASE,
+    RELEASE_STEPS,
+    RELEASE_SIGN,
+)
+"""The list pages behind the first ten entries of another page (06-web.md section 12.3c), the ones of
+`test_spa_routes_have_the_list_pages_behind_ten_entries`."""
+
+
+@pytest.mark.timing
+def test_the_list_pages_behind_ten_entries_answer_within_100_ms(
+    web: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 sections 1, 2 and 6, as the pages of the deep link above: `WARM` requests of each path, then `CALLS`
+    measured ones at the hub, each below 100 ms; the figures are printed for the inventory (M-PR3372). A page is
+    `index.html` of the build and runs no statement, so the volume of the database does not change its time."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for path in LIST_PAGES:
+        for _ in range(WARM):
+            web.anon.get(path)
+        gc.collect()
+        before = len(timer.seen)
+        for _ in range(CALLS):
+            response = web.anon.get(path)
+            assert (response.status_code, response.content) == (200, INDEX_HTML)
+        durations = timer.seen[before:]
+        assert len(durations) == CALLS
+        slowest, p99, median = figures(durations)
+        print(f"LIST-PAGES {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+        assert max(durations) < BOUND_SECONDS, path
+
+
 DEPLOY_PAGES = (
     "/deploy/0193002d-0000-7000-8000-000000000001/" + "a" * 64,
     "/deploy/0193002d-0000-7000-8000-000000000001/" + "a" * 64 + "/keys",

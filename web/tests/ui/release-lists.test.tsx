@@ -100,6 +100,17 @@ describe('the list page of what a release brings', () => {
     expect(screen.getAllByTestId('release.overview.pull')[0]).toHaveTextContent('#2273The page shows the release');
   });
 
+  it('reads every list before it orders the entries by name', async () => {
+    const { t, hub } = await world();
+    hub.overview = () => releaseOverview({ checks });
+    open(t, page(t, '?sort=name'));
+    // nobody scrolls: an order is one of the whole list, never of the rows read so far
+    await waitFor(() => expect(screen.getAllByTestId('release.brings.part')).toHaveLength(7));
+    expect(screen.getByTestId('release.brings.count')).toHaveAttribute('data-count', '7');
+    const names = parts().filter((part) => part === 'Checks');
+    expect(names).toHaveLength(3);
+  });
+
   it('says how many pull requests are listed of more, and that the hub has not read the commit yet', async () => {
     const { t, hub } = await world();
     hub.overview = () => releaseOverview({ pulls_total: 300 });
@@ -192,7 +203,13 @@ describe('the list page of the steps of a rollout', () => {
     hub.append(target.id, await sealEntry(header('status', { deployed: '' }, target.id), body, keys as never));
     open(t, page(t));
     const rows = await screen.findAllByTestId('release.rollout.step');
+    const shown = () => screen.getAllByTestId('release.rollout.step').map((row) => row.dataset.n);
     expect(rows.map((row) => row.dataset.n)).toEqual(steps.map((_, index) => String(index + 1)));
+    // the order of the rollout, or its newest step first; the search finds a step by its device
+    fireEvent.change(screen.getByTestId('release.steps.sort'), { target: { value: 'newest' } });
+    expect(shown()).toEqual(steps.map((_, index) => String(12 - index)));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'runner-12' } });
+    await waitFor(() => expect(shown()).toEqual(['12']));
     expect(screen.getByTestId('release.steps.title')).toHaveTextContent('DFXswiss/agent#2274');
     expect(screen.queryByTestId('release.steps.stale')).toBeNull();
   });
@@ -229,6 +246,9 @@ describe('the list page of the steps of a rollout', () => {
     cleanup();
     open(t, page(t));
     expect(await screen.findByTestId('release.steps.failed')).toBeVisible();
+    t.client.on(route(t), () => ({ requests: [], target: null }));
+    fireEvent.click(screen.getByTestId('release.steps.retry'));
+    await waitFor(() => expect(screen.getByTestId('release.steps.empty')).toHaveAttribute('data-status', 'ready'));
     cleanup();
     open(t, `/github/example-org/service/pull/1/release-steps/${t.org}/${t.wg}`);
     expect(await screen.findByTestId('release.steps.invalid')).toBeVisible();
@@ -279,6 +299,11 @@ describe('the list page of the deploy targets', () => {
     cleanup();
     open(t, page(t));
     expect(await screen.findByTestId('release.targets.all.failed')).toHaveAttribute('data-code', 'unavailable');
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: [], more: false }));
+    fireEvent.click(screen.getByTestId('release.targets.all.retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.all.empty')).toHaveAttribute('data-status', 'ready'),
+    );
   });
 });
 
@@ -296,11 +321,17 @@ describe('the list page of the people to ask of a deploy target', () => {
       'href',
       `/o/${t.org}/w/${t.wg}/settings/deploy-targets`,
     );
-    // a record that does not open names the target by its ID
+    // by name, the people without a known one last
+    fireEvent.change(screen.getByTestId('release.targets.people.sort'), { target: { value: 'name' } });
+    expect(screen.getAllByTestId('release.targets.person')).toHaveLength(13);
+    // a record that does not open: the target in words, its ID only on demand (calm pages C9)
     Object.assign(hub.row(target.id), { record: null, ask: [] });
     cleanup();
     open(t, page(t, target.id));
-    expect(await screen.findByTestId('release.targets.people.target')).toHaveTextContent(target.id);
+    expect(await screen.findByTestId('release.targets.people.target')).toHaveTextContent(
+      'Deploy target without a readable name',
+    );
+    expect(document.body.textContent).not.toContain(target.id);
     expect(screen.getByTestId('release.targets.people.empty')).toHaveTextContent('Nobody');
   });
 
@@ -312,5 +343,12 @@ describe('the list page of the people to ask of a deploy target', () => {
     });
     open(t, page(t, target.id));
     expect(await screen.findByTestId('release.targets.people.failed')).toHaveAttribute('data-code', 'not_found');
+    t.client.on(`GET /v1/deploy-targets/${target.id}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('release.targets.people.retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('release.targets.people.failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
   });
 });

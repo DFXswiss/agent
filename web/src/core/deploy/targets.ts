@@ -423,15 +423,16 @@ export interface TargetPage {
   readonly targets: readonly DeployTarget[];
   /** The place of the next page, null after the last one. */
   readonly next: string | null;
-  /** How many targets the workgroup has, retired ones included, null when it was not asked for (`total`). */
+  /** How many targets the workgroup has, retired ones included, null when it was not asked for (`total`); above
+   *  `TARGETS_COUNTED` it says "more than" that bound. */
   readonly total: number | null;
 }
 
 /** How many targets one page asks for unless it names another number: the hub's own default. */
 const TARGETS_PAGE = 20;
 
-/** The most targets the hub counts exactly (`total`): one more says that there are more. */
-export const TARGETS_COUNTED = 10_000;
+/** The most targets the hub counts exactly (`agent_hub.deploy.targets.TOTAL_MAX`): one more says that there are more. */
+export const TARGETS_COUNTED = 200;
 
 /** One page of the workgroup's targets, newest first, from the place `before`
  *  (`GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` -> `{targets, more, total?}`). */
@@ -456,7 +457,7 @@ export async function targetsPage(
   const targets: DeployTarget[] = [];
   for (const row of answer.targets) targets.push(await openTarget(context, org, wg, row));
   const next = answer.more ? (targets.at(-1)?.id ?? null) : null;
-  return { targets, next, total: count === null || (count as number) > TARGETS_COUNTED ? null : (count as number) };
+  return { targets, next, total: count as number | null };
 }
 
 /** The newest target of the workgroup that `fits`, null for none: the hub's pages up to the first one, at most

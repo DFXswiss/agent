@@ -1736,11 +1736,69 @@ describe('the one overview of all tasks', () => {
     expect(screen.getByTestId('home.elsewhere.count')).toHaveTextContent(/^12 entries$/);
     // the open tasks of the view by person: its own numbers, its own rows and its own way back
     await act(() => router.navigate(`/o/${t.org}/situation/organizations?by=person`));
-    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'person');
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'open');
     expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/people`);
     // no other organization has a task of the situation
     await act(() => router.navigate(`/o/${t.org}/situation/organizations?show=paused`));
     expect(screen.getByTestId('home.elsewhere.empty')).toHaveTextContent('No other organization has such a task.');
+  });
+
+  /** Other organizations with their numbers, each without a readable name. */
+  async function elsewhereWorld(numbers: readonly { readonly open_person: number; readonly open_total: number }[]) {
+    const t = await world(() => ({}));
+    const orgs = numbers.map((of, index) => ({
+      org_id: `0190f000-0000-7000-8000-0000000002${index + 10}`,
+      summary: { ...SUMMARY, ...of },
+    }));
+    t.client.on('GET /v1/me/attention/summary', () => ({
+      total: { ...SUMMARY, open_person: 9, open_total: 99 },
+      orgs: [{ org_id: t.org, summary: SUMMARY }, ...orgs],
+    }));
+    for (const { org_id } of orgs)
+      t.client.on(`GET /v1/scopes/${org_id}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    return { t, ids: orgs.map(({ org_id }) => org_id) };
+  }
+  const listed = () =>
+    screen
+      .getAllByTestId('overview.elsewhere.org')
+      .map((node) => [node.dataset.org, node.dataset.count, node.getAttribute('href')]);
+
+  it('counts the tasks "With a person" elsewhere and leads to that situation, never to the view by person', async () => {
+    const { t, ids } = await elsewhereWorld([
+      { open_person: 3, open_total: 20 },
+      { open_person: 0, open_total: 30 },
+    ]);
+    const router = mount(t, `/o/${t.org}/situation?show=person`);
+    const expected = [[ids[0], '3', `/o/${ids[0]}/situation?show=person`]];
+    fireEvent.click(await screen.findByTestId('overview.elsewhere.toggle', {}, { timeout: 4000 }));
+    expect(listed()).toEqual(expected);
+    // the page behind it: the same situation, the same number, the way back to it
+    await act(() => router.navigate(`/o/${t.org}/situation/organizations?show=person`));
+    expect(listed()).toEqual(expected);
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'person');
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveTextContent('With a person');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/situation?show=person`);
+  });
+
+  it('counts every open task elsewhere for the view by person and leads to that view', async () => {
+    const { t, ids } = await elsewhereWorld([
+      { open_person: 3, open_total: 20 },
+      { open_person: 0, open_total: 30 },
+    ]);
+    mount(t, `/o/${t.org}/situation/organizations?by=person`);
+    await waitFor(() =>
+      expect(listed()).toEqual([
+        [ids[0], '20', `/o/${ids[0]}/people`],
+        [ids[1], '30', `/o/${ids[1]}/people`],
+      ]),
+    );
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'open');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/people`);
+    // the most tasks first, and no organization of a name nobody reads
+    fireEvent.change(screen.getByTestId('home.elsewhere.sort'), { target: { value: 'count' } });
+    expect(listed().map(([org]) => org)).toEqual([ids[1], ids[0]]);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    await waitFor(() => expect(screen.queryAllByTestId('overview.elsewhere.org')).toHaveLength(0));
   });
 
   it('loads the counters again every half minute and after a reconnect', async () => {

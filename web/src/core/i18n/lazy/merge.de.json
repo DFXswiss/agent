@@ -524,6 +524,7 @@
   "history.title": "Entscheidungsverlauf von {name}",
   "history.back": "Zurück zu {name}",
   "history.back.app": "Zur App",
+  "history.search": "Nach Zustand, Person oder Grund suchen",
   "history.loading": "Der Entscheidungsverlauf wird geladen …",
   "history.invalid": "Diese Adresse nennt keinen Merge eines Pull Requests."
 }

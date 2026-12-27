@@ -5,17 +5,21 @@
 // scrolling; the introduction names the state of the merge and what started it. An audit the reader may not see says
 // so in words, a malformed address that it names none, and while the hub has the switch `merge_requests` off the page
 // says so and reads nothing.
+import { useCallback, useMemo } from 'react';
 import { newestRequest } from '../../core/merges/api';
 import { type History, loadHistory } from '../../core/merges/history';
-import type { MergeRequest } from '../../core/merges/model';
+import { type MergeRequest, reasonKey, reasonValues } from '../../core/merges/model';
 import { pullLabel } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import { mergeRequestsOn } from '../../core/work/features';
-import { FullListPage } from '../calm/FullListPage';
+import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { asGiven, useWholeList } from '../calm/orders';
 import { StateLabel } from '../calm/StateLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
+import { knownPersonName } from '../names/names';
+import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { type HistoryItem, historyItemKey, historyRow, useHistoryColumns } from './MergeHistory';
 import { PAGE_ROWS, useHubPages } from './pages';
@@ -66,6 +70,27 @@ function Transitions({ place }: { readonly place: PullPlace | null }) {
           .flatMap((page) => (page.history?.kind === 'events' ? page.history.events : []))
           .map((event, index) => ({ org: place.org, event, index }));
   const name = place === null ? '' : pullLabel(place.pull);
+  const directory = useDirectory(place?.org ?? '', on && place !== null);
+  const text = useCallback(
+    ({ event }: HistoryItem) =>
+      [
+        t(`merge.state.${event.state}`),
+        event.actorKind === 'user' && event.actorId !== null
+          ? (knownPersonName(t, directory, event.actorId) ?? '')
+          : t('merge.history.by.hub'),
+        event.reason === null ? '' : t(reasonKey(event.reason), reasonValues(event.reason)),
+      ].join(' '),
+    [t, directory],
+  );
+  const sorts = useMemo<readonly SortDef<HistoryItem>[]>(
+    () => [
+      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      // the hub's order the other way round: two transitions may have the same time
+      { id: 'oldest', label: t('calm.list.sort.oldest'), compare: (a, b) => b.index - a.index },
+    ],
+    [t],
+  );
+  useWholeList(sorts, read);
   return (
     <FullListPage<HistoryItem>
       title={t('merge.history.title', { name })}
@@ -78,6 +103,10 @@ function Transitions({ place }: { readonly place: PullPlace | null }) {
       getKey={historyItemKey}
       Row={HistoryRow}
       rowAttributes={historyRow}
+      text={text}
+      searchLabel={t('merge.history.search')}
+      searchPlaceholder={t('merge.history.search')}
+      sorts={sorts}
       {...(request !== null && {
         intro: (
           <p

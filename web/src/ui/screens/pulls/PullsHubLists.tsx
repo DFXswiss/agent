@@ -15,6 +15,7 @@ import { type ReactNode, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
+import { LINKS_COUNTED } from '../../../core/pulls/links';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { PERSON_KEY } from '../../../core/pulls/filters';
@@ -88,8 +89,17 @@ function Intro({
       <AgeFilter />
       {children}
       {total !== undefined && (
-        <p className="text-sm text-gray-700" data-testid={`pulls.${page}.total`} data-total={total}>
-          {t('pulls.list.total', { count: formatNumber(total, locale) })}
+        <p
+          className="text-sm text-gray-700"
+          data-testid={`pulls.${page}.total`}
+          data-total={Math.min(total, LINKS_COUNTED)}
+        >
+          {t('pulls.list.total', {
+            count:
+              total > LINKS_COUNTED
+                ? t('calm.list.over', { count: formatNumber(LINKS_COUNTED, locale) })
+                : formatNumber(total, locale),
+          })}
         </p>
       )}
       {!locked && status === 'error' && links.items.length > 0 && <LinkError links={links} />}

@@ -649,6 +649,10 @@ describe('windows', () => {
     await waitFor(() => expect(total()).toBe('120'));
     expect(limits()).toEqual(['10', '50', '50', '50']);
     expect(screen.getByTestId('home.person.count')).toHaveTextContent(/^120 entries$/);
+    // by title: the whole list is there already, none is read again and none is lost
+    fireEvent.change(screen.getByTestId('home.person.sort'), { target: { value: 'title' } });
+    await waitFor(() => expect(total()).toBe('120'));
+    expect(limits()).toHaveLength(4);
     // the shown agents' titles are pulled once the list rests
     await waitFor(() =>
       expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).some((call) => call.target.includes('kinds=task.meta'))).toBe(

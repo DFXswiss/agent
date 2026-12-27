@@ -10,7 +10,8 @@ import { endManager, listManagers, type ManagerList, type ManagerState } from '.
 import type { MergeManager } from '../../core/merges/model';
 import { mergeRequestsOn } from '../../core/work/features';
 import type { FilterDef } from '../calm/FilterBar';
-import { FullListPage } from '../calm/FullListPage';
+import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../calm/orders';
 import { useQueryParam } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -34,7 +35,7 @@ function ManagerRow({ item }: RowProps<ManagerItem>) {
 export function MergeManagersAllScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const on = useStore(mergeRequestsOn, app.store);
   const { state: log, userId } = useOrgView(org);
   const admin = log !== null && userId !== null && log.isAdmin(userId);
@@ -75,6 +76,18 @@ export function MergeManagersAllScreen() {
     ({ manager }: ManagerItem) => knownPersonName(t, directory, manager.person_id) ?? manager.person_id,
     [t, directory],
   );
+  const sorts = useMemo<readonly SortDef<ManagerItem>[]>(
+    () => [
+      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      {
+        id: 'name',
+        label: t('calm.list.sort.name'),
+        compare: byText(({ manager }) => knownPersonName(t, directory, manager.person_id) ?? '', locale),
+      },
+    ],
+    [t, directory, locale],
+  );
+  useWholeList(sorts, read);
   return (
     <FullListPage<ManagerItem>
       title={t('merge.managers.title')}
@@ -91,6 +104,7 @@ export function MergeManagersAllScreen() {
       searchLabel={t('merge.managers.person.search')}
       searchPlaceholder={t('merge.managers.person.search')}
       filters={filters}
+      sorts={sorts}
       filteredByHub
       {...(failed !== null && { intro: <ChangeFailed failure={failed} testId="merge.managers.all.action_failed" /> })}
       ready={read.status === 'ready'}

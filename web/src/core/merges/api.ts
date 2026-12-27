@@ -184,8 +184,7 @@ export interface Paged<S extends string> {
 export const ROWS_COUNTED = 10_000;
 
 /** The end of a page: the hub's place of the next one, null at the end of the list, and on the first page its number of
- *  all rows of the filter; null on every other page and past the bound of its count (`ROWS_COUNTED`), where `next`
- *  alone says that there are more. */
+ *  all rows of the filter, null on every other page; above `ROWS_COUNTED` it says "more than" that bound. */
 export interface PageEnd {
   readonly next: string | null;
   readonly total: number | null;
@@ -205,12 +204,18 @@ export function nextOf(answer: Readonly<Record<string, unknown>>): string | null
   return next === null || (typeof next === 'string' && next.length > 0 && next.length <= 256) ? next : invalid();
 }
 
-/** The end of the page `answer`; `unavailable` for another form. */
-function endOf(answer: Readonly<Record<string, unknown>>): PageEnd {
+/** The hub's number of all rows in `answer`, null where it names none; `unavailable` for another form. */
+export function totalOf(answer: Readonly<Record<string, unknown>>): number | null {
   const total = answer.total ?? null;
   if (!(total === null || (Number.isSafeInteger(total) && (total as number) >= 0))) return invalid();
-  return { next: nextOf(answer), total: total === null || (total as number) > ROWS_COUNTED ? null : (total as number) };
+  return total as number | null;
 }
+
+/** The end of the page `answer`; `unavailable` for another form. */
+const endOf = (answer: Readonly<Record<string, unknown>>): PageEnd => ({
+  next: nextOf(answer),
+  total: totalOf(answer),
+});
 
 /** The newest request of one pull request in the workgroup, null when it has none. At most one request of a pull
  *  request waits or runs and a new one is refused meanwhile (ADR-1660 section 2), so a live one is the newest. */

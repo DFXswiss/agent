@@ -13,6 +13,7 @@ import { Picker } from '../lists/Picker';
 import type { RowProps } from '../lists/WindowedList';
 import { knownPersonName } from '../names/names';
 import { useDirectory } from '../screens/tasks/hooks';
+import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/merge';
 
 /** A failed change of the merge settings: its code and the words of the reason the hub named (such as
@@ -87,8 +88,23 @@ export function Reason({ code, testId }: { readonly code: string; readonly testI
   );
 }
 
+/** "Try again" beside the words of a failed read. */
+export function Again({ onClick, testId }: { readonly onClick: () => void; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      className="min-h-11 min-w-11 text-left text-sm text-blue-800 underline"
+      onClick={onClick}
+      data-testid={testId}
+    >
+      {t('calm.list.retry')}
+    </button>
+  );
+}
+
 /** What a list page shows in place of its rows: the switch `merge_requests` is off, the list is being read, its first
- *  page could not be read, or it has no row. */
+ *  page could not be read (with "Try again", `reload`), or it has no row. */
 export function ListState({
   on,
   read,
@@ -96,7 +112,12 @@ export function ListState({
   testId,
 }: {
   readonly on: boolean;
-  readonly read: { readonly status: 'loading' | 'ready' | 'failed'; readonly code: string | null };
+  readonly read: {
+    readonly status: 'loading' | 'ready' | 'failed';
+    readonly code: string | null;
+    /** Reads the first page again. */
+    readonly reload?: () => void;
+  };
   /** The keys of the texts of the three states of the read. */
   readonly words: { readonly loading: string; readonly failed: string; readonly none: string };
   readonly testId: string;
@@ -112,6 +133,12 @@ export function ListState({
     return (
       <p role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={read.code}>
         {t(words.failed)}
+        {read.reload !== undefined && (
+          <>
+            {' '}
+            <Again onClick={read.reload} testId={`${testId}.retry`} />
+          </>
+        )}
       </p>
     );
   return (

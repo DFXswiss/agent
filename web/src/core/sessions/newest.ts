@@ -1,19 +1,18 @@
 // The newest sessions of a task (03-api.md section 4.6, `GET /v1/tasks/{task}/sessions`, newest first): the first
 // `limit` rows for a preview, with the hub's number of all of them. The rows enter the `tasks` slice like every session
-// row; the answer names their IDs. The hub counts up to `TOTAL_MAX`, which means "that many or more": then the
-// number is null and `more` alone says that there are further ones.
+// row; the answer names their IDs. The hub counts up to one more than `SESSIONS_COUNTED`, which means "more than" that.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isSessionRow, putSession, type SessionRow } from '../store/slices/tasks';
 import type { TasksContext } from '../tasks/pull';
 
-/** The highest number the hub counts to (`agent_hub.sessions.of_task.TOTAL_MAX`). */
-export const TOTAL_MAX = 10_001;
+/** The most sessions the hub counts exactly (one less than `agent_hub.sessions.of_task.TOTAL_MAX`). */
+export const SESSIONS_COUNTED = 10_000;
 
 export interface NewestSessions {
   readonly ids: readonly string[];
-  /** The number of the task's sessions, null for "`TOTAL_MAX` or more". */
-  readonly total: number | null;
+  /** The number of the task's sessions; above `SESSIONS_COUNTED` it says "more than" that bound. */
+  readonly total: number;
   readonly more: boolean;
 }
 
@@ -35,7 +34,7 @@ export async function loadNewestSessions(context: TasksContext, task: string, li
   if (store.generation === generation) for (const row of rows) putSession(store, row, [], context.now());
   return {
     ids: rows.map((row) => row.session_id),
-    total: (total as number) >= TOTAL_MAX ? null : (total as number),
+    total: total as number,
     more: next !== null,
   };
 }

@@ -6,7 +6,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { type DeployTarget, type TargetPage, targetsPage } from '../../core/deploy/targets';
-import { FullListPage } from '../calm/FullListPage';
+import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../calm/orders';
 import { useI18n } from '../i18n';
 import { PAGE_ROWS, useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
@@ -22,7 +23,7 @@ const entryText = ({ target: { id, secret } }: TargetEntry): string =>
 export function DeployTargetsAllScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { state: log, userId } = useOrgView(org);
   const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
   const members = useMemo(() => (log === null ? [] : readersOf(log, wg)), [log, wg]);
@@ -40,6 +41,18 @@ export function DeployTargetsAllScreen() {
   const items = read.pages
     .flatMap((page) => page.targets)
     .map((target): TargetEntry => ({ org, target: changed[target.id] ?? target, writer, members, onRetired }));
+  const sorts = useMemo<readonly SortDef<TargetEntry>[]>(
+    () => [
+      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      {
+        id: 'name',
+        label: t('calm.list.sort.name'),
+        compare: byText(({ target }) => target.secret?.label ?? '', locale),
+      },
+    ],
+    [t, locale],
+  );
+  useWholeList(sorts, read);
   return (
     <FullListPage<TargetEntry>
       title={t('release.targets.title')}
@@ -54,6 +67,7 @@ export function DeployTargetsAllScreen() {
       text={entryText}
       searchLabel={t('release.targets.search')}
       searchPlaceholder={t('release.targets.search')}
+      sorts={sorts}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
       loading={read.loading}

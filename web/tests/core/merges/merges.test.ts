@@ -16,12 +16,13 @@ import {
   mergeErrorReason,
   requestMerge,
   revokeGrant,
+  ROWS_COUNTED,
   setFreeze,
   setGrant,
   type MergeTarget,
 } from '../../../src/core/merges/api';
 import { lineOf, needsApproval } from '../../../src/core/merges/conditions';
-import { loadHistory } from '../../../src/core/merges/history';
+import { HISTORY_COUNTED, loadHistory } from '../../../src/core/merges/history';
 import { FOLLOW_MS, nextReadIn } from '../../../src/core/merges/live';
 import {
   eventOfAuditRow,
@@ -414,10 +415,10 @@ describe('calls', () => {
       auditRow(PERSON, { event: 'claimed', state: 'running' }),
       auditRow(ID, {}, { actor_kind: 'user', actor_id: PERSON, at: '2026-12-18T17:00:01.000Z' }),
     ];
-    client.on(path, () => ({ rows, next_before: 'p2' }));
+    client.on(path, () => ({ rows, next_before: 'p2', total: HISTORY_COUNTED + 1 }));
     const history = await loadHistory(context(client), ORG, WG, asked, 10);
     expect(history.kind === 'events' && history.events.map((event) => event.state)).toEqual(['merged', 'queued']);
-    expect(history.kind === 'events' && history.next).toBe('p2');
+    expect(history.kind === 'events' && [history.next, history.total]).toEqual(['p2', 1001]);
     // one page is one request, however many there are
     expect(client.of(path)).toHaveLength(1);
     const first = { action: 'pr.merge_request', wg: WG, target: ID, from: TIME, limit: '10' };
@@ -427,6 +428,7 @@ describe('calls', () => {
       kind: 'events',
       events: [],
       next: null,
+      total: null,
     });
     expect(queryOf(client.of(path)[1])).toEqual({ ...first, before: 'p2' });
     for (const code of ['forbidden', 'not_found']) {
@@ -439,7 +441,12 @@ describe('calls', () => {
       throw new HubError('unavailable', 503);
     });
     await expect(loadHistory(context(client), ORG, WG, asked, 10)).rejects.toThrow('unavailable');
-    for (const bad of [{ rows: 'x' }, { rows: [auditRow(ID, { state: 'x' })] }, { rows: [], next_before: 7 }]) {
+    for (const bad of [
+      { rows: 'x' },
+      { rows: [auditRow(ID, { state: 'x' })] },
+      { rows: [], next_before: 7 },
+      { rows: [], total: -1 },
+    ]) {
       client.on(path, () => bad);
       await expect(loadHistory(context(client), ORG, WG, asked, 10)).rejects.toThrow('unavailable');
     }
@@ -459,9 +466,9 @@ describe('calls', () => {
     expect(queryOf(client.of(path)[0])).toEqual({ state: 'open', limit: '10' });
     await listGrants(context(client), WG, { state: null, limit: 50, before: 'p2' });
     expect(queryOf(client.of(path)[1])).toEqual({ limit: '50', before: 'p2' });
-    // past the bound of its count the hub names no number of the list
-    client.on(path, () => ({ grants: [grant()], next_before: 'p2', total: 10_001 }));
-    expect((await listGrants(context(client), WG, { state: null, limit: 50 })).total).toBeNull();
+    // one past the bound of its count: the list says "more than" that bound
+    client.on(path, () => ({ grants: [grant()], next_before: 'p2', total: ROWS_COUNTED + 1 }));
+    expect((await listGrants(context(client), WG, { state: null, limit: 50 })).total).toBe(10_001);
     for (const bad of [{ total: -1 }, { total: 'x' }, { next_before: '' }, { next_before: 7 }]) {
       client.on(path, () => ({ grants: [], ...bad }));
       await expect(listGrants(context(client), WG, { state: null, limit: 50 })).rejects.toThrow('unavailable');

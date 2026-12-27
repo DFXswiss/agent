@@ -27,6 +27,7 @@
   "people.toggle.hide": "Agenten ausblenden",
   "people.show-all": "Alle Personen anzeigen",
   "people.search": "Name suchen",
+  "agents.sort.active": "Neueste Aktivität zuerst",
   "people.sort.name": "Du zuerst, dann nach Name",
   "people.sort.agents": "Meiste Agenten zuerst",
   "agents.label": "Agenten von {person}",

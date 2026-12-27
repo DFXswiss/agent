@@ -1,6 +1,7 @@
 // The reads of the list pages of the merge views (the grants, the managers and the decision history): the hub's pages
 // in their order, one after the other while the reader scrolls. A page that could not be read leaves the rows read
-// before it, with "Try again" at the end of the list (`FullListPage`).
+// before it, with "Try again" at the end of the list (`FullListPage`); a first page that could not be read has it in
+// place of the rows (`ListState`, `reload`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 
@@ -35,6 +36,8 @@ export interface HubPages<P> {
   readonly loading: boolean;
   readonly failed: boolean;
   readonly loadMore: () => void;
+  /** Reads the list again from its first page. */
+  readonly reload: () => void;
 }
 
 interface State<P> {
@@ -54,6 +57,8 @@ export function useHubPages<P extends HubPage>(
   load: ((before: string | null, first: P | null) => Promise<P>) | null,
 ): HubPages<P> {
   const [state, setState] = useState<State<P> | null>(null);
+  // how often the reader read the list again from its first page
+  const [round, setRound] = useState(0);
   const reads = useRef({ key, load });
   useEffect(() => {
     reads.current = { key, load };
@@ -71,7 +76,11 @@ export function useHubPages<P extends HubPage>(
     return () => {
       live = false;
     };
-  }, [key, on]);
+  }, [key, on, round]);
+  const reload = useCallback(() => {
+    setState(null);
+    setRound((value) => value + 1);
+  }, []);
   const own = state !== null && state.key === key ? state : null;
   const next = own?.pages.at(-1)?.next ?? null;
   const loadMore = useCallback(() => {
@@ -93,5 +102,6 @@ export function useHubPages<P extends HubPage>(
     loading: own?.loading === true,
     failed: own?.failed === true,
     loadMore,
+    reload,
   };
 }

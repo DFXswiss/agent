@@ -558,18 +558,19 @@ describe('merge by the hub', () => {
     const t = await taskWorld();
     serveEmpty(t);
     let up = false;
+    let counted: { readonly total?: number } = {};
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
     t.client.on(auditPath(t), () => {
       if (!up) throw new HubError('unavailable', 503);
-      return { rows: [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })], next_before: 'more' };
+      return { rows: [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })], next_before: 'more', ...counted };
     });
-    renderSection(t);
+    const { unmount } = renderSection(t);
     const failed = await screen.findByTestId('merge.history.failed');
     expect(failed).toHaveAttribute('role', 'alert');
     expect(failed).toHaveTextContent('The decision history could not be read.');
     up = true;
     fireEvent.click(screen.getByTestId('merge.history.retry'));
-    // the audit names no number, so the link names none
+    // a hub that names no number: the link names none
     const link = await screen.findByTestId('merge.history.overview.show-all');
     expect(link).toHaveAttribute('href', `/github/DFXswiss/agent/pull/42/merge-history/${t.org}/${t.wg}`);
     expect(link).not.toHaveAttribute('data-total');
@@ -578,6 +579,10 @@ describe('merge by the hub', () => {
     const reads = t.client.of(auditPath(t));
     expect(reads).toHaveLength(2);
     expect(reads[1]!.target).toContain('limit=10');
+    unmount();
+    counted = { total: 1001 };
+    renderSection(t);
+    expect(await screen.findByTestId('merge.history.overview.show-all')).toHaveTextContent('Show all, more than 1,000');
     expect(reads[1]!.target).not.toContain('before=');
   });
 
@@ -1267,6 +1272,9 @@ describe('merge grants', () => {
     });
     renderGrants(t);
     expect(await screen.findByTestId('merge.grants.failed')).toHaveAttribute('role', 'alert');
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], next_before: null, total: 0 }));
+    fireEvent.click(screen.getByTestId('merge.grants.retry'));
+    expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
     expect(await screen.findByTestId('merge.freeze.read_failed')).toHaveAttribute('role', 'alert');
     up = true;
     fireEvent.click(screen.getByTestId('merge.freeze.retry'));
@@ -1401,6 +1409,9 @@ describe('merge managers', () => {
     expect(await screen.findByTestId('merge.managers.failed')).toHaveAttribute('role', 'alert');
     // without the list, nobody is offered: a live manager could be among the members
     expect(screen.queryByTestId('merge.managers.form')).toBeNull();
+    up = true;
+    fireEvent.click(screen.getByTestId('merge.managers.retry'));
+    expect(await screen.findByTestId('merge.managers.none')).toBeVisible();
   });
 
   it('offers no person to appoint while the list of managers loads', async () => {

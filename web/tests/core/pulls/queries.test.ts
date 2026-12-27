@@ -68,7 +68,7 @@ describe('the lists on the screen', () => {
     expect(gone).not.toHaveBeenCalled();
   });
 
-  it('keeps the total of the hub, and none past the bound of its count', async () => {
+  it('keeps the total of the hub, also the one that says more than the bound of its count', async () => {
     const t = await taskWorld();
     const search = linkSearch({ limit: 10 });
     const totals: (number | undefined)[] = [];
@@ -77,7 +77,7 @@ describe('the lists on the screen', () => {
       await loadQuery(t.context, t.org, t.wg, search);
       totals.push(t.store.getState().pulls.lists[queryKey(t.wg, search)]?.total);
     }
-    expect(totals).toEqual([LINKS_COUNTED, undefined]);
+    expect(totals).toEqual([LINKS_COUNTED, LINKS_COUNTED + 1]);
   });
 
   it('reads nothing for a store without a list on the screen', async () => {

@@ -12,6 +12,7 @@ import { Link } from 'react-router-dom';
 import {
   type DeployApproval,
   type DeployApprovals,
+  DEPLOYS_COUNTED,
   loadDeployApprovals,
   reloadDeployApprovals,
 } from '../../../core/deploy/attention';
@@ -174,7 +175,7 @@ export function DeployApprovalList({ org, wgName, onCount, testId = 'home.deploy
       <h2 id={titleId} className="text-lg font-bold tracking-tight">
         {t('home.deploys.title')}
       </h2>
-      <Overview total={total} allTo={deploysPath(org)} testId={testId}>
+      <Overview total={total} bound={DEPLOYS_COUNTED} allTo={deploysPath(org)} testId={testId}>
         <OverviewList
           items={entries}
           getKey={deployKey}

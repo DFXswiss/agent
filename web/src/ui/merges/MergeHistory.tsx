@@ -1,7 +1,7 @@
 // The decision history of a merge (ADR-1660, `core/merges/history.ts`): its newest transitions on the card of the pull
 // request as the kit's card table, newest first, with the link to the list page of all of them
-// (`MergeHistoryAll.tsx`) while the hub has more. The audit names no number, so the link names none.
-import type { History } from '../../core/merges/history';
+// (`MergeHistoryAll.tsx`) and the hub's number of them while the hub has more.
+import { type History, HISTORY_COUNTED } from '../../core/merges/history';
 import type { MergeEvent } from '../../core/merges/model';
 import { Overview } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
@@ -121,7 +121,7 @@ export function MergeHistory({
         {t('merge.history.refused')}
       </p>
     );
-  const { events, next } = history.value;
+  const { events, next, total } = history.value;
   if (events.length === 0)
     return (
       <p className="text-sm text-gray-600" data-testid="merge.history.empty">
@@ -131,7 +131,8 @@ export function MergeHistory({
   const { org, wg, repo, number } = place;
   return (
     <Overview
-      total={null}
+      total={total}
+      bound={HISTORY_COUNTED}
       more={next !== null}
       allTo={pullListPath({ pull: { repo, number }, org, wg }, 'merge-history')}
       testId="merge.history.overview"

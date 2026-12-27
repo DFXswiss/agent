@@ -16,7 +16,15 @@
 // left below them), the freeze as one row with its state as ring and word and its action, and the merge managers last.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
-import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
+import {
+  type GrantList,
+  listGrants,
+  loadFreeze,
+  revokeGrant,
+  ROWS_COUNTED,
+  setFreeze,
+  setGrant,
+} from '../../core/merges/api';
 import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
@@ -28,7 +36,7 @@ import { TimeLabel } from '../calm/TimeLabel';
 import { ConfirmDanger } from './ConfirmDanger';
 import { MergeManagersSection } from './MergeManagersSection';
 import { useNewestRead } from './pages';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker, useChange } from './parts';
+import { Again, type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker, useChange } from './parts';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
 import { BUTTON as KIT_BUTTON, PRIMARY } from '../screens/members/ActionDialog';
@@ -389,7 +397,9 @@ export function MergeGrantsSection({
         </Info>
         {total !== null && total > 0 && (
           <span className="font-mono text-xs text-gray-500" data-testid="merge.grants.count">
-            {formatNumber(total, locale)}
+            {total > ROWS_COUNTED
+              ? t('calm.list.over', { count: formatNumber(ROWS_COUNTED, locale) })
+              : formatNumber(total, locale)}
           </span>
         )}
       </div>
@@ -400,12 +410,13 @@ export function MergeGrantsSection({
       )}
       {grants.kind === 'failed' && (
         <p role="alert" className="text-sm text-red-800" data-testid="merge.grants.failed" data-code={grants.code}>
-          {t('merge.grants.failed')}
+          {t('merge.grants.failed')} <Again onClick={read} testId="merge.grants.retry" />
         </p>
       )}
       {grants.kind === 'ready' && (
         <Overview
           total={grants.value.total}
+          bound={ROWS_COUNTED}
           more={grants.value.next !== null}
           allTo={`${all}?state=open`}
           remainder={{ label: t('merge.grants.ended'), to: `${all}?state=revoked` }}

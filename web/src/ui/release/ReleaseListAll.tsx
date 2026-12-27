@@ -12,7 +12,8 @@ import { pullLabel } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import { mergeRequestsOn } from '../../core/work/features';
 import type { FilterDef } from '../calm/FilterBar';
-import { FullListPage } from '../calm/FullListPage';
+import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../calm/orders';
 import { useQueryParam } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -42,6 +43,8 @@ function nameOf(entry: Entry): string {
 const entryKey = (entry: Entry): string => `${entry.part} ${nameOf(entry)}`;
 const entryText = (entry: Entry): string =>
   entry.part === 'pulls' ? `${nameOf(entry)} ${entry.pull.title ?? ''}` : nameOf(entry);
+/** What an entry is ordered by: a pull request by its title. */
+const entrySort = (entry: Entry): string => (entry.part === 'pulls' ? (entry.pull.title ?? '') : nameOf(entry));
 const entryRow = (entry: Entry) => ({ 'data-part': entry.part });
 const inPart = (entry: Entry, values: Readonly<Record<string, string>>): boolean =>
   (values[PART_KEY] ?? '') === '' || values[PART_KEY] === entry.part;
@@ -74,7 +77,7 @@ export function ReleaseListAllScreen() {
 /** The page of one release; `place` null: the address names none. */
 function Entries({ place }: { readonly place: PullPlace | null }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const on = useStore(mergeRequestsOn, app.store);
   const [chosen] = useQueryParam(PART_KEY);
   // how often the list began anew, since the release moved while it was read
@@ -110,6 +113,14 @@ function Entries({ place }: { readonly place: PullPlace | null }) {
     ],
     [t],
   );
+  const sorts = useMemo<readonly SortDef<Entry>[]>(
+    () => [
+      { id: 'part', label: t('release.brings.sort.part'), compare: asGiven },
+      { id: 'name', label: t('calm.list.sort.name'), compare: byText(entrySort, locale) },
+    ],
+    [t, locale],
+  );
+  useWholeList(sorts, read);
   const name = place === null ? '' : pullLabel(place.pull);
   // the hub's pages of the pull requests ended before their number
   const cut = total > listed && !(pages.at(-1)?.next?.startsWith('pulls:') ?? false);
@@ -132,6 +143,7 @@ function Entries({ place }: { readonly place: PullPlace | null }) {
       searchPlaceholder={t('release.brings.search')}
       filters={filters}
       matches={inPart}
+      sorts={sorts}
       {...((cut || (unread && items.length > 0)) && {
         intro: (
           <p className="m-0 text-sm text-gray-700" data-testid="release.brings.note">

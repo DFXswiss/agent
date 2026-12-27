@@ -16,7 +16,7 @@ import {
   partialTree,
   type SessionNode,
 } from '../../../core/sessions/tree';
-import { loadNewestSessions, type NewestSessions } from '../../../core/sessions/newest';
+import { loadNewestSessions, type NewestSessions, SESSIONS_COUNTED } from '../../../core/sessions/newest';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { pullOnce } from '../../../core/tasks/pull';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -143,6 +143,7 @@ export function SessionTree({
       {found !== null && items.length > 0 && (
         <Overview
           total={found.total}
+          bound={SESSIONS_COUNTED}
           more={found.more}
           allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(task)}?tab=sessions`}
           testId="attention.tree.all"

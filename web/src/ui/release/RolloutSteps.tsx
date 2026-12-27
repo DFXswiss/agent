@@ -1,13 +1,13 @@
 // The rollout of the pull request's ordered release as the target reports it (ADR-1821 section 11,
 // `core/release/rollout.ts`), below the approval on the page of the release pull request. Nothing is shown before a
 // request is ordered. Then one sentence says how the flow stands - also that no target is bound, what the target says
-// without a step, that it stopped, that it is incomplete, that a record is not readable or that the report is too old -,
-// with the target's own reason, the time of its last report, that this report is older than the newest approval, and
-// each step with its state, device, times and cause. A release the target only waits with is no fault.
-// While the page is visible and the target has not said its last word (`isOver`), it is read again every `FRESH_MS`;
-// the steps shown stay while it reads. The newest ten steps are shown; with more, one link leads to the list page of
-// all of them (`RolloutStepsAll.tsx`).
-import { useEffect, useRef, useState } from 'react';
+// without a step, that it stopped, that it is incomplete, that a record is not readable or that the report is too old
+// -, with the target's own reason, the time of its last report, that this report is older than the newest approval, and
+// each step with its state, device, times and cause. A release the target only waits with is no fault. While the page
+// is visible and the target has not said its last word (`isOver`), it is read again every `FRESH_MS`; the steps shown
+// stay while it reads. The newest ten steps are shown, in the order of the rollout; with more, one link leads to the
+// list page of all of them (`RolloutStepsAll.tsx`).
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type FlowState,
   isIncomplete,
@@ -50,6 +50,8 @@ export interface RolloutState {
   readonly read: boolean;
   /** Whether the last read failed. */
   readonly failed: boolean;
+  /** Reads it again now. */
+  readonly reload: () => void;
 }
 
 /** The rollout of the ordered release of pull request `number`, read again while it goes on; a change of `refresh`
@@ -86,7 +88,11 @@ export function useRollout(org: string, wg: string, number: number, refresh: str
     },
     FRESH_MS,
   );
-  return { rollout, read, failed };
+  const reload = useCallback(() => {
+    setFailed(false);
+    setRound((value) => value + 1);
+  }, []);
+  return { rollout, read, failed, reload };
 }
 
 export function RolloutSteps({

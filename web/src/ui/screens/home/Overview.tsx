@@ -31,7 +31,7 @@ import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
-import { ElsewhereList } from './Elsewhere';
+import { BY_PERSON, ElsewhereList } from './Elsewhere';
 
 export { OTHER_ORGS_MS, useAcross } from '../../hooks/useAcross';
 
@@ -234,7 +234,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links, ope
       </div>
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6); by person (the list shows
           the people of this org) named for the open tasks */}
-      <ElsewhereList org={org} across={across} of={by === 'person' ? 'person' : show} />
+      <ElsewhereList org={org} across={across} of={by === 'person' ? BY_PERSON : { show }} />
     </section>
   );
 }

@@ -61,6 +61,8 @@
   "deploys.item": "Workgroup “{wg}”",
   "deploys.open": "Review and sign",
   "deploys.valid": "valid",
+  "deploys.sort.waiting": "Longest waiting first",
+  "deploys.sort.wg": "Workgroup",
   "deploys.empty": "No production deploy waits for your approval.",
   "deploys.search": "Search by workgroup",
   "deploys.wg.unnamed": "a workgroup",

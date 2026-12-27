@@ -146,6 +146,23 @@ describe('the sub-page of the open deploy requests', () => {
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
 
+  it('reads every page before it orders the requests by workgroup', async () => {
+    const asked: string[] = [];
+    const request = (_method: string, target: string) => {
+      asked.push(target.split('?')[1]!);
+      const second = target.includes('before=');
+      const id = T1.slice(0, -2) + (second ? '02' : '01');
+      const item = { ...ITEM, target: id, ref: `deploy:${id}:${R1}`, link: `/deploy/${id}/${R1}` };
+      return Promise.resolve({ items: [item], next_before: second ? null : 'c1', total: 2 });
+    };
+    mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
+    await screen.findByTestId('home.deploys.open');
+    expect(asked).toEqual(['limit=50']);
+    fireEvent.change(screen.getByTestId('home.deploys.page.sort'), { target: { value: 'workgroup' } });
+    await waitFor(() => expect(screen.getAllByTestId('home.deploys.open')).toHaveLength(2));
+    expect(asked).toEqual(['limit=50', 'limit=50&before=c1']);
+  });
+
   it('reads the next page as the list is scrolled, and again to where it stands after a new notice', async () => {
     const at = (n: number) => {
       const target = T1.slice(0, -2) + n.toString(16).padStart(2, '0');

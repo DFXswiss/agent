@@ -30,8 +30,12 @@ export interface Elsewhere {
   readonly to: string;
 }
 
-/** What the other organizations are counted for: a situation, or the open tasks of the view by person. */
-export type ElsewhereOf = Tile | 'person';
+/** What the other organizations are counted for: the tasks of a situation (`show`), or every open task, grouped by
+ *  person (`by`). The situation "With a person" is named `person` as well, so the two never share one value. */
+export type ElsewhereOf = { readonly by: 'person' } | { readonly show: Tile };
+
+/** Every open task, grouped by person. */
+export const BY_PERSON: ElsewhereOf = { by: 'person' };
 
 /** The other organizations of `org` with the hub's number of `of` (none at 0), in the hub's order. */
 export function elsewhereOf(org: string, across: AttentionAcross | null, of: ElsewhereOf): Elsewhere[] {
@@ -39,11 +43,11 @@ export function elsewhereOf(org: string, across: AttentionAcross | null, of: Els
     .filter((entry) => entry.org_id !== org)
     .map((entry) => ({
       org: entry.org_id,
-      count: of === 'person' ? entry.summary.open_total : entry.summary[TILE_FIELD[of]],
+      count: 'by' in of ? entry.summary.open_total : entry.summary[TILE_FIELD[of.show]],
       to:
-        of === 'person'
+        'by' in of
           ? `/o/${encodeURIComponent(entry.org_id)}/people`
-          : `/o/${encodeURIComponent(entry.org_id)}/situation?show=${of}`,
+          : `/o/${encodeURIComponent(entry.org_id)}/situation?show=${of.show}`,
     }))
     .filter((item) => item.count > 0);
 }
@@ -91,7 +95,7 @@ export function ElsewhereList({
       <Overview
         total={elsewhere.length}
         allTo={`/o/${encodeURIComponent(org)}/situation/organizations`}
-        filters={of === 'person' ? { by: 'person' } : { show: of }}
+        filters={{ ...of }}
         testId="overview.elsewhere.all"
       >
         <OverviewList

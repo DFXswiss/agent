@@ -126,12 +126,13 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
                 className={MORE_LINK}
                 to={addressWith(repoPullsPath(org, repo), values)}
                 data-testid="repos.repo.show-all"
-                {...(total !== null && { 'data-total': total })}
+                {...(total !== null &&
+                  (total > PULLS_COUNTED ? { 'data-over': PULLS_COUNTED } : { 'data-total': total }))}
               >
                 {total === null
                   ? t('calm.overview.show-all.more')
                   : total > PULLS_COUNTED
-                    ? t('repos.repo.show-all.over', { count: formatNumber(PULLS_COUNTED, locale) })
+                    ? t('calm.overview.show-all.over', { count: formatNumber(PULLS_COUNTED, locale) })
                     : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
               </Link>
             </div>

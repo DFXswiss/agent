@@ -8,6 +8,7 @@ import { loadMainAgents, selectAgentIds } from '../../../../core/agents/ofPerson
 import { agentList } from '../../../../core/agents/state';
 import { selectTaskRows } from '../../../../core/attention/view';
 import { type OrgState, WG } from '../../../../core/log/state';
+import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { AgentList as Agents } from '../../../../core/store/slices/mainAgents';
 import type { Directory } from '../../../../core/tasks/directory';
 import { titles } from '../../../../core/tasks/list';
@@ -36,6 +37,8 @@ export interface AgentsProps {
 export interface AgentsRead {
   /** The loaded agents the user may read, one item per row. */
   readonly items: readonly AgentItemProps[];
+  /** The task rows behind them. */
+  readonly rows: readonly TaskRow[];
   readonly list: Agents;
   /** Reads the next page, or the first one again (`more` false). */
   readonly load: (more: boolean) => void;
@@ -70,7 +73,7 @@ export function useAgents({ org, owner, state, userId, directory, now }: AgentsP
         .map((row): AgentItemProps => ({ org, id: row.task_id, state, userId, directory, now })),
     [rows, org, state, userId, directory, now],
   );
-  return { items, list, load };
+  return { items, rows, list, load };
 }
 
 export const agentKey = (item: AgentItemProps): string => item.id;

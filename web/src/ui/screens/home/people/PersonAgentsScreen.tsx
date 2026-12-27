@@ -1,29 +1,49 @@
 // Every open main agent of one person (the sub-page `/o/:org/people/:person`, right `org:member`; 06-web.md section
 // 4.0a, calm pages ADR-796 C4): the full list whose first ten rows the person's opened row shows (`AgentList.tsx`), in
 // the sub-page shell with the way back to every person and the shared windowed list (`home.people.agents`), newest
-// activity first (the hub's order), which reads the hub's next page as it is scrolled. The titles are sealed and pulled
-// for the loaded rows alone, so the page offers no search over a list it does not know as a whole.
+// activity first (the hub's order), which reads the hub's next page as it is scrolled. The titles are sealed, so the
+// browser searches those of the loaded rows and reads on while none matches; the order by title reads the whole list.
 import '../../../../core/i18n/lazy/home';
 import '../../../../core/i18n/lazy/mainagent';
+import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { PAGE_SIZE } from '../../../../core/agents/people';
 import { WINDOW } from '../../../../core/attention/view';
-import { FullListPage } from '../../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../../../calm/orders';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
 import { personName } from '../../../names/names';
 import { useIdentities } from '../../../settings/sections/github/identities';
-import { useDirectory, useOrgView } from '../../tasks/hooks';
+import { useDirectory, useOrgView, useRowInfo } from '../../tasks/hooks';
+import { titleText } from '../AttentionGroup';
 import type { AgentItemProps } from './AgentItem';
 import { agentKey, AgentRow, AgentsError, type AgentsProps, AgentsWaiting, useAgents } from './AgentList';
 
 function PersonAgents(props: Omit<AgentsProps, 'now'>) {
   const { org, owner, userId, directory } = props;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const now = useNow(true, 30_000);
   // the GitHub identities the agents act as are named from the user's identity records
   useIdentities();
-  const { items, list, load } = useAgents({ ...props, now }, PAGE_SIZE);
+  const { items, rows, list, load } = useAgents({ ...props, now }, PAGE_SIZE);
+  const info = useRowInfo(rows);
+  const text = useCallback((item: AgentItemProps) => titleText(info.get(item.id)?.title), [info]);
+  const sorts = useMemo<readonly SortDef<AgentItemProps>[]>(
+    () => [
+      { id: 'active', label: t('mainagent.agents.sort.active'), compare: asGiven },
+      { id: 'title', label: t('attention.sort.title'), compare: byText(text, locale) },
+    ],
+    [t, text, locale],
+  );
+  const loadMore = useCallback(() => load(true), [load]);
+  const further = {
+    hasMore: list.nextBefore !== null,
+    loading: list.status === 'loading',
+    failed: list.code !== null,
+    loadMore,
+  };
+  useWholeList(sorts, further);
   return (
     <FullListPage<AgentItemProps>
       title={
@@ -40,14 +60,18 @@ function PersonAgents(props: Omit<AgentsProps, 'now'>) {
       items={items}
       getKey={agentKey}
       Row={AgentRow}
+      text={text}
+      searchLabel={t('attention.search')}
+      searchPlaceholder={t('attention.search')}
+      sorts={sorts}
       ready={items.length > 0 || list.status === 'ready'}
       empty={<AgentsWaiting status={list.status} />}
       page={PAGE_SIZE}
       maxRows={2 * WINDOW}
-      hasMore={list.nextBefore !== null}
-      loading={list.status === 'loading'}
-      failed={list.code !== null}
-      onLoadMore={() => load(true)}
+      hasMore={further.hasMore}
+      loading={further.loading}
+      failed={further.failed}
+      onLoadMore={loadMore}
     />
   );
 }

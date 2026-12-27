@@ -21,6 +21,7 @@ import {
   storeTarget,
   type TargetDraft,
   targetsPage,
+  TARGETS_COUNTED,
 } from '../../../src/core/deploy/targets';
 import { b64uEncode } from '../../../src/core/encoding/b64u';
 import { bodyJson } from '../../../src/core/encoding/json';
@@ -196,10 +197,10 @@ describe('the list', () => {
     hub.client.on(route, () => ({ targets: [], more: true }));
     expect((await targetsPage(t.context, t.org, t.wg, {})).next).toBeNull();
     const total = { targets: [hub.rows[0]], more: false };
-    // past the bound of its count the hub names no number of the list
-    hub.client.on(route, () => ({ ...total, more: true, total: 10_001 }));
+    // one past the bound of its count: the list says "more than" that bound
+    hub.client.on(route, () => ({ ...total, more: true, total: TARGETS_COUNTED + 1 }));
     const beyond = await targetsPage(t.context, t.org, t.wg, { total: true });
-    expect([beyond.total, beyond.next]).toEqual([null, hub.rows[0]!.id]);
+    expect([beyond.total, beyond.next]).toEqual([201, hub.rows[0]!.id]);
     const none = [null, { targets: {}, more: false }, { targets: [], more: 'no' }, total, { ...total, total: 0 }];
     for (const answer of none) {
       hub.client.on(route, () => answer);

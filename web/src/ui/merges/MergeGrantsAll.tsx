@@ -9,7 +9,8 @@ import { type GrantList, type GrantState, listGrants, revokeGrant } from '../../
 import type { MergeGrant } from '../../core/merges/model';
 import { mergeRequestsOn } from '../../core/work/features';
 import type { FilterDef } from '../calm/FilterBar';
-import { FullListPage } from '../calm/FullListPage';
+import { FullListPage, type SortDef } from '../calm/FullListPage';
+import { asGiven, byText, useWholeList } from '../calm/orders';
 import { useQueryParam } from '../calm/useQuery';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -33,7 +34,7 @@ function GrantRow({ item }: RowProps<GrantItem>) {
 export function MergeGrantsAllScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const on = useStore(mergeRequestsOn, app.store);
   const directory = useDirectory(org, on);
   const [asked] = useQueryParam(STATE);
@@ -77,6 +78,18 @@ export function MergeGrantsAllScreen() {
       ].join(' '),
     [t, directory],
   );
+  const sorts = useMemo<readonly SortDef<GrantItem>[]>(
+    () => [
+      { id: 'newest', label: t('calm.list.sort.newest'), compare: asGiven },
+      {
+        id: 'name',
+        label: t('calm.list.sort.name'),
+        compare: byText(({ grant }) => knownPersonName(t, directory, grant.person_id) ?? '', locale),
+      },
+    ],
+    [t, directory, locale],
+  );
+  useWholeList(sorts, read);
   return (
     <FullListPage<GrantItem>
       title={t('merge.grants.title')}
@@ -93,6 +106,7 @@ export function MergeGrantsAllScreen() {
       searchLabel={t('merge.grants.search')}
       searchPlaceholder={t('merge.grants.search')}
       filters={filters}
+      sorts={sorts}
       filteredByHub
       {...(failed !== null && { intro: <ChangeFailed failure={failed} testId="merge.grants.all.action_failed" /> })}
       ready={read.status === 'ready'}

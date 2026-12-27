@@ -61,6 +61,8 @@
   "deploys.item": "Workgroup „{wg}“",
   "deploys.open": "Prüfen und signieren",
   "deploys.valid": "gültig",
+  "deploys.sort.waiting": "Am längsten wartend zuerst",
+  "deploys.sort.wg": "Workgroup",
   "deploys.empty": "Kein Produktions-Deploy wartet auf deine Freigabe.",
   "deploys.search": "Nach Workgroup suchen",
   "deploys.wg.unnamed": "eine Workgroup",

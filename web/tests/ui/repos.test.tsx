@@ -453,6 +453,18 @@ describe('a repository', () => {
     expect(queries[1]!.get('limit')).toBe('50');
   });
 
+  it('orders the whole list by age, and reads the further pages for it', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(2));
+    const numbers = () => screen.getAllByTestId('repos.pull').map((node) => /#(\d+)/.exec(node.textContent)![1]);
+    fireEvent.change(screen.getByTestId('repos.repo.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(numbers()).toEqual(['1', '2', '4']));
+    expect(queries).toHaveLength(2);
+  });
+
   it('sends the filters of the address and the switches for release and ignored pull requests to the hub', async () => {
     const t = await taskWorld();
     serveSummary(t);

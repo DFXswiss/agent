@@ -524,6 +524,7 @@
   "history.title": "Decision history of {name}",
   "history.back": "Back to {name}",
   "history.back.app": "To the app",
+  "history.search": "Search by state, person or reason",
   "history.loading": "Loading the decision history …",
   "history.invalid": "This address names no merge of a pull request."
 }

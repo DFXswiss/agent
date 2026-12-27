@@ -15,6 +15,7 @@ import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { Info } from '../../calm/Info';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { LINKS_COUNTED } from '../../../core/pulls/links';
 import { useI18n } from '../../i18n';
 import { type LinkEntry, linkKey, LinkRow, type Links, LinkState } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
@@ -115,6 +116,7 @@ function Preview({
       {entries.length > 0 && (
         <Overview
           total={list.total ?? null}
+          bound={LINKS_COUNTED}
           more={list.nextCursor !== null}
           allTo={scope.list(wg, page)}
           filters={{ ...filters, [PERSON_KEY]: named.person, [AGE_KEY]: named.age }}

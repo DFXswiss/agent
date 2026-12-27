@@ -381,8 +381,8 @@ async function readLinks(
     counts,
     stalePeople,
     openPeople,
-    // past the bound the hub names no number of the list: none is kept, and `nextCursor` says that there are more
-    total: body.total === undefined || body.total > LINKS_COUNTED ? null : body.total,
+    // above `LINKS_COUNTED` it says "more than" that bound: whoever shows it names the bound, never this number
+    total: body.total ?? null,
     openPeopleTotal: body.open_people_total ?? null,
   };
   return { items, nextCursor: body.next_cursor as string | null, figures };

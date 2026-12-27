@@ -164,7 +164,7 @@ function Signing({ place, open }: { readonly place: PullPlace; readonly open: bo
         empty={
           <ListState
             on
-            read={read}
+            read={{ ...read, reload: flow.reread }}
             words={{
               loading: 'release.approve.loading',
               failed: 'release.approve.failed',

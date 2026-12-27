@@ -48,10 +48,15 @@ export function deployApproval(row: unknown): DeployApproval | null {
   return { target, request, wg, link, since: sinceMs, notAfter: notAfterMs };
 }
 
+/** The most records the hub counts exactly (`agent_hub.deploy.attention.MINE_TOTAL_MAX`): one more says that there are
+ *  more. */
+export const DEPLOYS_COUNTED = 10_000;
+
 /** One page of the records: the rows of a known form, the hub's place of the next page and its number of all. */
 export interface DeployApprovals {
   readonly records: readonly DeployApproval[];
   readonly next: string | null;
+  /** The hub's number of all of them; above `DEPLOYS_COUNTED` it says "more than" that bound. */
   readonly total: number;
 }
 

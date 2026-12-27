@@ -198,10 +198,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page with "By person" (§5.1a, ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation/organizations`
-  - Screen: the full list behind "In other organizations": every other organization with tasks of one situation (`?show=`) or with open tasks (`?by=person`), each with the hub's number (§4.0, ADR-796)
+  - Screen: the full list behind "In other organizations": every other organization with tasks of one situation (`?show=`) or with open tasks (`?by=person`), each with the hub's number, with search by name and the orders of the hub, by number and by name (§4.0, ADR-796)
   - Right: org:member
 - Route: `/o/:org/people/:person`
-  - Screen: the full list of the open main agents of one person, newest activity first, 50 a page from the hub while scrolling (§4.0a, ADR-796)
+  - Screen: the full list of the open main agents of one person, newest activity first or by title, 50 a page from the hub while scrolling, with search over the titles (§4.0a, ADR-796)
   - Right: org:member
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
@@ -343,16 +343,16 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: workgroup settings: repositories, protected branches, PR draft default (§8.1)
   - Right: wg:read (edit: wg:write)
 - Route: `/o/:org/w/:wg/settings/merge-grants`
-  - Screen: the full list of the merge grants of the workgroup, newest first, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the full list of the merge grants of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: wg:read (revoke: merge manager)
 - Route: `/o/:org/w/:wg/settings/merge-managers`
-  - Screen: the full list of the merge managers of the organization, newest first, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the full list of the merge managers of the organization, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: org:member (end a right: admin)
 - Route: `/o/:org/w/:wg/settings/deploy-targets`
-  - Screen: the full list of the deploy targets of the workgroup, 50 a page from the hub while scrolling, each with its status and its actions (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the full list of the deploy targets of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search, each with its status and its actions (§8.1, ADR-796)
   - Right: wg:read (retire: wg:write)
 - Route: `/o/:org/w/:wg/settings/deploy-targets/:target/people`
-  - Screen: the full list of the people whom a session may ask to approve a deployment to that target (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the full list of the people whom a session may ask to approve a deployment to that target, in the order of the target or by name, with search (§8.1, ADR-796)
   - Right: wg:read
 - Route: `/o/:org/devices`
   - Screen: devices (§7.3)
@@ -402,16 +402,16 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the notes of tasks about that pull request in one organization, newest first, 20 a page from the hub while scrolling, with search, the filter by class and the orders newest and oldest first (§5.6b, ADR-796, ADR-2925)
   - Right: user (the notes: org:member; their texts: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/merge-history/:org/:wg`
-  - Screen: the full list of the transitions of the newest merge of that pull request in one workgroup, newest first, 50 a page from the hub's audit while scrolling (§5.6b, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the full list of the transitions of the newest merge of that pull request in one workgroup, newest or oldest first, 50 a page from the hub's audit while scrolling, with search (§5.6b, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: user (the merge: wg:read; its transitions: the right of the audit)
 - Route: `/github/:owner/:repo/pull/:number/release/:org/:wg`
-  - Screen: everything the release pull request `staging` -> `main` brings, as one list: its checks, pull requests, migrations and feature switches, with the filter `?part=` (§5.6b, ADR-796, ADR-1821 section 12); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: everything the release pull request `staging` -> `main` brings, as one list: its checks, pull requests, migrations and feature switches, by part or by name, with search and the filter `?part=` (§5.6b, ADR-796, ADR-1821 section 12); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: user (the overview: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-steps/:org/:wg`
-  - Screen: the full list of the steps the production target reported of that release, newest first (§5.6b, ADR-796, ADR-1821 section 11); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the full list of the steps the production target reported of that release, in the order of the rollout or newest first, with search (§5.6b, ADR-796, ADR-1821 section 11); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
-  - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps (`?step=`) every open check to confirm (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`) (§5.6b, ADR-796, ADR-1821 sections 4 and 12); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps (`?step=`) every open check to confirm (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`), without search and sort (the exception of C4, §12.3c) (§5.6b, ADR-1821); only while the hub has `merge_requests` on
   - Right: user (the overview and the approvals: wg:read; the approval: a live release grant)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
@@ -904,6 +904,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
   The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
   The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there: the first ten, and with more "Show all {n}" (`overview.elsewhere.all.show-all`) to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`).
+  That page finds an organization by its name and orders by the hub (`newest`), the most tasks first (`?sort=count`) or the name (`?sort=name`); `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
@@ -911,7 +912,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
   The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the task's tab "Sessions" (§5.3).
-  The open deploy requests that wait for the reader (`DeployApprovalList`) stand above "Waiting for me" and "Needs a decision" the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling.
+  The hub counts the agents up to 10,000; above that the link says "Show all, more than 10,000".
+  The open deploy requests that wait for the reader (`DeployApprovalList`) stand above "Waiting for me" and "Needs a decision" the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
+  The hub counts these requests up to 10,000; above that the link says "Show all, more than 10,000".
 
 - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
@@ -1640,7 +1643,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   reads the hub's next page while scrolling.
   Opening a row lists the person's first ten open main agents (`GET /v1/orgs/{org}/main-agents?owner=&limit=10`), and
   with more "Show all {n}" (`agents.overview.show-all`, the hub's number of the row) leads to their list page
-  `/o/:org/people/:person` (§12.3c C3; list `home.people.agents`, paged by 50 while scrolling); each agent shows: name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
+  `/o/:org/people/:person` (§12.3c C3; list `home.people.agents`, paged by 50 while scrolling, with a search over the titles and the order by title, `?sort=title`, which reads the whole list); each agent shows: name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
   rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
   Works on a phone (single column,
@@ -3592,6 +3595,7 @@ nor is the number of open ones in the facts, which leaves the ignored ones out.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
 The page shows the first ten of them (`limit=10`), and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
+Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
 The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
 A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
@@ -3895,10 +3899,12 @@ Until the setting names a task no run can start, and the page says so.
   What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
   A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
 - The card reads the newest merge of the pull request alone (`GET /v1/workgroups/{wg}/merge-requests?repo=&number=&limit=1`) and its newest ten transitions (`GET /v1/orgs/{org}/audit?limit=10`), newest first.
-  While the hub has more, one link leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`); the audit names no number of its rows, so the link names none.
+  While the hub has more, one link with their number leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`).
+  The hub counts them up to 1,000 (`total` of the audit); above that the link says "Show all, more than 1,000", and it names no number where the hub names none.
   That page reads on while scrolling and stays with the merge it began with, also when a new one starts meanwhile.
 - On the release pull request `staging` -> `main` the card of the release shows at most ten entries of each part - its pull requests, checks, migrations and feature switches (`GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=10`) - and at most the newest ten steps of its rollout.
   Each part with more has one link with its total to the list page `/github/:owner/:repo/pull/:number/release/:org/:wg?part=` (list `release.brings`), the steps one to `/github/:owner/:repo/pull/:number/release-steps/:org/:wg` (list `release.steps`).
+  Both show the steps in the order of the rollout, because they are numbered and each follows from the one before; the list page offers the newest step first as well (`?sort=newest`).
   Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
@@ -4696,8 +4702,11 @@ The data behind these three pages, as the hub delivers it (where each value stan
   `settings.workgroup` event (latest wins; concurrent edit warning when a newer event arrived meanwhile).
 - While the hub has `merge_requests` on, the card "Merge grants" of the same page shows the newest ten open grants of the workgroup and the newest ten merge managers of the organization, each with the hub's total.
   "Show all {n}" leads to the list page of the open or present ones, a second link to the revoked grants or the former managers (`/o/:org/w/:wg/settings/merge-grants`, `/o/:org/w/:wg/settings/merge-managers`; lists `merge.grants` and `merge.managers`, filter `?state=`).
+  The hub counts each of these lists up to 10,000; above that the link says "Show all, more than 10,000".
   A revoked grant and an ended right leave the card; on the list page the row says so in its place.
 - The card of the deploy targets beside it shows the first ten with the hub's total (`?total=true`) and leads to their list page `/o/:org/w/:wg/settings/deploy-targets` (list `deploy.targets`).
+  The hub counts the targets up to 200; above that the link says "Show all, more than 200".
+  A target whose sealed record does not open is named in words, with its ID on demand (C9).
   A target names the first ten people a session may ask; the link with their number leads to `/o/:org/w/:wg/settings/deploy-targets/:target/people` (list `deploy.people`).
 
 **Several accounts, company accounts, defaults (KOR-47, ADR-078).**
@@ -7141,6 +7150,9 @@ A **list page** is a sub-page whose single purpose is one list.
     Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
+    Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
+    A failed read of the first page says so with "Try again".
+    Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.
     Every active filter is a removable chip; "Zurücksetzen" / "Reset" is offered while any is active.

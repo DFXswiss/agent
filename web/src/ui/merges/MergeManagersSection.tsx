@@ -14,7 +14,7 @@
 // behind its confirmation) and the design's form below it.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
-import { endManager, listManagers, type ManagerList, setManager } from '../../core/merges/api';
+import { endManager, listManagers, type ManagerList, ROWS_COUNTED, setManager } from '../../core/merges/api';
 import type { MergeManager } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM } from '../calm/Card';
@@ -30,7 +30,7 @@ import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
 import { useNewestRead } from './pages';
-import { ChangeFailed, PersonName, PersonPicker, useChange } from './parts';
+import { Again, ChangeFailed, PersonName, PersonPicker, useChange } from './parts';
 import '../../core/i18n/lazy/merge';
 
 type Load<T> =
@@ -243,7 +243,9 @@ export function MergeManagersSection({
         </Info>
         {total !== null && total > 0 && (
           <span className="font-mono text-xs text-gray-500" data-testid="merge.managers.count">
-            {formatNumber(total, locale)}
+            {total > ROWS_COUNTED
+              ? t('calm.list.over', { count: formatNumber(ROWS_COUNTED, locale) })
+              : formatNumber(total, locale)}
           </span>
         )}
         {managers.kind === 'ready' && managers.value.canManage && (
@@ -257,12 +259,13 @@ export function MergeManagersSection({
       )}
       {managers.kind === 'failed' && (
         <p role="alert" className="text-sm text-red-800" data-testid="merge.managers.failed" data-code={managers.code}>
-          {t('merge.managers.failed')}
+          {t('merge.managers.failed')} <Again onClick={read} testId="merge.managers.retry" />
         </p>
       )}
       {managers.kind === 'ready' && (
         <Overview
           total={managers.value.total}
+          bound={ROWS_COUNTED}
           more={managers.value.next !== null}
           allTo={`${all}?state=live`}
           remainder={{ label: t('merge.managers.former'), to: `${all}?state=ended` }}
