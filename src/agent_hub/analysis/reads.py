@@ -124,6 +124,19 @@ def _figures(values: tuple[Any, ...]) -> dict[str, int]:
     return {name: int(value) for name, value in zip(figures.FIGURES, values, strict=True)}
 
 
+def tasks_statement(cursor: str) -> str:
+    """The statement of one page of the tasks with a session the workgroup started in the period. It names the
+    workgroup of the task as well, which is that of each of its sessions: the index `task_wg` then holds only the tasks
+    of the workgroup, in the page's order; without it the statement read every task of the platform (V54). A task is
+    created before its sessions, so none after the period can be on the page and the index is read from its end on; the
+    day more covers hub processes whose clocks differ."""
+    return (
+        "SELECT id, created_at FROM hub.task WHERE wg_id = %(wg)s AND created_at < %(until)s + interval '1 day'"
+        " AND id IN (SELECT task_id FROM hub.session WHERE wg_id = %(wg)s AND created_at >= %(since)s"
+        f" AND created_at < %(until)s){cursor} ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
+    )
+
+
 def usage(
     connection: Connection,
     view: DeviceView,
@@ -171,13 +184,8 @@ def usage(
         ]
         keys = [(item[6], item[0]) for item in found[:limit]]
     else:
-        # the page's tasks first (bounded by the index on the sessions), then the figures of only their sessions
-        found = connection.execute(
-            "SELECT id, created_at FROM hub.task WHERE id IN (SELECT task_id FROM hub.session WHERE wg_id = %(wg)s"
-            f" AND created_at >= %(since)s AND created_at < %(until)s){cursor}"
-            " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
-            params,
-        ).fetchall()
+        # the page's tasks first, then the figures of only their sessions; never prepared, as `figures.of_tasks`
+        found = connection.execute(tasks_statement(cursor), params, prepare=False).fetchall()
         page = [item[0] for item in found[:limit]]
         by_task = figures.of_tasks(connection, wg, page, when.since, when.until, now=now)
         rows = [

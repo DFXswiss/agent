@@ -62,7 +62,7 @@ What exists already and stays the base of this part:
 `agent_hub.prflow.triggers.TRIGGERS` lists every kind of GitHub input that starts, permits or holds something today, each with the places that act on it and whether it acts today (`acts_today`).
 
 - Comment commands: `/agent-ci run <head> [<check> ...]` of the CI controller, and every other slash command.
-- Labels: `ci` (the CI gate of ADR-902 and ADR-1145) and `waits-for:<login>` (ADR-1517).
+- Labels: `ci` (the CI gate of ADR-902 and ADR-1145); a label `waits-for:<login>` triggers nothing (ADR-1517, amendment of 2026-12-27).
 - Evidence markers: `A38-REVIEW:v1`, `DFX-LOCAL-CI:v1`, `A38-RELEASE-RECORD:v1`, `A38-VISUAL-REVIEW:v1`.
 - Bot records of the guard: `PR-GUARD:A38:v1`, `PR-GUARD:LIFECYCLE:v1`, `PR-GUARD:CI-AUTH:v1`, and the reporting records `PR-GUARD:APPROVAL:v1`, `PR-GUARD:CI-CANCEL:v1`, `PR-GUARD:CI-MANUAL:v1` and `PR-GUARD:CI-RESULT:v1` (section 8).
 - Commit markers: `[skip ci]` and its variants, and the trailer `skip-checks: true`.
@@ -111,6 +111,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
 - `draft_hold` returns a Ready pull request with a hold to draft.
 - `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
+  An explanation about a person or an account instead of the code (`live.INTERNAL`, `held:...`) is written as `not_merged_yet`; the reason stands only on agent.dfx.swiss (ADR-1517 section 8).
 - `ready` never follows a recorded `ready` on the same head, so a view that has not caught up gets no second one, and a person who returns the pull request to draft is not overridden.
 - `draft_hold` follows a recorded `draft_hold` on the same head only once a view of the head showed its draft (changed by section 8), while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
@@ -431,9 +432,13 @@ The clean Review 1 record of DFXswiss/agent#3218 came at 09:57:34Z while the hub
 The start of the light checks was refused before any request, counted as carried out and had one key for good; that repository gets no recovery (`light.manual_retry`), so the head stood until a person started the checks at 12:43Z.
 
 - `prflow.dispatch` holds a start as `held:throttled` while the provider waits out a rate limit, without a record, and tries it again every pass.
-- A start refused before its first request is recorded as `refused:unsent_<code>`.
-  It, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
+- A start refused before its first request for a reason that passes by itself (`ready_writer.TRANSIENT`: a rate limit, no token, no connection) is recorded as `refused:unsent_<code>`.
+  A lasting refusal, such as `not_found` or `cross_tenant`, is recorded as `refused:<code>` and uses the start up although nothing was sent: another attempt would be refused as well.
+  An unsent start, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
 - The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
+- `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
+  Both jobs read the time once more right before the claim is written, since the checks before it can take long.
+  The claim is recorded at that time, so the planner's wait for a run begins with it.
 - This is no retry of CI: no run of the head was ever asked for.
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
@@ -442,6 +447,7 @@ The start of the light checks was refused before any request, counted as carried
 
 This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
 DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
+Since #3400 every kind is compared by the rules the planner itself follows; the docstring of `agent_hub.prflow.parity` lists them per kind.
 
 - The job `prflow.parity` (`agent_hub.prflow.parity_store`) compares, per listed and coordinated repository, one ended UTC day after another, each at least six hours after its end.
   It runs outside every request while `hub_pr_orchestration` is on, reads the hub's own tables alone and changes no decision.
@@ -449,31 +455,53 @@ DEV and STG cannot give it, since they have no access to the core repositories (
   - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders issued for the pull request.
   - A review the hub carried over from an earlier head (ADR-2930) is no review of the head: it explains an intent (`review_carried`) and is no case without one.
   - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
-    A start has to dispatch every light workflow, and each departure from a head is a cancel of its own; one that did only a part is `partly_followed`, never an agreement.
+    A start has to dispatch every light workflow within the time of its intent and all of them within one hour, a re-run has to repeat every run that was red at its first attempt, and a cancel has to end the runs that went when the pull request left the head, each by the ID of the run and each departure on its own.
+    A cancel names no dispatched run, so the end of one is no agreement (`run_starter`); what did only a part is `partly_followed`, never an agreement.
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
-  - A fact stands for one intent at most, and only when it came after the intent, in the same open cycle, before the pull request left the head and before the step was undone or planned again.
-    Only a job of the coordinator may come first, unless a review had answered it already.
+  - A fact stands for one intent at most, and only when it came after the intent, while the pull request was open at the head, and before the step was undone or planned again.
+    That holds for every kind.
+    Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
+  - The planner records a review, a fix, a conflict, a re-run and a merge request once per head (a review once more after an invalid one, a fix once for each run of the review), also when the pull request is closed and reopened, returns to the head or goes back to draft.
+    So no record of another time at the head stands for such a later step, and the step without a record of its own is no difference either: it is not judged (`recorded_once`).
+    A start and a cancel are recorded anew in every open cycle and for every departure.
+- What happened without an intent is a difference only where the kept rows show that the planner had to record one.
+  The planner records its status (`status`) in the same pass as its intents, so the statuses say what it saw of a head and since when.
+  - The table `parity.PLANNED` says of every kind and every status whether the planner plans the kind then, does so only for the state the kept rows have to show, forbids it, or decides nothing with it; the tests take the same from the planner itself, so a new status fails them.
+  - An order, a start or a cancel without an intent is a difference where a status in which the planner plans it stood for at least one pass; beside any other status it is `planner_waited`, and `state_not_kept` where the kept rows do not show the state the status leaves open.
+    So a conflict that goes on at a new head, of which the reader keeps no change, is judged by the planner's status.
+  - A Ready, a return to draft and a merge are a difference as well where the planner's status refused them, such as a merge of a head it saw as held: another path then did what the planner decided against.
+    For the return to draft, `held` is the very status it answers.
+  - A status `assessment_pending` decides nothing but the cancel, which needs no assessment; no status of the head by then is `planner_silent`.
+  - A Review 1 is `planner_waited` as well while the light checks of a pull request no task leads are missing or red and the planner starts them without one (ADR-1921, amendment of 2026-12-27).
+    Once they run or are green, the planner orders it.
+  - Its own route decides which steps it plans at all (section 4), never the name of a branch alone: a pull request on no route (`off_route`), a release step (`release_step`), a fork's head (`fork_head`) and the results of a measuring run (`measured_pull`, ADR-2852) are explained for the steps it does not plan there.
+  - It orders Review 2 only after green light checks, so an earlier one is explained where a run and the planner's status both show that they were not green (`light_not_green`), and not judged otherwise.
 - Every case is one of four results:
   - `agree`, with the cause `own_write` where the hub carried the intent out itself, which shows the write and not that another path decided the same;
     an intent whose own write ended `stale`, refused or failed never agrees with a fact and is judged by that end;
   - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
   - `unexplained`, every other difference;
   - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
-    While the mirror is not current, that holds for every run and for who set Ready, returned a pull request to draft or merged it.
+    While the mirror is not current, that holds for every run, for a fix of red checks without an intent, and for who set Ready, returned a pull request to draft or merged it.
 - Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
   A Review 2 that follows a merge (ADR-1153) is judged by the same rule: the planner orders it once the light checks are green, so it is a difference only when they were green for a pass before the merge.
-- The planner orders no review and no fix of a release pull request and writes nothing to its runs, so what happens there is explained (`release_step`).
 - The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
   - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
   - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run.
-  A start without an intent is therefore a difference only where a clean Review 1 had stood at the head for a pass, or where an intent of the hub was lost; every other start and every re-run without an intent is not judged (`starter_not_kept`).
+  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass or GitHub refused the hub's own start before it; every other start, one before the hub's own intent included, and every re-run without an intent is not judged (`starter_not_kept`).
   A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
-  A session's act under a person's account reads as the person's, and a pull request of a fork is judged like any other, although the planner writes nothing to its runs.
+  The mirror keeps the end of a further attempt, never its beginning, so one that ended after the pull request had left the head decides nothing (`came_late`); the same holds for a review.
+  Where the platform runs the light checks itself (DFXswiss/backend), no run of them is kept.
+  A fix of red checks and a Review 2 are judged there by the planner's status alone, and every kind of run stays `no_light_workflows`.
+  While the hub writes its statuses itself, a head keeps the last one while its facts are read again, so a status may then be older than what the planner knows.
+  The hub keeps no change of the base, so where the present route and the planner's status do not agree, the step is not judged (`route_not_kept`).
+  A planner that stood still shows as `planner_silent` or `planner_waited` and in the few compared cases, not as a difference.
+  A session's act under a person's account reads as the person's.
 
 ## Consequences
 

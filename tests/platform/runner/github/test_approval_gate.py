@@ -244,7 +244,8 @@ def test_a_release_base_asks_no_reviews_and_main_names_a_person() -> None:
     main = approval_gate.evaluate(RULE, facts(base_ref="main", head_ref="staging"))
     assert main.approve
     assert main.merge == "human"
-    assert "A person merges into this base." in approval_gate.summary(main, HEAD)[1]
+    # who merges is no fact of the code: the check run on GitHub does not name it
+    assert "merges" not in approval_gate.summary(main, HEAD)[1]
 
 
 def test_reasons_are_bounded() -> None:
@@ -503,6 +504,13 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     client: Any = FakeClient(routes)
     with pytest.raises(approval_gate.HeadMoved):
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
+    # its base moves meanwhile: the rule, the checks and the reviews were read for the base before
+    retargeted = pull()
+    retargeted["base"] = {**retargeted["base"], "ref": "another"}
+    routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull(), retargeted]]
+    client = FakeClient(routes)
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     # the guard judged another head than the commit whose checks were read
     monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, OTHER))
     client = FakeClient(routes_of(pull(), [run("build")], status))
@@ -515,6 +523,49 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     client = FakeClient(routes_of(pull(), [run("build")], status))
     found = asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     assert found.review_reasons == ("unreadable",)
+
+
+@pytest.mark.parametrize("moved", [("head", "sha", OTHER), ("base", "ref", "another")])
+@pytest.mark.parametrize("inline", [False, True])
+def test_a_head_or_base_that_is_back_after_the_guard_read_another_one_counts_for_nothing(
+    monkeypatch: pytest.MonkeyPatch, inline: bool, moved: tuple[str, str, str]
+) -> None:
+    """Moved from A to B and back to A, the first and the last read of the gate name A: what the guard read of B in
+    between (its review rule, or its own assessment) must not count for A, and neither does the guard's failure after
+    that read - the double answers none of its further reads."""
+    side, key, value = moved
+    there = pull()
+    there[side] = {**there[side], key: value}
+    path = f"/repos/{REPO}/pulls/5"
+    asked: list[str] = []
+    name = "assess_sync" if inline else "reviews_sync"
+    real = getattr(approval_gate, name)
+
+    def guard(*args: Any, **named: Any) -> Any:
+        asked.append(name)
+        return real(*args, **named)
+
+    if inline:  # the review rule read A: the guard's own assessment is the read of B
+        monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
+    monkeypatch.setattr(approval_gate, name, guard)
+    routes = routes_of(pull(), [run("build")], [{"context": A38, "state": "success"}])
+    routes[("GET", path)] = [ANSWERS, [pull(), there, pull()]]
+    client: Any = FakeClient(routes)
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS, inline=inline))
+    assert asked == [name]
+    assert [called for _method, called, _ in client.calls].count(path) == 2  # the guard's read ended the round
+
+
+@pytest.mark.parametrize("ref", [None, 7, ""])
+def test_a_pull_request_without_a_base_branch_is_an_invalid_answer(ref: object) -> None:
+    """Never the branch its text would name (`None`, `7`)."""
+    nowhere = pull()
+    nowhere["base"] = {**nowhere["base"], "ref": ref}
+    client: Any = FakeClient(routes_of(nowhere, [run("build")], []))
+    with pytest.raises(GitHubError) as raised:
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
+    assert raised.value.kind == "invalid_response"
 
 
 def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -17,7 +17,7 @@ export function sidebarOrder(rows: readonly WorkgroupRow[], locale: string): Wor
       Number(b.isDefault) - Number(a.isDefault) ||
       Number(a.name === null) - Number(b.name === null) ||
       collator.compare(a.name ?? '', b.name ?? '') ||
-      (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      (a.id < b.id ? -1 : 1),
   );
 }
 

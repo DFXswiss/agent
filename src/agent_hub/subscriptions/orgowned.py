@@ -49,6 +49,7 @@ from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -165,7 +166,7 @@ def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
 
 @dataclass(frozen=True)
 class Item:
-    """One record of a job: its former and new owner and its state."""
+    """One record of a job: its former and new owner, its state and its kind (None: the record is gone)."""
 
     credential_id: UUID
     from_owner: UUID
@@ -173,10 +174,12 @@ class Item:
     state: str
     reason: str | None
     updated_at: datetime
+    kind: str | None
 
     def json(self) -> dict[str, Any]:
         return {
             "subscription_id": str(self.credential_id),
+            "provider": None if self.kind is None else provider_of(self.kind),
             "from_owner": str(self.from_owner),
             "to_owner": str(self.to_owner),
             "state": self.state,
@@ -536,13 +539,16 @@ def _job_json(row: Sequence[Any]) -> dict[str, Any]:
 
 
 def transfer_view(connection: Connection, org: UUID, transfer_id: UUID) -> dict[str, Any]:
-    """A job with every item (at most `MAX_ITEMS`), for every admin of the organization."""
+    """A job with every item (at most `MAX_ITEMS`) and the provider of its record (null for one that is gone), for
+    every admin of the organization."""
     job = _job(connection, org, transfer_id)
     items = [
-        Item(UUID(str(row[0])), UUID(str(row[1])), UUID(str(row[2])), row[3], row[4], row[5]).json()
+        Item(UUID(str(row[0])), UUID(str(row[1])), UUID(str(row[2])), *row[3:]).json()
         for row in connection.execute(
-            "SELECT credential_id, from_owner, to_owner, state, reason, updated_at FROM hub.subscription_transfer_item"
-            " WHERE transfer_id = %s ORDER BY credential_id",
+            "SELECT i.credential_id, i.from_owner, i.to_owner, i.state, i.reason, i.updated_at, c.kind"
+            " FROM hub.subscription_transfer_item i"
+            f" LEFT JOIN hub.credential c ON c.id = i.credential_id AND {IS_SUBSCRIPTION}"
+            " WHERE i.transfer_id = %s ORDER BY i.credential_id",
             (transfer_id,),
         )
     ]

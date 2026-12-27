@@ -6,6 +6,13 @@ of 2026-12-26), never a constant of the code.
   both reviews. Without a row both reviews hold; `both` is the stored form of that default, so the hub deletes no row.
   `pulls` says for whose pull requests `review1` holds: `all`, or `admins`, those whose creating task belongs to an
   admin of the organization (`agent_hub.automerge.admins`; in doubt it is no admin's). With `both` it is `all`.
+  `repair_ignores` (ADR-3374) says whether a test run a pull request ignores must name its repair or its overrun; the
+  build of the facts reads it (`repair_ignores`, `agent_hub.automerge.ignores`). Without a row it is false, and a save
+  that does not name it leaves it as it is. A rule of `main` never has it: a release carries what its source took.
+- For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
+  the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
+  `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back; a gate
+  `inputs.DECLARED_GATES` names stays, whatever the rule says.
 - **Read at the decision.** Every statement that decides Ready or a merge reads the setting live as the fact `KEY`
   (`FACT`, part of `agent_hub.automerge.holds.FACTS`), so a change counts with the next decision, the merge executor's
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a
@@ -13,7 +20,7 @@ of 2026-12-26), never a constant of the code.
 - **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`),
   and only for a Review 2 that is not there yet: a merge blocker recorded at the head holds
   (`conditions.review2_holds`). Conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and
-  `staging` and `main` take no rule - the table and `put` refuse them.
+  `staging` and `main` take no such rule - the table and `put` refuse it.
 - `answer(connection, org)`: `GET /v1/orgs/{org}/merge-rules` (a member of the organization): the stored rules, or the
   first `limit` of them for a page that shows no more, how many there are, and the names of the listed, coordinated core
   repositories a rule may name.
@@ -43,13 +50,15 @@ from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 AUDIT = "org.merge_rule"
-REVIEW1, BOTH = "review1", "both"
-MERGE_AFTER = (REVIEW1, BOTH)
+REVIEW1, BOTH, RELEASE_GATE = "review1", "both", "release_gate"
+MERGE_AFTER = (REVIEW1, BOTH, RELEASE_GATE)
 ALL, ADMINS = "all", "admins"
 PULLS = (ALL, ADMINS)
 REFUSED_BASES = ("staging", "main")
-"""The bases that take no rule, as the check of the table names them (`agent_hub.operations.releases.RELEASE_BASES`;
-`tests/platform/hub/automerge/test_mergerules.py` keeps both equal)."""
+"""The bases that take no `review1`, as the checks of the table name them
+(`agent_hub.operations.releases.RELEASE_BASES`; `tests/platform/hub/automerge/test_mergerules.py` keeps both equal)."""
+GATED_BASE = "main"
+"""The one base `RELEASE_GATE` holds for, which takes only it and `BOTH`."""
 RULES_MAX = 100
 """The most rules an organization stores (`put`) and an answer names."""
 REPOS_MAX = 100
@@ -75,9 +84,13 @@ _FOR_ALL: LiteralString = (
     " AND r.full_name = mr.repo AND r.unlisted_at IS NULL AND r.coordinated WHERE mr.org_id = %s"
     " AND mr.merge_after = 'review1' AND mr.pulls = 'all' ORDER BY mr.repo, mr.base LIMIT %s"
 )
+_GATED: LiteralString = (
+    "SELECT base FROM hub.core_merge_rule WHERE org_id = %s AND repo = lower(%s) AND merge_after = 'release_gate'"
+    " ORDER BY base LIMIT %s"
+)
 _RULES: LiteralString = (
-    "SELECT repo, base, merge_after, pulls, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s"
-    " ORDER BY repo, base LIMIT %s"
+    "SELECT repo, base, merge_after, pulls, repair_ignores, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule"
+    " WHERE org_id = %s ORDER BY repo, base LIMIT %s"
 )
 _REPOS: LiteralString = (
     "SELECT lower(full_name) FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND coordinated"
@@ -88,19 +101,26 @@ _LISTED: LiteralString = (
     " AND coordinated)"
 )
 _LOCKED: LiteralString = (
-    "SELECT merge_after, pulls FROM hub.core_merge_rule WHERE org_id = %s AND repo = %s AND base = %s FOR UPDATE"
+    "SELECT merge_after, pulls, repair_ignores FROM hub.core_merge_rule"
+    " WHERE org_id = %s AND repo = %s AND base = %s FOR UPDATE"
 )
 """The rule, locked for this save: a save of the same rule waits for this one's commit."""
+_NEW: LiteralString = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1153))"
+"""The lock of the organization's new rules, held to the commit. While no row exists `_LOCKED` locks nothing, so two
+first saves of the organization meet here: the second one sees the first one's row, and the count holds `RULES_MAX`
+(as the open merge orders of a workgroup, `agent_hub.automerge.orders`)."""
+_COUNT: LiteralString = "SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s"
 _FIRST: LiteralString = (
-    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, repo, base) DO NOTHING RETURNING org_id"
+    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_by, set_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
-"""The first row of a rule. While no row exists `_LOCKED` locks nothing, so two first saves of one rule meet here, as
-those of the overview setting (`agent_hub.pulls.overview._FIRST`)."""
+"""The first row of a rule, only under `_NEW`."""
 _CHANGE: LiteralString = (
-    "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, set_by = %s, set_at = %s"
-    " WHERE org_id = %s AND repo = %s AND base = %s"
+    "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, repair_ignores = %s, set_by = %s,"
+    " set_at = %s WHERE org_id = %s AND repo = %s AND base = %s"
 )
+IGNORES: LiteralString = "SELECT repair_ignores FROM hub.core_merge_rule WHERE org_id = %s AND repo = %s AND base = %s"
+"""Whether the rule of a repository and a base asks for the repair of an ignored test run, by the primary key."""
 
 
 @dataclass(frozen=True)
@@ -111,15 +131,25 @@ class Rule:
     base: str
     merge_after: str
     pulls: str
+    repair_ignores: bool | None = None
+    """None: as it is stored."""
 
 
-DEFAULT = (BOTH, ALL)
-"""`merge_after` and `pulls` without a row."""
+Stored = tuple[str, str, bool]
+"""`merge_after`, `pulls` and `repair_ignores` of a rule."""
+DEFAULT: Stored = (BOTH, ALL, False)
+"""The values without a row."""
 
 
 def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
     """Whether the facts read with `FACT` say that Review 2 follows the merge into `base`; none and unknown say no."""
     return facts is not None and facts.get(KEY) == base
+
+
+def repair_ignores(connection: Connection, org_id: UUID, repo: str, base: str) -> bool:
+    """Whether a test run that a pull request into `base` of `repo` ignores must name its repair (module docstring)."""
+    row = connection.execute(IGNORES, (org_id, repo.lower(), base)).fetchone()
+    return row is not None and row[0] is True
 
 
 def for_all_read(org_id: UUID | str) -> kept.Read:
@@ -134,6 +164,11 @@ def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]
     return [(str(repo), str(base)) for repo, base in kept.rows(connection, for_all_read(org_id))]
 
 
+def gated(connection: Connection, org_id: UUID | str, repo: str) -> tuple[str, ...]:
+    """The bases of the repository whose releases wait for the status `release gate` by the setting: `main` or none."""
+    return tuple(str(base) for (base,) in connection.execute(_GATED, (org_id, repo, RULES_MAX)).fetchall())
+
+
 def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:
     """The answer of `GET` and `PUT /v1/orgs/{org}/merge-rules` (module docstring)."""
     rules = connection.execute(_RULES, (org_id, limit)).fetchall()
@@ -145,12 +180,13 @@ def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict
                 "base": base,
                 "merge_after": merge_after,
                 "pulls": pulls,
+                "repair_ignores": repairs,
                 "set_by": None if set_by is None else str(set_by),
                 "set_at": format_time(set_at),
             }
-            for repo, base, merge_after, pulls, set_by, set_at, _total in rules
+            for repo, base, merge_after, pulls, repairs, set_by, set_at, _total in rules
         ],
-        "total": rules[0][6] if rules else 0,
+        "total": rules[0][7] if rules else 0,
         "repos": [str(row[0]) for row in repos],
     }
 
@@ -160,47 +196,59 @@ def _refused(pointer: str) -> HubError:
 
 
 def _check(connection: Connection, org_id: UUID, rule: Rule) -> None:
-    """`400 params_invalid` at the field a rule cannot take: a release branch as its base, admins alone with both
-    reviews, which hold for everybody, or a repository that is no listed, coordinated one of the organization."""
-    if rule.base.lower() in REFUSED_BASES:
+    """`400 params_invalid` at the field a rule cannot take: a release branch as its base, but for the release gate of
+    `main` and taking that back, the release gate for another base, admins alone with a value that holds for everybody,
+    the repair of ignored test runs for `main`, or a repository that is no listed, coordinated one of the
+    organization."""
+    if rule.base == GATED_BASE:
+        fits = rule.merge_after != REVIEW1
+    else:
+        fits = rule.base.lower() not in REFUSED_BASES and rule.merge_after != RELEASE_GATE
+    if not fits:
         raise _refused("/base")
-    if rule.merge_after == BOTH and rule.pulls != ALL:
+    if rule.merge_after != REVIEW1 and rule.pulls != ALL:
         raise _refused("/pulls")
+    if rule.base == GATED_BASE and rule.repair_ignores is True:
+        raise _refused("/repair_ignores")
     listed = connection.execute(_LISTED, (org_id, rule.repo)).fetchone()
     if listed is None or listed[0] is not True:
         raise _refused("/repo")
 
 
-def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: datetime) -> tuple[str, str] | None:
-    """Write the rule; its values before, None when they are the same."""
-    key, wanted = (org_id, rule.repo, rule.base), (rule.merge_after, rule.pulls)
+def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: datetime) -> tuple[Stored, Stored] | None:
+    """Write the rule; its values before and after, None when they are the same."""
+    key = (org_id, rule.repo, rule.base)
     row = connection.execute(_LOCKED, key).fetchone()
     if row is None:
+        wanted: Stored = (rule.merge_after, rule.pulls, rule.repair_ignores is True)
         if wanted == DEFAULT:
             return None  # the default needs no row
-        count = connection.execute("SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s", (org_id,)).fetchone()
+        connection.execute(_NEW, (str(org_id),))
+        row = connection.execute(_LOCKED, key).fetchone()  # another first save of it may have committed meanwhile
+    if row is None:
+        count = connection.execute(_COUNT, (org_id,)).fetchone()
         if count is not None and count[0] >= RULES_MAX:
             raise _refused("")
-        if connection.execute(_FIRST, (*key, *wanted, user, now)).fetchone() is not None:
-            return DEFAULT
-        row = connection.execute(_LOCKED, key).fetchone()  # another first save committed meanwhile: its row, locked
-        assert row is not None
-    before = (str(row[0]), str(row[1]))
+        connection.execute(_FIRST, (*key, *wanted, user, now))
+        return DEFAULT, wanted
+    before: Stored = (str(row[0]), str(row[1]), row[2] is True)
+    wanted = (rule.merge_after, rule.pulls, before[2] if rule.repair_ignores is None else rule.repair_ignores)
     if before == wanted:
         return None
     connection.execute(_CHANGE, (*wanted, user, now, *key))
-    return before
+    return before, wanted
 
 
 def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: datetime) -> bool:
     """`PUT /v1/orgs/{org}/merge-rules` in the caller's transaction, after the caller checked the admin right and that
-    no session asks (module docstring); True when the rule changed. It waits only for another save of the same rule,
-    whose transaction takes no lock that waits."""
+    no session asks (module docstring); True when the rule changed. It waits only for another save of the same rule
+    or, for a new rule, of another new one of the organization, whose transactions take no other lock that waits."""
     _check(connection, org_id, rule)
-    before = _write(connection, org_id, user, rule, now)
-    if before is None:
+    written = _write(connection, org_id, user, rule, now)
+    if written is None:
         unchanged()
         return False
+    before, after = written
     waiting = readwait.record(
         connection,
         AuditRow(
@@ -217,8 +265,10 @@ def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: da
                 "base": rule.base,
                 "before_merge_after": before[0],
                 "before_pulls": before[1],
-                "merge_after": rule.merge_after,
-                "pulls": rule.pulls,
+                "before_repair_ignores": before[2],
+                "merge_after": after[0],
+                "pulls": after[1],
+                "repair_ignores": after[2],
             },
         ),
     )

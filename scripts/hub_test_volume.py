@@ -255,6 +255,25 @@ WORK_START_ROW = (
     "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, disk_mib, kind, created_at, expires_at,"
     " retry_at, reason, operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
+FLEET_STEP = 300
+"""The shortest step of the fleet's charts (`hub.fleet_device_step`, `hub.fleet_platform_step`): that of the range
+`24h` the platform overview and a device's page open with."""
+FLEET_STEP_HOURS = 25
+"""How many hours of steps the data set holds back from now (`fleet_steps`): the range `24h` and an hour more."""
+FLEET_CORES = 16
+"""The CPU cores every device of the fleet reports, as its samples do."""
+DEVICE_STEP_ROW = (
+    "INSERT INTO hub.fleet_device_step (device_id, step, ts, measurements, figures, cpu_use_sum, memory_use_sum,"
+    " disk_use_milli_sum, use_milli_sum, cores) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING"
+)
+PLATFORM_STEP_ROW = (
+    "INSERT INTO hub.fleet_platform_step (step, ts, devices, measured, cores, use_core_milli, core_seconds)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING"
+)
+STEP_CURSOR = (
+    "UPDATE hub.fleet_step_cursor SET computed_through = GREATEST(computed_through, %s),"
+    " backfill_before = LEAST(backfill_before, %s), backfill_done = true WHERE id = 1"
+)
 WORK_STARTS_PER_DEVICE = 14
 """Central work starts that wait for each device of the fleet (`work_starts`): each of the hub's six reasons twice,
 and two not judged yet."""
@@ -2543,11 +2562,43 @@ class Seeder:
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
             cursor.executemany(VM_ROW, vms)
             cursor.executemany(WORK_START_ROW, self.work_starts(devices, at))
+            self.fleet_steps(cursor, devices, at)
         # the devices that are offline were sampled last ten minutes ago (stale); the online ones are sampled on
         self.sample([item for item in samples if item[2] not in online], at - timedelta(minutes=10))
         self.fleet_samples = [item for item in samples if item[2] in online]
         self.sample(self.fleet_samples, at)
         threading.Thread(target=self.sample_forever, daemon=True).start()
+
+    @staticmethod
+    def fleet_steps(cursor: psycopg.Cursor[Any], devices: Sequence[str], at: datetime) -> None:
+        """The steps of the fleet's charts over the last `FLEET_STEP_HOURS` (ADR-3035), as the background pass
+        (`agent_hub.platform.fleet_steps`) stores them: one row per device and 300-s step with ten measurements, all
+        with a figure, the CPU, memory, disk and load of each device in a course of its own, the platform's step summed
+        from them with the core-seconds of its work, and the pass's cursor over the whole span, so the charts of the
+        platform overview and of a device's page are drawn (`web/e2e/volume/platform-fleet.spec.ts`)."""
+        end = int(at.timestamp()) // FLEET_STEP * FLEET_STEP
+        start = end - FLEET_STEP_HOURS * 3600
+        device_rows: list[tuple[object, ...]] = []
+        platform_rows: list[tuple[object, ...]] = []
+        for number, seconds in enumerate(range(start, end + FLEET_STEP, FLEET_STEP)):
+            ts = datetime.fromtimestamp(seconds, UTC)
+            use_core_milli = 0
+            for index, device in enumerate(devices):
+                # a load between 20 and 85 % that rises and falls over the day, each device a little apart
+                use = 200 + (number * 7 + index * 131) % 650
+                cpu, memory, disk = use // 10, 30 + (number + index * 17) % 50, 40 + index * 9
+                device_rows.append(
+                    (device, FLEET_STEP, ts, 10, 10, cpu * 10, memory * 10, disk * 100, use * 10, FLEET_CORES)
+                )
+                use_core_milli += use * FLEET_CORES
+            # the work measured in the step: half of the cores in use (core-seconds)
+            core_seconds = FLEET_STEP * use_core_milli // 2000
+            platform_rows.append(
+                (FLEET_STEP, ts, len(devices), len(devices), FLEET_CORES * len(devices), use_core_milli, core_seconds)
+            )
+        cursor.executemany(DEVICE_STEP_ROW, device_rows)
+        cursor.executemany(PLATFORM_STEP_ROW, platform_rows)
+        cursor.execute(STEP_CURSOR, (datetime.fromtimestamp(end + FLEET_STEP, UTC), datetime.fromtimestamp(start, UTC)))
 
     def work_starts(self, devices: Sequence[str], at: datetime) -> list[tuple[object, ...]]:
         """The central work starts that wait for each of `devices` (WORK-DISK, `agent_hub.capacity.starts.waiting`): the

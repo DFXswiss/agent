@@ -9,9 +9,9 @@ test fails as soon as the two gates diverge again:
   their jobs (`lifecycle.required_checks`), as auto-merge and every merge of the platform read them;
 - the gate `ci-after-review-1.yml` dispatches every one of them for every pull request after Review 1 (`LIGHT`, no
   path prefix), so a required job never waits for a run that nothing starts;
-- no rule file of `docs/platform/runbooks/ci-rules/` that targets develop requires a status check or a merge queue:
-  by the owner's order of 2026-12-21 (the correction of ADR-1921) GitHub never blocks a person's merge by hand into
-  develop on a check, so `develop.json` and `develop-merge-queue.json` are gone and must not come back;
+- no rule file under `docs/platform/runbooks/ci-rules/` holds a merge into develop or staging on a check or a merge
+  queue: GitHub never holds the owner's merge by hand (the owner's correction of 2026-12-27, the amendment of
+  ADR-1921). The hub judges the light checks before its own merges, and everybody else sees them on the head;
 - both light workflows still name the merge queue's `merge_group`, which stays dormant while no queue is applied;
 - the jobs of a feature pull request's dispatch run every command a push to develop, staging or main runs in them.
 
@@ -42,12 +42,11 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RELEASE_GATE = "platform-release-gate.yml"
 REVIEW_GATE = "ci-after-review-1.yml"
 CI_RULES = ROOT / "docs" / "platform" / "runbooks" / "ci-rules"
-"""The rule files a person may apply as rulesets; none of them may hold develop (the correction of ADR-1921)."""
-WITHDRAWN_RULES = ("develop.json", "develop-merge-queue.json")
-"""The develop rule files withdrawn on the owner's order of 2026-12-21."""
-DEVELOP_REF = "refs/heads/develop"
+"""The rule files a person applies as rulesets."""
+OPEN_REFS = ("refs/heads/develop", "refs/heads/staging")
+"""The branches no rule file may hold on a check (ADR-1921, amendment of 2026-12-27)."""
 BLOCKING_RULES = {"required_status_checks", "merge_queue"}
-"""The rule types that would block a person's merge by hand into develop on a check."""
+"""The rule types that block a merge on a check."""
 
 GATE_TABLES = ("LIGHT",)
 """The table of the release gate's script whose workflows the develop merge gate requires and the gate
@@ -136,48 +135,57 @@ def test_the_review_gate_dispatches_every_required_light_workflow_for_every_chan
     assert {name: prefixes for name, prefixes in light.items() if prefixes is not None} == {}
 
 
-def _targets_develop(rule: dict[str, Any]) -> bool:
-    """Whether a ruleset file reaches `develop`, the default branch: by its name, `~DEFAULT_BRANCH`, `~ALL` or a
-    pattern of its includes that an exclude does not take back."""
+def _targets(rule: dict[str, Any], branch: str) -> bool:
+    """Whether a ruleset file reaches `branch`: by its name, `~ALL`, for the default branch develop `~DEFAULT_BRANCH`,
+    or a pattern of its includes that an exclude does not take back."""
     ref_name = (rule.get("conditions") or {}).get("ref_name") or {}
+    names = {"~ALL", "~DEFAULT_BRANCH"} if branch == OPEN_REFS[0] else {"~ALL"}
 
     def hits(patterns: list[str]) -> bool:
         return any(
-            ref in ("~DEFAULT_BRANCH", "~ALL")
-            or fnmatch.fnmatchcase(DEVELOP_REF, ref if "/" in ref else f"refs/heads/{ref}")
-            for ref in patterns
+            ref in names or fnmatch.fnmatchcase(branch, ref if "/" in ref else f"refs/heads/{ref}") for ref in patterns
         )
 
     return hits(ref_name.get("include", [])) and not hits(ref_name.get("exclude", []))
 
 
-def blocking_develop_rules(directory: Path = CI_RULES) -> list[str]:
-    """Every rule file under `directory` that reaches `develop` and holds a rule that blocks a merge on a check."""
+def blocking_rules(directory: Path = CI_RULES) -> list[str]:
+    """Every rule file under `directory` that reaches develop or staging with a rule that blocks a merge on a check."""
     found = []
     for path in sorted(directory.rglob("*.json")):
         rule = json.loads(path.read_text(encoding="utf-8"))
-        types = {str(item.get("type")) for item in rule.get("rules", [])}
-        if _targets_develop(rule) and types & BLOCKING_RULES:
-            found.append(f"{path.name}: {sorted(types & BLOCKING_RULES)}")
+        types = {str(item.get("type")) for item in rule.get("rules", [])} & BLOCKING_RULES
+        if types and any(_targets(rule, branch) for branch in OPEN_REFS):
+            found.append(f"{path.name}: {sorted(types)}")
     return found
 
 
-def test_no_rule_file_requires_a_check_or_a_queue_on_develop() -> None:
-    """The owner's order of 2026-12-21 (the correction of ADR-1921): no ruleset or branch rule of develop requires a
-    status check or a merge queue, so a person's merge by hand into develop is never blocked on a check."""
-    for name in WITHDRAWN_RULES:
-        assert not (CI_RULES / name).exists(), f"{name} was withdrawn on the owner's order of 2026-12-21"
-    assert blocking_develop_rules() == []
-    assert (CI_RULES / "staging.json").is_file()
+def test_no_rule_file_holds_a_merge_into_develop_or_staging_on_a_check() -> None:
+    """GitHub never holds the owner's merge by hand: a rule file that would do so once applied does not exist, and the
+    two withdrawn files are disabled and empty."""
+    assert blocking_rules() == []
+    for branch in OPEN_REFS:
+        rule = json.loads((CI_RULES / f"{branch.rsplit('/', 1)[-1]}.json").read_text(encoding="utf-8"))
+        assert (rule["enforcement"], rule["rules"]) == ("disabled", []), branch
     assert (CI_RULES / "main.json").is_file()
 
 
-def test_the_develop_rule_check_sees_a_rule_that_would_block(tmp_path: Path) -> None:
-    """The check is no tautology: a develop file with a required check, or with a queue, is found; staging is not."""
+def test_the_check_of_the_heavy_rows_is_in_no_list_of_the_light_checks() -> None:
+    """A heavy run starts only after fully green light checks, so nothing that says "light" may wait for its row. No
+    rule file names it either: GitHub holds nobody's merge by hand on it (ADR-3478)."""
+    lists = [ROOT / ".github" / "pr-guard.json", WORKFLOWS / REVIEW_GATE, WORKFLOWS / RELEASE_GATE]
+    lists += sorted(CI_RULES.glob("*.json"))
+    assert [path.name for path in lists if dispatch_status.ROWS_CONTEXT in path.read_text(encoding="utf-8")] == []
+    assert dispatch_status.ROWS_CONTEXT not in dispatch_status.all_contexts()
 
-    def write(name: str, ref: str, types: list[str]) -> None:
+
+def test_the_rule_file_check_sees_a_rule_that_would_block(tmp_path: Path) -> None:
+    """The check is no tautology: a file of develop or staging with a required check or a queue is found; main is
+    not, nor is a file whose exclude takes the branch back."""
+
+    def write(name: str, ref: str, types: list[str], exclude: tuple[str, ...] = ()) -> None:
         rule = {
-            "conditions": {"ref_name": {"include": [ref], "exclude": []}},
+            "conditions": {"ref_name": {"include": [ref], "exclude": list(exclude)}},
             "rules": [{"type": kind} for kind in types],
         }
         (tmp_path / name).write_text(json.dumps(rule), encoding="utf-8")
@@ -187,9 +195,12 @@ def test_the_develop_rule_check_sees_a_rule_that_would_block(tmp_path: Path) -> 
     write("c.json", "refs/heads/staging", ["required_status_checks"])
     write("d.json", "refs/heads/develop", ["deletion", "non_fast_forward", "pull_request"])
     write("e.json", "refs/heads/dev*", ["required_status_checks", "merge_queue"])
-    assert blocking_develop_rules(tmp_path) == [
+    write("f.json", "refs/heads/main", ["required_status_checks"])
+    write("g.json", "~ALL", ["required_status_checks"], ("refs/heads/develop", "refs/heads/staging"))
+    assert blocking_rules(tmp_path) == [
         "a.json: ['required_status_checks']",
         "b.json: ['merge_queue']",
+        "c.json: ['required_status_checks']",
         "e.json: ['merge_queue', 'required_status_checks']",
     ]
 
@@ -258,6 +269,10 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
         if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
+            continue
+        # the step of the two lists reads the verdict its script writes, which a stub leaves out: it runs on a feature
+        # branch and on develop alone, with tests of its own (tests/platform/test_list_checks.py)
+        if step.get("name") == dispatch_status.LISTS_STEP:
             continue
         if "if" in step and not step_runs(step["if"], outputs):
             continue

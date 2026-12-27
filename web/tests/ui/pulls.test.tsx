@@ -352,6 +352,8 @@ describe('Pull requests screen', () => {
     const row = await screen.findByTestId('pulls.item');
     expect(row).toHaveAttribute('data-state', 'merged');
     expect(within(row).queryByTestId('pulls.conflict')).toBeNull();
+    // the row's menu opts in to opening above where below it would be covered (`flipUp`)
+    expect(within(row).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     // no device serves the workgroup: the read fails with its reason
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
@@ -430,6 +432,15 @@ describe('Pull requests screen', () => {
     fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
     expect(router.state.location.hash).toBe('#q=Org%2FApp%237');
+    // "All" is no filter: it opens nothing; a search without words opens the full list as it is
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    fireEvent(await screen.findByTestId('pulls.filter.state'), new Event('change', { bubbles: true }));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls`);
+    fireEvent.change(screen.getByTestId('pulls.filter.search'), { target: { value: '  ' } });
+    fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(all));
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   it('shows a reader the rows without controls', async () => {

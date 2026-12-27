@@ -314,8 +314,9 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     return [
       {
         key: item.id,
-        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25); an older hub names none and lists
-        // no other program's
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
+        // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
+        // here; the pages show the provider the hub's summary names for the entry, not this one
         provider: typeof item.provider === 'string' ? item.provider : 'claude',
         source: 'shared',
         primary: false,
@@ -671,7 +672,7 @@ const recordAnswer = (context: RequestsContext, item: Listed): Promise<unknown> 
 export const RECORD_READS = 6;
 
 /** `work` for every item, at most `limit` at once, the results in the order of `items`. */
-async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+export async function inTurn<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array<R>(items.length);
   let next = 0;
   const lane = async (): Promise<void> => {
@@ -860,12 +861,16 @@ export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary
 /** The search parameter of the page "Model access" that opens the own subscription's login at once ("Log in again"). */
 export const RENEW_PARAM = 'renew';
 
-/** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription with
- *  `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
-export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
-  return row.primary && row.source === 'record'
-    ? `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`
-    : loginPath(row);
+/** The value of `RENEW_PARAM` that opens the own ChatGPT login; every other value opens the own Claude one. */
+export const RENEW_OPENAI = 'openai';
+
+/** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
+ *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
+  const own = row.source === 'program' || (row.source === 'record' && row.primary);
+  if (!own) return loginPath(row);
+  const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
+  return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;
 }
 
 /** By what is left: `ok`, `warn` (30 % left or less, from 70 % used) or `low` (10 % left or less, from 90 % used). */

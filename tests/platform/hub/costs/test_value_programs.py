@@ -85,7 +85,7 @@ def test_the_same_price_and_active_time_cost_the_same(ai: Value, served: bool) -
     each = month_cost(PRICE, 12 * H)
     assert body["subscription"]["cost_micro_usd"] == 2 * each > 0
     assert (body["subscription"]["subscriptions"], body["subscription"]["priced_subscriptions"]) == (2, 2)
-    # the tiers and the rows differ in nothing but the tier, the record and what is offered for it
+    # the tiers and the rows differ in nothing but the tier, the record, its provider and what is offered for it
     first, second = body["tiers"]
     assert (first.pop("tier"), second.pop("tier")) == (value.PLANS[FIRST][2], value.PLANS[SECOND][2])
     assert first == second
@@ -93,8 +93,9 @@ def test_the_same_price_and_active_time_cost_the_same(ai: Value, served: bool) -
     rows = {row.pop("subscription_id"): row for row in body["subscriptions"]}
     paged = ai.read(part="subscriptions", limit="10", **_span(ai, 24))["subscriptions"]
     assert {row.pop("subscription_id"): row for row in paged} == rows
-    for kind, plans in value.PLANS.items():
+    for (kind, plans), provider in zip(value.PLANS.items(), ("claude", "openai"), strict=True):
         row = rows[records[kind]]
+        assert row.pop("provider") == provider
         assert (row.pop("tier"), row.pop("offered_tiers")) == (plans[2], list(plans))
     assert rows[records[FIRST]] == rows[records[SECOND]]
     assert rows[records[FIRST]] == {

@@ -127,6 +127,7 @@ def test_both_views_of_a_span(ai: Value, valued: dict[str, Any]) -> None:
         (s2, "served", "pro"),
         (s3, "use", None),
     ]
+    assert [row["provider"] for row in body["subscriptions"]] == ["claude"] * 3
     assert "subscriptions_truncated" not in body
     # the tasks: the empty one is none
     rows = {row["task_id"]: row for row in body["tasks"]}
