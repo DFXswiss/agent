@@ -419,6 +419,13 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
   the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
   cursor's page counts toward the page's first row only, not toward the row that carries it.
+- And only while an HTTP call leaves nothing behind.
+  An answer of `httpx` and its stream hold each other, so the whole body of the request and of the answer stayed in
+  memory until a full garbage collection, which counts objects (about 60 per call), not bytes: gigabytes could gather
+  between two of them on a runner with many long-lived objects.
+  Every module of the runner therefore takes `AsyncClient` or `Client` of `agent_runner.httpshare`, whose answers let
+  their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
+  that is still held without a garbage collection.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
