@@ -1873,7 +1873,7 @@ def test_a_failing_boundary_stops_every_session_vm_at_once_and_keeps_its_disk(wo
     assert (back["workvm_id"], back["created"]) == (made[0]["workvm_id"], False)
     assert [end for end in world.vm_states() if end[1] is not None] == [("stopped", "failed"), ("stopped", "failed")]
     lost = [line for line in world.logs if "runner.workvm job_lost" in line]
-    assert len(lost) == 1 and "action=stopped reason=failed" in lost[0]
+    assert ["action=stopped reason=failed" in line for line in lost] == [True]
     assert any("boundary_failed stopped=2 deleted=0" in line for line in world.logs)
 
 
