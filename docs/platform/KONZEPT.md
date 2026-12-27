@@ -959,6 +959,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
+  **Amended 2026-12-26:** `/subscriptions` shows no list.
+  The page shows the figures, the totals per category and provider, how many subscriptions wait for the reader, and the two charts; every subscription stands in the one list `/subscriptions/all`, and those of an organization that wait for its admin in the list `/subscriptions/orgs` ([ADR-796](adr/796-calm-pages.md) §13).
   **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
   The chart "Token use per hour" stands there as well, directly below (ADR-1189 §11).
 
@@ -3057,6 +3059,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
   zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  **Amended 2026-12-26** for `/subscriptions`: the list of the subscriptions is a page of its own, `/subscriptions/all` ([ADR-796](adr/796-calm-pages.md) §13).
   **Geändert 2026-12-19** für die Übersicht der offenen Pull Requests (`/o/:org/open-pulls`, mit #1828 `/o/:org/pulls`): das Liniendiagramm „Offene Pull Requests im Verlauf“ steht offen ganz oben, über der Zusammenfassung – Ausnahmen von C6 und C14 für diese Seite ([ADR-796](adr/796-calm-pages.md) §10, [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §8).
   Wortlaut des Auftrags: „line chart at the very top of the unified Pull Requests page /o/:org/pulls“.
   **Geändert 2026-12-26** für alle Seiten: ein Text, der erklärt, wie eine Seite, eine Zahl, ein Filter oder ein Bedienelement funktioniert, steht hinter einem i-Symbol daneben (Kriterium C15, [ADR-796, Nachtrag vom 2026-12-26](adr/796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol)).

@@ -1,7 +1,8 @@
 # Pull request lifecycle
 
 This document is the **canonical** central rule for when a draft pull request is published, what may wait until after publication, and what Ready for review / completion still requires.
-It is part of the [A38 method](a38.md), which links it; tool plugins and other repositories refer to that entry point and do not redefine it.
+Its rules on the draft, the checks, Ready and who merges are part of the [A38 method](a38.md), which links them; tool plugins and other repositories refer to that entry point and do not redefine them.
+What it says on when work is done is no part of A38.
 
 Session-specific review waivers are not a global default.
 

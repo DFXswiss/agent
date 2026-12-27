@@ -3003,6 +3003,9 @@
     "web/src/core/lists/window.ts": [
       "web/tests/core/lists/window.test.ts"
     ],
+    "web/src/core/measuring/runs.ts": [
+      "web/tests/core/measuring/runs.test.ts"
+    ],
     "web/src/core/modes/modes.ts": [
       "web/tests/core/modes/modes.test.ts"
     ],
@@ -3020,6 +3023,9 @@
     ],
     "web/src/core/platform/fleet.ts": [
       "web/tests/core/platform/fleet.test.ts"
+    ],
+    "web/src/core/platform/github-quota.ts": [
+      "web/tests/core/platform/github-quota.test.ts"
     ],
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
