@@ -118,6 +118,7 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
 The same holds for some correct resolutions the hub cannot prove:
 - a list of measurements in which only one side changed a row and set it back, or a list of requests whose script takes a count out: the hub expects the row of that side, or the count;
+- a list of runs in which only one side entered a run that did not fail and has a time in the future: Git keeps that row, but the hub expects the real run of the other side, as the script does;
 - a CSV file whose rows cannot be told apart, because one stands there twice: it keeps the reviews only when every changed row of both sides is there, and where both changed how often one row stands, either count may stand;
 - a CSV file, except a list of results, in which both sides took the same row out and put different ones in;
 - a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;

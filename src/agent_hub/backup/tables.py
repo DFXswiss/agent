@@ -666,8 +666,8 @@ RULES: tuple[TableRule, ...] = (
     # 20261226092037_subscription_step_gap): a restored hub completes them
     TableRule(
         "subscription_step_gap",
-        "(credential_id, bucket) IN (SELECT s.credential_id, s.bucket FROM hub.subscription_sample s"
-        " WHERE s.owner_id = ANY(%(users)s) OR s.owner_id = %(org)s)",
+        "(credential_id, bucket) IN (SELECT credential_id, bucket FROM hub.subscription_sample"
+        " WHERE owner_id = ANY(%(users)s) OR owner_id = %(org)s)",
     ),
     # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
     TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
