@@ -393,9 +393,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       ref={olderEnd}
       className={END}
       // a stop of the Tab key (module comment); after a failed read "Try again" is the stop
-      tabIndex={failed ? -1 : 0}
+      tabIndex={failed && range.older === 0 ? -1 : 0}
       role="group"
-      aria-label={t(failed ? 'lists.failed' : 'lists.loading')}
+      aria-label={t(failed && range.older === 0 ? 'lists.failed' : 'lists.loading')}
       onFocus={(event) => {
         if (event.target === event.currentTarget) step('older');
       }}
