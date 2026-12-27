@@ -182,6 +182,36 @@ The hub therefore counts every build itself (`agent_hub.automerge.buildhours`):
 The count decides nothing: what is built, when and how stays as it was.
 It costs one short read more in two cases, both timed in `test_mirrored_timing.py`: why the reader's row was not read (`mirrored.UNSEEN`), and whether a delivery was lost also while the ledger has not reached the newest change (`mirrored.LOST`).
 
+### What the ETag cache drops
+
+Added on 2026-12-27.
+A build asks GitHub again with the ETag of the answer its client kept, and GitHub does not count a `304`.
+An answer the client's cache dropped is read again without an ETag, as a counted request.
+
+Measured with real answers of GitHub on 2026-12-27:
+
+- The answers of one build of one pull request of dfxswiss/agent are 0.37 MiB on average, over 8 pull requests.
+  The largest are the timeline (201 KB), the activity (35 KB), each list of workflow runs (33 KB), the pull request (24 KB) and each list of check runs (18 KB).
+- 153 open pull requests thus need about 61 MiB in one client, while its cache keeps at most 32 MiB (`github_app.ETAGS_MAX_BYTES`) and 4,096 answers (`ETAGS_MAX`).
+- Of 377 reads of comments and of reviews in production, GitHub counted 171, although these lists rarely change.
+
+So the caches probably drop answers that are read again, but nothing in production showed it.
+Each client's cache therefore counts, under the name of the job that owns the client (`agent_hub.pulls.etag_figures`):
+
+1. The answers and bytes it keeps now.
+2. The answers it dropped, by the limit that decided: `count` (`ETAGS_MAX`), `bytes` (`ETAGS_MAX_BYTES`) or `answer` (one answer longer than `ETAGS_MAX_ANSWER_BYTES`, which is not kept at all).
+3. The misses: the answered requests that carried no ETag because the answer of their address had been dropped, by the reason of that drop.
+   The first read of an address is no miss.
+   Neither is a read whose answer is never kept because it carries code.
+
+A miss is not always a request lost: where the answer had changed meanwhile, GitHub would have counted the request with an ETag, too.
+The misses are also a lower bound, because a cache remembers only the last 16,384 addresses it dropped, about 1.3 MiB.
+
+The counts stand in the memory of the hub process, and the job `storage.textfile` writes them every minute ([08-monitoring.md](../spec/08-monitoring.md)).
+No statement and no request of the API runs any of it, and a restart begins at zero.
+The limits of the cache and what it drops first stay as they were.
+The process's two stores beside the clients (`hubfacts.SETTLED`, `standing.Standing`) send no ETag and are not counted here.
+
 ## Alternatives
 
 - More builds at once inside the reader's pass: rejected, because the pass sends one request at a time, and a merge would still wait for the end of the reconciliations.

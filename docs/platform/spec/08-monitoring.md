@@ -366,6 +366,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Status: `ok`, `not_modified`, `unauthorized`, `not_found`, `rate_limited`, `refused`, `server_error`, `timeout` (httpx's timeout or a cancellation), `unreachable`, `failed` (any other exception, a `KeyboardInterrupt` or `SystemExit` included)
   - Type: counter
   - Labels: `exit`, `identity`, `caller`, `resource`, `endpoint`, `outcome`, `status` / –
+- Metric: `agent_hub_github_etag_answers` (answers the ETag cache of a GitHub client of the hub keeps now) / `agent_hub_github_etag_bytes` (their bytes) / `agent_hub_github_etag_dropped_total` (answers it dropped) / `agent_hub_github_etag_misses_total` (answered requests without an ETag because the answer of their address had been dropped; a lower bound);
+  kept in the hub process since its start, hub textfile, ADR-2939 "What the ETag cache drops"; every client and reason is written from 0 on
+  - Client: the job that owns the client, `pulls.read`, `pulls.read.outside` (its reads outside the core repositories), `pulls.ready`, `pulls.linked`, `glance.stages`, `release.overview`, `centralbuilds.loop`, `centralbuilds.loop.heads` (its head read installation) or `other` (a client no job named)
+  - Reason: the limit that dropped the answer, `count` (addresses), `bytes` or `answer` (longer than one answer may be)
+  - Type: gauge / gauge / counter / counter
+  - Labels: `client` / `client` / `client`, `reason` / `client`, `reason`
 - Metric: `agent_hub_github_delivery_bytes_total` (bytes of the stored GitHub deliveries' bodies since the hub process started, by event; the bytes per delivery are this over `agent_hub_github_deliveries_total`; hub textfile, ADR-2032 S0, W4 of ADR-1937; Grafana rule `agent-hub-github-deliveries-fill-disk`)
   - Type: counter
   - Labels: `event`
