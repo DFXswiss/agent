@@ -99,7 +99,7 @@ OTHER_BRACES = {
     # the same check widened again for the work start and the report and cancel of a placed test run (ADR-1191 V23, V66)
     "20261226103900_audit_wait_work_start": "'/v1/device/image-builds/{id}/report'",
     # the same check widened again for a device's asks for the answer of a log query (ADR-1191, #3168)
-    "20261227042815_audit_wait_loki": "'/v1/device/image-builds/{id}/report'",
+    "20261227081000_audit_wait_loki": "'/v1/device/image-builds/{id}/report'",
     # the closed form of a work VM's or a session VM's ID of the guest's own link (ML-06, second part, #2885)
     "20261226120245_guest_link_session": "'^w?vm-[0-9a-f]{8}$'",
     # later braces no entry listed, so the test failed on develop: the event of a moved target branch named in a comment
