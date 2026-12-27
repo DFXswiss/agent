@@ -7,8 +7,9 @@ and connected, and no work VM started. So an update ends green only after the ru
    waits for the answer (`RESULT_KEY`: `<id> <cause>`, `-` for none). The daemon is asked, never the files on the disk:
    it counted its slots at its start, and only it knows whether the boundary is the one it expects.
 2. The daemon's task `workvm_proof` (`answer`) looks at the boundary anew (`Deps.boundary_look`, no cached answer),
-   starts a work VM of the scope of a login (`WorkVms.obtain_login`: no session, task or organization, no order of the
-   hub) until it answers a helper call, looks at the boundary once more beside the running VM and deletes the VM.
+   clones and starts a work VM of the size every work VM has (`PROOF_CPUS`, so never one of the warm pool) in the scope
+   of a login (`WorkVms.obtain_login`: no session, task or organization, no order of the hub) until it answers a helper
+   call, looks at the boundary once more beside the running VM and deletes the VM, which must be gone (`_gone`).
 
 A device that is not ready yet - the start reconciliation, a watcher that was just reloaded, no room for the VM - is
 looked at again every `RETRY_S` for `SETTLE_S`; then the last cause is the answer (`CAUSES`).
@@ -28,7 +29,8 @@ from psycopg import Connection
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.workvm.manager import LOGIN_CPUS, WorkVms
+from agent_runner.workvm import records
+from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.records import WorkVm
 
 REQUEST_KEY = "workvm_proof_request"
@@ -39,9 +41,14 @@ WAIT_S = 900
 POLL_S = 2.0
 SETTLE_S = 300
 RETRY_S = 10.0
-CAUSES = ("starting", "slots", "image", "volume", "boundary", "no_room", "start", "silent")
+GONE_S = 120
+"""How long a VM whose deletion failed may stay before there is no proof: the daemon's sweep deletes it again."""
+PROOF_CPUS = 1
+"""The cores of a work VM (ADR-2054)."""
+CAUSES = ("starting", "slots", "image", "volume", "boundary", "no_room", "start", "delete", "silent")
 """Why there is no proof: the daemon still reconciles; it counts no slot; no work image is ready; the volume of the slot
-homes is away; the network boundary does not hold; no room for a VM; the VM did not start; the daemon did not answer."""
+homes is away; the network boundary does not hold; no room for a VM; the VM did not start; the VM could not be deleted;
+the daemon did not answer."""
 OCCUPIED = "test_runs"
 """The answer of a device whose room the test runs that outlived the restart hold (`WorkVms.kept_runs`): no `CAUSES`."""
 NONE = "-"
@@ -108,14 +115,32 @@ async def prove(workvms: WorkVms, request: str) -> str | None:
                 break
             cause = found
         if workvms.deps.now() >= until:
-            if cause == "no_room" and await workvms.held_by_runs(LOGIN_CPUS):
+            if cause == "no_room" and await workvms.held_by_runs(PROOF_CPUS):
                 return OCCUPIED if await _boundary(workvms) else "boundary"
             return cause
         await workvms.deps.sleep(RETRY_S)
+    held = gone = False
     try:
-        return None if await _boundary(workvms) else "boundary"
+        held = await _boundary(workvms)
     finally:
-        await workvms.delete(found, reason="released")
+        gone = await _gone(workvms, found)
+    if not held:
+        return "boundary"
+    return None if gone else "delete"
+
+
+async def _gone(workvms: WorkVms, vm: WorkVm) -> bool:
+    """Delete the VM; whether it is really gone, by this call or, after a failed one, by the sweep within `GONE_S`."""
+    if await workvms.delete(vm, reason="released"):
+        return True
+    until = workvms.deps.now() + timedelta(seconds=GONE_S)
+    while True:
+        current = await records.get(workvms.deps.db, vm.id)
+        if current is None or current.state == "deleted":
+            return True
+        if workvms.deps.now() >= until:
+            return False
+        await workvms.deps.sleep(RETRY_S)
 
 
 async def _boundary(workvms: WorkVms) -> bool:
@@ -133,7 +158,7 @@ async def _unready(workvms: WorkVms) -> str | None:
 
 async def _start(workvms: WorkVms, request: str) -> WorkVm | str:
     try:
-        return await workvms.obtain_login(request)
+        return await workvms.obtain_login(request, cpus=PROOF_CPUS)
     except OperationFailed as failed:
         workvms.deps.log(f"runner.workvm proof_start_failed error={failed.code}")
         return "no_room" if failed.code == "timeout" else "start"

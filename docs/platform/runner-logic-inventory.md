@@ -4761,8 +4761,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold
-  - Where: `src/agent_runner/workvm/proof.py` `WAIT_S`, `POLL_S`, `SETTLE_S`, `RETRY_S`
-  - Decides: how long `agent-runner workvm prove` waits for the daemon's answer (900 s, asked every 2 s), and how long the daemon asks a device again that is not ready yet (300 s, every 10 s).
+  - Where: `src/agent_runner/workvm/proof.py` `WAIT_S`, `POLL_S`, `SETTLE_S`, `RETRY_S`, `GONE_S`
+  - Decides: how long `agent-runner workvm prove` waits for the daemon's answer (900 s, asked every 2 s), and how long the daemon asks a device again that is not ready yet (300 s, every 10 s) or whose VM could not be deleted (120 s).
     Bounds of a measurement of the device's own hypervisor and network boundary; what follows from the answer decides the release (`scripts/release/runner_update.py`) and, for an update the device starts itself, the hub (ADR-1821 section 14).
   - Package: -
 - ID: VM-58
@@ -4918,6 +4918,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/control_routes/hooks.py`
   - Items: GU-02, GU-03, GU-05
+- Module: `src/agent_guest/control_routes/hub_link.py`
+  - Items: none - takes the runner's single-use code of the VM's link to the hub and hands it to the guest's own link; nothing is chosen
 - Module: `src/agent_guest/control_routes/journal.py`
   - Items: none - journal transport
 - Module: `src/agent_guest/control_routes/journal_checkpoint.py`
@@ -4995,6 +4997,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/hooks.py`
   - Items: GU-14, GU-19
+- Module: `src/agent_guest/hublink.py`
+  - Items: none - signs in with the hub's single-use code and reports the VM's health at the period the hub names; the hub decides the link's state and its bounds (transport, crypto)
 - Module: `src/agent_guest/journal.py`
   - Items: GU-21
 - Module: `src/agent_guest/journalseal.py`
@@ -6755,6 +6759,8 @@ covers that.
   - Items: VM-36
 - Module: `src/agent_runner/vm/golden_switch.py`
   - Items: VM-32, VM-33, VM-34, VM-35
+- Module: `src/agent_runner/vm/guest_hub.py`
+  - Items: none - carries out the hub's states of the session VMs' own links: the hub's `live` and its `own_ask_max_s` spare a VM's own ask, and the hub's delays and bound hold new codes (transport)
 - Module: `src/agent_runner/vm/guest_stand.py`
   - Items: VM-38
 - Module: `src/agent_runner/vm/heartbeat.py`

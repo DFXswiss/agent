@@ -65,6 +65,8 @@ def words(text: str) -> set[str]:
 SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
+    # the session VM's own link to the hub: src/agent_guest/contract_changes/GUEST-HUB-LINK.json (ML-06 second part)
+    ("POST", "/v1/hub-link"): ("code expires_at hub", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;

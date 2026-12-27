@@ -1744,19 +1744,22 @@ the count of the candidates is read from the session and operation rows (partial
 the hub's textfile reports it per device (`agent_hub_device_start_failures`, alert `agent-hub-device-start-failing`,
 `08-monitoring.md`).
 (9) **Its runner is not delayed while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at
-least three prompts wait longer than 10 seconds for their delivery is no candidate while a device that passed the
-points before has fewer than three; when every such device has that many, all stay eligible.
+least three prompts wait longer than 10 seconds for their delivery is no candidate of a new session while a device that
+passed the points before has fewer than three; when every such device has that many, all stay eligible.
+A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
+device comes after every other one instead: it still takes the work when no other device has the room for it.
+A move that only evens out idle work (ADR-1452) never goes to such a device.
 A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
-session only with an undelivered prompt of the queue) or an `idle` main session with one, from the later of the
-session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget, model quota, a
-move) does not count, nor does one that is working, suspended, resuming or interrupted.
+session only with an undelivered prompt of the queue) or an `idle` or `suspended` main session with one, from the
+later of the session's state and the prompt's arrival; a session that holds its prompts on purpose (credit, budget,
+model quota, an access order that waits, a move) does not count in any state, nor does one that is working, resuming or
+interrupted.
 The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
-measurement counts for 45 seconds, and without one no device is delayed.
+measurement counts for 45 seconds for the placement, and without one no device is delayed.
 The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its
 limit while the machine is free (2026-12-26).
-The hub's textfile reports it per device (`agent_hub_device_prompts_waiting`, `agent_hub_device_prompt_wait_seconds`,
-alert `agent-hub-device-prompts-late`, `08-monitoring.md`).
-Points (8) and (9) hold for a placed test run and a placed work VM as well.
+The hub's textfile reports the worst of the last 4 minutes per device (`agent_hub_device_prompts_waiting`,
+`agent_hub_device_prompt_wait_seconds`, alert `agent-hub-device-prompts-late`, `08-monitoring.md`).
 **The platform's next attempt after a failed start goes to another device**: the attempt of
 ADR-371 (`session.recovery_of`, main sessions only) whose failed session had one of those causes before it ever worked
 (a start without a model access because of the device gets that attempt also when its owner holds no model
@@ -3992,10 +3995,14 @@ Follow-up requests
   - Right: org:member
   - Request → Response:
     `?org=&range=` (`range` one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) →
-    `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated,device_points}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
+    `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],total_missing:{steps,all,devices:[{device_id,name_hint?,reason,steps}],devices_total}|null,devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated,device_points}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
     `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the average of the device-free values of the devices available in the step, each weighted by its CPU cores (sum(cpus x free) / sum(cpus)), null for a gap; it is measured headroom, not schedulable capacity.
     `available` holds the number of devices available in each step (0 where none was), `devices` each device that was a device of the organization in the window with its own device-free value per step (null where it was not available or had no figure), in the order of the device list.
     A device counts only in the steps that lie wholly within one of its memberships and start before it was retired (08-monitoring.md §6.3).
+    The central executor's host is no device of this answer: a device that announced `host.central_executor` or that any stored central certificate names, removed and retired ones included, is not in `devices`, not counted in `available` or the total, in no step, and takes no place under the cap of `devices`.
+    `total_missing` is null when every step with an available device has a total; else `steps` counts the steps that have an available device but no total, and `all` is true when no step of the window has a total.
+    Its `devices` names at most 10 devices without a figure in those steps (most steps first, then in the order of `devices`; `devices_total` before the cut), each with its `reason` and its `steps`.
+    The `reason` is `no_cores` when the device's reported capacity names no positive number of cores, and `no_measurement` when its samples of the step gave no CPU or memory share.
     `device_points` false when more devices are listed than the chart draws lines for (3, `agent_hub.monitoring.capacity.DEVICE_LINES`): then every device's `points` is empty, so the answer holds at most 3 devices times the window's steps of device points.
     `step` in seconds (300, 1800, 7200 or 21600), `rollup` true when the window was read from the 5-minute rollups.
     `400 request_invalid` with the pointer `/org` or `/range` for a missing or malformed value; `404 not_found` for an unknown organization or one the caller is no member of; read log `read.monitoring.capacity`.
@@ -5940,14 +5947,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     While another report of the device is stored or a writer holds the device row, the request stores nothing and answers `503 unavailable` with `Retry-After: 1`, and the launcher reports again with its snapshot still pending (the cases: `contracts/changes/ML-04.md`).
 - Endpoint: `POST /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `guest_hub_link` is on, else no route (`404`)
-  - Request → Response: body `{vm_kind, vm_id}` (`vm_kind` `work`, the device's work VM `wvm-<8 hex>`) → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
-    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it but `expires_at`, before which it asks for no further code of that VM; more than 128 links made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
+  - Request → Response: body `{vm_kind, vm_id}` → `{link, code, expires_at, hub}`: a new link of the VM's guest with its single-use enrollment code (32 random bytes, b64u), the time the code ends (10 minutes after the link) and the hub's origin (ADR-2020 D-2020-9, `contracts/changes/ML-06.md`).
+    `vm_kind` is `work` with the device's work VM `wvm-<8 hex>`, or `session` with a session VM `vm-<8 hex>` that `hub.vm` places on the device, else `404 not_found` (ML-06 second part).
+    That `404` names `Retry-After: 30`: the device asks for that VM's link again after it, for that VM alone; the `Retry-After` of a `429` holds every new link of the device.
+    A refusal without a `Retry-After` names no decision of the hub: the device logs it with `cause=decision_missing`, asks for no further link of that VM while it runs and asks the VM itself as before.
+    The hub keeps only the code's SHA-256; the device hands the code to the VM once and keeps nothing of it but `expires_at`, before which it asks for no further code of that VM; more than 128 links of one kind made by one device within 10 minutes is `429 rate_limited`, whether their guests report or not.
     Stored in `hub.guest_link` (no audit row of its own: the generic `request.write`).
     A runner calls this route and the next one only while its device state names `guest_links` (section `guest_links` of `GET /v1/device/state`: true to a platform device while `guest_hub_link` is on, else absent).
 - Endpoint: `GET /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: no query → `{links:[{vm_id, link, state, enrolled}], report_s, own_ask_max_s}`: the device's links made or heard within 10 minutes, newest first, one per work VM - its newest enrolled link, else its newest link - at most 128 (read resource `device.guest_links`).
-    `state` is the hub's: `live` (the guest reported within 75 s and its job helper answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`; the device takes `live` as the VM's answer only within `own_ask_max_s` after the VM last answered an ask of the device itself and asks every other VM itself (13-work-vm.md section 7, health and alarm).
+  - Request → Response: query `kind` (`work`, the default, or `session`) → `{links:[{vm_id, link, state, enrolled}], report_s, own_ask_max_s}`: the device's links of that kind made or heard within 10 minutes, newest first, one per VM - its newest enrolled link, else its newest link - at most 128 (read resource `device.guest_links`).
+    A runner of the first part asks without `kind` and so never reads a session VM's link.
+    `state` is the hub's: `live` (the guest reported within 75 s and its job helper - for a session VM its control process - answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`.
+    The device takes `live` as the VM's answer only within `own_ask_max_s` after the VM last answered an ask of the device itself and asks every other VM itself (13-work-vm.md section 7, health and alarm).
     `report_s` is 30, how often a guest reports in seconds.
     `own_ask_max_s` is the hub's 600 (`store.OWN_ASK_MAX_S`, 1 to 3600 in the contract); a device that reads no such value, or one outside the contract, asks every VM itself.
     `enrolled` says that the VM's guest signed in with the link: the device then asks for no new link of the VM, also after a restart.
@@ -5956,8 +5968,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An entry `live` with `enrolled` false is no answer of the hub, which reads `live` only from the reports of a signed-in guest, and a runner counts it as a failed read as well.
 - Endpoint: `POST /v1/device/guest-links/end` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
-  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
-    A runner calls it when it deletes a work VM, only while its device state names `guest_links`.
+  - Request → Response: body `{vm_id}` → `{ended}`: the device deleted the work VM or session VM, and every live link of it ends (`end_reason` `deleted`, the rows stay): its enrolled link and its codes that may still sign in, never a code that lapsed unused; `ended` is how many, 0 on a repeat.
+    A runner calls it when it deletes a work VM or a session VM (also one its startup reconciliation finds without its Lima instance), only while its device state names `guest_links`.
     While a sign-in of the VM holds the VM's link lock, the end is `429 rate_limited` with `Retry-After: 1`; the runner sends it again after the wait the hub names while its device state still names `guest_links`, and a refusal without one is logged, with the age bound of 7 days as the backstop.
 - Endpoint: `POST /v1/guest/enroll` **(ML-06)**
   - Right: anon (rate class `guest`: 3 000 per minute and source), proven by the single-use code and a signature of the new key; only while `guest_hub_link` is on
@@ -5966,6 +5978,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A guest that keeps a link the hub names no more signs in with a new code as well, and the sign-in ends the VM's other live links (`superseded`).
     Two sign-ins of one VM, and a sign-in and the VM's end, change the VM's rows one after the other under the VM's link lock, which is never waited for: the one that finds it held is `429 rate_limited` with `Retry-After: 1`, and the guest asks again after it within its sign-in's deadline.
     Each of them reads the hub's time only once it holds that lock, so a sign-in that takes the lock after its code ended is `404 not_found`, also when the VM's end or a newer link's sign-in came between.
+    A session VM's guest (`agent_guest.hublink`) bounds every call of a sign-in by the time left of its deadline and installs the link only from an answer inside its contract (`link` and `report_s` 30) that came before that deadline; another answer, and a `429` without a `Retry-After` of whole seconds, installs nothing (`decision_missing`), and the runner hands a new code.
 - Endpoint: `POST /v1/guest/health` **(ML-06)**
   - Right: anon (rate class `guest`), proven by the guest's own signature; only while `guest_hub_link` is on
   - Request → Response: body `{schema, link, seq, sent_at, uptime_s, helper_ok, jobs_running, sig}` (`guest-health/v1`; `sig` over `agent-guest-health/v1` and the fields in that order, each on a line of its own) → `{report_s}`.
@@ -6769,6 +6782,10 @@ JSON bodies except tar streams.
   - Request → Response: → `{guest_version,claude_version,state:"unassigned"|"assigned"|"broken",org_id?,wg_id?,sessions:[{session_id,state}],landlock_abi,boot_id}`
 - Endpoint: `POST /v1/assign`
   - Request → Response: `{vm_id,org_id,wg_id}` → `{}`; refused if already assigned to another wg (`already_assigned`)
+- Endpoint: `POST /v1/hub-link` (guest change `GUEST-HUB-LINK`, ML-06 second part, `contracts/changes/ML-06.md`)
+  - Request → Response: `{code,expires_at,hub}` of the hub's answer to `POST /v1/device/guest-links` → `{}` at once; a code whose `expires_at` passed is `400 request_invalid`.
+    The control process creates an Ed25519 key of its own in memory, signs in at `hub` with the code (`POST /v1/guest/enroll`) beside the answer and then reports the VM's health there every `report_s` (`POST /v1/guest/health`, `helper_ok` while the VM is not broken and assigned, the runner's own check, `jobs_running` 0).
+    A new sign-in replaces the kept link only once it succeeded, and `401 key_revoked` drops it.
 - Endpoint: `POST /v1/sessions`
   - Request: `{session_id,task_id,parent_session_id,depth,harness,model:{access,model_id,env:{…}},resume_claude_session_id?,restore?:{claude_session_id,object_id,note?},initial_prompt?:{prompt_id,text,speaker?},limits:{memory_max,cpu_quota,tasks_max,runtime_max_sec,runtime_unbounded?,rest_at_limit?},profile?:{name,operations,reads}|null,fs_key?,pull_repos?}`
     → Response: `{state:"sandbox_ready",boot_key?}`; further transitions via journal.

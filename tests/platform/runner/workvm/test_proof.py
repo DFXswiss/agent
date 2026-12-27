@@ -6,6 +6,8 @@
 | the boundary does not hold, before the start or beside the running VM | `boundary` |
 | no slots, no image, no volume, no room, a VM that does not start, a daemon that still reconciles | that cause |
 | no room, because test runs that outlived the restart hold it, and the boundary holds | `test_runs`, no fault |
+| warm reserve VMs are ready, but no new VM starts | `start` |
+| the VM cannot be deleted | `delete`; proven once the sweep deleted it |
 | the device settles meanwhile | asked again, then proven |
 | an old or unreadable request | dropped without an answer |
 | no daemon answers | `silent`, the request is withdrawn |
@@ -152,6 +154,46 @@ def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
 
     assert world.run(body) == answer
     assert sum(world.sleeps) >= proof.SETTLE_S
+
+
+def test_a_ready_reserve_vm_is_no_proof_that_one_starts(world: World) -> None:
+    world.settings = dataclasses.replace(world.settings, pool_size=1, slots=3)
+
+    async def body(vms: WorkVms) -> tuple[int, str | None]:
+        vms.reconciled = True
+        filled = await vms.pool_pass()
+        world.fail = {"start"}
+        return filled, await proof.prove(vms, REQUEST)
+
+    assert world.run(body) == (1, "start")
+
+
+def test_the_proof_starts_a_vm_of_the_size_of_a_work_vm(world: World) -> None:
+    assert prove(world) is None
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        assert conn.execute("SELECT cpus FROM runner.workvm").fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("swept", [True, False])
+def test_a_vm_that_stays_is_no_proof(world: World, swept: bool) -> None:
+    world.fail = {"delete"}
+
+    async def body(vms: WorkVms) -> str | None:
+        vms.reconciled = True
+        wait = vms.deps.sleep
+
+        async def sleep(seconds: float) -> None:
+            await wait(seconds)
+            if swept:  # the daemon's next pass
+                world.fail = set()
+                assert await vms.sweep() == 1
+
+        vms.deps.sleep = sleep
+        return await proof.prove(vms, REQUEST)
+
+    assert world.run(body) == (None if swept else "delete")
+    assert [row["state"] for row in rows(world)] == ["deleted" if swept else "deleting"]
+    assert sum(world.sleeps) == (proof.RETRY_S if swept else proof.GONE_S)
 
 
 def answered(world: World, value: str) -> list[tuple[str, str]]:
