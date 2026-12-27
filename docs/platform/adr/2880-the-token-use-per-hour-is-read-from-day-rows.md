@@ -260,23 +260,25 @@ Slowest single request / slowest single statement in ms over both routes and 24 
 - **The first pass**: 15.5 s, slowest statement 60.2 ms.
 - **Same figures**: 240 questions were answered alike in every state in which the answer is whole, and 6 of 6 equal the sums of the five-minute rows.
 
-A sixth measurement holds for the answers that read all a late job left (point 5): on 2026-12-27 with the read of this point on the hub code of commit ada64043, by the mode `behind` of `measure.py`, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client.
+A sixth measurement holds for the answers that read all a late job left (point 5): on 2026-12-27 with the hub code of commit 81fdb1cc, by the mode `behind` of `measure.py`, on a work VM of the same size, 1,270,080 rows per source, one core for the database, the hub and the client.
 Slowest single request / slowest single statement in ms over both routes and 24 hours, 7, 30 and 90 days.
 
 | State | 1 reader | 6 readers | 10 readers | Time until the figures, 10 readers, largest median / longest |
 |---|---|---|---|---|
-| all summed | 13.0 / 16.4 | 31.0 / 22.1 | 47.0 / 35.9 | 132 / 550 |
-| a job that is late on both ends | 8.5 / 13.4 | 38.4 / 15.5 | 47.9 / 30.4 | 268 / 577 |
-| use of 30 days reported after its time was summed | 5.8 / 5.3 | 18.2 / 14.1 | 29.1 / 18.2 | 128 / 305 |
-| a job that stood still for 30 hours | 4.6 / 6.1 | 19.3 / 17.4 | 47.6 / 20.2 | 283 / 574 |
-| a job that stood still for 7 days | 6.3 / 6.3 | 22.2 / 11.6 | 37.3 / 17.3 | 542 / 1,978 |
-| 422,184 late rows per source of another organization | 7.8 / 33.7 | 20.9 / 22.7 | 27.8 / 35.1 | 1,422 / 4,020 |
+| all summed | 61.0 / 57.9 | 51.5 / 36.4 | 35.6 / 25.6 | 132 / 310 |
+| a job that is late on both ends | 9.0 / 6.2 | 28.5 / 16.8 | 56.0 / 19.6 | 271 / 1,446 |
+| use of 30 days reported after its time was summed | 8.1 / 6.8 | 38.7 / 16.7 | 53.9 / 25.5 | 134 / 315 |
+| a job that stood still for 30 hours | 5.2 / 6.3 | 20.7 / 18.6 | 38.2 / 23.5 | 279 / 931 |
+| a job that stood still for 7 days | 8.0 / 8.7 | 25.1 / 13.5 | 29.1 / 15.8 | 934 / 3,485 |
+| 422,184 late rows per source of another organization | 10.3 / 16.7 | 18.4 / 15.2 | 37.9 / 19.1 | 1,462 / 4,987 |
 
+- **None of the 14,664 requests over the bound**, nor of 13,153 at 259,200 rows, at most 94.8 / 67.1 ms there (a job that stood still for 30 hours, ten readers).
+- **What the check at the fetch costs** (point 9): while it read the whole list of the shared subscriptions (commit e55fb7a7), 9 of 29,330 requests at 259,200 rows took up to 106.1 ms, all of the caller's route over 30 days with ten readers at once.
+  With the check of the shown pairs alone, that case again, 16,137 requests: none over 73.2 ms.
 - **No answer lacks what the job left**: in the last two states and after 30 hours all 1,392 answers were whole; beside the other organization's late rows all 240 questions were answered with the bytes from before.
-- **What it costs**: the longer the job is behind, the longer the one thread reads, and the orders behind it wait: a reader of the summary beside two of the hours had its figures after 187 ms at the median and 270 ms at most beside those late rows, 108 and 113 ms at rest.
+- **What it costs**: the longer the job is behind, the longer the one thread reads, and the orders behind it wait: a reader of the summary beside two of the hours had its figures after 261 ms at the median and 269 ms at most behind a job that stood still for 7 days, 106 and 110 ms at rest.
   The job moves late rows in steps of 500, so that state ends by itself.
 - **At rest nothing changes**: one statement, as before.
 - **Once over the bound, not explained**: in an earlier run three requests of one moment (the summary and both routes) waited 117.6, 102.0 and 108.7 ms, each at its `COMMIT`, behind a job that stood still for 30 hours.
   A repeat of 5,400 requests, half of them at rest and half in that state, had none over 15.8 ms and no statement over 15.7 ms; a stall of the VM's disk is likely, not proven.
 - **Same figures**: 6 of 6 answers over 90 days equal the sums of the five-minute rows.
-- **At 259,200 rows**: at most 50.8 / 27.4 ms in all of these states, with 86,160 late rows of the other organization per source.

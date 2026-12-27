@@ -370,6 +370,8 @@ class Use:
 def use(meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> Use:
     found = Use(meter)
     monkeypatch.setattr(hours, "listed", lambda *_: found.listed)
+    # no release of these subscriptions is stored; `test_hours_orders.py` holds what the check at the fetch takes away
+    monkeypatch.setattr(hours, "still_shown", lambda *_: True)
     # the hub's start entered the marks of the empty tables; every test begins as the first start of the release does
     with migrated_db.admin() as admin:
         admin.execute("DELETE FROM hub.usage_day_fill")

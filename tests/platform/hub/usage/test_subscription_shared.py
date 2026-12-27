@@ -105,9 +105,9 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter) -> None
 
     assert usable() == 5  # two of the reader's, two of the admin's, the organization's
     log.add("org_operator_subscriptions", org=org, granted=False)
-    insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock())
+    insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock(), first=len(log.entries) - 1)
     assert usable() == 4
-    meter.execute("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", records[3])
+    meter.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", records[3])
     assert usable() == 3
     left = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
     meter.execute(left, org, reader.id)

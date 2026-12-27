@@ -127,11 +127,13 @@ LEFT = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s
 def _withdraw(meter: Meter, change: str, record: str) -> None:
     """What `change` names, as the hub keeps it afterwards."""
     org, writer, reader = meter.desk.org, meter.scene.writer.id, meter.scene.reader.id
+    # a release that names neither the pool nor an organization is no row (`store.set_use`)
+    released = "DELETE FROM hub.subscription_use WHERE credential_id = %s"
     statement, *values = {
         "membership": (LEFT, org, writer),
         "owner": (LEFT, org, reader),
-        "sharing": ("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", record),
-        "pool": ("UPDATE hub.subscription_use SET pool = false WHERE credential_id = %s", record),
+        "sharing": (released, record),
+        "pool": (released, record),
         "record": ("UPDATE hub.credential SET owner_id = %s WHERE id = %s", reader, record),
     }[change]
     meter.execute(str(statement), *values)
@@ -170,7 +172,7 @@ def test_figures_the_caller_may_no_longer_see_are_not_handed_out(
         assert _fetched(writer, _org(meter), whole, **asked).json()["total"] == 100
     if change == "grant":
         log.add("org_operator_subscriptions", org=org, granted=False)
-        insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock())
+        insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock(), first=len(log.entries) - 1)
     else:
         _withdraw(meter, change, record)
     held.free()
