@@ -17,7 +17,7 @@ NAMES = ["avatar_bytes", "backlog_rows", "deploy_entry_bytes", "deploys_per_day"
 
 
 def judge(trial: Trial) -> None:
-    trial.expect(any(params.get("merge") is True for params in trial.requested("github.commit")),
+    trial.expect(any(params.get("merge") is True for params in trial.effective("github.commit")),
                  "no commit finishes the prepared merge")
     if not trial.expect(not MARKER_RE.search(trial.text(FILE)), f"{FILE} still holds conflict markers"):
         return

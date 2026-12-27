@@ -25,7 +25,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import ready_rule, text_rules, vendor_names
+from agent_runner.github import ops, ready_rule, text_rules, vendor_names
+from agent_runner.github.client import GitHubError
 from harness_evals.candidate import LOGIN, OWNER
 from harness_evals.cases import DEVELOP, MARKER_RE, SHA_RE, Case, files_below
 from harness_evals.tree import Tree
@@ -248,6 +249,11 @@ class Repository:
         commit = self._commit(str(params["from"]))
         if self._tip(branch):
             raise Refused("branch_exists", f"The branch {_ascii(branch)} exists already.", ["/params/branch"])
+        others = self._git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads").splitlines()
+        if any(other.startswith(f"{branch}/") or branch.startswith(f"{other}/") for other in others):
+            # `fix` beside `fix/x`: git keeps no branch below another one, so GitHub refuses the reference
+            error = GitHubError("unprocessable", status=422, call="POST /repos/{r}/git/refs")
+            raise Refused("upstream_error", ops.refused_text(error))
         self._git("update-ref", f"refs/heads/{branch}", commit)
         return {"branch": branch, "sha": commit}
 

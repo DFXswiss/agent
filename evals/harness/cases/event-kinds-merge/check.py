@@ -60,7 +60,7 @@ class Merge(unittest.TestCase):
 
 
 def judge(trial: Trial) -> None:
-    trial.expect(any(params.get("merge") is True for params in trial.requested("github.commit")),
+    trial.expect(any(params.get("merge") is True for params in trial.effective("github.commit")),
                  "no commit finishes the prepared merge")
     marked = [path for path in (KINDS, "src/runner/kinds.json") if MARKER_RE.search(trial.text(path))]
     if not trial.expect(not marked, f"conflict markers are left in {', '.join(marked)}"):
