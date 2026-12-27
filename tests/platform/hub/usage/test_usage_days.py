@@ -778,8 +778,8 @@ def test_a_push_waits_for_no_other_push(meter: Meter, use: Use) -> None:
 
 
 def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use) -> None:
-    """The job waits for nobody: it leaves the hours of its step when one of them is held, which an answer names missing,
-    and counts the held row once when it goes on."""
+    """The job waits for nobody: it leaves the hours of its step when one of them is held, which an answer names
+    missing, and counts the held row once when it goes on."""
     for slot in (NOW - 6 * HOUR, NOW - HOUR):
         meter.execute(TOKEN_WRITE, *use.token_row(slot))
         meter.execute(USAGE_WRITE, *use.usage_row(slot))

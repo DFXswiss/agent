@@ -302,7 +302,9 @@ class Bench:
         for route in ROUTES:
             for span in SPANS:
                 for readers in READERS:
-                    self.row(phase, route, span, readers, self.read(route, span, readers, one if readers == 1 else several))
+                    self.row(
+                        phase, route, span, readers, self.read(route, span, readers, one if readers == 1 else several)
+                    )
         say(f"{phase}: {self.whole} answers whole, {self.lacking} say that they lack hours")
 
     def row(self, phase: str, route: str, span: str, readers: int, case: Case) -> None:

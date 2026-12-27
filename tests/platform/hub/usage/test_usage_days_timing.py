@@ -12,10 +12,12 @@ every statement, also those of the orders' thread, must hold the bound, no perce
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import urlencode
 
@@ -26,6 +28,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.subscriptions import hours, tokens, usagedays
 from agent_hub.subscriptions.outbox import slot_of
+from agent_platform import subsummary
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import Meter
@@ -162,13 +165,32 @@ def _read(meter: Meter, *, whole: timedelta = SPANS[-1], further: tuple[timedelt
                 assert _ask(meter, path, span, minute)["prepared"] is (span <= whole)
 
 
+def _fetch(meter: Meter, path: str, span: timedelta) -> bytes:
+    """The answer with the figures, asked for with the pauses of the clients and not read here: the readers at once
+    share the hub's process, and the web and the tool, which decode it, do not."""
+    asked = {"since": format_time(meter.hub.clock() - span), "minute": "0"}
+    for pause in (0.0, *subsummary.ORDER_PAUSES, *(subsummary.ORDER_PAUSES[-1:] * subsummary.ORDER_ASKS)):
+        time.sleep(pause)
+        meter.hub.app.state.hub.limiter._buckets["session"].clear()
+        response = meter.scene.writer.browser.get(
+            path, params=asked, extensions={"contract": False, "one_answer": True}
+        )
+        assert response.status_code == 200, response.text
+        if b'"order"' not in response.content:
+            return response.content
+        asked["order"] = response.json()["order"]["id"]
+    raise AssertionError("the figures were not made in time")
+
+
 def _read_at_once(meter: Meter) -> None:
     """`READERS` readers of one user, each with a span of its own (so no two share an order), over the longest spans."""
     for path in _paths(meter):
         spans = [SPANS[-1] - timedelta(hours=reader) for reader in range(READERS)]
         with ThreadPoolExecutor(READERS) as pool:
-            answers = list(pool.map(lambda span, path=path: _ask(meter, path, span, "0"), spans))
-        assert [answer["prepared"] for answer in answers] == [True] * READERS
+            answers = [json.loads(found) for found in pool.map(partial(_fetch, meter, path), spans)]
+        assert [(answer["prepared"], len(answer["hours"])) for answer in answers] == [
+            (True, len(answers[0]["hours"]) - reader) for reader in range(READERS)
+        ]
 
 
 def _old(meter: Meter, database: HubDatabase) -> None:

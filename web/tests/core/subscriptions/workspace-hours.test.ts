@@ -98,7 +98,15 @@ describe('the read of a workspace', () => {
     } as never;
     const target = workspaceHoursTarget(ORG, { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 });
     let live = true;
-    const load = () => loadWorkspaceHours(context, ORG, historyRange('1h'), T, () => live, () => 0);
+    const load = () =>
+      loadWorkspaceHours(
+        context,
+        ORG,
+        historyRange('1h'),
+        T,
+        () => live,
+        () => 0,
+      );
     const read = load();
     await vi.advanceTimersByTimeAsync(100);
     expect(await read).toEqual(parseWorkspaceHours(answer));

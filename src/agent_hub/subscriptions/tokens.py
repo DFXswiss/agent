@@ -32,8 +32,8 @@ the hub's sum of all further lines (`count`, `total`, `tokens` per hour); null w
 lines. The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of
 the five-minute rows; while the hub still sums, tokens may be missing, and `prepared` says whether they are
 (SUB-HOURS-PREPARED). The answer is made after the request (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). The use
-of a person's sessions in another organization never counts here (`org_id`), so a member's own subscription stays private
-outside the workspace.
+of a person's sessions in another organization never counts here (`org_id`), so a member's own subscription stays
+private outside the workspace.
 """
 
 from __future__ import annotations

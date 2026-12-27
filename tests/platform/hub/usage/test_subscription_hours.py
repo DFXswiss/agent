@@ -154,6 +154,7 @@ def scene(meter: Meter) -> dict[str, Any]:
         (mine, writer, writer, _at(12, 0), 4),  # the slot that holds now
     ):
         _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens)
+    meter.sum_hours()
     return {"writer": writer, "reader": reader, "stranger": stranger}
 
 
@@ -226,6 +227,7 @@ def test_the_workspace_counts_the_use_of_its_organizations(meter: Meter, monkeyp
         (measured, writer, reader, _at(11, 0), 5, desk),
     ):
         _use(meter, record, owner=owner, person=person, slot=slot, tokens=tokens, org=org)
+    meter.sum_hours()
     since, until = format_time(_at(9)), format_time(_at(12))
     # the test records do not verify: every own record is in "DFX Workspace", as in the summary
     assert _lines(writer, since=since, until=until) == [("workspace", [110, 3, 5])]

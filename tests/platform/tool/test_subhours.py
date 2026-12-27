@@ -132,9 +132,7 @@ def test_the_figures_the_hub_makes_after_the_request(
 
 
 @pytest.mark.parametrize("command", COMMANDS)
-def test_hours_the_hub_still_sums_are_named(
-    tool: Tool, hub: HubFake, account: User, command: tuple[str, ...]
-) -> None:
+def test_hours_the_hub_still_sums_are_named(tool: Tool, hub: HubFake, account: User, command: tuple[str, ...]) -> None:
     """SUB-HOURS-PREPARED: figures that may miss tokens say so; an older hub, whose figures miss none, names nothing."""
     _figures(hub)
     state = state_of(hub)

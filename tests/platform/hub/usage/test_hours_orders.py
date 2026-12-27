@@ -1,8 +1,8 @@
 """U-HUB-usage (SUB-HOURS-ORDER, ADR-2880 point 9, ADR-1191 section 4): `GET /v1/me/subscriptions/usage/hours` and `GET
-/v1/orgs/{org}/usage/hours` read and encode no figure in the request. It leaves an order (`agent_hub.subscriptions.orders`,
-the helper of the summary) and answers at once without figures; a request that names the order gets them once they are
-made. The right is checked in both; an order is no way to the figures of another user, organization or route; every
-reader ends with figures, also one whose order was dropped."""
+/v1/orgs/{org}/usage/hours` read and encode no figure in the request. It leaves an order
+(`agent_hub.subscriptions.orders`, the helper of the summary) and answers at once without figures; a request that names
+the order gets them once they are made. The right is checked in both; an order is no way to the figures of another user,
+organization or route; every reader ends with figures, also one whose order was dropped."""
 
 from __future__ import annotations
 
@@ -79,6 +79,7 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_the_request_reads_no_figure_and_the_order_gives_them(meter: Meter, held: _Held, reads: list[str]) -> None:
     writer, asked = meter.scene.writer, _since(meter)
     _row(meter, slot=meter.hub.clock() - timedelta(hours=1), person=writer, access="pool", tokens=50)
+    meter.sum_hours()
     placed = {path: _first(writer, path, **asked).json() for path in (_org(meter), ME)}
     span = {"since": placed[ME]["since"], "until": format_time(meter.hub.clock()), "minute": 0}
     for path, fields in ((_org(meter), tokens.FIGURES), (ME, ("hours", "lines"))):
@@ -104,7 +105,9 @@ def test_the_right_is_checked_when_the_answer_is_fetched_too(meter: Meter) -> No
     order = _first(reader, _org(meter), **asked).json()["order"]["id"]
     assert _fetched(reader, _org(meter), order, **asked).status_code == 200
     meter.execute(
-        "UPDATE hub.org_member SET removed_seq = 1 WHERE org_id = %s AND principal_id = %s", meter.desk.org, reader.id
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+        meter.desk.org,
+        reader.id,
     )
     for further in ({}, {"order": order}):
         refused = _first(reader, _org(meter), **asked, **further)
@@ -174,7 +177,11 @@ def test_malformed_values_are_refused_at_once(meter: Meter, held: _Held) -> None
     del held
     plain = {"contract": False, "one_answer": True}
     for path in (_org(meter), ME):
-        for further, pointer in (({"order": "a order"}, "/order"), ({"minute": "7"}, "/minute"), ({"since": ""}, "/since")):
+        for further, pointer in (
+            ({"order": "a order"}, "/order"),
+            ({"minute": "7"}, "/minute"),
+            ({"since": ""}, "/since"),
+        ):
             params = {**_since(meter), **further}
             answer = meter.scene.writer.browser.get(path, params=params, extensions=plain)
             assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [pointer]}), (path, further)
