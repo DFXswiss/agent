@@ -187,6 +187,31 @@ def test_a_record_sent_right_after_the_pairing_message_is_handed_on() -> None:
     asyncio.run(main())
 
 
+def test_two_ends_that_leave_at_once_write_one_close_row() -> None:
+    """Closing an end takes time, so the clean-ups of both ends overlap; the tunnel still closes once in the audit."""
+
+    class Closing(FakeEnd):
+        async def close(self, code: int = 1000) -> None:
+            await asyncio.sleep(0.01)
+            await super().close(code)
+
+    async def main() -> None:
+        tunnels, audits = Tunnels(), Audits()
+        client, device = Closing(), Closing()
+        ends = [
+            asyncio.ensure_future(tunnels.run(side, end, REQUEST, seconds=60, audit=audits))
+            for side, end in ((CLIENT, client), (DEVICE, device))
+        ]
+        await _until(lambda: client.sent == [PAIRED] and device.sent == [PAIRED])
+        for end in (client, device):
+            end.incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.wait_for(asyncio.gather(*ends), 5)
+        assert [action for action, _ in audits.rows] == ["vnc.connect", "vnc.close"]
+        assert tunnels.pairs == {}
+
+    asyncio.run(main())
+
+
 def test_an_end_that_leaves_while_the_other_joins_or_whose_pairing_never_ends_is_let_go() -> None:
     async def main() -> None:
         tunnels = Tunnels()

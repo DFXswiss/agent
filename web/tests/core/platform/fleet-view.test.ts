@@ -382,6 +382,34 @@ describe('the orders of the devices', () => {
     expect(sorted('disk_use')).toEqual([THIRD, OTHER, DEVICE]);
   });
 
+  it('orders a device without a model or a figure before every other, in both directions of the comparison', () => {
+    const base = deviceJson().capacity as Record<string, unknown>;
+    const at = '2026-12-01T10:00:00.000Z';
+    const [known, chipOnly, unnamed] = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({
+          name_hint: 'Mac mini M4',
+          capacity: { ...base, cpus: 10, memory_total_mib: 16_384 },
+          latest: sample(at, { disk_limit_bytes: 500 * GIB }),
+        }),
+        // a Mac's name without a model, and a device without any hardware name: both without a model
+        deviceJson({ device_id: OTHER, name_hint: 'iMac M4', capacity: { ...base, cpus: 0 }, latest: null }),
+        deviceJson({ device_id: THIRD, name_hint: undefined, capacity: { ...base, cpus: 0 }, latest: null }),
+      ],
+    }).devices as [FleetDevice, FleetDevice, FleetDevice];
+    const model = deviceOrder('model', () => '', 'en');
+    expect(model(chipOnly, unnamed)).toBe(0);
+    expect(model(unnamed, known)).toBeLessThan(0);
+    expect(model(known, chipOnly)).toBeGreaterThan(0);
+    for (const column of ['cores', 'disk'] as const) {
+      const compare = deviceOrder(column, () => '', 'en');
+      expect(compare(chipOnly, unnamed)).toBe(0);
+      expect(compare(unnamed, known)).toBeLessThan(0);
+      expect(compare(known, unnamed)).toBeGreaterThan(0);
+    }
+  });
+
   it('orders by the active work – sessions, then VMs, a device without the hub’s figure first – and a paused device after an open one', () => {
     const pause = { at: '2026-12-16T08:00:00.000Z', by: DEVICE, reason: 'maintenance' };
     const listed = parseFleet({
