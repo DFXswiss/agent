@@ -39,7 +39,7 @@ hub/automerge,2026-12-27T12:14:49Z,603.633,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T11:52:33Z,624.699,4,fail,2027-01-10T00:00:00Z
+hub/automerge: decisions of the hub,2026-12-27T13:08:56Z,392.415,4,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -373,11 +373,11 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T09:40:03Z,374.149,2,fail,2027-01-10T00:00:00Z
+runner/workvm,2026-12-27T12:28:54Z,321.294,2,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T09:09:29Z,116.614,2,pass,
+runner/workvm: manager and remote shell,2026-12-27T12:27:27Z,122.499,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-27T09:10:55Z,193.420,2,pass,
 
