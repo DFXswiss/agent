@@ -208,7 +208,9 @@ def test_a_member_sees_the_use_of_the_pool_by_the_sessions_of_the_own_organizati
     assert sorted((p["user_id"], p["tokens"]) for p in entry["people"]) == sorted([(reader.id, 100), (writer.id, 1)])
     since = format_time(meter.hub.clock() - timedelta(hours=2))
     hours = writer.browser.get("/v1/me/subscriptions/usage/hours", params={"since": since}).json()
-    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", 101)]
+    assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
+        ("workspace", "claude", 101)
+    ]
 
 
 def test_a_pool_without_the_grant_shows_the_callers_own_use_only(meter: Meter) -> None:
@@ -235,7 +237,9 @@ def test_a_pool_without_the_grant_shows_the_callers_own_use_only(meter: Meter) -
     assert (entry["workspace"], entry["total"], [p["user_id"] for p in entry["people"]]) == (False, None, [writer.id])
     since = format_time(meter.hub.clock() - timedelta(hours=2))
     hours = writer.browser.get("/v1/me/subscriptions/usage/hours", params={"since": since}).json()
-    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("other", 1)]
+    assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
+        ("other", "claude", 1)
+    ]
 
 
 def test_a_pool_without_the_role_or_the_grant_is_not_listed(meter: Meter) -> None:

@@ -2546,13 +2546,20 @@ processed (a child: its inherited stamp), for a work VM the acting user when it 
 
 **Served by (ADR-103 §1).**
 To a hub whose device state has `subscriptions.api >= 2`, `usage` items carry
-`subscription_id` (`model.served`): the record of a shared pool entry `sub-<id>`, the cached primary record of the
-session's owner for the own subscription, null for a token file of the operator and for any other access.
-For a session of the second program, and for a pool session in the relay form, which keeps no access key, it is `runner.session.served_record`: the record the last carried out order names or was opened from (`model.served.keep`, runner migration `20261227103522_session_served_record`; ADR-1882 amendment of 2026-12-27).
-A pool
-session whose binding the renewal dropped (it is not live any more) still names the entry its stored access key names
-(`runner.session.model_label` `operator`, `model_key` `operator:<entry>`; ADR-103 §5), so its last requests are kept;
-null only for such a session resolved before the label was stored.
+`subscription_id` (`model.served`): the subscription record that served the request, for both programs.
+The record is bound to the request, never read from what the session runs on when its usage record is processed, because the session may have moved to another subscription meanwhile:
+
+- Direct form: every delivered credential names the record it was opened from (`subscription_id` of `session-credential.request.json`, `model.served.marked`; only to a guest with the change `USAGE-SERVED-BY`): a shared pool entry's `sub-<id>`, the owner's own record or the record the order names, null for an access without one.
+  The gateway keeps it with that credential and names it in the `usage` record of every request the credential served, also when it was replaced before the answer ended.
+- Relay form: the relay names the record in its answer (`x-agent-subscription-id`, §10.2a; `none` for an access without one), because it follows the session's newest order under one grant.
+- `runner.session.held_records` keeps the records the session may have been served by, also over a restart of the daemon: the one of every credential, written before its delivery (`model.served.note`), in the relay form the one of every order this device saw (`note_order`).
+- A named record counts only when the session held it.
+  In the relay form, and for a session from before the column, the runner does not know the whole set and takes the record as named; the hub keeps it only when it may serve the session.
+- A `usage` record with null gives null: a token file of the operator, any other access.
+- A `usage` record without the field (an older guest or relay, an entry from before the change, a request nothing was sent for) counts for the session's record while the session held exactly one and never an access without one.
+  Otherwise it gives null and nothing is guessed.
+- Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
+
 Deltas of different subscriptions are not merged.
 
 ### 6.3 Control, idle, resume, stop
@@ -3608,6 +3615,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
   (`model.retry`, the section on model rate limits below).
   A request the gateway answered itself - a missing credential (`503`), the turn gate (`403`), a model outside the allow-list (`400`), the daily budget (`429`), a provider it could not reach (`502`) - adds `gateway_refusal: true` (guest change `OWN-REFUSAL`).
+  `subscription_id` names the subscription record whose credential served the request (guest change `USAGE-SERVED-BY`, §6.2 "Served by").
   Its status is no answer of the provider: the runner sends no `access_observation` for it and brings no quota read forward (`model.orders.observation`, `model.usage`).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
@@ -3648,9 +3656,12 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
   it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
   carries no list, resolves the credential of each session's current access order in every pass (after each desired
-  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family,
+  streams the answer unchanged - to a session with the header `x-agent-subscription-id`, the subscription record whose credential served the request, or `none` for an access without one (`relay.server`; one a provider sends is dropped) -, and reports `access_observation`, `access_refused` and the
   windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
   observation.
+  A guest with the change `USAGE-SERVED-BY` keeps `x-agent-subscription-id` back from the program; the gateway of an older guest passes it on (a record ID, no secret).
+  An answer to a placed test run never carries it, because the run's program calls the relay without a gateway.
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
   bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
   executor's.
@@ -4289,8 +4300,9 @@ what the runner does: it carries the order out and reports facts.
   a new order of the kind the session runs on is provisioned in place by the gateway renewal
   (`model.gateways.ordered_target`: another subscription of the organization, or the owner's record after one; the
   model stays, and the session's row then names the access it runs on - `runner.session.model_label` and
-  `model_key`, `gateways.taken` -, so the usage of its requests, the continuation sentence and its next pause never
-  name the former subscription); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
+  `model_key`, `gateways.taken` -, so the continuation sentence and its next pause never name the former subscription;
+  the usage of each request names the record that served that request, also the former one for a request it still
+  served, §6.2 "Served by"); an order of another kind pauses the session like a credit pause (`runner.model_pause`, kind
   `switch`; interrupt, suspend under the deliverer's lock) and resumes it at once on the ordered access after the
   runner's check - also when the catalog of that kind does not serve the session's required model
   (`ordered.outcome`: `Unserved`, told apart from an order without an access): the session never keeps running on
@@ -5051,7 +5063,7 @@ central pull request state; the device reads nothing of GitHub for it and only h
 The daemon task `github_fix_orders` fetches `GET /v1/device/fix-orders` with every hint `fix_order_now {}` and, for a
 lost hint, with the conflict watch's tick (`events.TICK_S`).
 The answer is `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`: `text`
-the instruction the hub built (v2 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
+the instruction the hub built (v3 with its reason line), handed unchanged; `prompt_id` the hub's prompt ID of the order
 for that session; `chat` `{repo, number, head_sha, base_ref, base_sha}` for the chat event; `rehand_after_s` and
 `hold_s` whole seconds (1 to 86400) the hub sets.
 An order that is malformed, has another priority than 1, or names a session this device does not run as the task's
@@ -6242,7 +6254,10 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   `subagent.request` and names them in the registration answer - `child_access`, the child's access order, and
   `child_model {model_id, required}`, the model that order was decided for (03-api.md §8.3) -, because the child
   starts before a device state lists it.
-  The runner keeps both for the child (`model.orders.remember`) and starts
+  That holds for a child on its parent's device.
+  For a child placed on another device (`child_elsewhere`) the hub decides the access right after the answer, and for one that waits without a device once it is placed (03-api.md §8.3).
+  The parent's runner remembers neither the order nor the model of the answer for such a child; the child's device starts it from its own device state, which lists the child only once its order exists.
+  The runner keeps both for the child on its own device (`model.orders.remember`) and starts
   it on exactly that access and model (`subagents.controller.child_desired`, `model.ordered`): it probes nothing,
   walks no kinds, and no entry of the parent stands in for the decision - the parent's recorded access only fills
   the preference field of the child's start.

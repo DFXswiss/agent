@@ -77,6 +77,7 @@ Only the light checks as today: in `DFXswiss/agent` from the push run of its hea
 from the release pull request's own run.
 No review comments and no heavy suite: unchanged.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): nothing of it for `DFXswiss/agent`; the status `heavy results check` a person can post there informs and is required nowhere.
+Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): in `DFXswiss/agent` the light checks of the head of `develop` also judge both lists, so a red, missing or too old row holds this merge.
 Changed by section 12 for `DFXswiss/packages`.
 
 ### 4. Stage 3: release pull request into `main`

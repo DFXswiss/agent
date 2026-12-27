@@ -585,8 +585,10 @@ def _served_key(org: str, orgs: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted({org, *orgs}))
 
 
-PINNED = "SET LOCAL jit = off; SET LOCAL enable_seqscan = off"
-"""The settings the count runs with (`pinned`): no JIT compilation - with tens of thousands of uses the planner's
+PINNED = "SELECT pg_catalog.set_config('jit', 'off', true), pg_catalog.set_config('enable_seqscan', 'off', true)"
+"""The settings the count runs with (`pinned`), as `SET LOCAL` sets them but in one command: the registration of a
+`subagent.request` runs in pipeline mode (`agent_hub.operations.register`), where PostgreSQL refuses a statement of
+two commands. No JIT compilation - with tens of thousands of uses the planner's
 estimate passes the JIT thresholds and compiling took 108 to 116 ms of a count that executes in about 1 ms - and the
 plan held to the indexes: the named releases by the GIN index `subscription_use_orgs`, the pool's records by the partial
 index `subscription_use_pool`, the records of the second program by `credential_owner_kinds`. The planner otherwise

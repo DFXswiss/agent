@@ -49,6 +49,8 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub import features
+from agent_hub.audit.chain import StoredAudit
+from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
@@ -62,6 +64,7 @@ from agent_hub.device.access import DeviceView, device_view, device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
+from agent_hub.http import writelog
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.orgs import rights
@@ -519,10 +522,19 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     # `later`, ADR-2431), with this hub's context as `PUT /v1/tasks/{task}/placement` binds it
     scheduler_signals.bind(context)
     scheduler_settings.bind(context.config)
-    answer = await _device_work(
-        context,
+    row = writelog.guard_row(
         principal,
-        lambda connection, view, device: watch.report(
+        method="POST",
+        route="/v1/device/pr-watch",
+        status=200,
+        code="ok",
+        path_params={},
+        query={},
+        at=now,
+    )
+
+    def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], StoredAudit | Waiting | None]:
+        found = watch.report(
             connection,
             view,
             device,
@@ -532,8 +544,12 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             effects=effects,
             counted=counted,
             core_org=core_org,
-        ),
-    )
+        )
+        return found, writelog.append_first(connection, context.read_log, row)
+
+    answer, first = await _device_work(context, principal, work)
+    if first is not None:
+        context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)

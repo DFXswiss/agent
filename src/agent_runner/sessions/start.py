@@ -79,7 +79,7 @@ from agent_runner.guestlink.errors import (
     GuestUnreachable,
     credential_not_taken,
 )
-from agent_runner.model import access, ordered, orders, provision, relay, selection
+from agent_runner.model import access, ordered, orders, provision, relay, selection, served
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
@@ -537,7 +537,7 @@ class Starter:
                 await self._confirmed(sid)
                 guest_made[0] = True
                 reported = await self._create(guest, request, row.id)
-                await self._provision(guest, sid, credential, reported)
+                await self._provision(guest, sid, credential, reported, vm_id=row.id)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -630,7 +630,7 @@ class Starter:
             # a first start does, so the next transition names the access the session runs on
             await self._set(sid, model_access=choice.access, model_id=choice.model_id)
             reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
-            await self._provision(guest, sid, credential, reported)
+            await self._provision(guest, sid, credential, reported, vm_id=row.id)
 
     async def _claim_again(self, sid: str, exc: StartFailed, attempt: int) -> bool:
         """The hub did not answer the claim of a start outside the permitted provider families
@@ -872,10 +872,17 @@ class Starter:
         return reported
 
     async def _provision(
-        self, guest: GuestClient, session_id: str, credential: Mapping[str, Any], reported: str | None = None
+        self,
+        guest: GuestClient,
+        session_id: str,
+        credential: Mapping[str, Any],
+        reported: str | None = None,
+        *,
+        vm_id: str,
     ) -> None:
-        """Put the session's credential to its guest; the relay form (ADR-538 section 3a, `model.relay`) waits for the
-        hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
+        """Put the session's credential to its guest on `vm_id`, with the subscription record it was opened from for
+        the usage of its requests (`model.served.marked`); the relay form (ADR-538 section 3a, `model.relay`) waits for
+        the hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
         `model_access_unavailable` without one.
 
         The stamp `model.ordered._resolved` proposed (`access.Provisions.proposed`) is taken here: without one nothing
@@ -896,6 +903,7 @@ class Starter:
                     credential = await relay.ready(self.env, session_id, credential, reported)
                 except relay.NoGrant:
                     raise StartFailed(access.UNAVAILABLE) from None
+            credential = await served.marked(self.env, session_id, vm_id, stamp, credential)
             # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder and
             # access kind the session's row keeps are true whatever the outcome - also when the guest takes it and the
             # daemon stops before its record, or the record fails; a renewal without a stamp compares with them

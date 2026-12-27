@@ -1137,6 +1137,33 @@ def test_a_renewal_builds_only_once_the_newest_build_is_refresh_seconds_old(
     assert other._step("renew") == ("built", 0.0)
 
 
+def test_no_sign_and_no_claim_of_the_builder_waits_for_the_disk(watch: Watch) -> None:
+    """Every statement that writes a sign or a claim has `synchronous_commit` off for its own transaction, also where
+    the row stands already, and it is on again after it."""
+
+    def setting(connection: Any) -> str:
+        return str(connection.execute("SHOW synchronous_commit").fetchone()[0])
+
+    writes: list[tuple[str, dict[str, float]]] = [
+        (fleet_store.SIGN_SQL, {}),  # inserts the row
+        (fleet_store.CLAIM_SQL, {"tick": 0.0}),
+        (fleet_store.SIGN_SQL, {}),  # updates it
+        (fleet_store.CLAIM_SQL, {"tick": 0.0}),
+        (fleet_store.RENEW_SQL, {"refresh": 0.0}),
+    ]
+    with watch.hub.pool.connection() as connection:
+        for statement, params in writes:
+            with connection.transaction():
+                assert setting(connection) == "on"
+                cursor = connection.execute(statement, params or None)
+                assert cursor.rowcount == 1
+                assert setting(connection) == "off"
+        assert setting(connection) == "on"
+    row = stored_row(watch)
+    assert row is not None
+    assert row[1] is True
+
+
 def test_a_failing_build_in_the_span_waits_a_tick_between_tries_and_ends_with_the_span(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

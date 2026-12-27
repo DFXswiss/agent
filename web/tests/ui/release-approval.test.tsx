@@ -1697,6 +1697,11 @@ describe('what the release brings and what locks the click', () => {
       }
       cleanup();
     }
+    // the same reason as the hub's own lock, without the names of the checks: the sentence stands, no check is named
+    await shown({ ...failing, lock: 'github_requires_checks', exception: null });
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'github_requires_checks');
+    expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent("GitHub's bypass list");
+    expect(screen.queryByTestId('release.exception.required.item')).toBeNull();
   });
 
   it('sends a kept approval again with the box ticked since', async () => {
