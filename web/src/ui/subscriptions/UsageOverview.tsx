@@ -100,7 +100,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
   const org = useStore((state) => state.session.activeOrg, app.store);
   const state = useUsagePeriod();
   const usage = useUsage(state.period, state.range);
-  const names = useUsageNames(rows);
+  const names = useUsageNames(rows, usage.answer?.subscriptions);
   const answer = usage.invalid ? null : usage.answer;
   const range = state.period === 'range';
   const items = useMemo(

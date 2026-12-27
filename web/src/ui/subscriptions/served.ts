@@ -95,7 +95,7 @@ export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, Subscr
 }
 
 /** A row of the hub that names a subscription and carries its address (a served subscription, a counted one of the AI
- *  value overview). */
+ *  value overview, an entry of "Who used how much"). */
 export type AddressedRow = Pick<ServedBy, 'subscriptionId' | 'address'>;
 
 /** What a row carried: its subscription and its address as the hub returned it. */

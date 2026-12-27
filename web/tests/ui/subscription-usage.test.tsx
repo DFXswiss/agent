@@ -33,7 +33,7 @@ import { nameOrgs } from '../../src/ui/subscriptions/useUsage';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { account, answer as summaryAnswer, SUMMARY, variant } from '../core/subscriptions/answer';
-import { addresses, sealedAddress } from './addresses-world';
+import { addresses, sealedAddress, strangeAddress } from './addresses-world';
 import { mount } from './chat-world';
 import { infoTexts } from './explained';
 import { names } from './org-world';
@@ -952,6 +952,35 @@ describe('who used how much: one subscription', () => {
     expect(within(amber).getByTestId('subusage.measured.used')).toHaveAttribute('data-tone', 'warn');
     // the list does not hold this own subscription: its ID, never a placeholder
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(sub(3));
+  });
+
+  it("titles another owner's subscription by the address its entry carries, never by a label (ADR-1892 section 6e)", async () => {
+    const t = await world();
+    const gone = sub(4);
+    const sealed = await addresses(t.store, t.org, { [gone]: 'left-list@example.com', [POOL]: 'new-pool@example.com' });
+    const shared = (id: string, overrides: Record<string, unknown> = {}) =>
+      entry(t, {
+        subscription_id: id,
+        owner_id: OWNER,
+        own: false,
+        workspace: true,
+        address: sealed[id],
+        ...overrides,
+      });
+    // the entry's address opens for nobody: the ID alone
+    const strange = shared(sub(5), { address: await strangeAddress(t.store, t.org) });
+    onUsage(t, () => ({ period: 'week', subscriptions: [shared(gone), shared(POOL), strange] }));
+    const heading = () => screen.getByRole('heading', { level: 1 });
+    // one the reader's list does not hold
+    open(t, `/subscriptions/usage/${gone}?period=week`);
+    await waitFor(() => expect(heading()).toHaveTextContent(/^left-list@example\.com$/));
+    cleanup();
+    // the answer is newer than the list: its address counts
+    open(t, `/subscriptions/usage/${POOL}?period=week`);
+    await waitFor(() => expect(heading()).toHaveTextContent(/^new-pool@example\.com$/));
+    cleanup();
+    open(t, `/subscriptions/usage/${sub(5)}?period=week`);
+    await waitFor(() => expect(heading()).toHaveTextContent(new RegExp(`^${sub(5)}$`)));
   });
 
   it('shows a subscription of the workspace with its total and every person by the name of its organization', async () => {

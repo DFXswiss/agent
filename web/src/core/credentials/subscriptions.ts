@@ -482,7 +482,8 @@ export async function loginDevices(context: TasksContext): Promise<{
 }
 
 /** The purpose of the second agent program's subscription login (`program.login`): a device whose runner announced
- *  `login.program` - it handles the kind and the program's login command is there (`agent_hub.requests.purposes`). */
+ *  `login.program` - it handles the kind and the program's login command is there - and `subscriptions.addresses`, as
+ *  for every login: it stores the account's address with the record (`agent_hub.requests.purposes`). */
 export const PROGRAM_LOGIN = 'program_login' satisfies Capability;
 
 /** The devices that may run the second agent program's login (`PROGRAM_LOGIN`, never a device without its login

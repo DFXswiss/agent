@@ -33,6 +33,7 @@ import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
 import { knownPersonName, personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
+import { useRowAddresses } from './served';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
@@ -150,13 +151,19 @@ function directoriesSelector(rows: readonly SubscriptionRow[]): Selector<readonl
   );
 }
 
-/** The names of the pages (module comment), for the user's subscriptions `rows`. */
-export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
+const NO_USAGE: readonly SubscriptionUsage[] = [];
+
+/** The names of the pages (module comment), for the user's subscriptions `rows` and the entries of the hub's answer. */
+export function useUsageNames(
+  rows: readonly SubscriptionRow[],
+  entries: readonly SubscriptionUsage[] = NO_USAGE,
+): UsageNames {
   const { app } = useAppEnv();
   const { t, title, titleById } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
+  const addressOf = useRowAddresses(entries.filter((usage) => !usage.own));
   const directories = useStore(
     useMemo(() => directoriesSelector(rows), [rows]),
     app.store,
@@ -164,14 +171,15 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
-    // name: a row of the list as the list titles it (a shared row with the address its record carries, opened by the
-    // load of the list); one the list no longer holds (removed, or no longer shared with the reader) by its ID - the
-    // reader may no longer see its address
+    // or its label: one of another owner by the address its entry carries (ADR-1892 section 6e) and, until that is
+    // opened, by the one its row of the list carries; an own one as the list titles it, by its ID once the list no
+    // longer holds it
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
     return {
       shared,
       title: (usage) => {
         const row = byKey.get(usage.subscriptionId);
+        if (!usage.own) return titleById(usage.subscriptionId, addressOf(usage) ?? row?.shared?.address ?? null);
         return row === undefined ? titleById(usage.subscriptionId, null) : title(row);
       },
       person: (id) => {
@@ -184,5 +192,5 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
         return personName(t, directory, id);
       },
     };
-  }, [rows, t, directory, directories, me, title, titleById]);
+  }, [rows, t, directory, directories, me, title, titleById, addressOf]);
 }

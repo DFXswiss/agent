@@ -8,10 +8,11 @@
 //   A record whose body names no address (an earlier setup token) is titled by it (`storedAddress`); only a record from
 //   before the rule may have none, and that one asks its owner to log it in (`need`, cause `address_unknown`).
 // - one per organization for its members, who open nothing of the record (ADR-703, ADR-788): a shared row of
-//   `GET /v1/me/subscriptions`, a served subscription of a session and a counted subscription of the AI value overview
-//   (`core/costs/value.ts`) carry it (`hubAddress`), and the browser opens it with the member key of that organization
-//   and epoch at every load of the page (`openAddressOf`); nothing is kept across page loads (CONTRIBUTING.md: the
-//   frontend shows what the database holds). The hub names a row only once its address is stored.
+//   `GET /v1/me/subscriptions`, a served subscription of a session, an entry of "Who used how much" (`usage.ts`) and a
+//   counted subscription of the AI value overview (`core/costs/value.ts`) carry it (`hubAddress`), and the browser
+//   opens it with the member key of that organization and epoch at every load of the page (`openAddressOf`); nothing is
+//   kept across page loads (CONTRIBUTING.md: the frontend shows what the database holds). The hub names a row only
+//   once its address is stored.
 //
 // This module only reads: the address is written with the record itself (`core/credentials/address.ts`), never by the
 // visit of a page. An address that is not opened here (its key not loaded yet, or a text that does not open) is null,

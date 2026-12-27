@@ -91,7 +91,7 @@ async function page(
         wg_ids: [t.wg],
         online: true,
         last_seen_at: null,
-        features: options.features ?? ['subscriptions'],
+        features: options.features ?? ['subscriptions', 'subscriptions.addresses'],
       },
     ],
   }));
@@ -156,7 +156,7 @@ describe('SubscriptionManager', () => {
           wg_ids: [t.wg],
           online: false,
           last_seen_at: null,
-          features: ['subscriptions'],
+          features: ['subscriptions', 'subscriptions.addresses'],
         },
       ],
     }));
@@ -488,7 +488,7 @@ describe('the list of the subscriptions', () => {
           wg_ids: [t.wg],
           online: true,
           last_seen_at: null,
-          features: ['subscriptions'],
+          features: ['subscriptions', 'subscriptions.addresses'],
         },
       ],
     }));

@@ -126,8 +126,13 @@ function device(t: CredWorld) {
   };
 }
 
+/** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
+const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+/** What a device that runs the second program's login alone announces. */
+const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
+
 /** The row of the world's device with the features it announced (a device that runs logins by default). */
-function deviceRow(t: CredWorld, features: readonly string[] = ['subscriptions']) {
+function deviceRow(t: CredWorld, features: readonly string[] = LOGINS) {
   return {
     device_id: t.device.id,
     kind: 'org',
@@ -739,7 +744,7 @@ async function programWorld(multiAgent = true): Promise<CredWorld> {
   }
   t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
   // the device runs the second program's login as well (`login.program`)
-  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
+  t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, [...LOGINS, 'login.program'])] }));
   setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: multiAgent } } as unknown as PlatformConfig);
   return t;
 }
@@ -815,19 +820,24 @@ describe('the second agent program’s login on a device', () => {
     const t = await programWorld();
     const d = device(t);
     // the device runs the first program's login only (no `login.program`): it is no choice, and the cause is named
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions'])] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, LOGINS)] }));
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('openai-login.connect'));
     const failed = await screen.findByTestId('openai-login.devices.failed');
     expect(failed).toHaveAttribute('data-code', 'device_outdated');
     expect(failed).toHaveTextContent('needs a newer release of the device');
     expect(screen.queryByTestId('openai-login.start')).toBeNull();
+    // nor is a device whose runner would store the login without its address (ADR-1892 section 6e)
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['subscriptions', 'login.program'])] }));
+    fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
+    expect(await screen.findByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    expect(screen.queryByTestId('openai-login.start')).toBeNull();
     // a device that runs it but is offline: no device is online
-    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, ['login.program']), online: false }] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [{ ...deviceRow(t, PROGRAM_ONLY), online: false }] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     await waitFor(() => expect(screen.getByTestId('openai-login.devices.failed')).toHaveAttribute('data-code', ''));
     // once it is online it is offered, and the login goes to it
-    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, ['login.program'])] }));
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
     expect(await screen.findByTestId('openai-login.start')).toBeVisible();
     expect(d.sent).toEqual([]);

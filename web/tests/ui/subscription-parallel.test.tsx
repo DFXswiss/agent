@@ -353,7 +353,7 @@ describe('adding several subscriptions', () => {
     fireEvent.click(await screen.findByTestId('submanage.add-several'));
     row(0, 'One');
     row(1, 'Two');
-    features(t, ['subscriptions']);
+    features(t, ['subscriptions', 'subscriptions.addresses']);
     fireEvent.click(screen.getByTestId('subbatch.start'));
     expect(await screen.findByTestId('subbatch.no-device')).toHaveAttribute('data-code', 'device_outdated');
     fireEvent.click(screen.getByTestId('subbatch.close'));
@@ -407,7 +407,7 @@ describe('adding several subscriptions', () => {
 
   it('offers no batch without a parallel device', async () => {
     const { t } = await world();
-    features(t, ['subscriptions']);
+    features(t, ['subscriptions', 'subscriptions.addresses']);
     mount(t, [{ path: '/s', element: <SubscriptionManager /> }], '/s');
     await screen.findByTestId('submanage.add');
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 20)));
@@ -469,7 +469,7 @@ describe('the own mailbox on the card', () => {
     hub.failPut = [new HubError('forbidden', 403)];
     fireEvent.click(screen.getByTestId('submailbox.remove'));
     expect(await screen.findByTestId('submailbox.failed')).toHaveAttribute('data-code', 'forbidden');
-    features(t, ['subscriptions']);
+    features(t, ['subscriptions', 'subscriptions.addresses']);
     fireEvent.click(screen.getByTestId('submailbox.check'));
     await waitFor(() =>
       expect(screen.getByTestId('submailbox.failed')).toHaveAttribute('data-code', 'no_device_available'),

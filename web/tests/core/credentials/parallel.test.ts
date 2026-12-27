@@ -204,16 +204,16 @@ describe('the record before its login', () => {
 describe('the parallel login', () => {
   it('names the device that runs logins side by side', async () => {
     const { t } = await world();
-    devices(t, ['subscriptions']);
+    devices(t, ['subscriptions', 'subscriptions.addresses']);
     expect((await subscriptionDevices(t.context)).parallel).toBe(false);
-    devices(t, ['subscriptions', 'subscriptions.parallel']);
+    devices(t, ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel']);
     expect(await subscriptionDevices(t.context)).toMatchObject({ preselected: t.device.id, parallel: true });
     devices(t, ['subscriptions.parallel']);
     expect(await subscriptionDevices(t.context)).toMatchObject({ preselected: null, parallel: false });
     expect(await parallelAvailable(t.context)).toBe(false);
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     expect(await parallelAvailable(t.context)).toBeNull();
-    devices(t, ['subscriptions', 'subscriptions.parallel']);
+    devices(t, ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel']);
     expect(await parallelAvailable(t.context)).toBe(true);
     // an offline device and a device that announces nothing do not count
     t.client.on('GET /v1/me/devices', () => ({
@@ -225,7 +225,7 @@ describe('the parallel login', () => {
           wg_ids: [t.wg],
           online: false,
           last_seen_at: null,
-          features: ['subscriptions', 'subscriptions.parallel'],
+          features: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
         },
         { device_id: t.device.id, kind: 'platform', org_id: t.org, wg_ids: [t.wg], online: true, last_seen_at: null },
       ],

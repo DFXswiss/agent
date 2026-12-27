@@ -4792,7 +4792,8 @@ German addresses the person as "du" and says "Session".
   `login_automation_failed`.
 - **The second agent program's subscription** (only while the hub has `multi_agent` on; the owner decision of
   2026-12-14): "Sign in on a device" offers only devices that run this login (`programLoginDevices`:
-  `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program`; when the user's devices can't,
+  `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program` and
+  `subscriptions.addresses`; when the user's devices can't,
   the section says that a newer release of the device is needed) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
@@ -4944,9 +4945,12 @@ No subscription of either agent program is stored without the e-mail address of 
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
 - A form that writes the record before its login ("Add a subscription" and "Add several subscriptions" with a device that runs logins side by side) and the form of a pasted token ask for the address and say at the field that nothing is stored without it; the address of the subscription's own mailbox counts as well.
   A login on a device without such a form asks for none: the device stores the record once it knows the account's address.
+- A login is offered only on a device that stores the address with it (it announced `subscriptions.addresses`; the hub names no login in `can` of any other one).
+  Without such a device the page says that a newer release of the device is needed; a login the hub refuses with `409 peer_outdated` shows the text of that code.
 - No visit of a page stores an address.
   What a new key epoch or a new membership leaves due is stored by the device that measures the subscription.
 - The title of a subscription is its address on every page (`subscriptionNames` of `ui/subscriptions/texts.ts`): an own record by the address its body names, else by the one stored for its owner, opened with the credential key (`own_addresses`, `addresses`, `storedAddress`); one of another owner by the address its row carries, opened with the member key (`openAddressOf`).
+  An entry of "Who used how much" for a subscription of another owner carries it as well (`address` of `GET /v1/me/subscriptions/usage`), so it is titled also when the reader's list no longer holds the subscription.
   The hub names no row of another owner without a stored address.
 - No text stands in place of the address: a subscription whose address does not open in this browser - a key that is not here yet, a record that does not verify, one that left the reader's list - is titled with its record ID alone.
   A token file has no address and is titled with its label.

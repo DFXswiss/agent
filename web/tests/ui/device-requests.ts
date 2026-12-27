@@ -13,7 +13,7 @@ import type { HubError } from '../../src/core/net/signedFetch';
 import { noteResponse } from '../../src/core/store/slices/requests';
 import type { CredWorld } from '../core/credentials/world';
 
-export const PARALLEL = ['subscriptions', 'subscriptions.parallel'];
+export const PARALLEL = ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'];
 
 export interface Sent {
   id: string;
