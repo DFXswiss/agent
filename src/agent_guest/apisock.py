@@ -229,6 +229,16 @@ class _Connection:
         self.socket.close()
 
 
+def _time_left(limit: float, used: float) -> float:
+    """What a call has left of its limit after waiting for the control process: at least one step for a last try, but a
+    limit of a step or less is never exceeded."""
+    if limit > RECONNECT_STEP:
+        return max(limit - used, RECONNECT_STEP)
+    if used >= limit:
+        raise ApiSockError("unavailable", [NOT_SENT])
+    return limit - used
+
+
 class ApiClient:
     def __init__(
         self,
@@ -290,7 +300,7 @@ class ApiClient:
         while True:
             try:
                 # the time a wait for the control process used is taken from the call's own limit
-                left = max(limit - (self.clock() - started), min(limit, RECONNECT_STEP))
+                left = _time_left(limit, self.clock() - started)
                 connection, reused = self._acquire(left, fresh=fresh)
             except OSError:
                 # no connection, nothing sent: the control process is away (starting again) - wait for it

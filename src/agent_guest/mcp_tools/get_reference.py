@@ -19,8 +19,9 @@ from agent_guest.mcp import Tool, ToolCall, ToolError, ToolRefused
 ANSWERS = {"operation": reference.operation, "topic": reference.topic}
 """The kinds of the reference, each an argument of the tool."""
 READER_SECONDS = 0.04
-"""How long the control process may take to say who reads (about 1 ms as a rule). The answer of the tool stays within
-100 ms also while that process is away: ``unavailable`` then, and the session asks again."""
+"""How long the control process may take to say who reads (about 1 ms as a rule); then the tool answers ``unavailable``
+and the session asks again. The check of the session's token comes before every tool and waits for a control process
+that starts again (``apisock.RECONNECT_SECONDS``), so no call of a session is lost for it."""
 
 
 def reader_of(call: ToolCall) -> reference.Reader:

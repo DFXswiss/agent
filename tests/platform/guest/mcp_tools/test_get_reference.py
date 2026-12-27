@@ -343,6 +343,25 @@ def test_a_control_process_that_does_not_answer_is_not_waited_for(tmp_path: Path
         assert time.perf_counter() - started < 0.1
 
 
+def test_a_control_process_that_comes_back_too_late_gets_no_second_limit(tmp_path: Path) -> None:
+    path, now = str(tmp_path / "late.sock"), 0.0
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as late:
+
+        def sleep(seconds: float) -> None:
+            nonlocal now
+            now += seconds
+            late.bind(path)
+            late.listen()
+
+        client = ApiClient(path, clock=lambda: now, sleep=sleep)
+        with pytest.raises(ApiSockError):
+            client.call("reference.reader", {"session_id": SESSION_ID}, get_reference.READER_SECONDS)
+        assert now == get_reference.READER_SECONDS
+        late.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            late.accept()
+
+
 @pytest.mark.parametrize("args", [{}, {"session_id": 1}, {"session_id": SESSION_ID, "more": 1}])
 def test_the_control_op_checks_its_arguments(api_client: ApiClient, start: Meta, args: dict[str, Any]) -> None:
     with pytest.raises(ApiSockError):
@@ -409,6 +428,7 @@ def test_a_refusal_of_the_platform_keeps_its_words_and_gets_the_example(
     value = tool_json(mcp.tool("request_operation", {"type": "task.set_title", "params": {"title": "x"}}))
     kept = said or reference.PARAMS_INVALID
     assert value["error"]["message"].startswith(f'{kept} Example: {{"type": "task.set_title"')
+    assert "Unless this refusal says otherwise, correct the parameters" in value["error"]["message"]
     assert 'get_reference {"operation": "task.set_title"}' in value["error"]["message"]
 
 

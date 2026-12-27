@@ -139,6 +139,25 @@ def test_a_text_that_is_no_object_and_two_or_no_forms_are_refused(
     assert refusals(context) == [{"code": "params_invalid", "tool": "request_operation"}]
 
 
+@pytest.mark.parametrize(
+    "arguments", [{"params": "s3cret"}, {"params": ["s3cret"]}, {"params_json": "x"}, {"params": {}, "s3cret": 1}]
+)
+def test_arguments_the_tool_does_not_take_get_the_help_and_are_not_repeated(
+    *, mcp: McpClient, session: Session, context: ControlContext, fake_runner: Runner, arguments: dict[str, Any]
+) -> None:
+    runner = fake_runner(pending)
+    result = mcp.tool("request_operation", {"type": "task.set_title", **arguments})
+    value = tool_json(result)
+    assert (result["isError"], value["error"]) == (True, "params_invalid")
+    assert value["message"].startswith("The arguments do not match the tool. ")
+    assert "orrect the parameters and request it again" in value["message"]
+    assert "s3cret" not in value["message"]
+    time.sleep(0.1)
+    assert forwarded(context) == []
+    assert runner.seen == []
+    assert refusals(context) == [{"code": "params_invalid", "tool": "request_operation"}]
+
+
 DEEP = '{"a":' * 64 + "1" + "}" * 64
 """64 levels inside the text: 65 among the arguments, one more than the runner stores (`_forward.MAX_DEPTH`)."""
 

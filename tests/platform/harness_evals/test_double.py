@@ -9,12 +9,12 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from harness_evals import jobs, repository, server
+from harness_evals import double, jobs, repository, server
 from harness_evals.candidate import TASK
 from harness_evals.cases import Case
 from harness_evals.double import Platform
 
-from agent_guest.mcp import ToolError
+from agent_guest.mcp import NO_MATCH, ToolCall, ToolError
 from agent_guest.policy import Policy
 from tests.platform.harness_evals.support import REPO, Bench, call, checkout, request
 
@@ -318,16 +318,47 @@ def test_the_reads_answer_by_contract(bench: Bench, make_case: Make) -> None:
             call(platform, tool, **{given: "019a0000-0000-7000-8000-00000000ffff"})
 
 
-def test_the_reference_is_read_as_the_session_of_the_trial_reads_it(bench: Bench, make_case: Make) -> None:
+@pytest.mark.parametrize("on", [True, False])
+def test_the_reference_is_read_as_the_session_of_the_trial_reads_it(
+    bench: Bench, make_case: Make, monkeypatch: pytest.MonkeyPatch, *, on: bool
+) -> None:
+    monkeypatch.setattr(double, "switches", lambda: frozenset({"task_todos"} if on else ()))
     platform = bench.platform(make_case(role="review"))
     pushed = call(platform, "get_reference", operation="github.push")
     assert (pushed["found"], pushed["allowed"]) == (True, False), "a review pushes nothing"
     assert call(platform, "get_reference", operation="github.get_pull_request")["allowed"] is True
-    assert call(platform, "get_reference", operation="task.todo_list")["found"] is True, "its switch is on"
+    assert call(platform, "get_reference", operation="task.todo_list")["found"] is on
     assert call(platform, "get_reference", topic="none")["found"] is False
     with pytest.raises(ToolError, match="params_invalid"):
         call(platform, "get_reference")
     assert platform.gaps == []
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"params": {}},
+        {"params_json": "[1]"},
+        {"params": {"repo": REPO, "branch": "a..b", "from": "main"}},
+        {},
+    ],
+)
+def test_a_refused_request_gets_the_help_of_the_guest(bench: Bench, make_case: Make, given: dict[str, Any]) -> None:
+    platform = bench.platform(make_case())
+    message = call(platform, "request_operation", type="github.create_branch", **given)["error"]["message"]
+    assert 'Example: {"type": "github.create_branch"' in message
+    assert 'get_reference {"operation": "github.create_branch"}' in message
+
+
+def test_arguments_the_tool_does_not_take_get_the_help_of_the_guest(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case())
+    unmatched = platform.tools()["request_operation"].refusal
+    assert unmatched is not None
+    control: Any = None
+    arguments = {"type": "github.create_branch", "params": "text"}
+    message = unmatched(ToolCall("request_operation", platform.session_id, arguments, control, platform.schemas))
+    assert 'Example: {"type": "github.create_branch"' in message
+    assert unmatched(ToolCall("request_operation", platform.session_id, {}, control, platform.schemas)) == NO_MATCH
 
 
 def test_a_command_runs_in_the_work_vm_and_brings_its_files_back(bench: Bench, make_case: Make) -> None:
