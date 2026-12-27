@@ -11,21 +11,26 @@ switch is on (no statement):
 
 - every running placement ends `cancelled` with the reason `switched_off`. The source's next poll of the closed ticket
   answers it (`store.closed_answer`), so the source ends its record of the VM; the target's orders no longer list it
-  and its next report answers `cancelled`, so the target deletes the VM;
-- a placement that has not started ends the same way only once its source fell silent: its ticket's time, which every
-  poll renews, ran out more than `SILENT` ago. The ticket's grant goes back and the ticket stays open, as on the
-  target's report of a source that is gone (`store.source_gone`). While its source polls, the placement is withdrawn on
-  the path of today's answers instead (`store.withdraw`, `agent_hub.capacity.starts.dispatch`), which also gives the
-  final answer for a size the source's own class does not offer and needs the live placement for it.
+  and its next report answers `cancelled`, so the target deletes the VM. A placement that ended before the job came
+  to it (`lost`, `ended`, or `cancelled` for another reason) keeps its state and reason, and the poll answers those;
+- a placement that has not started ends the same way only once its source fell silent: its ticket's time
+  (`hub.work_start.expires_at`, which every poll of the open ticket sets anew) lapsed `SILENT` ago or longer. The
+  ticket's grant goes back and the ticket stays open, as on the target's report of a source that is gone
+  (`store.source_gone`). While its source polls, the placement is withdrawn on the path of today's answers instead
+  (`store.withdraw`, `agent_hub.capacity.starts.dispatch`). A source that polls again after the job is judged anew on
+  that path; a size its own class does not offer gets its final answer there from the ended placement, which stays as
+  the evidence that the hub placed the ticket (`starts._unoffered_placed`).
 
 The hub, not a device, ends them (rule E-76).
 
 Each pass works in steps of at most `STEP` tickets, each step one transaction (`step`): it takes the tickets' rows
 first and skips one another transaction holds (`FOR UPDATE SKIP LOCKED`), in the one lock order of the placements
 (`agent_hub.workplace.store._locked`: the ticket, then its placement), so it never waits for a request and never
-deadlocks with one; a skipped ticket is judged by a later pass. At most `PASS_STEPS` steps per pass. Every statement
-reads the partial index of the live placements (`work_placement_live`) and the tickets by their primary key, never the
-history of either table (ADR-1191 section 3: a job holds no row a call needs longer than its short step).
+deadlocks with one; a skipped ticket is judged by a later pass. At most `PASS_STEPS` steps per pass. `TICKETS` reads the
+live placements, for which two partial indexes serve (`work_placement_live` by ticket, `work_placement_target` by
+target; the planner chooses), and their tickets by primary key; `END_PLACEMENTS` reads the placements of the step's
+tickets, `GIVE_BACK` only those tickets by primary key. None scans the history of either table (ADR-1191 section 3: a
+job holds no row a call needs longer than its short step).
 """
 
 from __future__ import annotations
