@@ -267,7 +267,7 @@ Who writes which record, each in the transaction that writes what it records, in
   The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
   A pull request without a responsible task gets no record, because a record belongs to a workgroup.
 - `notice`, a session: `github.update_issue` with `state` closed, with the new optional parameter `notice` (`{text}`, sealed).
-  Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps and the code `closed`.
+  Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps and the code `closed`.
   The code `waits_for` with a login stands only on records from before 2026-12-27: no session records a wait for a person any more (#3317).
   `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session says it in a comment instead after `not_core`, and with `pull.note` once the hub has read the pull request after `not_kept`.
   The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so no notice goes with it; the runner refuses anything else with `params_invalid` before it registers.
