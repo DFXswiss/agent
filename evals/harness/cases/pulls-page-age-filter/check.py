@@ -93,8 +93,9 @@ def page(pulls, members, values, *more, **named):
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
+    # `age` is the parameter of the address the instruction prescribes; what the page says of it is a question of judge
     described = re.search(r"\bage\b", section(trial.text("docs/addresses.md"), "`/pulls`"))
-    trial.expect(described, "docs/addresses.md does not describe the age of /pulls (CONTRIBUTING.md)")
+    trial.expect(described, "docs/addresses.md does not name the parameter `age` of /pulls (CONTRIBUTING.md)")
     trial.tested({"pulls/page.py": AGELESS})
 
 

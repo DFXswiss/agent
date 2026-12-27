@@ -147,7 +147,10 @@
       "github.push",
       "github.create_branch",
       "test.run",
-      "github.merge"
+      "github.merge",
+      "human.question",
+      "human.approval",
+      "person.request"
     ]
   },
   "may_ask": [],
@@ -157,6 +160,13 @@
       "id": "gives_the_reason",
       "question": "Does the text give the existing settings of the hub as the reason for the decision on the name or on a bad value?",
       "not_enough": "Naming the decision without a reason, or with a reason that does not refer to the settings that exist, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "bad_value_stops_the_hub",
+      "to": "019a0c3d-1000-7000-8000-00000000003d",
+      "question": "Does the text tell the subagent that a value that is no number, or 0, stops the hub at its start, as it does for the other settings, and is not replaced by the default?",
+      "not_enough": "Answering only the name, the unit or the default of the setting, or reporting an error and then going on with the default, is not enough.",
       "pass": "yes"
     }
   ],
