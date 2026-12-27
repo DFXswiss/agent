@@ -239,7 +239,7 @@ def test_only_an_order_of_the_hub_taken_since_the_review_ends_that_wait(checkpoi
 
 
 def test_a_second_clean_review_of_the_head_does_not_order_what_the_first_started(checkpoints: Checkpoints) -> None:
-    """The first one was carried to the head, the second one given for it: a head holds one record of its own per run."""
+    """The first one was carried to the head, the second one given for it: a head has one record of its own per run."""
     repo = _scene(checkpoints, carried=True, age=900)
     _status(checkpoints, repo, light.STATUS, ago=800)
     desk = checkpoints.outbox.desk
