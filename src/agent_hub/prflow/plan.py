@@ -215,8 +215,8 @@ class Assessment:
     """The approval policy loaded when the facts were built, so the Review 2 model of the base was decided
     (`hubfacts.REVIEW2_MODEL_READ`); False or None refuses Ready (`review_unreadable`, fail closed)."""
     review2_after: bool = False
-    """Review 2 follows the merge and holds neither Ready nor the merge (`agent_hub.automerge.selfmerge`); its run and
-    the fix of its findings are still ordered."""
+    """Review 2 follows the merge: while it is not there it holds neither Ready nor the merge, one with defects holds
+    both (`review2_holds`, `agent_hub.automerge.selfmerge`); its run and the fix of its findings are ordered."""
     send_back: bool | None = True
     """Whether a pull request out of draft goes back to it for what `holds` names (`facts.send_back`): only True plans
     or writes a `draft_hold`; False makes a recorded one `stale`, None - the facts do not say who took the pull request
@@ -229,6 +229,12 @@ class Assessment:
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
+
+    @property
+    def review2_holds(self) -> bool:
+        """Review 2 keeps the head from Ready and the merge: every one that is not clean, but where it follows the merge
+        (`review2_after`) only one with defects (owner decision of 2026-12-27, ADR-1153)."""
+        return self.review2 == "defects" or (self.review2 != "clean" and not self.review2_after)
 
 
 @dataclass(frozen=True)
@@ -347,7 +353,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
         (view.conflict, "conflict"),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
-        (assessment.review2 != "clean" and not assessment.review2_after, f"review2_{assessment.review2}"),
+        (assessment.review2_holds, f"review2_{assessment.review2}"),
         (assessment.waits is not None, str(assessment.waits)),
         # the hub neither readies nor merges the pull request of no admin by itself; a release says its own reason
         (step.kind != "release" and assessment.explanation == NOT_ADMIN, NOT_ADMIN),
@@ -483,7 +489,7 @@ def _transitions(
         return
     if step.kind == "ordinary":
         _reviews_and_ci(view, assessment, done, now, want)
-    if assessment.review1 != "clean" or (assessment.review2 != "clean" and not assessment.review2_after):
+    if assessment.review1 != "clean" or assessment.review2_holds:
         return
     if assessment.light not in {"passed", "not_required"}:
         return

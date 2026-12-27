@@ -382,10 +382,10 @@ While it is off, the rules above hold as written.
   "Draft" alone holds nothing: once Review 1 and Review 2 are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
   Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).
   A new commit starts the conditions anew, since both reviews name exactly one head.
-- **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-24).
-  Review 1 without a merge blocker and green checks at the head are enough; neither a missing Review 2 nor one with a merge blocker holds the merge.
+- **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendments of 2026-12-24 and 2026-12-27).
+  Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge.
   The hub takes the draft out of draft once its checks passed.
-  Review 2 stays mandatory for the same head, and its findings are repaired in one follow-up pull request.
+  Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).
   A pull request that must stay open although it is finished, for example one that switches a feature on at a chosen time, is set to `off`, not kept as a draft; a session may set `off` too, and only a person takes it back.
 - **A label or an earlier pull request holds Ready and the merge** ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25), whichever way the hub was asked.

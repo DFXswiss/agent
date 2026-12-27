@@ -26,7 +26,7 @@ from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.subagents.guest_features import RUN_LIFETIME
-from agent_runner.workvm import lifetime, work_cap
+from agent_runner.workvm import jobmemory, lifetime, work_cap
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.lifetime import Lifetime, Policy, PolicyMissing, bounded, lifetime_for
 from agent_runner.workvm.manager import WorkVms
@@ -40,6 +40,18 @@ from .kit import START, VM_ID, World, session
 
 OP = "0193000a-0000-7000-8000-0000000000e1"
 ACTOR = "0193000a-0000-7000-8000-0000000000e3"
+
+
+TIMELINE = {
+    "interval_ms": 5000,
+    "step_ms": 5000,
+    "started_at": 1,
+    "ended_at": 2,
+    "peak_bytes": 1,
+    "oom_kills": 0,
+    "samples": [[0, 1, 1, 0, 0, 0]],
+}
+"""The answer `workvm-job memory` gives for a short job."""
 
 
 class Host:
@@ -627,15 +639,7 @@ def test_a_log_that_cannot_be_delivered_never_holds_the_vm(world: World) -> None
     """The memory timeline's report hangs: finalization ends after the hub's `finalize_seconds`, the tail comes from
     the host's mirror, and the VM goes."""
     world.scripts["pytest -q"] = (b"collected 1 item\n1 passed\n", "exited", 0)
-    world.timelines["*"] = {
-        "interval_ms": 5000,
-        "step_ms": 5000,
-        "started_at": 1,
-        "ended_at": 2,
-        "peak_bytes": 1,
-        "oom_kills": 0,
-        "samples": [[0, 1, 1, 0, 0, 0]],
-    }
+    world.timelines["*"] = TIMELINE
     host = Host(world)
     deleted = deletions(world, host)
 
@@ -959,15 +963,7 @@ def test_a_ci_check_whose_timeline_never_arrives_keeps_only_the_size_of_its_outp
     """The memory timeline's report hangs: finalization ends after `finalize_seconds`, the check keeps the size of its
     output kept nowhere, and its VM goes."""
     world.scripts["pytest -q"] = (b"1 passed\n", "exited", 0)
-    world.timelines["*"] = {
-        "interval_ms": 5000,
-        "step_ms": 5000,
-        "started_at": 1,
-        "ended_at": 2,
-        "peak_bytes": 1,
-        "oom_kills": 0,
-        "samples": [[0, 1, 1, 0, 0, 0]],
-    }
+    world.timelines["*"] = TIMELINE
 
     def hanging_report(vms: WorkVms, host: Host) -> None:
         async def report(_item: dict[str, Any]) -> None:
@@ -983,6 +979,82 @@ def test_a_ci_check_whose_timeline_never_arrives_keeps_only_the_size_of_its_outp
     (at,) = deleted
     assert at <= HUB.finalize + 10
     assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def slow_disk(vms: WorkVms, host: Host, waits: list[float], *, ends: bool) -> None:
+    """A guest that never answers for its disk record: with `ends` the call ends after the time it was given (`waits`),
+    else it hangs on while the host's time goes on in small steps, so the bound's look at the clock comes on time."""
+    vms.deps.reports_job_disk = lambda: True
+    original = vms.deps.shell_for
+
+    def shell_for(vm: Any) -> Any:
+        call = original(vm)
+
+        async def slow(argv: Any, **kwargs: Any) -> ShellResult:
+            if len(argv) > 3 and argv[3] == "disk":
+                waits.append(kwargs["timeout"])
+                while not ends:
+                    await host.sleep(0.1)
+                await host.sleep(kwargs["timeout"])
+                raise TimeoutError
+            return await call(argv, **kwargs)
+
+        return slow
+
+    vms.deps.shell_for = shell_for
+
+
+@pytest.mark.parametrize("ends", [True, False], ids=["times-out", "hangs"])
+@pytest.mark.parametrize("ci", [False, True], ids=["test-run", "ci-check"])
+def test_a_disk_record_that_never_arrives_costs_neither_the_result_nor_the_vm_its_end(
+    world: World, tmp_path: Path, ci: bool, ends: bool
+) -> None:
+    """The disk record is waited for only within the finalization of the lifetime (JOB-DISK): when its call ends the
+    timeline arrives without it, and a call that hangs is cut there; the VM goes on time and the result stays."""
+    policy = Policy(limit=180, finalize=8, teardown=60)
+    world.scripts["pytest -q"] = (b"1 passed\n", "exited", 0)
+    world.timelines["*"] = TIMELINE
+    world.reported = []
+    waits: list[float] = []
+    if ci:
+        result, deleted = run_check(
+            world, tmp_path, policy, prepare=lambda vms, host: slow_disk(vms, host, waits, ends=ends)
+        )
+    else:
+        host = Host(world)
+        deleted = deletions(world, host)
+
+        async def body(vms: WorkVms) -> dict[str, Any]:
+            slow_disk(vms, host, waits, ends=ends)
+            return await bound(vms, host, policy).execute(ctx({"kind": "unit", "command": "pytest -q"}))
+
+        result = world.run(body)
+    assert (result["state"], result["exit_code"]) == ("passed", 0)
+    (wait,) = waits
+    assert 0 < wait <= policy.finalize - jobmemory.DISK_MARGIN
+    assert ["disk" in item for item in world.reported] == ([False] if ends else [])
+    assert any("finalize_cut" in line for line in world.logs) is not ends
+    (at,) = deleted
+    assert at <= policy.finalize + 10
+    assert [row["state"] for row in vm_rows(world)] == ["deleted"]
+
+
+def test_a_timeline_handed_over_beside_the_result_files_is_not_logged_as_cut(world: World) -> None:
+    """The result files used up the finalization, but the timeline ended before: nothing of it was cut."""
+    host = Host(world)
+    host.now = 100.0
+
+    async def body(vms: WorkVms) -> None:
+        async def handed_over() -> bool:
+            return True
+
+        step = asyncio.create_task(handed_over())
+        await step
+        run: Any = SimpleNamespace(run_id="tr-0123456789ab")
+        await bound(vms, host, SHORT)._handed_over(run, [step], 100.0)
+
+    world.run(body)
+    assert [line for line in world.logs if "finalize_cut" in line] == []
 
 
 def test_a_ci_check_whose_deletion_fails_is_reported_and_swept(world: World, tmp_path: Path) -> None:
