@@ -873,7 +873,7 @@ POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.11
 
 POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.270Z,
 
-GET /v1/orgs/{org}/deploy-attention,2.2,2026-12-26T10:53:26.534Z,
+GET /v1/orgs/{org}/deploy-attention,6.3,2026-12-27T11:17:33.875Z,
 
 GET /v1/orgs/{org}/devices,10.3,2026-12-27T07:07:30.162Z,
 
@@ -887,7 +887,7 @@ GET /v1/orgs/{org}/github/{owner},17.2,2026-12-26T14:14:03.623Z,
 
 GET /v1/orgs/{org}/github/{owner}/entries,22.9,2026-12-26T14:14:15.407Z,
 
-GET /v1/orgs/{org}/invites,2.2,2026-12-27T09:13:04.186Z,
+GET /v1/orgs/{org}/invites,1.6,2026-12-27T11:16:30.524Z,
 
 POST /v1/orgs/{org}/invites,5.3,2026-12-26T17:04:29.428Z,
 
@@ -941,7 +941,7 @@ GET /v1/orgs/{org}/merge-rules,5.0,2026-12-27T05:37:33.114Z,
 
 PUT /v1/orgs/{org}/merge-rules,4.5,2026-12-27T05:37:47.738Z,
 
-GET /v1/orgs/{org}/milestones,4.0,2026-12-27T07:55:17.662Z,
+GET /v1/orgs/{org}/milestones,3.1,2026-12-27T11:16:38.578Z,
 
 POST /v1/orgs/{org}/milestones,7.2,2026-12-26T09:30:42.315Z,
 
@@ -1087,7 +1087,7 @@ GET /v1/orgs/{org}/task-handling,1.8,2026-12-26T11:11:07.391Z,
 
 PUT /v1/orgs/{org}/task-handling,2.6,2026-12-26T09:30:18.412Z,
 
-GET /v1/orgs/{org}/tasks,0,0,2027-01-03T00:00:00Z
+GET /v1/orgs/{org}/tasks,11.0,2026-12-27T11:18:37.834Z,
 
 GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
@@ -1199,7 +1199,7 @@ POST /v1/platform/image-builds,3.6,2026-12-26T10:19:57.526Z,
 
 GET /v1/platform/images,2.6,2026-12-26T10:19:57.986Z,
 
-GET /v1/platform/invites,1.6,2026-12-27T09:13:28.440Z,
+GET /v1/platform/invites,1.1,2026-12-27T11:16:55.777Z,
 
 POST /v1/platform/invites,2.7,2026-12-26T11:11:08.688Z,
 
@@ -1481,7 +1481,7 @@ POST /v1/workgroups/{wg}/pr-involvement,2.8,2026-12-26T09:25:31.917Z,
 
 GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag},4.9,2026-12-26T11:09:05.775Z,
 
-GET /v1/workgroups/{wg}/pr-links,18.5,2026-12-25T00:37:35.105Z,
+GET /v1/workgroups/{wg}/pr-links,10.5,2026-12-27T11:17:13.445Z,
 
 POST /v1/workgroups/{wg}/pr-links,5.7,2026-12-26T11:09:45.932Z,
 
@@ -1505,7 +1505,7 @@ POST /v1/workgroups/{wg}/release-approvals,24.6,2026-12-26T18:10:12.239Z,
 
 GET /v1/workgroups/{wg}/release-overview,2.8,2026-12-26T11:11:13.075Z,
 
-GET /v1/workgroups/{wg}/tasks,15.9,2026-12-26T11:10:21.779Z,
+GET /v1/workgroups/{wg}/tasks,11.2,2026-12-27T11:19:19.184Z,
 
 POST /v1/workgroups/{wg}/vms/{vm}/switch,4.0,2026-12-26T10:21:09.156Z,
 

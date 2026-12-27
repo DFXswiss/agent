@@ -25,11 +25,11 @@ hub/agents,2026-12-27T09:50:28Z,165.979,4,pass,
 
 hub/analysis and attachments,2026-12-27T05:56:11Z,248.723,2,fail,2027-01-10T00:00:00Z
 
-hub/attention,2026-12-27T07:48:11Z,179.541,4,pass,
+hub/attention,2026-12-27T11:34:21Z,221.931,2,pass,
 
-hub/audit,2026-12-27T08:58:47Z,172.783,4,pass,
+hub/audit,2026-12-27T11:12:55Z,158.275,2,pass,
 
-hub/auth,2026-12-27T08:45:11Z,146.198,8,pass,
+hub/auth,2026-12-27T11:37:05Z,184.608,2,pass,
 
 hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-27T09:12:04Z,304.805,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-27T08:42:18Z,60.262,4,pass,
+hub/backup,2026-12-27T11:39:05Z,74.931,2,pass,
 
 hub/backup: restore,2026-12-27T05:32:07Z,712.429,2,fail,2027-01-10T00:00:00Z
 
@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
 hub/basics,2026-12-27T08:10:11Z,369.134,4,fail,2027-01-10T00:00:00Z
 
-hub/billing and costs,2026-12-27T07:29:39Z,378.993,4,fail,2027-01-09T00:00:00Z
+hub/billing and costs,2026-12-27T11:00:08Z,487.441,2,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 
@@ -69,7 +69,7 @@ hub/central,2026-12-27T07:30:45Z,230.585,4,fail,2027-01-10T00:00:00Z
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
-hub/community and invites,2026-12-27T09:00:59Z,85.984,4,pass,
+hub/community and invites,2026-12-27T11:39:56Z,84.425,2,pass,
 
 hub/contexts,2026-12-27T06:26:56Z,191.115,2,pass,
 
@@ -97,9 +97,9 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T08:46:56Z,123.327,8,pass,
+hub/crypto and db,2026-12-27T10:36:39Z,174.876,2,pass,
 
-hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
+hub/dates and events,2026-12-27T11:40:53Z,262.403,2,pass,
 
 hub/deploy and release,2026-12-27T05:58:31Z,1266.051,4,fail,2026-12-30T00:00:00Z
 
@@ -219,11 +219,11 @@ hub/subscriptions,2026-12-27T09:10:08Z,334.954,4,fail,2027-01-10T00:00:00Z
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
-hub/tasks,2026-12-27T07:37:56Z,264.408,4,fail,
+hub/tasks,2026-12-27T11:05:42Z,371.036,2,fail,
 
 hub/tasks: creation and prompts,2026-12-27T07:40:35Z,166.743,4,pass,
 
-hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass,
+hub/tasks: query,2026-12-27T11:10:07Z,157.204,2,fail,
 
 hub/telegram and telemetry,2026-12-27T07:57:34Z,123.854,4,pass,
 
@@ -411,7 +411,7 @@ tool/tasks,2026-12-26T18:26:34Z,102.667,4,pass,
 
 tool/telegram and vault,2026-12-27T05:37:34Z,130.469,4,pass,
 
-tool/work management,2026-12-27T03:59:38Z,169.372,2,pass,
+tool/work management,2026-12-27T11:14:55Z,131.767,2,pass,
 
 web build and scripts,2026-12-27T04:26:49Z,11.236,4,pass,
 

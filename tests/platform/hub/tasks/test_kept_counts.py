@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from types import SimpleNamespace
@@ -33,7 +34,7 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks import kept_previous as previous
 from tests.platform.hub.tasks import query_cost_scene as large
-from tests.platform.hub.tasks.support import Desk, run_until_settled, settle_counts
+from tests.platform.hub.tasks.support import SETTLE_SECONDS, Desk, run_until_settled, settle_counts
 
 TASKS = large.LINKS + 1
 """The fewest tasks of the seeded scene: its hub task links to the next `LINKS` tasks."""
@@ -516,7 +517,11 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
 ) -> None:
     """Review 2 of #2239, finding 2: the tasks marked during a backfill are folded at its end in steps of at most
     `FOLD_BATCH`, also when far more were marked, and while writes go on between the steps; the workgroup becomes
-    `ready` only with a step that folded every mark it saw, and is exact once the job settled."""
+    `ready` only with a step that folded every mark it saw, and is exact once the job settled.
+
+    A round begins at the oldest transaction that runs on the whole server, also in the database of another test
+    process: while one stays open every round takes the same marks again. So a step counts only when the oldest
+    transaction moved on, as it does with each step's own transaction, else it is waited for up to `SETTLE_SECONDS`."""
     monkeypatch.setattr(kept, "BUILD_STEP", 50)
     monkeypatch.setattr(kept, "FOLD_BATCH", 7)
     sizes: list[int] = []
@@ -546,12 +551,21 @@ def test_the_catch_up_of_a_backfill_folds_in_bounded_steps(
         scene.wg,
     )[0][0]
     assert marked > 10 * kept.FOLD_BATCH
-    steps = 0
+    oldest = scene.rows(kept.XMIN_SQL)[0][0]
+    end = time.monotonic() + SETTLE_SECONDS
+    steps = counted = 0
     while scene.rows(built, scene.wg)[0][0] == "building":
         with transaction(context.pool) as connection:
             assert kept.build_step(connection, context.clock())
         steps += 1
-        assert steps < 1000
+        held, oldest = oldest, scene.rows(kept.XMIN_SQL)[0][0]
+        if oldest > held:
+            counted += 1
+            assert counted < 1000
+            end = time.monotonic() + SETTLE_SECONDS
+        else:
+            assert time.monotonic() < end, f"the transaction {held} did not end in {SETTLE_SECONDS} s"
+            time.sleep(0.05)
         if steps % 3 == 0:  # writes between the steps of the catch-up
             scene.execute(statements[(steps // 3) % len(statements)])
     assert sizes

@@ -21,7 +21,8 @@ FIRST_NUMBER = 1000
 """The seeded tasks have the numbers after this one; the first of them is the task with the links."""
 OTHER = "other_reason"
 SITUATION_ROWS = [(category, OTHER if reasons is None else reasons[0]) for category, reasons in SITUATIONS.values()]
-"""One attention record per situation: its category and one of its reasons."""
+"""One attention record per situation: its category and one of its reasons. Five tasks in a row share a situation: every
+fifth task is closed, so by the number alone a list of ten situations would leave two without an open task."""
 
 
 def task_id(index: int) -> str:
@@ -78,8 +79,8 @@ def seed(desk: Desk, source: str, tasks: int = TASKS) -> Large:
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
         " subagents_total, subagents_active, updated_at)"
         " SELECT t.id, t.org_id, t.wg_id, t.owner_id,"
-        " CASE WHEN t.state = 'closed' THEN %s ELSE (%s::text[])[1 + t.number %% %s] END,"
-        " CASE WHEN t.state = 'closed' THEN %s ELSE (%s::text[])[1 + t.number %% %s] END,"
+        " CASE WHEN t.state = 'closed' THEN %s ELSE (%s::text[])[1 + (t.number / 5) %% %s] END,"
+        " CASE WHEN t.state = 'closed' THEN %s ELSE (%s::text[])[1 + (t.number / 5) %% %s] END,"
         " t.created_at, 1, 0, 0, t.created_at FROM hub.task t WHERE t.number > %s AND t.number %% 11 <> 0"
         " ON CONFLICT (task_id) DO NOTHING",
         DONE,

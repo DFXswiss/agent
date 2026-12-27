@@ -317,7 +317,11 @@ def test_every_filter_keeps_the_tasks_of_the_workgroup_s_list_and_of_the_counter
     assert sizes >= {0, 1, 2, 4}
     # "Finished today" of the reader's day
     assert _listed(desk, reader, done_today="UTC") == ([found["done"]], 1)
-    desk.hub.clock.advance(2 * 86400)
+    # two days later, told by the record: a clock moved on by two days ends the reader's session as well
+    desk.execute(
+        "UPDATE hub.task_attention SET since = since - interval '2 days' WHERE task_id = %s",
+        found["done"],
+    )
     assert _listed(desk, reader, done_today="UTC") == ([], 0)
     assert _listed(desk, reader, work_state="done") == ([found["done"]], 1)
 

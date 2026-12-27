@@ -9,8 +9,9 @@ which a generic plan cannot match to a partial index, and no index held `task.cl
 action - the common case - read its whole history.
 
 The scene: one task with `HISTORY` audit rows of other actions, a second task of the same size whose only model switch
-and closing are its oldest rows (the rare event at the far end of the walk), and a third without any history. The test
-runs each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with
+and closing are its oldest rows (the rare event at the far end of the walk), and a third without any history. Beside
+them sessions with a history of their own: without a row of a session its two indexes are empty and cost the same. The
+test runs each statement `EXECUTIONS` times on one connection with the hub's defaults and as often with
 `plan_cache_mode = force_generic_plan`; every execution is timed from the call to the last row and must stay below
 `BOUND_MS` - no average, percentile or repetition excuses one. The generic plans must read `audit_task_rare`."""
 
@@ -53,6 +54,19 @@ SELECT s.base + row_number() OVER (), date_trunc('milliseconds', now() - make_in
 FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1, %(n)s) k
 """
 """`n` audit rows of one task, oldest first; with `rare` its two oldest rows are a model switch and a closing."""
+SESSIONS, SESSION_ROWS = 20, 50
+_SEED_SESSIONS = """
+INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, session_id, target_kind, target_id, detail,
+  prev_hash, hash)
+SELECT b.base + row_number() OVER (), date_trunc('milliseconds', now()), 'hub',
+  CASE WHEN k = 1 THEN 'session.control' ELSE 'session.transition' END, 'ok', %(org)s::uuid, s.id, 'session',
+  s.id::text,
+  CASE WHEN k = 1 THEN '{"action": "interrupt"}'::jsonb ELSE '{}'::jsonb END,
+  md5(s.id || 'p' || k) || md5(s.id || 'q' || k), md5(s.id || 'h' || k) || md5(s.id || 'j' || k)
+FROM (SELECT max(seq) AS base FROM hub.audit) b, (SELECT unnest(%(sessions)s::uuid[]) AS id) s,
+  generate_series(1, %(rows)s) k
+"""
+"""`SESSION_ROWS` audit rows of each of `SESSIONS` sessions, one of them a person's control of it."""
 
 
 def _seed(database: HubDatabase) -> tuple[str, str, str]:
@@ -62,6 +76,8 @@ def _seed(database: HubDatabase) -> tuple[str, str, str]:
     with database.admin() as admin:
         admin.execute(_SEED, {"org": org, "task": missing, "n": HISTORY, "rare": False})
         admin.execute(_SEED, {"org": org, "task": rare, "n": HISTORY, "rare": True})
+        sessions = [uuid7() for _ in range(SESSIONS)]
+        admin.execute(_SEED_SESSIONS, {"org": org, "sessions": sessions, "rows": SESSION_ROWS})
     quiet(database, "hub.audit")
     return missing, rare, empty
 
