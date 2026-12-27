@@ -340,7 +340,12 @@ def _long(part: str, end: str = "x", start: str = "", size: int = ADVERSARIAL) -
             lambda: list(text_rules._reported(_long("review 1 (", end=")", size=2 * ADVERSARIAL))),
         ),
         ("reported_aside_chain", lambda: list(text_rules._reported(_long("review 1 (x), ")))),
-        ("reports_review_asides", lambda: text_rules.reports_review(_long("review 1 ("))),
+        ("target_open", lambda: text_rules._TARGET.sub(r"\1", _long("[]("))),
+        ("target_nested", lambda: text_rules._TARGET.sub(r"\1", _long("()", start="[]("))),
+        ("target_text", lambda: text_rules._TARGET.sub(r"\1", _long("["))),
+        ("markers", lambda: text_rules._MARKERS.sub("", _long("- "))),
+        ("markers_spaces", lambda: text_rules._MARKERS.sub("", _long(" ", start="-"))),
+        ("reports_review_asides",lambda: text_rules.reports_review(_long("review 1 ("))),
     ],
 )
 def test_an_adversarial_text_is_decided_fast(name: str, work: Callable[[], object]) -> None:
