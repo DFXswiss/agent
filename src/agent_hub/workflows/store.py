@@ -403,20 +403,25 @@ def final_status(connection: Connection, org: UUID, topic: UUID | None, status: 
 
 
 def final_statuses(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> dict[UUID, UUID | None]:
-    """`final_status` of each of `statuses` for `topic` of `org`, in one statement: the same answer per status."""
+    """`final_status` of each of `statuses` for `topic` of `org`, in one statement: the same answer per status. The
+    topic's `mapping` comes with the first row alone: it names every status of the topic's changes so far, and with
+    each row the answer grew with the square of them (over 100 ms after 15 to 20 changes, inventory V-PR2190-b)."""
     if not statuses:
         return {}
     found = connection.execute(
-        "SELECT s.id, s.workflow_id, s.archived_at, s.move_to, w.workflow_id, w.mapping FROM hub.workflow_status s"
+        "SELECT s.id, s.workflow_id, s.archived_at, s.move_to, w.workflow_id,"
+        " CASE WHEN row_number() OVER () = 1 THEN w.mapping END FROM hub.workflow_status s"
         " LEFT JOIN hub.topic_workflow w ON w.org_id = %s AND w.topic_id = %s WHERE s.id = ANY(%s::uuid[])",
         (org, topic, sorted(set(statuses))),
     ).fetchall()
+    # the topic has one row at most, so the mapping of the row that carries it is that of all
+    mapping: dict[str, str | None] = next((row[5] for row in found if row[5] is not None), {})
     answer: dict[UUID, UUID | None] = dict.fromkeys(statuses)
-    for status, workflow, archived_at, move_to, used, mapping in found:
+    for status, workflow, archived_at, move_to, used, _mapping in found:
         if workflow == used:
             answer[status] = status if archived_at is None else cast(UUID | None, move_to)
         else:
-            wanted = (mapping or {}).get(str(status))
+            wanted = mapping.get(str(status))
             answer[status] = None if wanted is None else UUID(wanted)
     return answer
 

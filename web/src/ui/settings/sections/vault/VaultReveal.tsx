@@ -5,6 +5,7 @@
 // only the user can open (ADR-904 decision 2); an item of a workgroup or an organization is never shown.
 import { useState } from 'react';
 import { revealField, type VaultEntry } from '../../../../core/vault/items';
+import { Info, InfoField } from '../../../calm/Info';
 import { useReveal } from '../../../hooks/useReveal';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
@@ -22,25 +23,32 @@ export function VaultReveal({ item, onClose }: { readonly item: VaultEntry; read
   const show = () => reveal(() => revealField(app.tasks, item.meta.id, field));
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4" data-testid="vault.reveal">
-      <p className="text-sm text-gray-700">{t('vault-view.reveal.intro')}</p>
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.reveal.field')}</span>
-        <select
-          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
-          value={field}
-          onChange={(event) => {
-            hide();
-            setField(event.target.value);
-          }}
-          data-testid="vault.reveal.field"
-        >
-          {item.fields.map((name) => (
-            <option key={name} value={name}>
-              {t(`vault-view.field.${name}`)}
-            </option>
-          ))}
-        </select>
-      </label>
+      <InfoField
+        info={
+          <Info topic={t('vault-view.reveal.field')} testId="vault.reveal.info">
+            {t('vault-view.reveal.intro')}
+          </Info>
+        }
+      >
+        <label className="flex flex-col gap-1">
+          <span>{t('vault-view.reveal.field')}</span>
+          <select
+            className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
+            value={field}
+            onChange={(event) => {
+              hide();
+              setField(event.target.value);
+            }}
+            data-testid="vault.reveal.field"
+          >
+            {item.fields.map((name) => (
+              <option key={name} value={name}>
+                {t(`vault-view.field.${name}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </InfoField>
       {value !== null && (
         <pre
           className="whitespace-pre-wrap break-all rounded bg-gray-100 p-2 font-mono text-sm"

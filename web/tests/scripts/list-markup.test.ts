@@ -466,10 +466,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
   },
   'src/ui/charts/Sparkline.tsx': {
-    count: 3,
+    count: 4,
     reason:
       'the series of one chart (a closed list: the metrics of a chart or the providers of the platform), as lines or ' +
-      'as one path of bars each (SUB-HOURS), and the dots of its preview (at most one per series, ADR-091 section 3d)',
+      'as one path of bars each (SUB-HOURS), the dots of its preview (at most one per series, ADR-091 section 3d) and ' +
+      'the names of the series below the drawing over the full width (ADR-1189 section 11)',
   },
   'src/ui/task-tabs/terminal/ClaudeInput.tsx': {
     count: 1,
@@ -671,7 +672,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
-    reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',
+    reason: 'the counter buttons: the ten situations, three statuses and four urgencies (fixed sets)',
   },
   'src/ui/screens/tasks/TaskTable.tsx': {
     count: 5,
@@ -780,6 +781,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/release/ReleaseReviews.tsx': {
+    count: 1,
+    reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',
   },
   'src/ui/release/RolloutSteps.tsx': {
     count: 1,

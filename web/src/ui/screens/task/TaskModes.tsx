@@ -2,7 +2,8 @@
 // on as quiet rows (no chips) – the title in the user's language,
 // the tooltip says who chose it (the member's name where known) and how ("in the web", "with the agent tool", "from the
 // instruction", "passed on from task #n") – each with "Switch off" for writers (no confirmation: every mode fails safe
-// when it stops). Writers may switch on a further mode of the catalogue; a mode that needs another that is off offers
+// when it stops). Writers may switch on a further mode of the catalogue (what each does stands behind the i symbol
+// beside the choice, one paragraph per mode); a mode that needs another that is off offers
 // to switch on both in one step (E-05), and a `409 mode_needs` names the needed modes; a `403` says the right is
 // missing. The chat renders no audit lines, so the newest choice is the notice line below the chips, read from the task
 // row ("A38 switched on by <name> – from the instruction"); the row follows the live `task` frame. Nothing is shown
@@ -23,6 +24,7 @@ import { HubError } from '../../../core/net/signedFetch';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
 import { isReviewRunning, sendErrorCode } from '../../../core/tasks/send';
+import { Info, InfoField } from '../../calm/Info';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useModeCatalogue } from '../../modes/catalogue';
@@ -148,24 +150,32 @@ export function TaskModes({
       )}
       {offered.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            className="min-h-11 min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
-            aria-label={t('modes.on.label')}
-            value={choice}
-            disabled={busy}
-            onChange={(event) => {
-              setFailed(null);
-              setChoice(event.target.value);
-            }}
-            data-testid="task.modes.select"
+          <InfoField
+            info={
+              <Info topic={t('modes.on.label')} testId="task.modes.info">
+                {offered.map((entry) => `${entry.title[locale]}: ${entry.summary[locale]}`)}
+              </Info>
+            }
           >
-            <option value="">{t('modes.on.choose')}</option>
-            {offered.map((entry) => (
-              <option key={entry.name} value={entry.name} title={entry.summary[locale]}>
-                {entry.title[locale]}
-              </option>
-            ))}
-          </select>
+            <select
+              className="min-h-11 max-w-full min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm text-gray-900"
+              aria-label={t('modes.on.label')}
+              value={choice}
+              disabled={busy}
+              onChange={(event) => {
+                setFailed(null);
+                setChoice(event.target.value);
+              }}
+              data-testid="task.modes.select"
+            >
+              <option value="">{t('modes.on.choose')}</option>
+              {offered.map((entry) => (
+                <option key={entry.name} value={entry.name}>
+                  {entry.title[locale]}
+                </option>
+              ))}
+            </select>
+          </InfoField>
           {choice !== '' && missing.length === 0 && (
             <button
               type="button"

@@ -110,8 +110,9 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/open-counts": "capped:50",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
-    # ADR-1516 section 10: a page of every open pull request of the setting's repositories (`every.OPEN_ALL_MAX`)
-    "/v1/orgs/{org}/pulls/open-all": "capped:50",
+    # ADR-1516 section 10: a page of every open pull request of the setting's repositories, `after` and `limit` (at most
+    # `every.OPEN_ALL_MAX`, 50)
+    "/v1/orgs/{org}/pulls/open-all": "paged",
     # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
     "/v1/orgs/{org}/pulls/open-history": "capped:1440",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
@@ -227,6 +228,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
     "/v1/me/step-confirmations": "capped:50",
+    # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
+    "/v1/me/orchestration": "capped:500",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     # ADR-1027: one record per model credential kind (closed list) and every valid central executor
@@ -367,6 +370,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/topics/{topic}/workflow/move": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
+    # #2892, agent_hub.sessions.of_task: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/sessions": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/worklogs": "paged",
     # ADR-906 section 8 (WM-14), agent_hub.automation: the catalog's fixed lists (`catalog.described`: the triggers,

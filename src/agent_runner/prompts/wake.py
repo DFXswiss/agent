@@ -12,8 +12,15 @@
   follows it (a monitor run brings none, a wake brings a prompt of the platform), so the journal makes the session
   `idle` once its resumed agent is ready (`records.WAKE_REASONS`, `sessions.journal`) - before, it stayed `resuming`
   until the hub's watchdog failed it `stalled` (ADR-1495 section 7). It resumes through `Resumer.wake`: a resume that
-  must be tried again (`retry`) before its request went to a guest (`unsent`) puts the session back to `suspended`,
-  where the next round of its caller resumes it again, instead of leaving it `resuming` until the watchdog.
+  must be tried again (`retry`) before any request went to a guest puts the session back to `suspended`
+  (`Resumer.wake`), where the next round of its caller resumes it again, instead of leaving it `resuming` until the
+  watchdog.
+- `wake_aside(deliverer, session)`: the same resume of a `suspended` session for a notice whose caller does not hold the
+  session's lock, so an instruction never waits for the VM's start (`github.watch`, `contexts.obligations`); True when
+  it resumed. The notice itself is handed in a later round, once the session is `idle`: the callers hand nothing to a
+  `resuming` session. Before, these callers resumed without a reason, so the session never left `resuming`: no prompt
+  followed, no later round took it, and the hub's watchdog failed it `stalled` after 20 minutes (2026-12-26,
+  ADR-1495 section 7, addendum).
 - `running_vm(deliverer, session_id)`: the running VM of the session without a resume, for a prompt that answers one
   turn end and must never wake a paused session (the hub's continuation of an early stop, #2194).
 """
@@ -26,6 +33,7 @@ from agent_runner.prompts import queue
 from agent_runner.prompts.deliver import HOLD_S
 from agent_runner.prompts.resume import RESUMED, vm_running
 from agent_runner.sessions import records
+from agent_runner.sessions.records import LocalSession
 
 
 async def instruction_waits(deliverer: Any, session_id: str, *, handed: bool = False) -> bool:
@@ -70,3 +78,10 @@ async def wake_vm(deliverer: Any, session_id: str) -> Any:
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)
     return None if current is None else await vm_running(env, current)
+
+
+async def wake_aside(deliverer: Any, session: LocalSession) -> bool:
+    """Resume the `suspended` session for a notice of the platform without its lock (module docstring); True when it
+    resumed or came back meanwhile. Another caller may resume it at the same moment: `Resumer.resume` runs one attempt
+    at a time, and a failed one never undoes another one's success."""
+    return bool(await deliverer.resumer.wake(session, reason=records.PLATFORM_WAKE) == RESUMED)

@@ -40,8 +40,8 @@
 -- past 2^63. The built-in `sum(bigint)` builds a `numeric` per group and column, 34 instead of 9 ms for 18,400 tasks.
 --
 -- A restore (`agent_hub.restoring`) writes no difference: it may write the hour rows before the market prices, so it
--- marks the organization `building` and the job sums its rows. All eight tables are derived (`agent_hub.storage.history`
--- class 3c) and not exported.
+-- marks the organization `building` and the job sums its rows. All eight tables are derived
+-- (`agent_hub.storage.history` class 3c) and not exported.
 --
 -- Rollout. Additive only: eight new tables, an aggregate and three triggers; no row of `hub.cost_hour` changes. The
 -- migration sums nothing, it only enters the organizations that have hour rows (one probe of `cost_hour_org_hour`
@@ -194,16 +194,16 @@ BEGIN
 END
 $$;
 REVOKE ALL ON FUNCTION hub.cost_day_delta() FROM PUBLIC;
-CREATE TRIGGER cost_day_delta AFTER INSERT ON hub.cost_hour
+CREATE TRIGGER cost_hour_day_delta AFTER INSERT ON hub.cost_hour
   REFERENCING NEW TABLE AS after_rows FOR EACH STATEMENT EXECUTE FUNCTION hub.cost_day_delta();
-CREATE TRIGGER cost_day_delta_change AFTER UPDATE ON hub.cost_hour
+CREATE TRIGGER cost_hour_day_delta_change AFTER UPDATE ON hub.cost_hour
   REFERENCING OLD TABLE AS before_rows NEW TABLE AS after_rows FOR EACH STATEMENT
   EXECUTE FUNCTION hub.cost_day_delta();
-CREATE TRIGGER cost_day_delta_delete AFTER DELETE ON hub.cost_hour
+CREATE TRIGGER cost_hour_day_delta_delete AFTER DELETE ON hub.cost_hour
   REFERENCING OLD TABLE AS before_rows FOR EACH STATEMENT EXECUTE FUNCTION hub.cost_day_delta();
-ALTER TABLE hub.cost_hour ENABLE ALWAYS TRIGGER cost_day_delta;
-ALTER TABLE hub.cost_hour ENABLE ALWAYS TRIGGER cost_day_delta_change;
-ALTER TABLE hub.cost_hour ENABLE ALWAYS TRIGGER cost_day_delta_delete;
+ALTER TABLE hub.cost_hour ENABLE ALWAYS TRIGGER cost_hour_day_delta;
+ALTER TABLE hub.cost_hour ENABLE ALWAYS TRIGGER cost_hour_day_delta_change;
+ALTER TABLE hub.cost_hour ENABLE ALWAYS TRIGGER cost_hour_day_delta_delete;
 
 INSERT INTO hub.cost_day_org (org_id, state)
   SELECT o.id, 'building' FROM hub.org o WHERE EXISTS (SELECT 1 FROM hub.cost_hour c WHERE c.org_id = o.id);

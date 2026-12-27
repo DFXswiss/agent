@@ -873,7 +873,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `task overview --org --state --mine --search` (the three modes are web presentations of the same rows; the option "mine" is the web's "My tasks", in both the hub's filter of the task list and its counters)
   - State: done
 - Action: tasks-dashboard
-  - Screen: screens/tasks (the task dashboard over every organization and workgroup: one List | Table | Board switch, counters of the hub's nine situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency;
+  - Screen: screens/tasks (the task dashboard over every organization and workgroup: one List | Table | Board switch, counters of the hub's ten situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency;
     filters by organization, workgroup, state, overview, status, urgency, person, topic, GitHub organisation, repository, "My tasks" (the filter "Whose tasks: My tasks" of the filter bar of the full list, `?mine=1`: the tasks the reader created or is assigned to, listed and counted by the hub with `mine=1`; its counters per status are the status counters inside "More filters") and title; order;
     ADR-108, ADR-796)
   - Command: `task overview [--org|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org|--wg` with the same filters
@@ -1201,6 +1201,18 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
   - Command: (none: only the person makes a session the main orchestrator, the hub refuses an agent, ADR-082 §6.4)
   - State: n/a
+- Action: orchestrators-claim
+  - Screen: – (agent only: which orchestrator of the user runs the passes, ADR-2807)
+  - Command: `mission claim take|renew|handover|release|show`
+  - State: done
+- Action: orchestrators-lead
+  - Screen: – (agent only: which orchestrator of the user leads a task or a pull request, ADR-2807)
+  - Command: `mission lead set|handover|end|list`
+  - State: done
+- Action: orchestrators-watch
+  - Screen: – (agent only: the tasks the passes of the user's orchestrators watch, ADR-2807)
+  - Command: `mission watch add|remove|list`
+  - State: done
 - Action: hosted-orchestrator-open
   - Screen: screens/orchestrator (the menu entry "Orchestrator": the user's one hosted orchestrator with its task, session, agent and its `status` computed by the hub - phase, step, since, reason, until, resumable (ADR-320 §1a); closing it is task-close of its task; ADR-320, ADR-763)
   - Command: `api GET /v1/me/orchestrator` (the same `status`)
@@ -1440,6 +1452,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
     the tasks of a creator in groups by state with the hub's figures; the time of the data and the sessions per model;
     pin a task, which the hub lists first among its creator's tasks, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
+  - State: done
+- Action: task-sessions-all
+  - Screen: – (no page calls it yet: every session of a task page by page, newest first, with the total of the list, or those one session started; the pages of the web client follow; #2892)
+  - Command: `api GET /v1/tasks/{task}/sessions`
   - State: done
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
@@ -1844,6 +1860,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: agents-by-person
 - Route: `GET /v1/orgs/{org}/session-starts`
   - Actions: session-starts
+- Route: `GET /v1/tasks/{task}/sessions`
+  - Actions: task-sessions-all
 - Route: `PUT /v1/tasks/{task}/watch`
   - Actions: task-watchers
 - Route: `DELETE /v1/tasks/{task}/watch`
@@ -2297,6 +2315,10 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
   - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
   - Reason: ADR-1528 §1 and §2
+- Actions: orchestrators-claim, orchestrators-lead, orchestrators-watch
+  - Hosted orchestrator: allowed, under the name `hosted` the hub fixes; a local session names itself with `--as` or `AGENT_PLATFORM_LEAD`
+  - Also: a claim or a lead holds both sides back alike, the hub refuses `led_by_other` on the same writes
+  - Reason: ADR-2807: one mission, never the same work twice or against each other
 - Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
@@ -2451,6 +2473,15 @@ persons.
   - Kind: person
 - Step: next:not_in_session
   - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
+  - Kind: built
+- Step: next:claim_held
+  - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)
+  - Kind: built
+- Step: next:led_by_other
+  - Way without a person: `mission lead list` (who leads and until when); the holder's own agent hands it over with `mission lead handover` or ends it with `mission lead end`, and it expires by itself (ADR-2807)
+  - Kind: built
+- Step: next:lead_name_missing
+  - Way without a person: `mission lead set --as`, `mission claim take --as` (the agent names its own session; ADR-2807)
   - Kind: built
 - Step: next:confirmation_required
   - Way without a person: `agents revoke --id`, `credentials rotate`, `passkey remove --id` (an account of an agent alone has no passkey, so the hub admits its agent's step without a confirmation, ADR-1750 gap G1); `confirmations list` shows the open confirmations of an account with a passkey, whose person confirms them in the web client

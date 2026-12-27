@@ -2,12 +2,13 @@
 // starts with the reader's own pull requests older than 24 hours, in jsdom against the core task world and a fake hub.
 // An address that names no person means "Mine" and one that names no age "> 24h", each for itself; the controls show it
 // and no read of the page goes out without both. "All" is `all` in the address, so it stays with a reload, back and a
-// link. An address with `#people` that names no person starts with everyone. When nothing matches, one sentence below
-// the chart offers "Show all". Every link of the page names both choices, and an address that promises everything names
-// `all`.
+// link. An address with `#people` or with "No task" (`otask=none`) that names no person starts with everyone. When
+// nothing matches, one sentence below the chart offers "Show all", never while the workgroup is locked. Every link of
+// the page names both choices, and an address that promises everything names `all`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setQueue } from '../../src/core/store/slices/jobs';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
@@ -332,7 +333,85 @@ describe('an address that leads to the numbers per person', () => {
   });
 });
 
+describe('an address that names "No task"', () => {
+  /** The `person` of every read of the list of every open pull request. */
+  const listed = (t: TaskWorld) =>
+    t.client.calls
+      .filter((call) => call.target.includes('/pulls/open-all'))
+      .map((call) => new URL(call.target, 'https://hub.example').searchParams.get('person'));
+
+  it.each([
+    ['?otask=none', '24h'],
+    ['?age=7d&otask=none', '7d'],
+  ])('%s#open: shows those of everyone, with the control and the age of the page', async (search, chosenAge) => {
+    const t = await taskWorld();
+    serve(t);
+    switches(t);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls${search}#open`);
+    await allRead(t);
+    expect([(person() as HTMLSelectElement).value, age()]).toEqual(['', chosenAge]);
+    expect(new Set(listed(t))).toEqual(new Set(['none']));
+    // the filter stands in the bar of the list as chosen
+    const chips = within(screen.getByTestId('pulls.every')).getAllByTestId('pulls.every.filter.chip');
+    expect(chips.map((chip) => chip.dataset.key)).toEqual(['otask']);
+    // every other read is everyone's, none of one person's in between
+    expect(reads(t).filter((query) => !['none', null].includes(query.get('person')))).toEqual([]);
+    expect(reads(t).every((query) => query.get('age') === chosenAge)).toBe(true);
+    expect([router.state.location.search, router.state.location.hash]).toEqual([search, '#open']);
+  });
+
+  it.each([
+    ['?person=mine&otask=none', 'mine'],
+    [`?person=${OTHER}&otask=none`, OTHER],
+    // only "No task" itself means everyone
+    ['?otask=other', 'mine'],
+  ])('%s: the person of the page stays', async (search, chosen) => {
+    const t = await taskWorld();
+    serve(t);
+    switches(t);
+    mount(t, ROUTES, `/o/${t.org}/pulls${search}#open`);
+    await allRead(t);
+    expect(person()).toHaveValue(chosen);
+    expect(new Set(listed(t))).toEqual(new Set([chosen === 'mine' ? t.me.id : chosen]));
+  });
+});
+
+describe('the page of one repository with "Mine" in its address', () => {
+  it('reads nothing while the signed-in person is not known, and theirs once it is', async () => {
+    const t = await taskWorld();
+    serve(t);
+    switches(t);
+    const me = t.store.getState().me.userId;
+    act(() => t.store.update('me', (state) => ({ ...state, userId: null })));
+    mount(t, ROUTES, `/o/${t.org}/pulls/repos/example-org/app?person=mine`);
+    expect(await screen.findByTestId('open-pulls.repo')).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(reads(t)).toEqual([]);
+    act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
+    await waitFor(() => expect(reads(t).length).toBeGreaterThan(0));
+    expect(new Set(reads(t).map((query) => query.get('person')))).toEqual(new Set([t.me.id]));
+  });
+});
+
 describe('nothing matches the filters', () => {
+  it('takes the sentence away once the workgroup is locked', async () => {
+    const t = await taskWorld();
+    serve(t);
+    switches(t);
+    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    expect(await screen.findByTestId('pulls.one.nothing')).toBeInTheDocument();
+    // every answer stays in the store; only the key of the workgroup's epoch is gone
+    act(() => {
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
+      }));
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
+    expect(screen.queryByTestId('pulls.one.nothing')).toBeNull();
+  });
+
   it('says so once directly below the chart, and "Show all" names both filters in one entry of the history', async () => {
     const t = await taskWorld();
     serve(t);

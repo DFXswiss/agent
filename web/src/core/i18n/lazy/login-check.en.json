@@ -1,6 +1,7 @@
 {
   "verify.title": "Please confirm that you are human",
-  "verify.intro": "The provider shows a check for humans in the login sandbox. You do this check yourself: click in the picture where you would click on the page (usually the box). One click is enough: once the box is ticked the device sends the address itself. The platform only passes your click on; it solves nothing itself.",
+  "verify.intro": "Click in the picture where you would click on the page, usually the box. One click is enough.",
+  "verify.about": "The provider checks that a human signs in. You do this yourself: the platform only passes your click on. Once the box is ticked, the device sends the address itself.",
   "verify.picture": "Picture {frame} of the login sandbox – click to click there",
   "verify.loading": "The picture of the login sandbox is on its way.",
   "verify.clicked": "Click sent – the next picture follows shortly.",
