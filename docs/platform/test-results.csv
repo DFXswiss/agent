@@ -31,7 +31,7 @@ hub/audit,2026-12-26T20:41:39Z,130.500,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
-hub/autofix,2026-12-26T21:25:01Z,115.988,2,pass,
+hub/autofix,2026-12-27T01:18:20Z,186.415,4,pass,
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
@@ -53,7 +53,7 @@ hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
 
 hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
 
-hub/boards,2026-12-25T00:43:00Z,93.559,4,pass,
+hub/boards,2026-12-27T01:19:21Z,343.475,4,pass,
 
 hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
@@ -65,13 +65,13 @@ hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,20
 
 hub/capacity: work start,2026-12-26T18:21:53Z,958.534,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-26T20:38:14Z,149.413,2,pass,
+hub/central,2026-12-27T01:21:16Z,387.307,4,pass,
 
-hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
+hub/ci start,2026-12-27T01:21:05Z,323.180,4,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T19:25:13Z,219.667,2,pass,
+hub/contexts,2026-12-27T01:22:35Z,364.752,4,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -129,7 +129,7 @@ hub/merging,2026-12-26T18:44:57Z,331.619,2,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
-hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
+hub/messages,2026-12-27T01:26:02Z,175.282,4,pass,
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
@@ -161,7 +161,7 @@ hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-26T20:43:32Z,279.361,4,pass,
+hub/operations,2026-12-27T01:26:13Z,340.024,4,pass,
 
 hub/operations: central,2026-12-26T19:51:12Z,104.949,4,fail,2027-01-24T00:00:00Z
 
