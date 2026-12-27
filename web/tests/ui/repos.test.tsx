@@ -691,6 +691,7 @@ describe('the routes and navigation', () => {
       '/o/:org/repos',
       '/o/:org/repos/all',
       '/o/:org/repos/measuring',
+      '/o/:org/repos/measuring/all',
       '/o/:org/repos/:owner/:name',
       '/o/:org/repos/:former',
     ]);
