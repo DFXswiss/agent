@@ -136,6 +136,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "task.todo_drop": ({"todo_id"}, set()),
     # ADR-2778
     "task.capture": ({"repo", "list", "entry"}, {"title", "text", "task_id", "number"}),
+    # ADR-2925
+    "pull.note": ({"repo", "number", "class", "text"}, {"head_sha"}),
+    "pull.note_list": ({"repo", "number"}, {"before"}),
 }
 MANDATORY = [
     "You are a session of agent.dfx.swiss and work on exactly one task of one workgroup.",
@@ -170,7 +173,11 @@ MANDATORY = [
     "Your subagents record no open step: they report the point to you, and you decide it or record the step.",
     "agent.dfx.swiss",
     # KOR-52 (ADR-095 section 3): the session learns who it is
-    "comment on an issue or a pull request",
+    "comment on an issue, or on a pull request of a repository that keeps its comments on GitHub",
+    # ADR-2925: what a session found about a pull request is a note of the platform, never a comment on GitHub
+    "write what you found about a pull request, your own task's or another one's, on its page of the platform",
+    "A note informs and holds no merge",
+    "a pull request note is a `pull.note`.",
     # FIX-02: an A38 review comment is checked by the guard's parser and posted in one call
     'For an A38 review comment add `"a38_review": true`',
     "posts it only if the guard would count it, otherwise the operation fails with the guard's reasons",

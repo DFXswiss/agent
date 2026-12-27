@@ -1648,6 +1648,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: one row of the two lists a run renews; `report` is the line the repository's own script printed, kept as soon as it is there; the names are in the clear as in `entry_repair` (04-crypto.md §7).
     `enter_job_id` is the VM that enters it; `was` and `becomes` are the line of the list at the commit and the one the script wrote for it, both empty where the script left it as it was.
     `milliseconds` is the duration of an endpoint as its VM read it.
+- Table: `pull_note` (migration `20261226153000_pull_note`, [ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md))
+  - Columns: `id` uuid PK (the operation's ID), `org_id` uuid, `wg_id` uuid, `repo_id` uuid NULL FK `core_repo`, `pull_id` uuid NULL FK `pull_record_pull`, `number` integer, `class` text `merge_blocker`/`task_todo`/`hint`/`measurement`, `head_sha` text, `session_id` uuid, `task_id` uuid, `at` timestamptz,
+    `told_task_id` uuid NULL, `delivered_at` timestamptz NULL, `delivered_by` uuid NULL, `delivered_session` uuid NULL
+  - Notes: a note of a task about a pull request, written with `pull.note`; exactly one of `repo_id` and `pull_id` names where the hub keeps the pull request; the text is the `operation.params` event of the operation (`ref` = `id`), sealed for the hub (04-crypto.md §7).
+    `told_task_id` is the task responsible for the pull request when the note was written, null without one, for the author's own and for a closed one; the three columns of the delivery are set once, together, by the notice of the kind `note` (03-api.md §6.1).
+    Indexes: `pull_note_by_pull` and `pull_note_outside_by_pull` (the notes of a pull request by ID), `pull_note_untold` (those a task was not told yet); no row is deleted, and `row_history` keeps the row before its delivery (E-66).
 
 ### 2.6 Whiteboards and notifications
 
@@ -2612,7 +2618,9 @@ The backup exports none of them: a restored hub projects its audit again.
     the job moves the rows into the day rows, and a reader adds those still here.
 - Table: `usage_day_fill` (ADR-2880, hub migration `20261226115432_usage_day`)
   - Columns: `source` PK (`token_usage`, `subscription_usage`), `folded_from`, `folded_to`, `fill_to` (full UTC hours)
-  - Notes: which hours of a source are in its day rows (from `folded_from` to `folded_to`) and where the past ends, moved by the job `subscriptions.sum_usage_days` with each step; no row: none is, and every hour is read from the five-minute rows.
+  - Notes: which hours of a source are in its day rows (from `folded_from` to `folded_to`) and where the past ends, moved by the job `subscriptions.sum_usage_days` with each step; no row: none is.
+    The hours of a span that are not summed a request reads from the five-minute rows; one that takes a partial answer (`partial`) reads only the newest few of those that ended since and names the others missing (`prepared` false, `agent_hub.subscriptions.usagedays.RAW_HOURS`).
+    A slot written later that is older than `fill_to` moves `fill_to` back, and the job sums the hours down to it.
     At every start of the hub the job's first pass writes the rows when they are missing and sums what is not summed, at the first start the whole past, before the hub serves a request, for at most 30 s (`agent_hub.subscriptions.jobs.DAY_START_SECONDS`).
 - Table: `token_usage`
   - Columns: (`slot`,`session_id`,`user_id`,`access`,`model_id`) PK; `slot` timestamptz (a five-minute slot), `session_id`, `org_id`, `user_id` uuid, `access` CHECK in (`pool`,`shared`,`own_subscription`,`own_key`,`platform`,`unknown`), `model_id` text (≤ 200, `''`: none known), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (bigint ≥ 0);

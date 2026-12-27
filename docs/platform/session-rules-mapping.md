@@ -864,7 +864,7 @@ A row without a section names the place in the core that holds the statement in 
 | 352 | An open step is what only a person can do … | topic `open-steps` | |
 | 354 | First finish everything the task asks that does not depend … | core and topic `open-steps` | |
 | 355 | A security message of the urgency `high` or `urgent` … | core and topic `open-steps` | the core says "serious" |
-| 356 | Reach a person this way alone … | topic `open-steps` | |
+| 356 | Reach a person this way alone … | topic `open-steps` | with the note of a pull request, `pull.note` (ADR-2925) |
 | 357-358 | The step waits in the person's list until its task … | topic `open-steps` | that its closing wakes the session: core as well |
 | 359 | A closed step is no approval, and neither is silence … | topic `open-steps` | silence: core as well |
 | 360 | Do not record the same step twice … | topic `open-steps` | |

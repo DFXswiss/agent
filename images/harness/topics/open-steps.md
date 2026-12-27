@@ -11,8 +11,7 @@ An open step is what only a person can do, for one of the five reasons your inst
 2. Before you record a step with `reserved_approval`, read the rule, the repository's or one of these, and name in its
    `text` the sentence that reserves the step for a person.
    Without such a sentence the step is not reserved: do it yourself.
-3. Reach a person this way alone, never with a GitHub comment, an issue or a mail.
-   GitHub carries only the content of a pull request.
+3. Reach a person this way alone, never with a GitHub comment, an issue or a mail; a pull request note is a `pull.note`.
 4. The step waits in the person's list until its task is closed.
    When it is closed the platform wakes your idle session; do not wait in your turn.
    An entry on the whiteboard of a step that stays open does not wake you.

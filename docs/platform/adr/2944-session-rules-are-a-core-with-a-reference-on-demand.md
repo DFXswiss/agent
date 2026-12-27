@@ -115,7 +115,7 @@ The sizes with this step, with the index and without the briefs, both columns wi
 - After the rules `agent_guest.harness.rules_text` writes `## Operations`, the types the session may request, from the files of the reference, and `## Topics`.
   The types stand grouped by their area, and topics that one moment calls for share one line of the index.
   The list of the platform tools is gone: every tool carries its description and its schema.
-  A resumed conversation is handed the same text (ADR-3132); it is at most 12 800 bytes, within the 24 000 bytes that notice hands over.
+  A resumed conversation is handed the same text (ADR-3132); it is at most 12 900 bytes, within the 24 000 bytes that notice hands over.
 - The lines the runner adds are short for a guest with the contract change `HARNESS-CORE` (`contracts/changes/HARNESS-CORE.md`); an older guest gets the former ones, whose words its rules refer to.
 - The bound of point 1 replaces the sizes of point 10: 200 lines, 24 000 bytes and 120 characters in a line, the same for every role, profile and combination of the switches, also for a session that was restarted or starts without its saved state.
   The test takes the lines of the runner from the runner's own functions, and its message sends new text into a topic.
@@ -124,11 +124,11 @@ The sizes with this step, both columns with the lines of the runner, in lines / 
 
 | Role | Before | After |
 | --- | --- | --- |
-| `main` | 473 / 37169 | 182 / 13803 |
-| `subagent` | 458 / 36021 | 156 / 11397 |
-| `analysis` | 409 / 31574 | 154 / 10680 |
-| `hosted` | 427 / 32962 | 160 / 11074 |
-| `orchestrator` | 439 / 33840 | 173 / 12442 |
+| `main` | 473 / 37169 | 183 / 13828 |
+| `subagent` | 458 / 36021 | 156 / 11422 |
+| `analysis` | 409 / 31574 | 154 / 10705 |
+| `hosted` | 427 / 32962 | 160 / 11099 |
+| `orchestrator` | 439 / 33840 | 173 / 12467 |
 
 A restarted session reads one line and 121 bytes more.
 One that starts without its earlier conversation or saved state reads at most three lines and 349 bytes more; the runner says there what happened and where to go on, in half the lines it took before.

@@ -95,8 +95,13 @@ USER_ROWS = (
     # the day rows of the user's five-minute rows (20261226115432_usage_day) lose what these rows added, as late rows of
     # the opposite sign for the hours that are summed already; an hour that is not is summed without them. The mark
     # first, as above. One statement removes the rows and writes what they added, so a row that a push commits beside
-    # it is in both or in none. The day rows and late rows of the user's own records go with the record
-    "SELECT 1 FROM hub.usage_day_fill WHERE source = 'subscription_usage' FOR UPDATE",
+    # it is in both or in none. The day rows and late rows of the user's own records go with the record. A user without
+    # such rows - nearly every unfinished registration, as others use a subscription only through an organization -
+    # leaves the mark alone, so the request waits for no step of the job (ADR-1191). Whether there is one is the first
+    # owner from the user on, in the order of the index `subscription_usage_owner`: for an `EXISTS` over the owner
+    # alone a kept plan read the whole table while one owner held nearly all of its rows
+    "SELECT 1 FROM hub.usage_day_fill WHERE source = 'subscription_usage' AND (SELECT u.owner_id"
+    " FROM hub.subscription_usage u WHERE u.owner_id >= %(user)s ORDER BY u.owner_id LIMIT 1) = %(user)s FOR UPDATE",
     "WITH gone AS (DELETE FROM hub.subscription_usage WHERE owner_id = %(user)s RETURNING slot, credential_id, org_id,"
     " user_id, input_tokens + output_tokens + cache_read_tokens + cache_write_tokens AS tokens)"
     " INSERT INTO hub.subscription_usage_late (slot, credential_id, org_id, user_id, tokens)"

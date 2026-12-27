@@ -91,6 +91,7 @@ The steps, in the order of today's process:
   - The hub: no valid Review 1 (then Review 2) comment names the head.
     It gives the job `review_1` / `review_2`.
     Amended by the addendum of 2026-12-23: no review job while GitHub's merge state of the head is not current (`merge_unknown`, bounded by `MERGE_WAIT`).
+    Amended by the addendum "A review needs no fresh read": only a last answer that was a conflict still holds the review.
     As today, a review run posts its A38 comment only without a defect: its findings go to the session in the job, which fixes them and pushes a new head, whose review the hub orders again.
     No result within `REVIEW_WAIT`, or an invalid record posted after the job, gives the job once more; the second time it asks the person (`no_verdict`).
 - Step: `fixing`
@@ -473,6 +474,7 @@ The evidence run of task #2609 on DFXswiss/agent#2149 (2026-12-22) showed four g
   The wait is bounded by `MERGE_WAIT`, the delivery bound of 15 minutes (ADR-1490): after it the session gets the job `conflict` with the reason `merge_unknown`, merges the base with `github.merge_base`, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`).
   A known merge state ends the wait at once, also while the session's turn runs, the head awaits a judgement or a Review 2 is unread (`_merge_known`); a later `unknown` waits anew for its own `MERGE_WAIT`.
   The audit's `reason` takes `merge_unknown` (`contracts/changes/ADR-1417.md`).
+  Amended by the addendum "A review needs no fresh read" below: only a head whose last answer was a conflict waits.
 - **The session posted the review comments the job asked the subagent to post** (both reviews of #2149).
   The job `review_1` told its subagent to post the A38 comment, and the profile `review` the session gave it is refused `github.comment`.
   The hub's own posting of a review comment (section 6) waits for the hub-started review runs (task T2): the reviewer's text and verdict are sealed for the hub, so only such a run can tell the hub that a pass was clean.
@@ -579,6 +581,36 @@ On that day DFXswiss/agent#2798, DFXswiss/app#2427 and DFXswiss/wallet-api#285 w
 - While the record decides, every review job names the profile `review`, also a Review 2 outside the central policy, so the hub knows each review.
   Without the record such a Review 2 posts its own comment and has no profile: a subagent created right after its job, which wrote no head, counts as the review.
 - One case stays: a session that pushed one pull request and then tests uncommitted work of another one holds the first until it pushes the other, gets a job of it or `FIX_WAIT` passed.
+
+## Addendum 2026-12-26: A review needs no fresh read
+
+DFXswiss/app#2458 stood finished at head `0cc70315` and got no Review 1 from the hub.
+Its job `quick_checks` was ordered at 20:09:50 UTC, which needs a stored clean merge state of that head.
+From 20:19:38 the machine waited with `merge_unknown`: a push to the base had cleared `mergeable_current`, and the reader that brings the next answer was throttled until 21:00:39.
+At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change_unread`.
+
+- **A review is ordered from what the hub holds.**
+  `store.facts` keeps the last answer for the head beside the state (`Facts.merge_last`), and an unknown merge state holds a review only when that last answer was a conflict, or while the hub resolves a conflict of the head.
+  Then the wait and the base merge after `MERGE_WAIT` stay as they were.
+  A conflict job given for the head holds its review no longer once a later answer for the same head was clean (`machine._conflict_stands`).
+  A review of a head that turns out to conflict costs one review run; a review that waits for a throttled read stands still for up to an hour.
+- **A throttled reader is no reason to wait for a first answer.**
+  A head without any answer waits while the reader works, for at most `MERGE_WAIT`, and is then reviewed.
+  While the reader cannot read (`Facts.unreadable`) it does not wait at all.
+  A count of changed files of an earlier head then answers whether the pull request holds a change (`change_unread`).
+  Nor does a review then wait for the facts that would name an earlier clean head for the reduced review (ADR-3099): it is the full review at once (`machine._awaits_reviewed`).
+- **A late start is an error the hub shows.**
+  A finished head that has no review job, or no run of its light checks after its clean Review 1, for `LATE_AFTER` is late (`machine._lateness`, `State.late`).
+  The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).
+  `LATE_AFTER` is the delivery bound of 15 minutes (`DELIVERY_BOUND`): every wait the machine takes on purpose before a start (`MERGE_WAIT`, `LIGHT_WAIT`, `CARRY_WAIT`) ends by then, so a longer one is a defect and never a plan.
+  The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention with the same cause (`pull_late_<cause>`).
+  Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
+  The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
+- **Review 2 and the light checks.**
+  Review 2 took the same wait on the merge state and is repaired with it.
+  The hub plans the light checks of DFXswiss/agent and DFXswiss/app from its stored rows, without a read of GitHub.
+  Where the platform's CI controller runs them, a draft without the label `ci` was skipped before its Review 1 record was read; [ADR-889](889-one-ci-start-rule.md) section 2 point 2 names the repair.
+- Rejected: a second identity or token for the read, because it hides the quota instead of ending the dependency.
 
 ## Addendum 2026-12-24: An early stop no job continues
 
