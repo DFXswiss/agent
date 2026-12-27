@@ -910,8 +910,8 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
             " nothing and decide yourself how it goes on.",
             f"2. {repair}",
             "3. Do nothing else to a finished head: a change of the text needs no new commit, and every new commit"
-            " starts the reviews again. The hub reads the result itself and goes on with Ready and the merge; request no"
-            " merge unless your task's instructions ask for it.",
+            " starts the reviews again. The hub reads the result itself and goes on with Ready and the merge; request"
+            " no merge unless your task's instructions ask for it.",
         ]
     return [
         f"1. The coordinator stopped at this head: {reason}. Ask nothing and decide yourself how it goes on.",

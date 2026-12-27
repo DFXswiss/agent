@@ -322,8 +322,9 @@ every decision): `quick_running` - the job `quick_checks` or its test runs; `wor
 of the task before the head's first job or, also without `leads`, after a fix job's `FIX_WAIT` (`_unpushed`);
 `fix_running` - a delivered fix or conflict job whose new head has not come;
 `other_job` - another pull request of the task has the task's one job (`store._one_job`); `person_asked` - the machine
-asked the person; `person_wait` - a finished head with the label `waits-for:<login>`; `ready_pending`, `merge_pending` - a finished head that
-is still a draft, or not merged yet; `change_unread` - the reader has not counted the head's changed files;
+asked the person; `person_wait` - a finished head with the label `waits-for:<login>`; `ready_pending`,
+`merge_pending` - a finished head that is still a draft, or not merged yet; `change_unread` - the reader has not counted
+the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
 merges (`PERSON_HOLDS`); `earlier_open` - a finished head whose line `Merge order` names an open pull request."""
