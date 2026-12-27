@@ -403,8 +403,12 @@ Size limits from `04-crypto.md` E8.
   - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - A session that is deleted or takes another ID waits for a running step of the fold, by the fold's advisory lock (hub migration `20261227042814_session_figure_waiting`); no other write does, and the hub makes neither.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
-    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until the next pass, so it waits for no writer; the changes of the other sessions go on.
-    A step looks at no more than 20 times its number of changes, so its time has a bound (`20261227073010_session_figure_locked`).
+    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until a later pass, so it waits for no writer.
+    A step looks at the first 20,000 waiting changes of sessions with a row (20 times its number of changes) and takes up to 1000 of sessions no other transaction holds (`20261227073010_session_figure_locked`).
+    So when changes of held sessions fill these 20,000, or nearly, the changes behind them wait for a later pass.
+    After that transaction ended a pass takes the changes in their order, at most 1000 steps of 1000, so more than a million in front take several passes.
+    Every read adds the waiting changes, so the figures are right meanwhile.
+    The changes of sessions without a row do not count among the 20,000, so a step takes longer the more of them lie in front; no code of the hub deletes a session.
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
@@ -475,10 +479,12 @@ Size limits from `04-crypto.md` E8.
 - Table: `work_placement` (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), second part, hub migration `20261222222426_work_placement`, `contracts/changes/ML-18-WORK-PLACED.md`)
   - Columns: `id` uuid PK, `work_start` bigint FK `work_start`, `session_id` FK `session`, `task_id` FK `task`, `source` and `target` FK `device` (the caller and the device that holds the VM), `cpus` 1-64, `memory_mib` and `disk_mib` > 0 (the size in the target's class).
   - Columns `state` CHECK in (`placed`,`accepted`,`running`,`ended`,`refused`,`lost`,`cancelled`), `reason` text NULL (lower-case word of at most 64 characters), `created_at`, `expires_at` (the target's lease), `accepted_at`, `started_at` (set before `running`) and `ended_at` (set exactly when the state is not live).
+  - Column `missing_since` NULL (hub migration `20261227132217_work_placement_missing`): the time of the first report in a row of its source that did not name the running placement; NULL again once a report names it.
+    The next such report, at least 45 seconds later, ends the placement `cancelled` with the reason `source_forgot` (`agent_hub.workplace.store.held`).
   - Partial UNIQUE index `work_placement_live` (`work_start`) WHERE the state is live (one live placement per ticket), index `work_placement_ticket` (`work_start`,`created_at`) and partial index `work_placement_target` (`target`,`created_at`) WHERE the state is live (`work_placements` of the desired state).
     Index `work_placement_session` (`session_id`,`target`) (hub migration `20261226000100_work_placement_session`, built concurrently): whether the hub placed a work VM of a session on the device that pushes its samples (`agent_hub.outbox.handlers_metrics`).
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended placement stays as a row.
-  - History trigger `work_placement_history`: every change of `state` keeps the old one in `row_history`, selected by the session; a report that only renews the lease calls no trigger function.
+  - History trigger `work_placement_history`: every change of `state` or `missing_since` keeps the old value in `row_history`, selected by the session; a report that only renews the lease calls no trigger function.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: a placement is made only while the switch `work_vm_anywhere` is on; one made then is settled after it went off (an unstarted one ends `cancelled` with the reason `withdrawn` at its ticket's next poll or close, `store.withdraw`).
     While the switch is off the job `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, and an unstarted one whose source fell silent, `cancelled` with the reason `switched_off`: no session can call such a VM then.
@@ -2191,6 +2197,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
     index (`repo_id`, `number`) WHERE `release` AND `state` = `open` (`core_pull_open_release`, the rows the count of the job `records.contained` writes, migration `20261224090000_release_todos_due`)
+    four indexes of the ended pull requests (WHERE `state` <> `open`) for the filters of their list, each with every filtered column and the ID as keys, so a filter with few or no matches reads no row of another one (migration `20261226162500_core_pull_ended_list`):
+    `core_pull_ended_list` (`repo_id` DESC, `state`, `number` DESC, `release`, `author`, `class`, `mergeable`, `merge_ready`, `id`), `core_pull_ended_author` with `author` after `repo_id` and also with `claimed` and `title`,
+    `core_pull_ended_marked` with `class` after `repo_id`, only those with another class than `waiting`, `release`, `mergeable` = `conflict` or `merge_ready`, and `core_pull_ended_unclaimed` as the first one and with `title`, only those NOT `claimed`
+    one index of the open ones for the filters of their list and its count, `core_pull_open_list` (`repo_id` DESC, `class`, `number` DESC, `release`, `author`, `mergeable`, `merge_ready`, `claimed`, `id`, `title`) WHERE `state` = `open` (migration `20261226185500_core_pull_open_list`)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
   - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`).
     `responsible_task` is the task of the rule of ADR-1137 §6 (the rows, else the title match), kept by the database in the transaction of every write of its inputs, with the locks and their order below;
@@ -2311,6 +2321,7 @@ The backup exports none of them: a restored hub projects its audit again.
     It has the run, passes, models and `automerge_class` of its review and no findings; written by `agent_hub.records.store.carry_record`.
 - Table: `pull_record_comparison` [AO] **(new, [ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md))**
   - Columns: (`record_id` → `pull_record`, `head_sha`) PK, `org_id`, `repo_id` → `core_repo` NULL, `pull_id` → `pull_record_pull` NULL, `number`, `run` smallint (1, 2), `reviewed_head`, `old_base` and `new_base` NULL (the merge bases of both heads), `proof` NULL (`patch`, `lists`), `reason` NULL (`own_commit`, `other_branch`, `too_many`, `own_change`, `too_large`, `unreadable`, `retargeted`), `at`
+    `kept_base` text NULL (migration `20261227142100_comparison_kept_base`, [ADR-3099](../adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)): the tip of the base branch the comparison read, where GitHub's history read after it names no change or rewrite of that branch; NULL for every row from before it
   - Keys: CHECK exactly one of `proof` and `reason` (`pull_record_comparison_outcome`), both merge bases with a proof (`pull_record_comparison_bases`), exactly one of `repo_id` and `pull_id` (`pull_record_comparison_place`)
     Unique (`repo_id`, `number`, `head_sha`, `run`) (`pull_record_comparison_head`) and (`pull_id`, `head_sha`, `run`) (`pull_record_comparison_outside`)
   - Notes: since the same migration: the hub's comparison of a head with the head a clean review names, written once by `agent_hub.pulls.review_carry` outside every request.
@@ -2941,7 +2952,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     The partial index `audit_account_credential` (`actor_id`, `target_id`, `(- seq)`) WHERE `org_id IS NULL` and `action = 'credential.put'` serves the filter `credential` of `GET /v1/me/audit`: the versions of one own credential record, newest first; migration `20261226100841_audit_account_credential` builds it concurrently.
     The creation of a document of the shared mission reads it once, so the ID of a deleted record is never used again (`agent_hub.credentials.records.written_before`).
     The action `pr.parity` (ADR-1661 section 6 step 3, `agent_hub.prflow.parity_store`) holds the daily comparison of a core repository's recorded pull request intents with what happened.
-    Its target is the row of `core_repo`, its workgroup the organization's default one; the last row of a day (`event` `compared`) names the totals, and the job finds the next day through `audit_org_target_action_newest`.
+    Its target is the row of `core_repo`, its workgroup the organization's default one; the last row of a day (`event` `compared`) names the totals, a row `begun` keeps the first day due until it is compared, and the job finds the next day through `audit_org_target_action_newest`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
     The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set, which also carries `at` and `org_id`, holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
     The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
@@ -3559,6 +3570,7 @@ wipe never changes the identity (legacy rule).
 
 `runner.workvm` has the columns `remote_placement` uuid, `remote_target` uuid, `remote_ticket` text and `remote_key` bytea (ML-18, runner migration `20261226224858_workvm_placed`), all NULL for a VM of this device.
 A row of a work VM the hub placed on another device names the placement, the target and the ticket, holds the placement's call key sealed with the storage key (purpose `work_call_key`) until it is `deleted`, and has no `slot` (CHECK: exactly the rows without a slot name a placement; 13-work-vm.md §8).
+`runner.workvm_placement_end` (`placement` uuid PK, `reason` text, `given_up_at`; ML-18, runner migration `20261227132219_workvm_placement_end`) keeps the end of a placement that has no such row until the hub took it, also over a restart; the row goes then.
 
 `runner.workvm` also has the scope `login` (KOR-73, migration 0039, ADR-100 §3): the browser sandbox of one Claude login, `session_id` = the login request, task, organization and workgroup the nil UUID, teardown reason `login_ended`; it counts for no limit and is not billed.
 
