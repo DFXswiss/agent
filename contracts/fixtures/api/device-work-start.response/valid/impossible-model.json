@@ -1,0 +1,5 @@
+{
+  "state": "impossible",
+  "reason": "model",
+  "message": "The test run asks for the model model-a, which the model access of its session does not cover."
+}
