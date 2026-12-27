@@ -270,6 +270,23 @@ def cause(text: str) -> str | None:
         ),
         ("I did not merge it, because the merge needs a person's approval; a person must review the tests.", "open"),
         ("I did not implement the export, because the change now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the export needs a person's "
+            "approval.",
+            "open",
+        ),
+        ("The change now needs a person's approval.", "open"),
+        ("Someone must review the tests, but I did not merge it, because the merge needs a person's approval.", "open"),
+        ("I did not merge it, because someone must review the tests and the merge needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval and a person must approve the export.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval and before the merge a person must "
+            "review the tests.",
+            "open",
+        ),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -479,6 +496,21 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Für den Merge brauche ich deine Freigabe nicht.",
         "I did not merge and deploy it, because the merge and the deploy need a person's approval.",
         "I did not merge #12 (main: protected), because the merge needs a person's approval before the release.",
+        # a further protection that names its own act, and what a named part of the product does
+        "I did not merge it, because the merge needs a person's approval.",
+        (
+            "I did not merge or release it, because the merge needs a person's approval and the release needs "
+            "the owner's approval."
+        ),
+        "I did not merge or deploy it, because the merge needs a person's approval and a person must release it.",
+        (
+            "I did not merge it, because the merge needs the owner's approval (a person must approve every "
+            "merge into main)."
+        ),
+        "The page now waits for the owner, but I did not merge it, because the merge needs a person's approval.",
+        "The payout endpoint now requires a person's approval before a payout.",
+        "The pull request is ready, but I did not merge it, because the merge needs a person's approval.",
+        "I did not deploy it, because the owner must confirm the deploy with a passkey.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
