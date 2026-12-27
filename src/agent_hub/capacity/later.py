@@ -39,7 +39,7 @@ up. Without a `close` nothing is lost: the runner's next poll opens the ticket. 
 ticket the worker tries again, as with a held row.
 
 The worker (`_drained`) holds one entry per ticket, oldest first, each try in a transaction of its own: the placement
-lock first, for at most `BRIEF_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
+lock first, for at most `TRY_WAIT_MS` in its queue (`occupancy.lock_alone`), then the rows, as every judgement. An
 entry that met the held lock goes back to the front of the queue, since every other entry meets the same lock: no
 younger ticket is judged before it. One whose task, session or ticket row is held goes to the end, so it holds back no
 other task. The worker then pauses for `PAUSE_S` without a transaction or a connection, and the entry is tried again
@@ -55,7 +55,7 @@ What guarantees progress: each try takes a place in the queue of the placement l
 never the other writers of the audit chain. A placement that takes the audit lock as well holds that one while it waits
 here, so at most one of them stands before the worker, beside the one that holds the lock; a request only tries and
 stands nowhere. So a ticket is judged at the first try before which those two together hold the lock for less than
-`BRIEF_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
+`TRY_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
 waits in it, so while single placements hold the lock for longer than that, the ticket is tried again after `PAUSE_S`.
 The log above makes such a time visible, and the holder of the lock is what has to become shorter then.
 
@@ -538,7 +538,22 @@ def queue(context: HubContext, device: UUID, req: starts.Request) -> None:
 
 
 def _drained() -> None:
-    """On the worker: the pending judgements, oldest first, until none is left."""
+    """On the worker: the pending judgements, oldest first, until none is left. The entry `drain` goes whenever this
+    ends: were it to stay after a failure, no request of this process would ever start a drain again. The next request
+    left to the worker starts a new one, which goes on with what is still pending."""
+    try:
+        _drain_pending()
+    except Exception:
+        try:
+            LOG.error("work_start.drain_failed", exc_info=True)
+        finally:
+            with _lock:
+                _drain.pop("drain", None)
+
+
+def _drain_pending() -> None:
+    """The loop of `_drained`. It takes the entry `drain` back under the same lock under which it found nothing pending,
+    so no request that comes then is left without a drain."""
     while True:
         with _lock:
             if not _pending:

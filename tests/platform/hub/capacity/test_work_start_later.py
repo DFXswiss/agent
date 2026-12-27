@@ -29,7 +29,6 @@ import pytest
 
 from agent_hub.audit.chain import (
     AUDIT_LOCK,
-    BRIEF_WAIT_MS,
     AuditHeld,
     AuditNeeded,
     AuditRow,
@@ -175,7 +174,7 @@ def test_a_held_placement_lock_is_only_tried_or_waited_for_briefly(scene: Moves)
         begun = time.monotonic()
         with pytest.raises(occupancy.PlacementHeld), db.transaction():
             occupancy.lock_alone(db)
-        assert time.monotonic() - begun >= BRIEF_WAIT_MS / 1000
+        assert time.monotonic() - begun >= occupancy.TRY_WAIT_MS / 1000
         with pytest.raises(AuditHeld), db.transaction():
             occupancy.tried(db)
 
@@ -1219,7 +1218,7 @@ def test_a_judgement_that_meets_a_held_row_is_tried_again(scene: Moves, monkeypa
 def test_each_try_of_the_worker_is_short_and_has_a_transaction_of_its_own(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A lock held for long: the worker waits `BRIEF_WAIT_MS` at most per try and holds no transaction in between, so
+    """A lock held for long: the worker waits `TRY_WAIT_MS` at most per try and holds no transaction in between, so
     neither a statement nor a snapshot of it lasts as long as the hold."""
     found = start(scene, "work")
     began: list[Any] = []
@@ -1882,6 +1881,35 @@ def test_a_judgement_that_fails_never_stops_the_next(
     assert [record.getMessage() for record in caplog.records] == ["work_start.judgement_failed kind=work"]
     assert first.row("target, reason") == (None, None)
     assert second.row("target, reason") == (None, starts.TURN)  # judged: the older ticket is still due and goes first
+
+
+@pytest.mark.parametrize("broken", ["_tell", "_over"])
+def test_a_drain_that_fails_leaves_the_next_request_a_new_one(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, broken: str
+) -> None:
+    """What fails beside the judgement itself ends that drain and is logged; the next request that is left to the worker
+    starts a new one, which judges its ticket."""
+    found = start(scene, "work")
+    original = getattr(later, broken)
+    failed: list[bool] = []
+
+    def fails_once(*args: Any) -> None:
+        if not failed:
+            failed.append(True)
+            raise RuntimeError("broken")
+        original(*args)
+
+    monkeypatch.setattr(later, broken, fails_once)
+    context, device = scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id)
+    with caplog.at_level(logging.ERROR, "agent_hub.capacity"):
+        later.queue(context, device, found.request())  # its ticket is not there, so this judges nothing
+        later.wait()
+    assert [record.getMessage() for record in caplog.records] == ["work_start.drain_failed"]
+    assert "drain" not in later._drain
+    with held(scene):
+        assert found.post().json() == LEFT
+    later.wait()
+    assert found.row("target = caller") == (True,)
 
 
 def test_a_refusal_overtaken_by_a_judgement_voids_no_newer_grant(scene: Moves) -> None:
