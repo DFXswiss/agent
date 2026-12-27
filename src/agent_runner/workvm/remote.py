@@ -1420,7 +1420,7 @@ class RemoteServer:
                     stdin = None  # the run removes it
             finally:
                 if stdin is not None:
-                    _remove(stdin)
+                    await bulkio.run(_remove, stdin)
         if found is None:
             assert task is not None
             found = await asyncio.shield(task)
@@ -1483,11 +1483,13 @@ class RemoteServer:
     ) -> _Kept:
         """Run the call in the VM once and keep its answer (`KEPT_CALLS`). `seal` seals its output and is dropped before
         the VM runs, so no key of a wiped task stays here for the length of a call."""
-        directory = stdin.parent if stdin is not None else Path(await bulkio.run(tempfile.mkdtemp, dir=self.scratch))
-        output = directory / "out"
+        # beside the input; without one this name is never made, and stands for the output whose directory failed
+        output = (self.scratch / call if stdin is None else stdin.parent) / "out"
         try:
             self.executions += 1
             try:
+                if stdin is None:
+                    output = Path(await bulkio.run(tempfile.mkdtemp, dir=self.scratch)) / "out"
                 # opened here with the seal, as the input (`_collect`), not later by the shell by its path
                 file = await bulkio.run(sealfile.open_write, output, seal)
                 del seal

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
@@ -419,11 +421,80 @@ def test_a_wipe_during_a_call_leaves_its_output_sealed(tmp_path: Path) -> None:
     asyncio.run(scene())
 
 
-def test_a_wipe_while_the_input_comes_refuses_the_call(tmp_path: Path) -> None:
-    """The wipe drops the seal of the scratch directory after the target took the call and before its input is whole:
-    the call is refused `call_refused` as one that comes later, the VM sees nothing and no input stays."""
+def test_an_input_file_that_cannot_be_opened_leaves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The disk is full once the input's file exists: the file and its directory go, and the VM sees nothing."""
     vm = Recorder()
     scratch = tmp_path / "kept"
+    failed = threading.Event()
+    open_write = sealfile.open_write
+
+    def full(path: Path, seal: sealfile.Seal) -> BinaryIO:
+        open_write(path, seal).close()
+        assert path.exists()
+        failed.set()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(sealfile, "open_write", full)
+        argv = argv_of("browser.call")
+        header = {"call": "7" * 32, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            await until(failed.is_set)
+            await until(lambda: not any(scratch.iterdir()))
+        await shell.close()
+
+    asyncio.run(scene())
+    assert vm.calls == []
+
+
+def test_a_call_whose_directory_cannot_be_made_is_answered_as_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The disk is full before a call without an input gets its scratch directory: the source hears `call_failed` at
+    once, a repetition of the ID as well, and the call runs no more."""
+    vm = Recorder()
+
+    def full(**_options: Any) -> str:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        monkeypatch.setattr(tempfile, "mkdtemp", full)
+        with pytest.raises(remote.CallFailed, match="OSError"):
+            await asyncio.wait_for(shell(argv_of("crypt"), stdin=None, timeout=5.0, limit=64), 5.0)
+        assert hub.server.running == {}
+        [call] = hub.server.kept
+        header = {"call": call, "kind": "crypt", "argv": argv_of("crypt"), "timeout": 5.0, "limit": 64, "input": False}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(hub.server.seal, "source", 0, remote.OPEN, header))
+            message = await asyncio.wait_for(link.recv(), 5.0)
+            assert isinstance(message, bytes)
+            kind, answer, _body, number = remote.opened(hub.server.seal, "target", message)
+        assert (kind, answer["error"], answer["detail"], number) == (remote.REFUSED, "call_failed", "OSError", 0)
+        hub.server.forget()
+        assert (tmp_path / "kept").is_dir()  # the placement's own directory is not the call's
+        await shell.close()
+
+    asyncio.run(scene())
+    assert vm.calls == []
+
+
+def test_a_wipe_while_the_input_comes_refuses_the_call(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wipe drops the seal of the scratch directory after the target took the call and before its input is whole:
+    the call is refused `call_refused` as one that comes later, the VM sees nothing and no input stays; it is removed
+    off the event loop."""
+    vm = Recorder()
+    scratch = tmp_path / "kept"
+    removing: list[threading.Thread] = []
+    remove = remote._remove
+
+    def noted(path: Path) -> None:
+        removing.append(threading.current_thread())
+        remove(path)
+
+    monkeypatch.setattr(remote, "_remove", noted)
 
     async def scene() -> None:
         shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
@@ -446,6 +517,8 @@ def test_a_wipe_while_the_input_comes_refuses_the_call(tmp_path: Path) -> None:
     asyncio.run(scene())
     assert vm.calls == []
     assert list(scratch.rglob("*")) == []
+    assert len(removing) == 1
+    assert threading.current_thread() not in removing
 
 
 def test_a_stream_that_ends_while_the_input_file_opens_leaves_no_file(
