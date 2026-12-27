@@ -1078,7 +1078,8 @@ def org_further(keys: Keys, author: Actor, used: float) -> str:
         T0,
     )
     keys.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)"
+        " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
         record,
         org,
         json.dumps([org]),

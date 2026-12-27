@@ -3,8 +3,9 @@ organization may own further records of the second agent program's subscription 
 
 It applies on the schema before it with data and writes no stored record: the organization's one record keeps its ID,
 bytes, version and primary mark, and even its row version (`xmin`). Afterwards the two checks of `hub.credential` admit
-the organization's further records of the kind and refuse everything else they refused before: a person's further one,
-a second primary one, and an organization's record of a kind it may not hold."""
+the organization's further records of the kind and refuse everything else they refused before: a second primary one and
+an organization's record of a kind it may not hold. A person's further one is admitted since the migration
+`20261227160000_subscription_org_use` (`test_subscription_org_use_migration.py`)."""
 
 from __future__ import annotations
 
@@ -93,8 +94,7 @@ def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Con
 @pytest.mark.parametrize(
     ("owner_kind", "kind", "primary", "check"),
     [
-        # a person keeps one login of the second program, the primary one
-        ("user", PROGRAM, False, "credential_primary_check"),
+        # a kind an owner holds one record of
         ("user", "openai_api_key", False, "credential_primary_check"),
         # an organization's records of the first program and its company GitHub records are never primary
         ("org", FIRST, True, "credential_org_check"),

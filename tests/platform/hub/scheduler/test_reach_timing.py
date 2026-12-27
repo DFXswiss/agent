@@ -348,7 +348,7 @@ def _admin_figures(
     figures = {
         "shared.withheld_sets": _slowest(lambda: shared.withheld_sets(connection, private, [tuple(union)])),
         "shared.released_in (private and its admin organizations)": _slowest(
-            lambda: shared.released_in(connection, [private, *union], None, private=private)
+            lambda: shared.released_in(connection, [private, *union], None, kinds=shared.KINDS, private=private)
         ),
         "shared.admin_orgs_by_device": _slowest(
             lambda: shared.admin_orgs_by_device(connection, private, writer, devices, on=True)

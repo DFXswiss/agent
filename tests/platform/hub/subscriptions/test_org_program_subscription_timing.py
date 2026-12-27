@@ -406,8 +406,8 @@ def _pinned_session(studio: Studio, record_id: str) -> str:
 
 def _member_routes(studio: Studio, member: Actor, session: str) -> dict[str, float]:
     """The routes of a member of the organization that ask `shared.usable_by`, which names the organization's record
-    since the amendment of 2026-12-23 (one more statement, `shared.ORG_PROGRAM`, and one more row): every single
-    request measured (`slowest`)."""
+    since the amendment of 2026-12-23 (one more row of the one statement `shared.RELEASED`): every single request
+    measured (`slowest`)."""
     from datetime import timedelta  # noqa: PLC0415
 
     from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
