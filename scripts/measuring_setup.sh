@@ -35,6 +35,9 @@ git reset -q --mixed "$HEAD"
 major=$(tr -dc '0-9.' < web/.nvmrc | cut -d. -f1)
 curl -fsSL "https://deb.nodesource.com/setup_$major.x" | bash - > /dev/null
 apt-get install -y -qq nodejs opus-tools openssh-server sudo tmux
+ln -sf /usr/bin/node /usr/bin/npm /usr/bin/npx /usr/local/bin/ # the VM may bring another version there, first on PATH
+hash -r
+node --version | grep "^v$major\."
 npm ci --silent --prefix contracts
 npm ci --silent --prefix web
 export PLAYWRIGHT_BROWSERS_PATH=/opt/browsers

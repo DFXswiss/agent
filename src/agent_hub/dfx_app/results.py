@@ -66,14 +66,13 @@ class Seen:
 
     def took(self, method: str, rest: str, status: int, data: Any) -> None:
         """Keep the IDs of an answer (module docstring)."""
-        sha = _at(data, "sha")
+        sha, verified = _at(data, "sha"), _at(data, "verification", "verified") is True
         if (method, status) == ("GET", 200):
             self._read(rest, data)
         elif (method, status, rest) == ("POST", 201, "git/trees") and _sha(sha):
             self._trees.add(sha)
-        elif (method, status, rest) == ("POST", 201, "git/commits") and _sha(sha):
-            if _at(data, "verification", "verified") is True:
-                self._commits.add(sha)
+        elif (method, status, rest) == ("POST", 201, "git/commits") and _sha(sha) and verified:
+            self._commits.add(sha)
 
     def _read(self, rest: str, data: Any) -> None:
         branch, head = rest.removeprefix("git/ref/heads/"), _at(data, "object", "sha")

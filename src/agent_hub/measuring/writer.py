@@ -10,8 +10,8 @@ request, whatever the branch held.
 
 The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the
 branch. Every step reads before it writes, so a pass that broke off is taken up by the next one: a commit without its
-branch is unreachable, a branch whose verified head has the wanted files already gets no second commit, and a branch without its pull
-request gets it.
+branch is unreachable, a branch whose verified head has the wanted files already gets no second commit, and a branch
+without its pull request gets it.
 """
 
 from __future__ import annotations
