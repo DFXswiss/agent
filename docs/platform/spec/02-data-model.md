@@ -2640,10 +2640,11 @@ The backup exports none of them: a restored hub projects its audit again.
     the placement judges the free room of the session VMs by the same figures (`agent_hub.scheduler.sessionvms.STATEMENT`, ADR-3028);
     the platform overview finds the work and CI VMs sampled within its window through it instead of every raw sample of that window (rule E-87); derived from the samples, so a replaced row is not kept (§2.10, class `3c`); exported with the device's samples
 - Table: `fleet_answer`
-  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL
+  - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL, `form` smallint (0)
   - Notes: the newest answer of `GET /v1/platform/fleet` the hub built outside the request (ADR-1191 §4, hub migration `20261226085904_fleet_answer`, `agent_hub.platform.fleet_store`):
     its number (`seq`, one more with every answer stored), the hub time it was built for (`built_at`), the answer as the hub writes it without the reader's own parts, the orgs' own parts of the CI checks and what each listed device held in the build's snapshot of its state, pause and class;
     `seq` and `built_at` name the answer together, as `seq` starts again when the row is written anew: a hub process that holds the bytes of that answer reads only the two with the right;
+    `form` the form of the answer's fields (hub migration `20261227182414_fleet_answer_form`, `fleet_store.FORM`): a hub reads only an answer of its own form, never one a release with other fields stored;
     `began_at` when the newest build began (the next begins at least a second later), `wanted` a build is due since then (a read, the hub's start, or a renewal while a read's span lasts); no row before the first build was asked for; derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it
 - Table: `fleet_device_step`
   - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `measurements` integer (≥ 1), `figures` integer (0..`measurements`), `cpu_use_sum`, `memory_use_sum`, `disk_use_milli_sum`, `use_milli_sum` bigint (≥ 0), `cores` integer NULL (≥ 1); index `fleet_device_step_ts` (`step`, `ts`)
