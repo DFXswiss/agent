@@ -25,7 +25,7 @@ hub/agents,2026-12-26T19:33:10Z,263.795,2,pass,
 
 hub/analysis and attachments,2026-12-26T19:14:29Z,255.275,2,pass,
 
-hub/attention,2026-12-26T22:47:34Z,98.802,2,pass,
+hub/attention,2026-12-27T00:23:33Z,112.658,2,pass,
 
 hub/audit,2026-12-26T20:41:39Z,130.500,4,pass,
 
@@ -189,7 +189,7 @@ hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-26T21:23:43Z,452.993,2,fail,2027-01-10T00:00:00Z
 
-hub/records,2026-12-26T21:28:38Z,89.078,2,pass,
+hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
@@ -421,7 +421,7 @@ web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
-web core/monitoring and release,2026-12-26T20:43:31Z,1.631,4,pass,
+web core/monitoring and release,2026-12-27T00:35:32Z,1.109,2,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
