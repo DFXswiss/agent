@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
+from agent_hub.events import paging
 from agent_hub.merging import pages
 from agent_hub.support import store as support
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -69,7 +70,7 @@ LISTS: dict[str, Case] = {
 }
 """Per list its path, the name of its rows in the answer and the two values of `state`."""
 FAR = b64u_encode(f'{{"at":{"9" * 130},"id":"{uuid7()}"}}'.encode())
-"""A cursor of the right form and of at most `pages.CURSOR_MAX` characters, so the decoder reads it, whose moment is a
+"""A cursor of the right form and of at most `paging.CURSOR_MAX` characters, so the decoder reads it, whose moment is a
 number of 130 digits, beyond every date."""
 NESTED = b64u_encode(b"[" * 40_000)
 """A cursor nested deeper than the decoder reads: its length alone refuses it."""
@@ -117,13 +118,20 @@ def test_the_pages_of_a_list_hold_every_row_once_in_the_order_of_the_whole_list(
 def test_a_total_beyond_the_bound_says_more(
     checkpoints: Checkpoints, name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    path_of, _rows, live, ended = LISTS[name]
+    path_of, rows, live, ended = LISTS[name]
     _seed(checkpoints, 3, 7)
     monkeypatch.setattr(pages, "TOTAL_MAX", 5)
     path = path_of(checkpoints)
     assert _read(checkpoints, path, limit="1")["total"] == 6
     assert _read(checkpoints, path, limit="1", state=live)["total"] == 3
     assert _read(checkpoints, path, limit="1", state=ended)["total"] == 6
+    _seed(checkpoints, 6, 0, first=10)  # more live rows than the bound, newer than every ended one
+    assert _read(checkpoints, path, limit="1")["total"] == 6
+    assert _read(checkpoints, path, limit="1", state=live)["total"] == 6
+    assert _read(checkpoints, path, limit="1", state=ended)["total"] == 6
+    monkeypatch.setattr(pages, "TOTAL_MAX", 8)
+    found, total = _walk(checkpoints, path, rows, limit="3", state=ended)
+    assert (len(found), total) == (7, 7), "the live rows do not count against the bound of the ended ones"
 
 
 @pytest.mark.parametrize("name", LISTS)
@@ -295,7 +303,7 @@ def test_can_manage_stands_on_every_page(checkpoints: Checkpoints) -> None:
 def test_a_malformed_page_is_refused(checkpoints: Checkpoints, name: str) -> None:
     path = LISTS[name][0](checkpoints)
     reader = checkpoints.scene.reader.browser
-    assert len(FAR) <= pages.CURSOR_MAX < len(NESTED)
+    assert len(FAR) <= paging.CURSOR_MAX < len(NESTED)
     for params, pointers in (
         ({"state": "all"}, ["/state"]),
         ({"before": "bm90LWEtY3Vyc29y"}, ["/before"]),

@@ -5,9 +5,16 @@ PostgreSQL.
 Volume of the measured workgroup and organization: 100,000 ended requests - every tenth refused with the 20 blockers a
 request keeps at most - and 500 live ones, older than every ended one, so a plan that walks the list's order to find
 them passes all of them; 30,000 revoked grants and 199 open ones, 3,000 and 20 of them of one person; 20,000 ended
-managers and 99 live ones, each likewise the oldest. Beside them 50,000 requests, 10,000 grants and 10,000 managers
-of others. Every total but those of the live rows, of one pull request and of one person is beyond
-`pages.TOTAL_MAX`, the most a count reads.
+managers and 99 live ones, each likewise the oldest; 12,000 ended requests of one pull request. Beside them 50,000
+requests, 10,000 grants and 10,000 managers of others. Every total but those of the live rows, of most pull requests
+and of one person is beyond `pages.TOTAL_MAX`, the most a count reads.
+
+The backlog is the other way round: 100,000 live requests, all newer than the 15 ended ones, and as many open grants
+(200) and live managers (100) as the hub allows, newer than the 15 revoked and the 15 ended ones. So a page or a count
+of the ended rows that passes the live ones passes all of them (red on the old state: it counted them all).
+
+In both volumes no count reads more than `pages.TOTAL_MAX` + 1 rows of its list, by the plan PostgreSQL ran, before the
+seeded tables have statistics and after.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of its calls below 100 ms - from the first one of the process on, none before the
@@ -16,14 +23,15 @@ measurement that does not count -, and so is every statement of the three reads 
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.events import paging
 from agent_hub.http import limits, timing
-from agent_hub.merging import pages
+from agent_hub.merging import grants, managers, pages, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -51,6 +59,10 @@ SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/front-api', n, 'develop', repeat('a', 40
   'live-key-' || n, 'queued', NULL, NULL, NULL, %(now)s - interval '300 days' - n * interval '1 minute', %(now)s, NULL
   FROM generate_series(1, 500) n;
 {_REQUEST}
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/docs', 1, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
+  'many-key-' || n, 'merged', repeat('c', 40), NULL, NULL, %(now)s - interval '200 days' - n * interval '1 minute',
+  %(now)s, %(now)s FROM generate_series(1, 12000) n;
+{_REQUEST}
 SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
   'other-key-' || n, 'merged', repeat('c', 40), NULL, NULL, %(now)s, %(now)s, %(now)s FROM generate_series(1, 50000) n;
 INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by, revoked_at)
@@ -71,18 +83,87 @@ SELECT {V7}, %(org)s, {V7}, %(admin)s, %(now)s - interval '300 days' FROM genera
 INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at)
 SELECT {V7}, {V7}, {V7}, {V7}, %(now)s FROM generate_series(1, 10000) n
 """
+_BACKLOG_ENDED = "%(now)s - interval '300 days' - n * interval '1 minute'"
+BACKLOG = f"""
+{_REQUEST}
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
+  'live-key-' || n, 'queued', NULL, NULL, NULL, %(now)s - n * interval '1 minute', %(now)s, NULL
+  FROM generate_series(1, 100000) n;
+{_REQUEST}
+SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/api', n, 'develop', repeat('a', 40), 'user', %(admin)s, 'api', {V7}, 'v1',
+  'ended-key-' || n, 'merged', repeat('c', 40), NULL, NULL, {_BACKLOG_ENDED}, %(now)s, %(now)s
+  FROM generate_series(1, 15) n;
+INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at)
+SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'b-' || n, false, %(admin)s, %(now)s - n * interval '1 minute'
+  FROM generate_series(1, {grants.MAX_OPEN}) n;
+INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by, revoked_at)
+SELECT {V7}, %(org)s, %(wg)s, {V7}, 'dfxswiss/docs', 'develop', false, %(admin)s, {_BACKLOG_ENDED}, %(admin)s, %(now)s
+  FROM generate_series(1, 15) n;
+INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at)
+SELECT {V7}, %(org)s, {V7}, %(admin)s, %(now)s - n * interval '1 minute'
+  FROM generate_series(1, {managers.MAX_LIVE}) n;
+INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)
+SELECT {V7}, %(org)s, {V7}, %(admin)s, {_BACKLOG_ENDED}, %(admin)s, %(now)s FROM generate_series(1, 15) n
+"""
 SEEDED = ("hub.merge_request", "hub.merge_grant", "hub.merge_manager")
 MORE = pages.TOTAL_MAX + 1
-TOTALS = {
+Totals = Mapping[str, tuple[str, Mapping[str, int]]]
+"""Per list the name of its rows and the total of each `state` (empty: without one)."""
+TOTALS: Totals = {
     "merge-grants": ("grants", {"": MORE, "open": 199, "revoked": MORE}),
     "merge-requests": ("requests", {"": MORE, "live": 500, "ended": MORE}),
     "merge-managers": ("managers", {"": MORE, "live": 99, "ended": MORE}),
 }
-"""Per list the name of its rows and the total of each `state` (empty: without one)."""
+OPEN, LIVE = grants.MAX_OPEN, managers.MAX_LIVE
+BACKLOG_TOTALS: Totals = {
+    "merge-grants": ("grants", {"": OPEN + 15, "open": OPEN, "revoked": 15}),
+    "merge-requests": ("requests", {"": MORE, "live": MORE, "ended": 15}),
+    "merge-managers": ("managers", {"": LIVE + 15, "live": LIVE, "ended": 15}),
+}
+
+
+def _rows_read(plan: Mapping[str, Any], table: str) -> int:
+    """The rows every scan of `table` below `plan` read, also those a filter removed."""
+    read = 0
+    if plan.get("Relation Name") == table:
+        removed = plan.get("Rows Removed by Filter", 0) + plan.get("Rows Removed by Index Recheck", 0)
+        read = round((plan["Actual Rows"] + removed) * plan["Actual Loops"])
+    return read + sum(_rows_read(part, table) for part in plan.get("Plans", ()))
+
+
+def _no_count_reads_past_its_bound(checkpoints: Checkpoints, owner: psycopg.Connection[Any], when: str) -> None:
+    """Every count of the three lists, run as a first page runs it, reads at most `MORE` rows of its table."""
+    window = paging.page(None, "10", str)
+    many, one = requests.only_pull("DFXswiss/docs", 1)
+    asks = {f"live={live}": pages.Asked(window, live) for live in (None, True, False)}
+    counts = [(kind, name, ask) for kind in (requests.KIND, grants.KIND, managers.KIND) for name, ask in asks.items()]
+    counts += [
+        (requests.KIND, f"one pull request, live={live}", pages.Asked(window, live, many, one))
+        for live in (None, False)
+    ]
+    for kind, name, ask in counts:
+        scope = checkpoints.scene.org if kind is managers.KIND else checkpoints.scene.wg
+        with owner.transaction():
+            owner.execute(pages.SNAPSHOT)
+            explained = owner.execute(
+                f"EXPLAIN (ANALYZE, FORMAT JSON) {pages._count(kind, ask)}",
+                {"scope": scope, "bound": MORE, **ask.params},
+            ).fetchone()
+        assert explained is not None
+        [found] = explained[0]
+        read = _rows_read(found["Plan"], kind.table.removeprefix("hub."))
+        print(f"{when}: count of {kind.table} {name}: {read} rows, {found['Execution Time']:.1f} ms")
+        assert read <= MORE, (when, kind.table, name, found)
 
 
 def _prepare(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    database: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    volume: str,
+    expected: Totals,
 ) -> Bench:
     """Seed the volume, then start the figures and read what the deep pages need: these calls count as well."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
@@ -90,9 +171,11 @@ def _prepare(
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
     values["person"] = scene_.reader.id
-    for statement in VOLUME.split(";"):
+    for statement in volume.split(";"):
         owner.execute(statement, values)
+    _no_count_reads_past_its_bound(checkpoints, owner, "before the statistics")
     quiet(database, *SEEDED)
+    _no_count_reads_past_its_bound(checkpoints, owner, "after the statistics")
     monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     reader = scene_.reader.browser
 
@@ -113,7 +196,7 @@ def _prepare(
         "merge-requests": requests_path(checkpoints),
         "merge-managers": managers_path(checkpoints),
     }
-    for name, (rows, totals) in TOTALS.items():
+    for name, (rows, totals) in expected.items():
         bench.routes[f"{name} whole"] = read(paths[name], {})
         for state, total in totals.items():
             only = {"state": state} if state else {}
@@ -128,6 +211,22 @@ def _prepare(
                 body = read(paths[name], {**only, "limit": "200", "before": body["next_before"]})()
             deep = {**only, "limit": "200", "before": body["next_before"]}
             bench.routes[f"{name} {state or 'all'} deep 200"] = read(paths[name], deep)
+    if volume is VOLUME:
+        _single(checkpoints, bench, paths, read)
+    return bench
+
+
+def _single(
+    checkpoints: Checkpoints,
+    bench: Bench,
+    paths: Mapping[str, str],
+    read: Callable[[str, dict[str, str]], Callable[[], Any]],
+) -> None:
+    """The pages of one pull request and of one person, read once here as well."""
+    many = {"repo": "DFXswiss/docs", "number": "1", "limit": "10"}
+    for label, query in (("", many), (", ended", {**many, "state": "ended"})):
+        assert read(paths["merge-requests"], query)()["total"] == MORE
+        bench.routes[f"merge-requests of the pull request with most{label}"] = read(paths["merge-requests"], query)
     one = {"repo": "DFXswiss/api", "number": "77", "limit": "10"}
     for label, query in (("", one), (", ended", {**one, "state": "ended"})):
         body = read(paths["merge-requests"], query)()
@@ -138,20 +237,16 @@ def _prepare(
     live = {"repo": "DFXswiss/front-api", "number": "77", "state": "live"}
     assert read(paths["merge-requests"], live)()["total"] == 1
     bench.routes["merge-requests of one pull request, live"] = read(paths["merge-requests"], live)
-    person = {"state": "open", "person": scene_.reader.id, "limit": "10"}
+    person = {"state": "open", "person": checkpoints.scene.reader.id, "limit": "10"}
     body = read(paths["merge-grants"], person)()
     assert (len(body["grants"]), body["total"]) == (10, 20)
     bench.routes["merge-grants of one person"] = read(paths["merge-grants"], person)
     after = {**person, "before": body["next_before"]}
     bench.routes["merge-grants of one person, second page"] = read(paths["merge-grants"], after)
-    return bench
 
 
-@pytest.mark.timing
-def test_every_page_of_the_merge_lists_stays_below_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    bench = _prepare(checkpoints, owner, migrated_db, monkeypatch)
+def _hold(bench: Bench) -> None:
+    """Every call of the bench, those of its preparation included, and every statement of them stay below the bound."""
     first = list(bench.timer.seen)
     measured = {"the calls before, from the first one on": first}
     measured |= {name: bench.measure(name, CALLS, warm=0) for name in bench.routes}
@@ -167,3 +262,17 @@ def test_every_page_of_the_merge_lists_stays_below_100_ms(
     slowest = max(statements, key=lambda item: item.largest)
     print(f"ms slowest statement {slowest.largest * 1000:.1f} {slowest.owner} {slowest.shape.text[:80]!r}")
     assert slowest.largest < BOUND_SECONDS, slowest
+
+
+@pytest.mark.timing
+def test_every_page_of_the_merge_lists_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hold(_prepare(checkpoints, owner, migrated_db, monkeypatch, volume=VOLUME, expected=TOTALS))
+
+
+@pytest.mark.timing
+def test_a_large_live_backlog_before_few_ended_rows_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hold(_prepare(checkpoints, owner, migrated_db, monkeypatch, volume=BACKLOG, expected=BACKLOG_TOTALS))

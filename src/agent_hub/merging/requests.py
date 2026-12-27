@@ -170,7 +170,14 @@ _LIST = (
 )
 STATES = ("live", "ended")
 """The values of `state`: the queued and running requests, and those that ended."""
-KIND = pages.Kind("hub.merge_request", COLUMNS, "wg_id", "created_at", "state IN ('queued', 'running')")
+KIND = pages.Kind(
+    "hub.merge_request",
+    COLUMNS,
+    "wg_id",
+    "created_at",
+    "state IN ('queued', 'running')",
+    "state IN ('merged', 'refused', 'cancelled', 'failed')",
+)
 _ONLY_PULL = (
     " AND org_id = (SELECT w.org_id FROM hub.wg w WHERE w.id = %(scope)s) AND repo = %(repo)s AND number = %(number)s"
 )

@@ -69,7 +69,7 @@ def _listed(
 
     def run() -> dict[str, Any]:
         with context.pool.connection() as connection, connection.transaction():
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            connection.execute(pages.SNAPSHOT)
             return read(connection)
 
     try:

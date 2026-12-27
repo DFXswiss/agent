@@ -38,8 +38,10 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 ## Hub
 
-- `agent_hub.merging.pages` reads the pages of all three lists; no counter is stored and no migration is needed.
-- The live rows, the rows of one pull request and the open grants of one person are read through their own indexes, the ended ones are counted as all rows without the live ones.
+- `agent_hub.merging.pages` reads the pages of all three lists; no counter is stored.
+- A page reads at most `limit` + 1 rows and a count at most 10,001, also of the live rows and however many live rows stand in front of the ended ones.
+  All, the live and the ended rows and the rows of one pull request each have an index in the order of the list; migration `20261227134100_merge_list_ended` adds those of the ended rows.
+  The open grants (at most 200) and the live managers (at most 100) are read whole.
 - A first page is one transaction of the isolation level repeatable read.
   When another call records the first access of the same support person meanwhile, it is read once more in a new snapshot.
 - The list of the grants asks once instead of twice whether the caller manages, and the sentences of the blockers of refused requests are built once.

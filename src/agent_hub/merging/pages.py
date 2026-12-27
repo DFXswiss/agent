@@ -6,11 +6,12 @@ most `limit` rows behind the cursor `before`, `next_before` while more follow, a
 of the filter. The hub counts at most `TOTAL_MAX` + 1 of them, which says "more than `TOTAL_MAX`". A request without
 them is answered as before.
 
-A page and its total read the rows they need and no others: the live rows of a list (`Kind.live`, bounded by the hub)
-and the rows of one pull request or one person come from an index of their own, read whole inside a subquery with
-`OFFSET 0` - without it the planner may walk the list's order and pass every ended row to find them -, and every
-other page walks the list's order. The ended rows are counted as all rows without the live ones, so the count reads
-the order's index and not the state of each row.
+A page reads at most `limit` + 1 rows and a count at most `TOTAL_MAX` + 1, however many rows the list holds and however
+they are split: all rows, the live ones and the ended ones each have an index in the order of the list
+(`20261227134100_merge_list_ended`), the requests of one pull request have `merge_request_newest`, and `SNAPSHOT` keeps
+the planner on that order. Only the open grants and the live managers have no index in this order (`Kind.few`): the hub
+allows at most 200 and 100 of them, so they are read whole, inside a subquery with `OFFSET 0` - without it the planner
+may walk the list's order and pass every ended row to find them.
 """
 
 from __future__ import annotations
@@ -28,20 +29,27 @@ from agent_hub.events import paging
 Connection = psycopg.Connection[Any]
 TOTAL_MAX = 10_000
 """The most rows a `total` counts exactly; one more says that there are more."""
-CURSOR_MAX = 256
-"""The longest cursor of the contract; a longer one is refused before anything of it is decoded."""
+SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SET LOCAL enable_sort = off; SET LOCAL jit = off"
+"""The first command of the transaction of a first page: the page and its total are of one moment, and a count walks the
+order of its index and ends at its bound. Without `enable_sort = off` the planner, where it expects fewer rows than the
+bound (a table without fresh statistics), reads and sorts every row of the scope first. A sort that has no other way,
+that of the few live rows, still runs; its cost then counts as huge, so `jit` is off as well (as
+`agent_hub.events.totals.PINNED`)."""
 
 
 @dataclass(frozen=True)
 class Kind:
-    """One merge list: its table and columns (`id` first), the column of its scope and of its order, and the condition
-    of its live rows, exactly that of the table's partial index."""
+    """One merge list: its table and columns (`id` first), the column of its scope and of its order, and the conditions
+    of its live and of its ended rows, each exactly that of a partial index of the table. `few`: the hub bounds the live
+    rows, and their index has another order (module docstring)."""
 
     table: str
     columns: str
     scope: str
     at: str
     live: str
+    ended: str
+    few: bool = False
 
 
 @dataclass(frozen=True)
@@ -69,47 +77,34 @@ def asked(
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     if before is None and limit is None and state is None and only is None:
         return None
-    rows = str(paging.LIST_DEFAULT) if limit is None else limit  # an empty one is malformed
-    if len(rows) > len(str(paging.LIST_MAX)):  # Python does not convert thousands of digits
-        raise HubError("request_invalid")
-    if before is not None and len(before) > CURSOR_MAX:
-        raise HubError("request_invalid", detail={"pointers": ["/before"]})
-    window = paging.window(before, rows, paging.LIST_DEFAULT, UUID)
+    window = paging.page(before, limit, UUID)
     live = None if state is None else state == states[0]
     return Asked(window, live) if only is None else Asked(window, live, *only)
 
 
+def _where(kind: Kind, ask: Asked) -> str:
+    """The rows of the filter: the scope, one pull request or one person, the live or the ended rows."""
+    state = "" if ask.live is None else f" AND {kind.live if ask.live else kind.ended}"
+    return f"{kind.scope} = %(scope)s{ask.only}{state}"
+
+
 def _page(kind: Kind, ask: Asked) -> str:
     """The statement of one page, one row more than its limit."""
-    where = f"{kind.scope} = %(scope)s{ask.only}"
+    where = _where(kind, ask)
     after = "" if ask.window.before is None else f" AND ({kind.at}, id) < (%(at)s, %(id)s)"
     order = f" ORDER BY {kind.at} DESC, id DESC LIMIT %(rows)s"
-    if ask.live is not None:
-        where += f" AND {kind.live}" if ask.live else f" AND NOT ({kind.live})"
-    if ask.live or ask.only:
+    if kind.few and ask.live:
         found = f"(SELECT {kind.columns} FROM {kind.table} WHERE {where} OFFSET 0) found"
         return f"SELECT {kind.columns} FROM {found} WHERE true{after}{order}"
     return f"SELECT {kind.columns} FROM {kind.table} WHERE {where}{after}{order}"
 
 
 def _count(kind: Kind, ask: Asked) -> str:
-    """The statement of the total (module docstring). A count that can meet its bound names the order of the list, so it
-    reads the first entries of the order's index: without the order the planner reads the table from its start until
-    the next vacuum, past every row of others. The live rows and those of one pull request or one person are few and
-    name none, else the planner may walk the order's index past every other row to find them."""
-    where = f"{kind.scope} = %(scope)s{ask.only}"
-    order = f" ORDER BY {kind.at} DESC, id DESC"
-    if ask.live is False and not ask.only:
-        return (
-            f"WITH live AS MATERIALIZED (SELECT count(*) AS n FROM {kind.table} WHERE {where} AND {kind.live})"
-            " SELECT count(*) - (SELECT n FROM live)"
-            f" FROM (SELECT 1 FROM {kind.table} WHERE {where}{order} LIMIT %(bound)s + (SELECT n FROM live)) counted"
-        )
-    if ask.live is not None:
-        where += f" AND {kind.live}" if ask.live else f" AND NOT ({kind.live})"
-    if ask.live or ask.only:
-        order = ""
-    return f"SELECT count(*) FROM (SELECT 1 FROM {kind.table} WHERE {where}{order} LIMIT %(bound)s) counted"
+    """The statement of the total, at most `TOTAL_MAX` + 1 rows. It names the order of the list, so it reads the first
+    entries of an index in that order: without the order the planner reads the table from its start until the next
+    vacuum, past every row of others. The few live rows of `Kind.few` name none (module docstring)."""
+    order = "" if kind.few and ask.live else f" ORDER BY {kind.at} DESC, id DESC"
+    return f"SELECT count(*) FROM (SELECT 1 FROM {kind.table} WHERE {_where(kind, ask)}{order} LIMIT %(bound)s) counted"
 
 
 def read(connection: Connection, kind: Kind, scope: UUID, ask: Asked) -> tuple[list[tuple[Any, ...]], dict[str, Any]]:
