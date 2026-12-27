@@ -392,6 +392,37 @@ def test_a_ready_whose_repository_became_undecided_after_the_claim_waits_again(o
     assert carried(ops, Lifecycle()) == {"done": 1}
 
 
+WAITING = 21
+"""One more waiting row than a page of the jobs (`outside_write.LIMIT`, `outside_light.LIMIT`)."""
+
+
+def others(ops: Ops, column: str) -> None:
+    """`WAITING` rows like the one of `REPO#544`, a second older in `column`, of another account."""
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, to_jsonb(p) || jsonb_build_object("
+        "'id', overlay(gen_random_uuid()::text placing '7' from 15 for 1), 'repo', 'second-org/app', 'number', n,"
+        f" '{column}', p.{column} - interval '1 second'))).* FROM hub.pull_record_pull p, generate_series(1, %s) n",
+        WAITING,
+    )
+
+
+@pytest.mark.parametrize("outcome", [None, outside_write.COMPARE])
+def test_rows_of_an_undecided_account_hold_back_no_ready_behind_them(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, outcome: str | None
+) -> None:
+    """ADR-2842; before, a pass read only the oldest page, which such rows filled."""
+    accepted(ops)
+    others(ops, "ready_at")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s", outcome)
+    scope = installed(ops.desk.org)
+    scope._publish(scope._number(), 0.0, (frozenset({REPO.lower()}), True))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    settled = "done" if outcome is None else outside_write.UNWRITTEN
+    assert carried(ops, Lifecycle()) == {"deferred": WAITING, settled: 1}
+    waiting = "SELECT count(*) FROM hub.pull_record_pull WHERE ready_outcome IS NOT DISTINCT FROM %s"
+    assert ops.desk.rows(waiting, outcome) == [(WAITING,)]
+
+
 def test_a_way_back_to_draft_that_was_not_sent_is_compared_with_the_next_read(ops: Ops) -> None:
     class Halfway(Lifecycle):
         def write(self, write: live.Write) -> str | None:

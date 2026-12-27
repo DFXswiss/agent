@@ -3,9 +3,9 @@ acts outside the core repositories"): the job `records.outside_write`, behind th
 (`outside_read.acting`); off, it reads and writes nothing.
 
 Check H3e marks a Ready it accepted on the row of `hub.pull_record_pull` (`outside_ready.MARK`). Every
-`INTERVAL_SECONDS` one pass reads at most `LIMIT` such rows that wait for their outcome, the oldest first (`PENDING`,
-partial index `pull_record_pull_ready_due`), and carries each out at most once, as `prflow.ready` carries out the
-hub's Ready of the core repositories:
+`INTERVAL_SECONDS` one pass reads such rows that wait for their outcome, the oldest first, in pages of `LIMIT`
+(`PENDING`, partial index `pull_record_pull_ready_due`; `in_pages`: rows that go on waiting hold back none behind
+them), and carries each out at most once, as `prflow.ready` carries out the hub's Ready of the core repositories:
 
 1. In a first transaction the row is held by its primary key without waiting (`outside_ready.HELD`, `SKIP LOCKED`: a
    row another process holds is left to it) and revalidated: still the Ready the pass read (its operation) without an
@@ -29,10 +29,10 @@ hub's Ready of the core repositories:
    unclear outcome).
 3. A second transaction records the outcome: `done`, `reverted`, `unconfirmed` or `refused:<code>`.
 4. The comparison, as `prflow.ready` compares an answer without its head with the reader's head: the first read that
-   started after the outcome `UNCONFIRMED` turns it into `COMPARE` (`outside_read.WRITE`). A pass takes at most `LIMIT`
-   such rows (`COMPARED`, partial index `pull_record_pull_compare`), holds each as in step 1 and decides it from that
-   read (`_compared`): the decided head out of draft is `done`, a draft is `unwritten`; a newer head out of draft that
-   the hub's own App took out of draft last (`ready_hold.ready.by` `hub`) is put back to draft as in step 2
+   started after the outcome `UNCONFIRMED` turns it into `COMPARE` (`outside_read.WRITE`). A pass reads such rows in
+   the same pages (`COMPARED`, partial index `pull_record_pull_compare`), holds each as in step 1 and decides it from
+   that read (`_compared`): the decided head out of draft is `done`, a draft is `unwritten`; a newer head out of draft
+   that the hub's own App took out of draft last (`ready_hold.ready.by` `hub`) is put back to draft as in step 2
    (`reverting`, then `reverted`, `refused:revert_<code>` or `revert_failed`), and one a person or another app took out
    of draft is `stale` - the hub never undoes someone else's Ready. While the writer is not available, or the scope is
    not built (step 1), it waits.
@@ -49,10 +49,11 @@ primary key).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString
+from uuid import UUID
 
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
@@ -63,21 +64,28 @@ from agent_hub.records import outside, outside_read, outside_ready
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
 LIMIT = 20
-"""The most waiting Readies one pass reads (`PENDING`), and the most comparisons (`COMPARED`)."""
+"""The rows of one page of the waiting Readies (`PENDING`) and of the comparisons (`COMPARED`), and the most of each one
+pass gives an outcome (`in_pages`)."""
+PAGES = 10
+"""The most pages one pass reads (`in_pages`), as `prflow.live`: a pass still ends while many rows wait."""
+START: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
+"""The position before every row (time, `id`), where a pass starts to read."""
 CLAIMED, DEFERRED, STALE, EXPIRED = "claimed", "deferred", "stale", "expired"
 UNCONFIRMED, COMPARE = outside_read.UNCONFIRMED, outside_read.COMPARE
 REVERTING, UNWRITTEN = "reverting", "unwritten"
 PENDING: LiteralString = (
-    "SELECT id, ready_operation FROM hub.pull_record_pull WHERE ready_head IS NOT NULL AND ready_outcome IS NULL"
+    "SELECT id, ready_operation, ready_at FROM hub.pull_record_pull"
+    " WHERE ready_head IS NOT NULL AND ready_outcome IS NULL AND (ready_at, id) > (%s, %s)"
     " ORDER BY ready_at, id LIMIT %s"
 )
-"""The Readies that wait for their outcome, the oldest first (one range of `pull_record_pull_ready_due`)."""
+"""The next page of the Readies that wait for their outcome after a position, the oldest first (one range of
+`pull_record_pull_ready_due`)."""
 COMPARED: LiteralString = (
-    "SELECT id, ready_operation FROM hub.pull_record_pull WHERE ready_outcome = 'compare'"
-    " ORDER BY ready_at, id LIMIT %s"
+    "SELECT id, ready_operation, ready_at FROM hub.pull_record_pull"
+    " WHERE ready_outcome = 'compare' AND (ready_at, id) > (%s, %s) ORDER BY ready_at, id LIMIT %s"
 )
-"""The Readies GitHub answered without their head whose later read waits for the comparison (step 4, one range of
-`pull_record_pull_compare`)."""
+"""The next page of the Readies GitHub answered without their head whose later read waits for the comparison (step 4,
+one range of `pull_record_pull_compare`)."""
 OUTCOME: LiteralString = (
     "UPDATE hub.pull_record_pull SET ready_outcome = %s, updated_at = %s WHERE id = %s AND ready_operation = %s"
 )
@@ -267,21 +275,42 @@ def _compare_one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters
     return "locked" if outcome is None else outcome
 
 
+def in_pages(
+    pool: Any,
+    statement: LiteralString,
+    limit: int,
+    carry: Callable[[Any], str],
+    waits: tuple[str, ...],
+    counted: dict[str, int],
+) -> None:
+    """Carry out each row of `statement` (`id` first, its time last) with `carry` and count the name it answers. The
+    next page is read while the page was full, at most `PAGES` pages, and it ends once `limit` rows got another name
+    than those of `waits`: rows that go on waiting, for example of an account GitHub did not answer for (ADR-2842), hold
+    back none behind them in those pages. No transaction stays open while `carry` runs."""
+    after, handled = START, 0
+    for _ in range(PAGES):
+        with transaction(pool) as connection:
+            rows = connection.execute(statement, (*after, limit)).fetchall()
+        for row in rows:
+            name = carry(row)
+            counted[name] = counted.get(name, 0) + 1
+            handled += name not in waits
+            if handled >= limit:
+                return
+        if len(rows) < limit:
+            return
+        after = (rows[-1][-1], rows[-1][0])
+
+
 def run_pass(pool: Any, now: datetime, writer: live.OrgWriters) -> dict[str, int]:
     """One pass (module docstring): the stuck claims (`SETTLE`), the waiting Readies (`PENDING`), then the comparisons
     (`COMPARED`); the count of each outcome."""
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
-    with transaction(pool) as connection:
-        rows = connection.execute(PENDING, (LIMIT,)).fetchall()
-        compared = connection.execute(COMPARED, (LIMIT,)).fetchall()
     counted: dict[str, int] = {UNSETTLED: len(settled)} if settled else {}
-    for pending in rows:
-        name = _one(pool, pending, now, writer)
-        counted[name] = counted.get(name, 0) + 1
-    for pending in compared:
-        name = _compare_one(pool, pending, now, writer)
-        counted[name] = counted.get(name, 0) + 1
+    waits = (DEFERRED, "locked")
+    in_pages(pool, PENDING, LIMIT, lambda pending: _one(pool, pending, now, writer), waits, counted)
+    in_pages(pool, COMPARED, LIMIT, lambda pending: _compare_one(pool, pending, now, writer), waits, counted)
     if counted:
         LOG.info("records.outside_write %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

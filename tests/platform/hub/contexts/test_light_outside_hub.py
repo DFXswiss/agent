@@ -32,9 +32,11 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     HUB_OFF,
     NUMBER,
     OUTSIDE_OFF,
+    WAITING,
     Installation,
     context,
     kept,
+    others,
     read,
 )
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO
@@ -182,6 +184,20 @@ def test_a_start_whose_repository_became_undecided_after_the_claim_waits_again(o
     assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": 1}
     assert (client.sent, lights(ops)) == ([], [(HEAD, None)])
     assert started(ops, found) == {"done": 1}
+
+
+def test_starts_of_an_undecided_account_hold_back_none_behind_them(ops: Ops) -> None:
+    """ADR-2842; before, a pass read only the oldest page, which such rows filled."""
+    marked(ops)
+    others(ops, "light_at")
+    client = Client()
+    found: Any = Provider(ops.desk.org, client)
+    scope: Any = Installation(ops.desk.org)
+    scope.decides = lambda repo: repo.lower() == REPO.lower()
+    writer = outside_light.Dispatches(lambda: scope, lambda: found)
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": WAITING, "done": 1}
+    assert len(client.sent) == len(LIGHT)
+    assert sorted(lights(ops), key=str) == [(HEAD, "done"), *[(HEAD, None)] * WAITING]
 
 
 def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:

@@ -7,8 +7,9 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
 
 1. `mark`: a Review 1 record without a merge blocker at the row's head marks the row (`MARK`, by its primary key) in the
    transaction of the record (`agent_hub.operations.review_records.record`), once per head; a later head marks again.
-2. The job `records.outside_light` reads every `INTERVAL_SECONDS` at most `LIMIT` marked rows without an outcome, the
-   oldest first (`PENDING`, partial index `pull_record_pull_light_due`). Each row is held by its primary key without
+2. The job `records.outside_light` reads every `INTERVAL_SECONDS` the marked rows without an outcome, the oldest first,
+   in pages of `LIMIT` (`PENDING`, partial index `pull_record_pull_light_due`; `outside_write.in_pages`: rows that go on
+   waiting hold back none behind them). Each row is held by its primary key without
    waiting (`HELD`, `SKIP LOCKED`) and decided from its row and the hub's own read (`outside_read`): `expired` after
    `store.LIVE_WINDOW`, `stale` when the repository is listed since, the pull request is no longer open or the row
    names another head, `no_branch` when the head branch is not one of the repository (a fork) or does not read,
@@ -51,7 +52,7 @@ from agent_hub.records import outside, outside_read, outside_ready, outside_writ
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
 LIMIT = 20
-"""The most marked rows one pass reads (`PENDING`)."""
+"""The marked rows of one page (`PENDING`) and the most one pass gives an outcome (`outside_write.in_pages`)."""
 CLAIMED, STALE, EXPIRED, WAIT = "claimed", "stale", "expired", "wait"
 NO_BRANCH, NO_LIGHT = "no_branch", dispatch.NO_LIGHT
 MARK: LiteralString = (
@@ -61,10 +62,12 @@ MARK: LiteralString = (
 """The start of the light checks a clean Review 1 record of the row's head asks for, by the row's primary key, once per
 head."""
 PENDING: LiteralString = (
-    "SELECT id FROM hub.pull_record_pull WHERE light_head IS NOT NULL AND light_outcome IS NULL"
+    "SELECT id, light_at FROM hub.pull_record_pull"
+    " WHERE light_head IS NOT NULL AND light_outcome IS NULL AND (light_at, id) > (%s, %s)"
     " ORDER BY light_at, id LIMIT %s"
 )
-"""The marked rows without an outcome, the oldest first (one range of `pull_record_pull_light_due`)."""
+"""The next page of the marked rows without an outcome after a position, the oldest first (one range of
+`pull_record_pull_light_due`)."""
 HELD: LiteralString = (
     "SELECT id, org_id, repo, number, head_sha, state, facts, read_at, light_head, light_at, light_outcome"
     " FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
@@ -222,12 +225,10 @@ def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - outside_write.STUCK, "limit": LIMIT})
         unsettled = len(settled.fetchall())
-    with transaction(pool) as connection:
-        rows = connection.execute(PENDING, (LIMIT,)).fetchall()
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
-    for pending in rows:
-        name = _one(pool, pending, now, writer)
-        counted[name] = counted.get(name, 0) + 1
+    outside_write.in_pages(
+        pool, PENDING, LIMIT, lambda pending: _one(pool, pending, now, writer), (WAIT, "locked"), counted
+    )
     if counted:
         LOG.info("records.outside_light %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted
