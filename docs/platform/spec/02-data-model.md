@@ -1756,7 +1756,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `closing` boolean (only when `ended`: its task is still to be closed), `created_at`, `updated_at`,
     `posted_at` timestamptz NULL (only with a record; hub migration `20261226121000_release_review_posted`);
     unique (`repo_id`, `number`, `head_sha`, `type`) WHERE `state` = `running` (`release_review_running`), index (`repo_id`, `number`, `type`, `created_at` DESC, `task_id` DESC),
-    partial index `release_review_run_closing` (`updated_at`, `task_id`) of the `closing` ones
+    partial index `release_review_run_closing` (`updated_at`, `task_id`) of the `closing` ones,
+    partial index `release_review_run_head` (`repo_id`, `head_sha`, `type`, `updated_at` of a failed and `created_at` of a passed one DESC, `state`, `task_id` DESC) of the `passed` and `failed` ones (hub migration `20261227000500_release_review_run_head`)
   - Notes: a release or security review of a release pull request `staging` -> `main` a person started (hub migration `20261226105959_release_review_run`, `agent_hub.release.review_runs`, [pull request records](../pull-request-records.md), "How a release is recorded"); not `release_review`, the GitHub approval of a release approval.
     At most one of a type runs per head; its result is the release record of its main session, stored in the same transaction.
     `posted_at` is the time of the pass in which GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
