@@ -134,9 +134,9 @@ def started() -> None:
 
 def served(now: datetime, *, tick: float | None = None) -> datetime:
     """Record a sign of a device at `now` (a heartbeat or a frame on its socket, a source's poll, a target's report, a
-    stream end's check, a central executor's device state or push of grants) and answer `SERVING_SINCE`: the first sign of the app, or the first after a silence of more
-    than `SERVING_GAP` real seconds, begins a new time of serving. Real time decides the silence, the hub's clock the
-    times; in memory, no statement."""
+    stream end's check, a central executor's device state or push of grants) and answer `SERVING_SINCE`: the first sign
+    of the app, or the first after a silence of more than `SERVING_GAP` real seconds, begins a new time of serving. Real
+    time decides the silence, the hub's clock the times; in memory, no statement."""
     global SERVING_SINCE, _SERVED_AT  # noqa: PLW0603 - one value per hub process
     tick = time.monotonic() if tick is None else tick
     if SERVING_SINCE is None or _SERVED_AT is None or tick - _SERVED_AT > SERVING_GAP:

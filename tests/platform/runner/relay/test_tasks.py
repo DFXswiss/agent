@@ -160,18 +160,7 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         monkeypatch.setattr(loop.Relay, "flush", flush)
         monkeypatch.setattr(secrets, "refresh", _no_refresh)
         serving(monkeypatch, service)
-        stopped: list[str] = []
-        original = server.Server.stop
-
-        def stop(self: server.Server) -> None:
-            stopped.append("server")
-            original(self)
-
-        async def close(self: runs.Runs) -> None:
-            stopped.append("runs")
-
-        monkeypatch.setattr(server.Server, "stop", stop)
-        monkeypatch.setattr(runs.Runs, "close", close, raising=False)
+        stopped = _stops(monkeypatch)
         second = central(env, DEVICE)
         replaced: list[Any] = []
         original_sleep = found.host.sleep
@@ -209,6 +198,23 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
 
 async def _no_refresh(held: Any, hub: Any) -> None:
     return None
+
+
+def _stops(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The order in which the server and the runs' count end with the task."""
+    stopped: list[str] = []
+    original = server.Server.stop
+
+    def stop(self: server.Server) -> None:
+        stopped.append("server")
+        original(self)
+
+    async def close(self: runs.Runs) -> None:
+        stopped.append("runs")
+
+    monkeypatch.setattr(server.Server, "stop", stop)
+    monkeypatch.setattr(runs.Runs, "close", close, raising=False)
+    return stopped
 
 
 def test_a_hub_that_hangs_delays_no_withdrawal(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
