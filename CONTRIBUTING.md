@@ -880,8 +880,7 @@ The set, what it measures and how to run it: [evals/harness/README.md](evals/har
 
 Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
-[docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
-report for the current head and a review record as separate comments.
+[docs/a38-guard.md](docs/a38-guard.md).
 In this repository, a coordinated core repository, the reviews are records of the platform and no comments ([docs/a38.md](docs/a38.md#review-records)).
 The
 approval gate of agent.dfx.swiss judges these rules itself: this repository
