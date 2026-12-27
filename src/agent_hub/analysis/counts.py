@@ -80,20 +80,11 @@ def grouped(
     return connection.execute(statement, params).fetchall()
 
 
-_FOLD = (
-    "SELECT hub.operation_count_fold(%s)"
-    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
-)
-"""One step, and in the same statement `synchronous_commit` off for its transaction only (as `agent_hub.audit.counts`):
-the changes and the counts change in that one transaction, so a crash of the database before the next flush of the
-write-ahead log forgets the step as a whole, and the job takes the same changes again (ADR-1191)."""
-
-
 def fold(connection: Connection) -> int:
     """One step of at most `FOLD_ROWS` delta rows into their hours, days and seven days (`hub.operation_count_fold`) in
     its own transaction; the number of folded rows, -1 when another fold held the lock."""
     with connection.transaction():
-        row = connection.execute(_FOLD, (FOLD_ROWS,)).fetchone()
+        row = connection.execute("SELECT hub.operation_count_fold(%s)", (FOLD_ROWS,)).fetchone()
     # a function call always answers one row
     assert row is not None
     return int(row[0])
