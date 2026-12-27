@@ -106,7 +106,8 @@ So do the write log's first rows of the central admission of a VM start and of a
 (ADR-1191 V23 and V66; `WORK_START_ROUTES`: `POST /v1/device/work-start`, `POST /v1/device/run-placements/report` and
 `.../cancel`, the check widened in migration `20261226103900_audit_wait_work_start`); the routes write no audit row of
 their own (their records are `hub.work_start` and `hub.run_placement` with their history). Only the row waits here: a
-work start the hub judges still takes the lock for its judgement (`agent_hub.capacity.starts`, "Lock order").
+work start the hub judges takes the lock of the placements alone (`agent_hub.capacity.starts`, "Lock order"), so no
+path of it waits for the lock of the chain.
 
 So do the write log's first rows of a device's asks for the answer of a log query (ADR-1191; `LOKI_ROUTE`:
 `POST /v1/device/loki/query`, the check widened in migration
