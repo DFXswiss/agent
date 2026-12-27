@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1043 modules; 530 modules decide nothing (their line in the module table names why).
+603 items in 1042 modules; 529 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -109,7 +109,7 @@ On 2026-12-26 the module lines of `release_order.py` and `tasks.py` of `src/agen
 They were counted again on 2026-12-26 by #2804 after its merge of develop at 633d45c, with module lines no count above included: 602 items, 1025 module lines, of which 517 name no item.
 On 2026-12-26 the item WV-52 (low, stays) and the module line of `src/agent_runner/workvm/proof.py` (the proof of the work VMs after an update) were added: 603 items, 1027 module lines, of which 517 name no item.
 On 2026-12-27 #3146 added the module line of `src/agent_runner/workvm/runkeep.py` (#3021), which names no item, and counted the module table again, with module lines no count above included: 1041 module lines, of which 528 name no item.
-On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item: 603 items, 1043 module lines, of which 530 name no item.
+On 2026-12-27 #3228 added the module lines of `src/agent_runner/operations/pull_note.py` and `src/agent_runner/queries/notes.py` (#2925), neither of which names an item, and removed the second line of `src/agent_runner/workvm/runkeep.py`: 603 items, 1042 module lines, of which 529 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4240,7 +4240,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
   - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
-    `questions.py` holds the sentences; which reasons of an open step count the hub names (ADR-2194, ADR-820 D-820-5).
+    `agent_guest.questions` holds the refusal sentences; which reasons of an open step count the hub names (ADR-2194, ADR-820 D-820-5).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -6896,8 +6896,6 @@ covers that.
   - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
   - `ENTRY_BYTES`, `LIST_BYTES`, `ROW_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
   - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
-- Module: `src/agent_runner/workvm/runkeep.py`
-  - Items: none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`
