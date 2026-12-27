@@ -145,7 +145,7 @@ hub/models: program limits and quotas,2026-12-27T03:10:47Z,270.001,4,pass,
 
 hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
-hub/models: reviews,2026-12-27T04:29:03Z,322.770,4,pass,
+hub/models: reviews,2026-12-27T11:06:34Z,335.953,4,fail,2027-01-10T00:00:00Z
 
 hub/models: subscriptions,2026-12-27T06:36:55Z,328.620,4,fail,2027-01-20T00:00:00Z
 
@@ -179,7 +179,7 @@ hub/outbox,2026-12-27T09:50:28Z,162.928,4,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
-hub/platform,2026-12-27T09:08:37Z,87.713,4,pass,
+hub/platform,2026-12-27T11:24:26Z,94.141,4,pass,
 
 hub/profiles and reports,2026-12-27T09:09:36Z,170.320,4,pass,
 
@@ -211,7 +211,7 @@ hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
 hub/storage,2026-12-27T09:06:37Z,151.681,4,pass,
 
-hub/stream,2026-12-27T09:47:55Z,217.876,4,pass,
+hub/stream,2026-12-27T11:04:25Z,177.763,4,pass,
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
@@ -289,7 +289,7 @@ repository/basics,2026-12-27T09:23:39Z,77.431,4,fail,2027-01-10T00:00:00Z
 
 repository/ci rules,2026-12-27T07:28:33Z,374.421,2,pass,
 
-repository/contracts,2026-12-27T09:22:42Z,61.817,4,pass,
+repository/contracts,2026-12-27T11:25:32Z,53.593,4,pass,
 
 repository/harness evals,2026-12-27T08:57:15Z,92.585,4,pass,
 
@@ -315,7 +315,7 @@ runner/github,2026-12-27T09:12:37Z,142.431,8,pass,
 
 runner/github: a38 and approvals,2026-12-27T09:06:54Z,75.895,4,pass,
 
-runner/github: app and connection,2026-12-26T23:52:18Z,118.661,2,pass,
+runner/github: app and connection,2026-12-27T11:11:55Z,115.224,4,pass,
 
 runner/github: commits and checkouts,2026-12-27T09:07:35Z,113.350,4,pass,
 
@@ -359,7 +359,7 @@ runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
 runner/subagents,2026-12-27T08:38:12Z,116.377,4,pass,
 
-runner/sync,2026-12-27T08:24:48Z,64.106,4,pass,
+runner/sync,2026-12-27T11:13:08Z,76.141,4,pass,
 
 runner/task wipe and vault,2026-12-26T23:55:15Z,70.433,2,pass,
 
