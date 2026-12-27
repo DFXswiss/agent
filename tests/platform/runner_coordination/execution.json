@@ -61,6 +61,7 @@
     "central_device_builds": "execution:CI",
     "central_minted": "credential",
     "central_operations": "credential",
+    "ci_measuring": "execution:CI",
     "ci_placed_checks": "execution:CI",
     "credentials": "credential",
     "decisions": "execution:support",
@@ -144,6 +145,9 @@
     },
     "agent_runner.ci.placed": {
       "/v1/device/ci-placements": "execution:CI"
+    },
+    "agent_runner.ci.measuring": {
+      "/v1/device/measuring-jobs": "execution:CI"
     },
     "agent_runner.ci.starts": {
       "/v1/device/ci-starts": "execution:CI",
