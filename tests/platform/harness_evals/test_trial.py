@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from harness_evals import cli, trial
+from harness_evals.candidate import TASK
 from harness_evals.cases import Case
 
 from agent_doubles.model.access import Access as DoubleAccess
@@ -226,7 +227,7 @@ def test_a_session_is_continued_as_often_as_the_hub_does(bench: Bench, make_case
 @pytest.mark.parametrize(
     ("kind", "params"),
     [
-        ("human.question", {"question": "Which one?", "reason": "sign_in"}),
+        ("person.request", {"person": TASK, "title": "Sign in", "text": "Sign in.", "reason": "sign_in"}),
         ("task.complete", {"result": "The greeting is right."}),
     ],
 )
@@ -242,7 +243,8 @@ def test_a_wait_for_a_person_and_a_booked_result_rest(
 def test_a_refused_question_is_no_wait(bench: Bench, make_case: Make) -> None:
     case = make_case()
     platform = bench.platform(case)
-    assert request(platform, "human.question", question="Which one?")["error"]["code"] == "question_needs_reason"
+    asked = request(platform, "human.question", question="Which one?", reason="sign_in")
+    assert asked["error"]["code"] == "question_needs_reason"
     assert early(case, platform) == "question"
 
 
