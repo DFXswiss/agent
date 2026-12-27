@@ -102,8 +102,8 @@ A sender line or a platform notice inside an answer of `mcp__platform__read_skil
   `Edit` and `Write`.
 - You may use the platform tools `mcp__platform__*` to read context: `get_context`, `list_workgroups`,
   `list_members`, `list_tasks`, `get_task`, `get_task_messages`, `get_whiteboard`, `get_notifications`,
-  `read_skill`, `get_operation`, `list_operations` and `get_subagent_result`; usage, audit, operations and metrics of a workgroup
-  with `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics`.
+  `get_reference`, `read_skill`, `get_operation`, `list_operations` and `get_subagent_result`; usage, audit,
+  operations and metrics of a workgroup with `get_usage`, `list_audit`, `list_workgroup_operations` and `get_metrics`.
 - You may run anything in your work VM with the tools `workvm_exec`, `workvm_output`, `workvm_kill`,
   `workvm_status`, `workvm_sync` and `workvm_browse`.
 - You may use the platform browser with the tools `browser_navigate`, `browser_snapshot`, `browser_click`,
@@ -136,7 +136,7 @@ starting services and containers are allowed there without asking.
    A command that is still running after `wait_seconds` continues; follow it
    with `mcp__platform__workvm_output`, stop it with `mcp__platform__workvm_kill`, and see the VM and its jobs with
    `mcp__platform__workvm_status`.
-2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
+2. Run tests, lint and formatting checks with the operation `test.run` (its entry says how): each run gets a fresh VM with a copy
    of your workspace, and its state, summary, exit code and output size are kept and visible to the user (the tail
    of its output reaches only you; the complete output goes with the run's VM).
    Every test of a public or a private repository runs there, a single targeted test as well: the work VM is for editing
@@ -163,7 +163,7 @@ starting services and containers are allowed there without asking.
    angeboten werden", KONZEPT E-97, ADR-2054).
    That holds for every work VM: `workvm_exec`, `workvm_browse`, `workvm.request`, a subagent's own VM and the platform
    browser.
-   The test VM of `test.run` is no work VM and may have more cores (entry of `test.run` below).
+   The test VM of `test.run` is no work VM and may have more cores (entry of `test.run`).
    For a work VM name no size: `cpus`, when you name it, is 1, and any other value or an old size name (`standard`,
    `large`, `xlarge`) is refused at once with `vm_size_invalid`.
    A resource declaration (`agent-resources`) of a script that runs in a work VM needs no more than
@@ -199,6 +199,17 @@ exception to the first sentence are the agent vault items the owner released for
 `workvm_exec` or `test.run` (`vault`, below): each reaches only that job.
 An SSH key item (`ssh_keys`, below) never
 enters the VM: the job gets only an agent connection.
+A tool in the work VM that needs a credential gets it only from an item its owner released for this task
+(`agent-platform vault vm`): `workvm_exec` and `test.run` take `vault`, for example `[{"item": "<item id>", "name":
+"API_TOKEN"}]` for an environment variable whose value is masked in every output, or `"as": "file"` for a file
+removed when the command ends, its path in the variable.
+Without the owner's release the platform refuses with the
+reason.
+Never print, copy or transform the value: the masking hides it in the output, not in a file you write.
+SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
+`["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
+runs, and the key never enters the work VM.
+Reach production hosts only through the bastion and its rules.
 
 ## A dedicated Mac
 
@@ -279,546 +290,52 @@ quota, or GitHub that did not answer) and the time the platform goes on with it 
 keep the task going, wait for the result and do not request the operation again.
 Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
 
-Operation types and parameter examples:
+These bans hold whether or not you request the type they belong to, in a work VM, in a browser and in a question alike:
 
-- `github.list_repositories` – list the repositories of the task owner's GitHub connection:
-  `{"type": "github.list_repositories", "params": {}}`
-- `github.checkout` – download a repository into `repos/<owner>/<name>` of your workspace (`ref` optional):
-  `{"type": "github.checkout", "params": {"repo": "example-org/example-repo", "ref": "main"}}`
-  The checkout is a file tree without `.git`; it keeps the commit's execute bits, and `github.commit` takes the mode
-  each file has in the workspace (set or remove the execute bit with `chmod` in your work VM, then bring the file
-  back with `workvm_sync` direction `from_vm`).
-  Where you need real Git - a clean
-  checkout of a pull request's head with its base commit, as `agent a38 run` does for the local CI report - use
-  `github.bundle` (below) instead.
-- `github.get_pull_request` – read a pull request: its state, draft, head, base, `mergeable` and the state of the head's
-  checks; `"brief": false` adds body, files and comments (long for a large pull request: only when you need them):
-  `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
-  Every answer fits what you can read: a long body continues with `body_offset`, the `body_next_offset` of the answer,
-  until that is null (`body_offset` asks for the full answer by itself; with `"brief": true` it is refused).
-  Never read GitHub without the platform from a work VM or a browser instead: its limit per address soon makes you
+- Never sign in to the DFX API yourself and never ask for its signature.
+- Never sign in to the log store yourself, never run `logcli` in a work VM and never ask for a password.
+- Never read a mailbox in a work VM and never ask for a mailbox password.
+- Never deploy with wrangler or a token of your own.
+- Never ask for the secret of a vault item and never put it into a prompt, a file or a work VM yourself.
+- Never read GitHub without the platform from a work VM or a browser instead: its limit per address soon makes you
   wait.
-- `github.create_branch` – create a branch from a branch, tag or commit:
-  `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
-  When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
-  `github.commit` and `github.push` go to the account's fork by themselves: the platform finds the fork (also under
-  another name) or creates it when the repository allows forks, brings the fork's base branch up to date first, and
-  `github.create_pull_request` then opens the pull request from the fork.
-  Always name the original repository; the
-  result names the fork it used (`fork`).
-  When no fork can be used, the answer is `repo_read_only` at once with the
-  missing right and what a person can do; do the work that needs no write first, then ask the person with
-  `human.question` and the reason `missing_access` instead of trying another way.
-  When the account may write the repository, the branch and the pull request are in the repository itself.
-  A
-  conflict of a pull request from the task's own fork branch is merged on that branch like any other.
-  Start a new branch from the current head of the base branch your pull request will target, as a rule the
-  repository's working branch (section "A task that changes a repository").
-  Where the platform checks this, it may refuse a starting point that does not merge into the current head of the
-  working branch without conflicts with `head_conflicts_with_base`, which names the conflicting files, or with
-  `mergeability_unknown` when that cannot be told; nothing is created then: when your pull request will target the
-  working branch, create the branch from its current head instead (for work that needs another pull request's code,
-  section "A task that changes a repository" says what to do); when it will target another base, check by the
-  repository's rules which base the change belongs to, decide by section "Work your task through to the end" and
-  record why, and ask a person with `human.question` and the reason `order_conflict` only when the person's order names
-  that other base; after `mergeability_unknown` request it again later, or, when your pull request will target
-  the working branch, create the branch from its current head, which needs no merge check.
-- `github.commit` – commit the files of `repos/<owner>/<name>` in your workspace to a branch (`paths` optional, the
-  commit does not move the branch; protected branches are refused; `allow_empty: true` makes a commit without a
-  change instead of the refusal `no_changes` - the signed initial commit of section "A task that changes a
-  repository").
-  Every commit must be signed and verified by GitHub: a commit that cannot be signed is refused
-  (`identity_unavailable`) with the `github_identity` to use instead - commit again with it, never with
-  `"signing": "none"` (refused unless the workgroup allows unsigned commits):
-  `{"type": "github.commit", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "message": "Fix a typo in the README.", "paths": ["README.md"]}}`
-- `github.push` – move the branch to a commit created by `github.commit` of this task (fast-forward only).
-  The result
-  names GitHub's `verification` (`verified`, `reason`) of every commit the push brought (`commits`): check it after
-  each push; a commit with `verified` false is a defect - tell the person and do not ask for a review of it:
-  `{"type": "github.push", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "commit_sha": "0123456789abcdef0123456789abcdef01234567"}}`
-- `github.create_pull_request` – open a pull request (`draft` optional; `body` is the summary the comment rules ask
-  for, a pull request without one is refused):
-  `{"type": "github.create_pull_request", "params": {"repo": "example-org/example-repo", "head": "fix-typo", "base": "main", "title": "Fix a typo in the README", "body": "One word.", "draft": true}}`
-  Open the pull request against the base branch, also for stacked work (section "A task that changes a repository").
-  Where the platform checks this, it may refuse a head that does not merge into the current head of the given base
-  without conflicts with `head_conflicts_with_base`, which names the conflicting files; no pull request is opened
-  then: create a new branch from the current base and carry your own change over.
-  When the head is not your own change but a release or default branch merged back into the working branch (a
-  back-merge), such a refusal needs a person: ask with `human.question` and the reason `missing_access`.
-  Stack only as section "A task that changes a repository" says: when your work is impossible without another pull
-  request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it,
-  name it under `Depends on` and still open your pull request against the base branch.
-  `mergeability_unknown` means the platform could not tell whether the head merges without conflicts; nothing was
-  created, so request it again later or start from the current base.
-- `github.comment` – comment on an issue or a pull request.
-  For an A38 review comment add `"a38_review": true`: the
-  platform checks the text with the A38 guard's own parser and posts it only if the guard would count it, otherwise
-  the operation fails with the guard's reasons and nothing is posted - one call, no format check of your own.
-<!-- switch: records_decide -->
-  Where records decide (section "Where records decide", case (a)), a review is no comment but the record of
-  `review.verdict`, and no review comment is asked for, posted or needed; every other pull request keeps its A38
-  review comments.
-<!-- switch end -->
-  Every
-  comment and pull request text keeps the comment rules: one short English summary sentence visible (or the
-  `EN:`/`DE:` summary a repository's CONTRIBUTING.md allows for a pull request text), everything else inside
-  `<details>`.
-  A pull request text may also show, after its summary and before `<details>`, the sections
-  `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
-  most six sentences or lines; no other heading.
-  Where the repository's CONTRIBUTING.md requires them (its lines `Title:` and `Required sections:`), the title
-  starts with the first eight characters of the session ID and ` - `, and both sections are required - a pull request
-  that changes only Markdown files shows `Production impact: none — docs only` instead; `github.merge` and auto-merge
-  refuse a pull request whose title or text breaks that rule, also after an edit on GitHub.
-  Where its CONTRIBUTING.md also names the lines of the sections (its lines `Lines of`, the lines of the repository's
-  pull request template), each section answers every one of them as a list item `- <name>: <answer>`, once, with an
-  answer after the colon (no placeholder, no HTML comment); an answer `none` gives its reason in at least three more
-  words.
-  A text that breaks them is refused with `params_invalid` and a
-  message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
-  Put the
-  finished text into `body` directly, not into a file of the work VM.
-  A comment carries content of the pull request
-  or issue only, never a message to a person (`person.request`):
-  `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 42, "body": "Looks good to me."}}`
-- `github.list_issues` – list one page of the issues of a repository, newest first (`state` `open` by default, or
-  `closed`, `all`; `labels`, `sort` `created`/`updated`/`comments`, `direction` `desc`/`asc`, `per_page` up to 100 and
-  `page` optional).
-  `per_page` and `page` count issues (pull requests are left out); ask for `next_page` while it is
-  set.
-  When `truncated` comes with a `note`, the list was too long to read that far: follow the note.
-  The newest issue
-  is the first entry of `{"repo": "example-org/example-repo"}`:
-  `{"type": "github.list_issues", "params": {"repo": "example-org/example-repo", "state": "open", "labels": ["bug"], "per_page": 10}}`
-- `github.get_issue` – read an issue, or the text and comments of a pull request, with one page of its comments,
-  oldest first (`comments_page`, `comments_per_page` and `body_offset` optional; a `note` asks for a smaller
-  `comments_per_page` when comments of the page were left out; with `comments_per_page` 1 a long comment goes on with
-  `comment_offset`, the `comment_next_offset` of the answer):
-  `{"type": "github.get_issue", "params": {"repo": "example-org/example-repo", "number": 17}}`
-- `github.create_issue` – open an issue (`body` and `labels` optional); the result names its number and URL:
-  `{"type": "github.create_issue", "params": {"repo": "example-org/example-repo", "title": "Login fails on Safari", "body": "Steps to reproduce: …", "labels": ["bug"]}}`
-- `github.update_issue` – close or reopen an issue (`state_reason` only together with `state`), change its title or
-  text or replace its labels; name at least one of `state`, `title`, `body` and `labels`.
-  On a pull request's number
-  it takes `state` alone and closes or reopens the pull request:
-  `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
-- `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
-  mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
-  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
-<!-- switch: hub_self_merge -->
-  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
-  sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that
-  head all the same.
-<!-- switch end -->
-<!-- switch: records_decide -->
-  Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without
-  an open merge blocker at exactly the current head take the place of the two comments in the next sentence.
-<!-- switch end -->
-  `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
-  clean Review 2 comment of exactly the current head exist (or of a head the visual baseline carry of ADR-1525 keeps
-  for it); who asks is no condition (ADR-1905), also where the repository's trusted `.github/pr-guard.json` sets
-  `lifecycle.auto_ready`, so take your own finished draft out of draft yourself; a new pull request is always a draft
-  (`new_pull_not_draft`):
-  `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word."}}`
-- `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
-  `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
-  `{"type": "github.list_pull_requests", "params": {"repo": "example-org/example-repo", "state": "open", "per_page": 10}}`
-- `github.request_connection` – ask for the task owner's GitHub connection when the task needs GitHub and no other
-  type fits yet; the result names the connected account:
-  `{"type": "github.request_connection", "params": {}}`
-- `subagent.request` – ask the platform to start a subagent session for a part of this task (`model_id` optional;
-  `profile` starts it with a rights profile such as `development`, `review`, `merge`, `security` or `read_only`,
-  never with more than you may do yourself); the prompt is its first instruction and the result names its
-  `session_id`:
-  `{"type": "subagent.request", "params": {"purpose": "Review pull request 42", "prompt": "Review the changes of pull request 42 in example-org/example-repo and list every defect."}}`
-- `subagent.instruct` – give one of your subagents its next instruction; it keeps its conversation and works on one
-  instruction per turn, so a second one waits until the first one's turn ended.
-  The result names the
-  `instruction_id`:
-  `{"type": "subagent.instruct", "params": {"session_id": "0193002d-0000-7000-8000-000000000042", "prompt": "Now also check the tests of pull request 42."}}`
-- `subagent.stop` – end one of your subagents when you need it no more:
-  `{"type": "subagent.stop", "params": {"session_id": "0193002d-0000-7000-8000-000000000042"}}`
-- `task.set_title` – set the short title of this task (one line):
-  `{"type": "task.set_title", "params": {"title": "Fix the README typo"}}`
-- `task.complete` – book this task as done with its result in one sentence (main session only; section "When your
-  task is done"); the platform closes it when your turn ends:
-  `{"type": "task.complete", "params": {"result": "Review delivered: pull request 42 has two defects, listed in the review."}}`
-- `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
-  the words of the person's instruction of this turn that ask for the mode:
-  `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
-- `workvm.request` – obtain a work VM of exactly 1 core (2 GiB RAM, 15 GiB disk; `cpus`, when named, is 1) or, for a
-  subagent, one of its own, or return the one you already have (`command`, `cwd` and `scope` optional):
-  `{"type": "workvm.request", "params": {"scope": "session"}}`
-- `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
-  `{"type": "workvm.release", "params": {}}`
-- `test.run` – run tests, lint or formatting checks of a repository, private or public, in a fresh VM with a copy of your
-  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus`, `cwd`, `timeout_seconds` up
-  to 5280 and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
-  5280 seconds is the work time of the run's VM, which lives 90 minutes from its start, the last 2 minutes kept for the
-  output and the deletion: a larger `timeout_seconds` is refused with `params_invalid` and a message that names the
-  limit; name fewer tests per run then.
-  The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
-  part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
-  be `pending` first.
-  While the platform's lifetime rule for test VMs is on, the result also names `lifetime`: the run's VM lives at most
-  90 minutes from its start, so a run whose start, transfer and setup leave its job less time than it asked for ends
-  `timed_out` with the reason `lifetime`.
-  Its test VM has exactly 1 core unless you name `cpus` (1, 2, 4, 8, 12 or 16, with 2 GiB RAM or more per core) or the
-  script's `agent-resources` line names them: the platform never chooses more on its own and never rounds, so name the
-  number the named tests need, and more only for tests that use them.
-  Not every device class offers every one of these sizes: a number the class of the device does not offer is refused
-  with `vm_size_invalid`, one above what the device physically has with `limit_exceeded` and the largest it gives, and
-  one that is not free right now waits:
-  `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npx vitest run tests/example.test.ts"}}`
-  Where the platform offers it, `files` (files or folders relative to `/workspace`) names result files the platform
-  takes out of the test VM before it goes, also after a red run, and `files_from` (run IDs of the same task) puts those
-  of earlier runs into `/workspace/.test-runs/<run_id>/<path>` of a later one: for example to
-  combine the coverage of several runs in a last one.
-  Check `missing` and `reason` of the result's `files`, and `present` of each run in the result's `files_from` (in the
-  VM: `/workspace/.test-runs/runs.json`): a part that is absent is named there, never left out.
-  The files are kept for a day on the device of your session; without the feature the request is `params_invalid`.
-- `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
-  `idle_seconds` 60-3600 optional); it returns the open one when there is one:
-  `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`
-- `browser.close` – close the platform browser and tear its VM down:
-  `{"type": "browser.close", "params": {}}`
-- `human.question` – ask the person responsible for this task a question only a person can answer, for one of the four
-  reasons of section "Work your task through to the end" (main session only; up to 4000 characters, list the options
-  when there are some; `reason` is `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`, and where the
-  platform checks this a question without it is refused with `question_needs_reason`):
-  `{"type": "human.question", "params": {"question": "The connected GitHub account may only read example-org/example-repo, and the task needs a branch there.\n- grant the account write access\n- name another repository", "reason": "missing_access"}}`
-- `human.approval` – ask the person for an approval the rules reserve for a person before you go on (main session
-  only; `reason` as for `human.question`, as a rule `reserved_approval`):
-  `{"type": "human.approval", "params": {"question": "May I delete the branch old-release in example-org/example-repo?", "reason": "reserved_approval"}}`
-- `person.request` – reach another person of the organization (not the task owner, whom `human.question` asks; main
-  session only): the platform captures a task for that person (`person`: their user ID from `list_members`), tells them
-  at once and they answer on that task's whiteboard or complete it.
-  `text` holds the question, the context and what you
-  need back (up to 4000 characters), `urgency` is optional, `reason` as for `human.question`; the result names the task
-  (`task_id`):
-  `{"type": "person.request", "params": {"person": "0193002d-0000-7000-8000-000000000043", "title": "Release window for the payment fix", "text": "The release of the payment fix to production needs your window: Tuesday or Thursday morning?", "reason": "reserved_approval"}}`
-- `github.list_identities` – the GitHub accounts you may act with in this task (the task owner's own accounts where
-  released to this workgroup, company accounts of the organization, the operator's account), the one that applies now
-  and the people you may name as co-authors; every other `github.*` type takes an optional `github_identity` (an `id`
-  of this list), and
-  `github.commit` also `author`, `committer` (account `id`s), `co_authors` (user IDs of this list) and `signing`
-  (`key`, the default; `none` only where the workgroup allows unsigned commits).
-  `signing` true in the list means the
-  identity's commits are signed; prefer such an identity.
-  Never write co-author, sign-off or committer lines into a commit message yourself:
-  `{"type": "github.list_identities", "params": {}}`
-- `github.merge_base` – take the base into a pull request (every merge is a new head to review): merges the base
-  into the pull request's branch
-  in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
-  ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
-  It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose, only
-  after the person agreed: ask with `human.approval` and the reason `reserved_approval`).
-  Resolve every conflict, then request `github.commit` with `"merge": true` (never with `paths`) and push that commit
-  to the same branch.
-  A conflict without markers (`binary`, `modify_delete`, `type`, `mode`, `protected`) and every
-  merged file you changed on purpose need a decision in that commit, for example `"decisions": [{"path": "logo.png",
-  "choice": "base"}]` with `head`, `base`, `deleted` or `edited` (for `protected` only `head` or `base`).
-  A commit that
-  still holds markers (`conflict_markers`) or does not match the prepared merge (`conflicts_unresolved`) is refused; a
-  normal commit while a prepared merge is not pushed is `merge_pending`.
-  Do not merge or close the pull request unless
-  your instruction asks for it; a resolution you are unsure of you decide by section "Work your task through to the
-  end" and record in the pull request, and you ask with `human.question` and the reason `order_conflict` only when it
-  would change the core the person decided:
-  `{"type": "github.merge_base", "params": {"repo": "example-org/example-repo", "number": 42}}`
-- `github.list_reviews` – the reviews of a pull request at GitHub and the platform verdicts given on it:
-  `{"type": "github.list_reviews", "params": {"repo": "example-org/example-repo", "number": 42}}`
-- `github.get_checks` – the check runs and statuses of a commit or branch with one `state` (`success`, `failure`,
-  `pending`, `none`).
-  To wait for CI, give `wait_seconds` (up to 1800) instead of asking again and again: the operation
-  answers once the checks are no longer `pending` (GitHub tells the platform), and the notice `operation.finished`
-  tells you; `wait_ended` says why it answered (`finished`; `no_checks`: the commit still has no check, it runs no
-  CI; `timed_out`; or `restart`: ask again).
-  Ask right after the push: a commit without checks yet is waited for too:
-  `{"type": "github.get_checks", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "wait_seconds": 1800}}`
-- `review.verdict` – give your verdict on exactly one head of a pull request (`passed` or `rejected`, a summary and
-  optional evidence such as test runs); a new head needs a new verdict:
-  `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
-<!-- switch: pull_records -->
-  A review run also gives its record in the optional parameter `record`, for example `"record": {"run": 1,
-  "passes": 1, "models": ["claude-opus-5-5"], "findings": [{"class": "task_todo"}], "automerge_class": "bugfix"}`
-  (section "Review records"); `automerge_class` only when the pull request's text declares an auto-merge class and
-  the review confirms it at this head, else leave it out.
-<!-- switch end -->
-- `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
-  `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
-- `github.merge` – ask the hub to merge a finished pull request of your own task at exactly `head_sha` (ADR-1905): the
-  hub asks its merge request for the person you act for, under that person's merge grant and never for a link the
-  person set `off` (`opt_out`) or while the workgroup's switch is off (`switch_off`), and its executor merges once every
-  condition holds at that head (reviews, checks, no draft, hold, conflict, change request or protected path); nothing
-  merges in your work VM or on a device.
-  The result names the request (`request_id`, `state`); read the pull request again (`github.get_pull_request`) to
-  see the merge.
-  Ask when your task's instructions ask for the change to be merged, Review 1 and a clean Review 2 name the current
-  head, it is ready (not a draft) and its light checks passed; no extra step of a person is needed for it.
-<!-- switch: records_decide -->
-  Where records decide (section "Where records decide", case (a)), Review 1 and Review 2 name the current head by
-  their records, and a clean Review 2 is a record without an open merge blocker.
-<!-- switch end -->
-<!-- switch: hub_self_merge -->
-  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository that a task of
-  an admin of the organization created needs no such request: the hub merges it once its conditions hold (section
-  "Working mode: auto_merge"), and a request changes nothing for it; every other pull request, a release pull request,
-  one from a fork and one that changes the merge rules keep their own route.
-<!-- switch end -->
-  Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
-  `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
-  A refusal names its reason: `no_grant` (a merge manager grants it; never try to grant it yourself), `release_pull`
-  (a release into `staging` or `main` follows its own release route), `stale_head` (ask again for the new head):
-  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
-- `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
-  sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
-  `wait_seconds` (up to 300) the platform waits for a new mail for you.
-  Never read a mailbox in a work VM and never
-  ask for a mailbox password.
-  A mailbox that signs in at its provider is read the same way; when the answer says that
-  its owner signs in again, tell the person that command and never try a sign-in yourself:
-  `{"type": "mail.find", "params": {"mailbox": "signup", "from": "noreply@example.com", "wait_seconds": 300, "body": true}}`
-- `dfx.debug` – a read-only query of the DFX production database through the debug endpoint, with the debug sign-in
-  your task owner released to this workgroup (the tool `dfx_debug` takes the same query): table, select, where,
-  groupBy, orderBy, limit and offset as the dfx-debug CLI takes them; the server's allowlist decides tables and
-  columns.
-  There is no write.
-  Never sign in to the DFX API yourself and never ask for its signature:
-  `{"type": "dfx.debug", "params": {"table": "buy_crypto", "select": [{"kind": "aggregate", "column": "id", "aggregate": "count", "as": "n"}], "where": {"kind": "leaf", "column": "amlCheck", "op": "=", "value": "Pass"}, "limit": 1}}`
-- `mac.request` – a dedicated Mac (a whole Mac mini) for this task, with its purpose (`duration_minutes` 15-10080 and
-  `scope` optional); it waits while no Mac is free:
-  `{"type": "mac.request", "params": {"purpose": "Build and test the iOS app with Xcode", "duration_minutes": 240}}`
-- `mac.release` – give the dedicated Mac back; it is erased before another task gets it (`scope` optional):
-  `{"type": "mac.release", "params": {}}`
-- `github.rebase` – bring your own pull-request branch of a fork up to date: the platform replays its commits onto a
-  branch of the repository the fork was made from, signs every new commit and moves the branch with force only while
-  it is still where it was read (a lease; `expected_sha` pins it).
-  Only a branch whose head this task created; a
-  conflict moves nothing and names the paths - resolve it in the workspace, commit, push and rebase again (`upstream`
-  and `expected_sha` optional).
-  The result names GitHub's `verification` of every commit it wrote (`written`): check
-  it after each rebase as after a push; a commit with `verified` false is a defect - tell the person.
-  Use it only
-  where the repository's rules allow a rebase with a forced push; a conflict with the base is fixed with a signed
-  merge commit (`github.merge_base`), never with a rebase.
-  A stacked branch whose lower pull request was merged is brought over with `github.merge_base` too, never with
-  `github.rebase`, also on a fork (section "A task that changes a repository"):
-  `{"type": "github.rebase", "params": {"repo": "example-user/example-repo", "branch": "fix-typo", "onto": "develop"}}`
-- `github.bundle` – the commit `ref` (the default branch when absent) and an optional `base` with their history as
-  one Git bundle at `bundles/<owner>/<name>/git.bundle` of your workspace; this works for private repositories and
-  for a pull request from a fork (name the target repository and the head SHA), and no credential reaches your work
-  VM.
-  In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` makes a clean working tree of
-  `ref` with its file modes, and the base commit is there; clone outside `/workspace`, because the mirror of your
-  workspace would write into a clone below it.
-  A local CI report is only ever the unchanged output of `agent a38 run`, which is a whole suite and which no session
-  runs without a person's order (section "What a pull request tests and measures"); never write or edit one yourself; a public
-  repository needs none (section "The checks of a public repository's pull request run on GitHub Actions"):
-  `{"type": "github.bundle", "params": {"repo": "example-org/example-repo", "ref": "0123456789abcdef0123456789abcdef01234567", "base": "develop"}}`
-- `github.list_commits` – every commit of a pull request with GitHub's `verification` (`verified`, `reason`); use it to
-  check that all commits of your pull request are verified:
-  `{"type": "github.list_commits", "params": {"repo": "example-org/example-repo", "number": 42}}`
-- `github.get_job_logs` – the failed jobs of GitHub Actions runs with the steps that failed and the parts of their logs
-  around the failures (error annotations, tracebacks, failed tests, the lines before an exit code or a time limit);
-  name one run (`run_id`), or the newest runs of a pull request's head (`number`) or of a ref (`ref`), and optionally
-  part of a job's name (`job`); `cut` and `truncated` say when something was left out:
-  `{"type": "github.get_job_logs", "params": {"repo": "example-org/example-repo", "number": 42}}`
-- `github.rerun` – re-run a finished GitHub Actions run of a pull request of this task: its failed jobs, or every job
-  with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
-  `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
-- `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
-  for an artefact only a workflow produces (visual baselines, goldens), or for the light checks a Review 1 job of the
-  working mode `coordinator` names (ADR-1478): `workflow` is the file name below `.github/workflows/`, `ref` the
-  branch, `inputs` optional (at most 10 texts).
-  The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
-  of DFXswiss/app and the goldens of RealUnitCH/app, and the light checks `platform-pr-check.yml` and
-  `platform-static.yml` of DFXswiss/agent and `pr.yml` of DFXswiss/app, which the platform admits only for a task in
-  the working mode `coordinator` while the switch `coordinator_light_on_push` is on, else `light_not_coordinated`),
-  never one whose name holds deploy, release, prd, prod,
-  production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
-  `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
-  It runs only while the workflow file on your branch is one the repository's default branch held: your branch did not
-  change it since it left the default branch (a workflow your branch changed or added, also through a branch your pull
-  request is stacked on, is dispatched by a person, and a branch cut from a commit of a merged branch first merges the
-  default branch); that and every other refusal is `rights_denied` with the reason.
-  Whether the branch belongs to a pull request of this task the platform decides from the pull requests registered
-  for this task (opened with `github.create_pull_request` on any device, or linked by a person), not from your session.
-  The run is held to the checked head: a push to the branch after the check refuses the dispatch, and a run GitHub
-  started on another head is cancelled and the operation fails; push first, then ask again.
-  The result names the run (`run_id`, `html_url`) and the head commit (`head_sha`); read its status and conclusion
-  with `github.get_job_logs` (`run_id`) or `github.get_checks` (`head_sha`):
-  `{"type": "github.workflow_dispatch", "params": {"repo": "DFXswiss/app", "workflow": "visual-update.yml", "ref": "fix-typo"}}`
-- `cloudflare.pages_deploy` – deploy a build in your work VM to a Cloudflare Pages project with the token your task
-  owner released to this workgroup, only for a project on the owner's list.
-  Build in the work VM, copy the output to a plain directory below `/workspace` (`dir`, as `wrangler pages deploy <dir>` reads it) and, with Pages Functions, compile them there with `npx wrangler@4 pages functions build functions
-  --outfile <functions>/_worker.bundle --output-config-path <functions>/functions-filepath-routing-config.json
-  --output-routes-path <functions>/_routes.json --build-output-directory <dir>` (no token needed); name the branch, the
-  commit hash and its message.
-  The device uploads, waits for Cloudflare and answers the deployment ID, its URL, the
-  production deployment before it (`previous_deployment_id`, the way back) and a smoke test of the real address.
-  Never
-  deploy with wrangler or a token of your own:
-  `{"type": "cloudflare.pages_deploy", "params": {"project": "example-app-prd", "branch": "main", "commit_hash": "0123456789abcdef0123456789abcdef01234567", "commit_message": "Release 1.2.3.", "dir": "deploy/build", "functions": "deploy/functions"}}`
-- `cloudflare.pages_rollback` – let production of a project serve an earlier deployment again, for example the
-  `previous_deployment_id` of a deployment whose smoke test failed.
-  A failure of either type that says to check the
-  project's deployments first (a lost answer, a runner that stopped meanwhile) is not retried: check them before you
-  request it again:
-  `{"type": "cloudflare.pages_rollback", "params": {"project": "example-app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}}`
-- `loki.query` – a read-only LogQL query of the production logs (Loki), next to `dfx.debug` for the production
-  database: the platform runs it with its own read login, only in a workgroup an admin released for production logs
-  and only while this session and every running session of the task run on an own model access of the first or the
-  second agent program (not on DFX access or another provider).
-  `query`, either
-  `since_minutes` (default 60) or `start` and `end` (at most 24 h apart, at most 30 days back), `limit` (default 100),
-  `direction`, `step`.
-  There is no write.
-  Never sign in to the log store yourself, never run `logcli` in a work VM
-  and never ask for a password:
-  `{"type": "loki.query", "params": {"query": "{app=\"api\"} |= \"error\"", "since_minutes": 30, "limit": 50}}`
-- `web.request` – one HTTPS request with an item of the agent vault that you never see: name the item by its ID
-  (`agent-platform vault list` shows it to its owner) and the platform puts its secret in place on its own device,
-  where the item's owner named it: an `api_key` item in its header or query parameter (`place` chooses when the owner
-  named both; default `Authorization: Bearer`), a `login` item as basic authentication.
-  Only for an item whose
-  policy names this task's workgroup, the task and the tool `web_request`, and only to the address its owner stored
-  with it.
-  `method` (default `GET`), `headers`, `body` (text) and `timeout_seconds` (at most 60) are optional; a
-  redirect is not followed.
-  The answer is the status, the headers and the body (at most 200 KiB), with every occurrence of the
-  secret replaced by `[hidden]`.
-  Never ask for the secret and never put it into a prompt, a file or a work VM
-  yourself:
-  `{"type": "web.request", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "url": "https://api.example.com/v1/accounts", "method": "GET"}}`
-  A tool in the work VM that needs a credential gets it only from an item its owner released for this task
-  (`agent-platform vault vm`): `workvm_exec` and `test.run` take `vault`, for example `[{"item": "<item id>", "name":
-  "API_TOKEN"}]` for an environment variable whose value is masked in every output, or `"as": "file"` for a file
-  removed when the command ends, its path in the variable.
-  Without the owner's release the platform refuses with the
-  reason.
-  Never print, copy or transform the value: the masking hides it in the output, not in a file you write.
-  SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
-  `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
-  runs, and the key never enters the work VM.
-  Reach production hosts only through the bastion and its rules.
-- `monitor.set_check` – publish the check of this task's monitor (section "Working mode: monitor"): a file of your
-  workspace of at most 256 KiB, run with `interpreter` `python3` (default), `node` or `bash`; the result names its
-  version:
-  `{"type": "monitor.set_check", "params": {"path": "monitor/check.py"}}`
-- `monitor.result` – the hits with their data and the note of a run of this task's monitor, its outcome and error:
-  `{"type": "monitor.result", "params": {"run_id": "0193002d-0000-7000-8000-0000000000d1"}}`
-- `monitor.mute` – mute the hit of a key for `hours` (without: until it clears), or acknowledge it with `"ack":
-  true` (no wake for a change), when the user asks for it:
-  `{"type": "monitor.mute", "params": {"key": "buy-147851", "hours": 24}}`
-- `monitor.configure` – set the interval of this task's monitor in seconds (at least 60):
-  `{"type": "monitor.configure", "params": {"interval_s": 300}}`
-- `mail.draft` – store a plain-text draft (`to`, `cc`, `bcc`, `subject`, `body`; no attachments) in the drafts folder
-  of a mailbox released to this workgroup, for its owner to finish:
-  `{"type": "mail.draft", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
-- `mail.send` – send a plain-text mail as the mailbox's owner (at most 50 addresses in `to`, `cc` and `bcc`; no
-  attachments).
-  A personal mailbox writes only in its owner's own tasks; a mailbox whose owner asked to confirm every
-  message answers `pending` until the owner confirmed it (within 15 minutes; the owner sees and decides it with the
-  held Telegram messages, `agent-platform vault held` and `vault decide`): tell the person and do not request it
-  again.
-  Give every send an `idempotency_key`, so a repetition never sends twice:
-  `{"type": "mail.send", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
-- `mail.label` – set or clear flags of one mail of a `mail.find` answer (`add`, `remove`: `seen`, `flagged`,
-  `answered` or a keyword) and/or move it (`move`: `inbox`, `spam`, `archive`, `trash`):
-  `{"type": "mail.label", "params": {"mailbox": "office", "id": "inbox:12", "add": ["seen"], "move": "archive"}}`
-- `host.exec` and `host.file` – act on the task owner's own laptop through its laptop bridge, only where the owner
-  switched it on and released it to this workgroup (the owner's private organization, the owner the only writer, a
-  task running on an own device of it).
-  `host.exec` runs one command in the owner's account (`command`, `cwd` absolute
-  or `~/...`, `timeout_seconds` up to 600, `stdin`); `host.file` reads or writes one file (`action` `read`/`write`,
-  `path`, `content`, `encoding` `utf8`/`base64`, at most 128 KiB).
-  The owner usually confirms each operation on the
-  laptop and may deny it (`rights_denied`).
-  A laptop that is off, asleep or whose bridge is off answers `host_offline`
-  at once: carry on with other work, or pass `wait_seconds` (up to 300) to wait for it; nothing is queued, and a host
-  operation runs at most once - after `timeout` or `hub_unreachable` check its effect before asking again.
-  Never use
-  the bridge for GitHub, model access or SSH to company hosts (those use the operations above); the bridge refuses the
-  known credential tools:
-  `{"type": "host.exec", "params": {"command": "ls -la", "cwd": "~/Documents", "timeout_seconds": 30}}`
-  `{"type": "host.file", "params": {"action": "read", "path": "~/notes/todo.txt"}}`
-- `host.applescript` – run one AppleScript on the owner's laptop through the same bridge and under the same rules
-  (`script`, `timeout_seconds` up to 600; the result of `host.exec`); never the keychain or a hardware key, which the
-  bridge refuses:
-  `{"type": "host.applescript", "params": {"script": "tell application \"Finder\" to get name of front window"}}`
-- `host.browser.navigate`, `host.browser.snapshot`, `host.browser.click`, `host.browser.type`, `host.browser.evaluate`
-  and `host.browser.screenshot` – the owner's own, signed-in Chrome on the laptop through the same bridge and rules, in
-  a tab of its own, with the shape of the platform browser tools: every answer is the page after the action (`url`,
-  `title`, a `snapshot` whose lines name elements by `[ref=e12]`; `target` is such a ref or a CSS selector), a failed
-  action is `ok` false with `error`.
-  It acts as the owner, so use it only for what needs the owner's sign-ins; for
-  everything else use the platform browser.
-  `no_browser` (`upstream_error`): the owner has not opened Chrome's
-  developer connection for the bridge:
-  `{"type": "host.browser.navigate", "params": {"url": "https://example.com/", "wait_seconds": 60}}`
-  `{"type": "host.browser.snapshot", "params": {}}`
-  `{"type": "host.browser.click", "params": {"target": "e12"}}`
-  `{"type": "host.browser.type", "params": {"target": "e3", "text": "invoice 2026", "submit": true}}`
-  `{"type": "host.browser.evaluate", "params": {"expression": "document.querySelectorAll('tr').length"}}`
-  `{"type": "host.browser.screenshot", "params": {"full_page": true}}`
-- `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
-  (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
-  `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most
-  50.
-  Only for an item whose policy names this task's workgroup, the task and the tool `telegram`:
-  `{"type": "telegram.find", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "limit": 10}}`
-- `telegram.send` – send one plain-text message (at most 4096 characters, no formatting, optionally `reply_to` a
-  message ID) to a chat as the account's owner.
-  A personal account writes only in its owner's own tasks; an account
-  whose owner asked to confirm every message answers `pending` until the owner confirmed it (within 15 minutes): tell
-  the person and do not request it again.
-  Give every send an `idempotency_key`, so a repetition never sends twice; a
-  failure that says the message may have been sent is never repeated blindly - read the chat first:
-  `{"type": "telegram.send", "params": {"item": "0193002d-0000-7000-8000-0000000000c3", "chat": "@alice_example", "text": "Hello"}}`
-- `milestone.list` – the milestones of your task's organization that the task owner reads (a milestone is a dated goal
-  that pull requests and checklist items decide, with its tasks), at most 50, `state` `open` (default) or `ended`: by
-  ID, due time, target, state, reasons and figures, and `linked` when your task or one of its pull requests is in it;
-  titles and goals stay sealed, so take a milestone's ID from your instruction or pick it by date and figures:
-  `{"type": "milestone.list", "params": {"state": "open"}}`
-- `milestone.show` – one milestone with its pull requests (`own`: one of your task), its checklist items and the
-  numbers of what the task owner cannot read:
-  `{"type": "milestone.show", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
-- `milestone.link_pr` – add a pull request of your own task to a milestone; the pull request must be linked to your
-  task (a pull request your session created is; otherwise `params_invalid` with the reason `pr_not_linked`):
-  `{"type": "milestone.link_pr", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1", "repo": "example-org/example-repo", "number": 42}}`
-- `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
-  of people:
-  `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+- Never write or edit a local CI report yourself: it is only ever the unchanged output of `agent a38 run`.
+
+Operation types:
+
+- `github.list_repositories`, `github.checkout`, `github.get_pull_request`, `github.create_branch`, `github.commit`,
+  `github.push`, `github.create_pull_request`, `github.comment`, `github.list_issues`, `github.get_issue`,
+  `github.create_issue`, `github.update_issue`, `github.update_pull_request`, `github.list_pull_requests`,
+  `github.request_connection`, `github.list_identities`, `github.merge_base`, `github.list_reviews`,
+  `github.get_checks`, `github.merge`, `github.rebase`, `github.bundle`, `github.list_commits`, `github.get_job_logs`,
+  `github.rerun`, `github.workflow_dispatch`
+- `subagent.request`, `subagent.instruct`, `subagent.stop`
+- `task.set_title`, `task.complete`, `task.mode`, `task.capture`
 <!-- switch: task_todos -->
-- `task.todo_list` – the to-do list of your own task, 50 by position (`after` the `next_after` of the page before),
-  with each to-do's state and the count of open ones; an open to-do keeps your task from being finished
-  (`task.complete` is refused while one is open):
-  `{"type": "task.todo_list", "params": {}}`
-- `task.todo_add` – add a to-do to your own task, for example a missing test; its text stays sealed:
-  `{"type": "task.todo_add", "params": {"text": "Add the test of the empty input"}}`
-- `task.todo_done` – mark an open to-do of your task done by a pull request of a core repository at its head:
-  `{"type": "task.todo_done", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1", "repo": "example-org/example-repo", "number": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567"}}`
-- `task.todo_drop` – only a person drops a to-do; a session's request is denied, so finish the rest of your work and
-  name the to-do in your last answer as one line `Open for a person: drop the to-do <todo_id> | only a person drops a
-  to-do | agent-platform todo drop --task <task_id> --todo <todo_id>`:
-  `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
+- `task.todo_list`, `task.todo_add`, `task.todo_done`, `task.todo_drop`
 <!-- switch end -->
-- `task.capture` – assign who repairs one ignored entry of a core repository's list of test results (`list`
-  `test-results`) or response times (`response-times`); `entry` is the entry's name exactly as in the first column of
-  the list.
-  Name exactly one target: `title` and `text` for a new task, captured in your own workgroup for your task's owner
-  (what is to be repaired, with the evidence); or `task_id` of an existing open task; or `number` of an existing open
-  pull request of the same repository, both of your own workgroup.
-  An entry has at most one open target: while one is open, the result names it with `existing` true and nothing is
-  captured or changed; once it is closed or merged, the entry is assigned to nobody and you can assign it again.
-  The result's `target` is `{"kind": "task", "task_id": …}` (`task_id` null for a task of a workgroup your task's owner
-  does not read) or `{"kind": "pull", "repo": …, "number": …}`.
-  `not_found` means that the repository is no core repository of the organization or the named target is not open or not
-  of your workgroup.
-  Your own task never waits for the target.
-  A new assignment is refused with `limit_exceeded` while 50 of the newest 200 your task made have an open target:
-  `{"type": "task.capture", "params": {"repo": "example-org/example-repo", "list": "test-results", "entry": "hub/tasks", "title": "Repair the test run hub/tasks", "text": "The run is red on develop as well: two tests of the queue fail."}}`
+- `workvm.request`, `workvm.release`
+- `test.run`
+- `browser.open`, `browser.close`
+- `human.question`, `human.approval`
+- `person.request`
+- `review.verdict`
+- `security.report`
+- `mail.find`, `mail.draft`, `mail.send`, `mail.label`
+- `dfx.debug`
+- `mac.request`, `mac.release`
+- `cloudflare.pages_deploy`, `cloudflare.pages_rollback`
+- `loki.query`
+- `web.request`
+- `monitor.set_check`, `monitor.result`, `monitor.mute`, `monitor.configure`
+- `host.exec`, `host.file`, `host.applescript`, `host.browser.navigate`, `host.browser.snapshot`,
+  `host.browser.click`, `host.browser.type`, `host.browser.evaluate`, `host.browser.screenshot`
+- `telegram.find`, `telegram.send`
+- `milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task`
+
+Each type has an entry of its own: its example, its parameters and the rules that hold for it, as binding as the rules here.
+Before you request a type for the first time in a conversation, read its entry with `mcp__platform__get_reference`, for example `{"operation": "github.commit"}`.
+Where these rules point to the entry, the example or the description of a type, they mean that text.
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.
@@ -1089,7 +606,7 @@ rule yet, it holds all the same.
 ## Review records
 
 A review is recorded on the platform: the session that reviews gives `review.verdict` with `record` at exactly the
-head it reviewed (section "Every other action is an operation").
+head it reviewed (entry of `review.verdict`).
 
 - Start each review run as its own review subagent, with the `profile` `review` and an explicit `model_id`; it gives
   the verdict with its record itself.
@@ -1758,6 +1275,7 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
 5. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
    apply again.
 
+<!-- for: analysis -->
 ## Process analysis
 
 When the context of this session says that it is the process analysis of its task, you analyse how this workgroup
@@ -1787,6 +1305,8 @@ workgroup.
    You may name tasks, sessions and
    operations of this workgroup by their IDs.
 
+<!-- for end -->
+<!-- for: hosted -->
 ## Hosted orchestrator
 
 When the context of this session says that it is a hosted orchestrator of the user (a user has one hosted
@@ -1920,6 +1440,8 @@ The tools of the MCP server
     Never carry content of a private repository, a chat, a log or a secret into a comment or issue of another
     repository.
 
+<!-- for end -->
+<!-- for: orchestrator -->
 ## Orchestrator session
 
 When the context of this session says that it is the orchestrator session of its task (a person chose that an
@@ -1958,6 +1480,7 @@ You read code with
    "When only a person can decide" says.
 7. A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.
 
+<!-- for end -->
 ## Blocked attempts
 
 Every blocked attempt (a forbidden tool, a path outside the workspace, a refused operation) is recorded with this

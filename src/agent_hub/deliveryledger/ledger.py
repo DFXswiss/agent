@@ -184,17 +184,25 @@ class Stats:
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def sending(self, identity: str, now: datetime) -> None:
-        """The ledger sends a request GitHub counts against `identity` (module docstring, the App's budget)."""
+        """The ledger sends a request GitHub counts against `identity` (module docstring, the App's budget); older ones
+        are forgotten here too, since `sent_within_hour` is asked only without a reading."""
         with self.lock:
-            self.sent.setdefault(identity, deque()).append(now)
+            times = self.sent.setdefault(identity, deque())
+            self._forget(times, now)
+            times.append(now)
 
     def sent_within_hour(self, identity: str, now: datetime) -> int:
         """The ledger's own requests of `identity` in the 60 minutes before `now`; older ones are forgotten."""
         with self.lock:
             times = self.sent.get(identity, deque())
-            while times and now - times[0] >= timedelta(hours=1):
-                times.popleft()
+            self._forget(times, now)
             return len(times)
+
+    @staticmethod
+    def _forget(times: deque[datetime], now: datetime) -> None:
+        """Drop the requests sent 60 minutes or more before `now`; the caller holds the lock."""
+        while times and now - times[0] >= timedelta(hours=1):
+            times.popleft()
 
     def _hook(self, hook: str) -> str:
         known = {key[0] for key in (*self.opened, *self.closed, *self.listed, *self.beyond, *self.asked)}

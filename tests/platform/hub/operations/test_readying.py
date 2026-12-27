@@ -65,7 +65,11 @@ def test_the_hubs_rule_is_the_rule_of_adr_1298_only() -> None:
         assert readying.refusal_of(assessment(waits=waits, review1="missing")) == waits
         assert readying.refusal_of(assessment(waits=waits, ready_hold="held")) == "draft_hold"
         assert waits in readying.REASONS
-    for reason in ("draft_hold", "review1_missing", "review2_defects", "review2_missing"):
+    # a missing summary block of the text, before the reviews (ADR-702, amendment of 2026-12-26)
+    assert readying.refusal_of(assessment(summary_both=False)) == "summary_missing"
+    assert readying.refusal_of(assessment(summary_both=False, review1="missing")) == "summary_missing"
+    assert readying.refusal_of(assessment(summary_both=False, waits="waits_for")) == "waits_for"
+    for reason in ("draft_hold", "summary_missing", "review1_missing", "review2_defects", "review2_missing"):
         assert reason in readying.REASONS
 
 
