@@ -345,10 +345,7 @@ def with_total(statement: str, count: str) -> str:
     answers a record: the rows of the page or, behind a page that is not full, the window's size."""
     columns = f"n, low, {COLUMNS}"
     named = ", ".join(f"w.{name.strip()}" for name in columns.split(","))
-    return (
-        f"SELECT t.total, {named} FROM ({statement}) AS w ({columns})"
-        f" CROSS JOIN ({count}) AS t"
-    )
+    return f"SELECT t.total, {named} FROM ({statement}) AS w ({columns}) CROSS JOIN ({count}) AS t"
 
 
 def _plain(connection: Connection, clauses: list[str], params: list[Any], limit: int) -> list[tuple[Any, ...]]:
