@@ -9,14 +9,14 @@ from datetime import timedelta
 import pytest
 
 from tests.platform.hub.coordinator.test_coordinator import _now, _on, _pull, _session, _state, _sweep
-from tests.platform.hub.lock_waits import while_audit_held
+from tests.platform.hub.lock_waits import short_retries, while_audit_held
 from tests.platform.hub.operations.support import Ops
 
 
 def test_a_decision_beside_a_held_audit_lock_is_made_by_the_next_pass(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr("agent_hub.audit.steps.STEP_RETRY_SECONDS", 0.02, raising=False)
+    short_retries(monkeypatch)
     now = _now(ops)
     task, session = _on(ops)
     _pull(ops, task)

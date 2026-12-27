@@ -18,7 +18,7 @@ import pytest
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
-from agent_hub.outbox import process
+from agent_hub.outbox import process, routes
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.outbox.support import Outbox, item
@@ -48,6 +48,7 @@ def test_a_part_ends_once_it_held_the_audit_lock_for_its_bound(ops: Ops, monkeyp
     """With a bound of nothing each part takes one transition, so a push ends after `PARTS` of them; the pushes behind
     it take the rest, each item exactly once."""
     monkeypatch.setattr(process, "HOLD_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(routes, "CUT_PUSH_SECONDS", 60.0, raising=False)
     operations, items = _transitions(ops, process.PARTS + 2)
     body = ops.outbox.ok(*items)
     first = items[0]["origin_seq"]
@@ -63,6 +64,21 @@ def test_a_part_ends_once_it_held_the_audit_lock_for_its_bound(ops: Ops, monkeyp
     for operation in operations:
         assert ops.state(operation) == "executing"
         assert [row[0] for row in ops.audit(operation)].count("operation.executing") == 1
+
+
+def test_a_push_over_its_time_ends_behind_a_part_that_ended_for_its_hold(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time of a push stays bounded too: after `CUT_PUSH_SECONDS` it answers what it stored and begins no other
+    part, and the runner's next push takes the rest."""
+    monkeypatch.setattr(process, "HOLD_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(routes, "CUT_PUSH_SECONDS", 0.0, raising=False)
+    operations, items = _transitions(ops, 2)
+    first = items[0]["origin_seq"]
+    assert ops.outbox.ok(*items) == {"acked_through": first, "results": [{"origin_seq": first, "status": "ok"}]}
+    assert [ops.state(operation) for operation in operations] == ["executing", "accepted"]
+    assert ops.outbox.statuses(items[1]) == [(first + 1, "ok", None)]
+    assert ops.state(operations[1]) == "executing"
 
 
 def test_items_without_the_audit_lock_share_one_part(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,7 +123,8 @@ def test_a_long_hold_of_the_audit_lock_names_its_holder(ops: Ops, monkeypatch: p
 @pytest.mark.timing
 def test_another_writer_waits_a_bounded_time_beside_a_push_of_many_transitions(ops: Ops) -> None:
     """A device reports `OPERATIONS` transitions at once, pushed from the acknowledged item on until all are stored,
-    while another writer takes the audit lock again and again: every one of its waits stays below 100 ms."""
+    while another writer takes the audit lock again and again: every one of its waits and every push stays below
+    100 ms, the push measured at its client, which is never less than at the hub."""
     operations, items = _transitions(ops, OPERATIONS)
     waits: list[float] = []
     done = threading.Event()
@@ -140,3 +157,4 @@ def test_another_writer_waits_a_bounded_time_beside_a_push_of_many_transitions(o
     )
     assert {ops.state(operation) for operation in operations} == {"executing"}
     assert max(waits) < BOUND_S
+    assert max(requests) < BOUND_S

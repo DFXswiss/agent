@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Any
 
 import psycopg
@@ -37,7 +38,7 @@ from agent_hub.outbox.bodies import OutboxRequest
 from agent_hub.outbox.chains import chains
 from agent_hub.outbox.copies import run_push
 from agent_hub.outbox.pacing import pacer_of
-from agent_hub.outbox.process import PARTS, Outcome, RowsRefused, process
+from agent_hub.outbox.process import CUT_PUSH_SECONDS, PARTS, Outcome, RowsRefused, process
 
 LOG = logging.getLogger("agent_hub.outbox")
 router = HubRouter()
@@ -84,10 +85,13 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 apart = True
 
     def run() -> Outcome:
+        begun = time.perf_counter()
         outcome = part(None)
         for _ in range(PARTS - 1):
             if outcome.following is None:
                 break
+            if outcome.cut and time.perf_counter() - begun > CUT_PUSH_SECONDS:
+                break  # the runner pushes the rest from there (rule 2c)
             try:
                 outcome.join(part(outcome))
             except Exception as error:

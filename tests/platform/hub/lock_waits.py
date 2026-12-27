@@ -13,11 +13,13 @@ cannot pass without the wait it proves.
 
 from __future__ import annotations
 
+import importlib.util
 import threading
 import time
 from collections.abc import Callable
 from typing import Any
 
+import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -66,6 +68,15 @@ def while_audit_held[T](pool: ConnectionPool[Any], call: Callable[[], T]) -> T:
         raise failed[0]
     assert not waited, "the pass waited for a lock another transaction holds"
     return answers[0]
+
+
+def short_retries(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A job's pass gives a held audit lock up after a moment (`agent_hub.audit.steps`). A source without that module
+    has nothing to shorten: there the test goes on and shows the wait itself."""
+    if importlib.util.find_spec("agent_hub.audit.steps") is None:
+        return
+    for name in ("STEP_RETRY_SECONDS", "PASS_RETRY_SECONDS"):
+        monkeypatch.setattr(f"agent_hub.audit.steps.{name}", 0.02)
 
 
 def until_waiting(pool: ConnectionPool[Any], count: int = 1, *, what: str = "the other transaction") -> None:

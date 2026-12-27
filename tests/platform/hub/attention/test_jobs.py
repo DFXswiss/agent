@@ -13,7 +13,7 @@ from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
-from tests.platform.hub.lock_waits import while_audit_held
+from tests.platform.hub.lock_waits import short_retries, while_audit_held
 
 
 def test_the_job_is_discovered() -> None:
@@ -111,8 +111,7 @@ def test_recheck_takes_the_audit_lock_only_for_a_changed_record_and_never_waits_
 ) -> None:
     """ADR-1191: beside another audited write a pass looks at every waiting task without waiting; a record that must
     change stays for the next pass. Before, the job waited for the lock once per task, changed or not."""
-    monkeypatch.setattr("agent_hub.audit.steps.STEP_RETRY_SECONDS", 0.02, raising=False)
-    monkeypatch.setattr("agent_hub.audit.steps.PASS_RETRY_SECONDS", 0.02, raising=False)
+    short_retries(monkeypatch)
     wg, owner = situation.desk.wg, situation.scene.writer.id
     tasks = [situation.insert_task(wg, owner, state="scheduling") for _ in range(WAITING_TASKS)]
     context = situation.hub.app.state.hub

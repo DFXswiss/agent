@@ -30,7 +30,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, e
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, links
 from tests.platform.hub.contexts.test_pr_links import post as link
 from tests.platform.hub.contexts.test_pr_outcomes import answer, idle, item, report, task_row
-from tests.platform.hub.lock_waits import while_audit_held
+from tests.platform.hub.lock_waits import short_retries, while_audit_held
 from tests.platform.hub.orgs.support import new_id
 
 OTHER_ID = "01930033-0000-7000-8000-000000000099"
@@ -707,7 +707,7 @@ def test_a_pass_locks_only_a_pull_request_with_something_to_write_and_never_wait
 ) -> None:
     """ADR-1191: beside another audited write a pass reads every due pull request without waiting, and what it must
     write stays for the next pass. Before, the job took the global audit lock for every open obligation each minute."""
-    monkeypatch.setattr("agent_hub.audit.steps.STEP_RETRY_SECONDS", 0.02, raising=False)
+    short_retries(monkeypatch)
     pool = checkpoints.outbox.hub.pool
     task, _session = checkpoints.outbox.session()
     repo = core_repo(checkpoints, task)
