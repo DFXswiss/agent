@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-27T02:48:47Z,106.525,4,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
-hub/deploy and release,2026-12-27T03:02:52Z,1105.446,4,fail,2027-01-10T00:00:00Z
+hub/deploy and release,2026-12-27T03:02:52Z,1105.446,4,fail,2026-12-30T00:00:00Z
 
 hub/devices,2026-12-27T02:43:47Z,355.691,4,pass,
 
@@ -195,7 +195,7 @@ hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
 
 hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
-hub/scheduler,2026-12-27T03:20:48Z,386.428,4,fail,
+hub/scheduler,2026-12-27T03:20:48Z,386.428,4,fail,2026-12-30T00:00:00Z
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
