@@ -879,14 +879,24 @@ def test_a_disk_that_does_not_answer_never_holds_the_vm_of_a_run_that_ended(
     assert any("end_not_kept" in line for line in scene[DEVICE_B].world.logs)
 
 
-@pytest.mark.parametrize("looked", ["before", "after", "late"])
+@pytest.mark.parametrize("looked", ["before", "after", "late", "files left"])
 def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, looked: str
 ) -> None:
     """The restart came between the sealed result and the removal of the run's record; the next runner looks at the runs
-    before or after the source took the result, or the time to take it is over by then. Red before: it took the run up
-    again and settled it a second time, and so did a runner after one more restart."""
+    before or after the source took the result, or the time to take it is over by then, or result files of another run
+    cannot be removed. Red before: it took the run up again and settled it a second time, and so did a runner after one
+    more restart."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
+    remove_parts = placed_target._remove_parts
+
+    def left(root: Any, placement: str | None, *kept: Any) -> None:
+        if placement is None:
+            raise OSError("read-only")
+        remove_parts(root, placement, *kept)
+
+    if looked == "files left":
+        monkeypatch.setattr(placed_target, "_remove_parts", left)
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     forgetting = asyncio.Event()
 
@@ -913,13 +923,13 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
         second._offer = waits  # type: ignore[method-assign]
         assert len(await second.runs.keep.placed()) == 1
         await until(lambda: second.resumed is not None and second.resumed.done())
-        if looked == "before":
+        if looked in ("before", "files left"):
             await judged(second)
             await until(lambda: second.taking is not None and second.taking.done())
         offers.set()
         result = None if looked == "late" else await run
         await until(lambda: second.before and not second.kept)
-        if looked != "before":
+        if looked in ("after", "late"):
             assert await second.runs.keep.placed() == []  # so one more restart finds nothing to go on with
             await judged(second)
         assert second.taking is not None
@@ -933,11 +943,12 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     assert sum("runplace ran " in line for line in scene[DEVICE_B].world.logs) == 1
 
 
-@pytest.mark.parametrize("fails", ["removal", "listing"])
+@pytest.mark.parametrize("fails", ["removal", "listing", "stalled"])
 def test_a_result_whose_record_cannot_be_removed_goes_with_it_after_the_next_restart(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, fails: str
 ) -> None:
-    """Red before: the result went alone, and the runner after the next restart settled the run a second time."""
+    """Red before: the result went alone, and the runner after the next restart settled the run a second time; or, with
+    a disk that does not answer, it offered the result again that the source had."""
     monkeypatch.setattr(placed_target, "STOP_S", 0.05)
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     forgetting = asyncio.Event()
@@ -952,17 +963,28 @@ def test_a_result_whose_record_cannot_be_removed_goes_with_it_after_the_next_res
     def broken(*_args: Any) -> Any:
         raise OSError("read-only")
 
+    retiring = asyncio.Event()
+
+    async def stalled(_placement: str) -> bool:
+        retiring.set()
+        await asyncio.Event().wait()
+        return True
+
     async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
         await forgetting.wait()
         await stop(first)
         with monkeypatch.context() as patched:
-            patched.setattr(runkeep, "_remove" if fails == "removal" else "_names", broken)
             second = following()
+            if fails == "stalled":
+                second.runs.keep.retire = stalled
+            else:
+                patched.setattr(runkeep, "_remove" if fails == "removal" else "_names", broken)
             result = await run
-            await until(lambda: second.before and not second.kept)
+            await until(lambda: retiring.is_set() or (second.before and not second.kept))
             await stop(second)
         assert len(await second.runs.keep.placed()) == 1
-        assert rows(scene[DEVICE_B], "SELECT keep_until IS NULL FROM runner.placed_result") == [(False,)]
+        ((keep_until,),) = rows(scene[DEVICE_B], "SELECT keep_until FROM runner.placed_result")
+        assert keep_until <= second.runs.store.now()  # its time is over, so nobody offers it again
         third = following()
         await until(lambda: third.before and not third.kept)
         await judged(third)
@@ -975,7 +997,7 @@ def test_a_result_whose_record_cannot_be_removed_goes_with_it_after_the_next_res
     assert carried(scene, hub, then, prepare=prepare)["state"] == "passed"
     logs = scene[DEVICE_B].world.logs
     assert sum("runplace ran " in line for line in logs) == 1
-    assert any("record_left" in line for line in logs)
+    assert any("record_left" in line for line in logs) == (fails != "stalled")
 
 
 def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
