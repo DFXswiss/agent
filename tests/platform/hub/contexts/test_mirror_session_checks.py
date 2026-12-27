@@ -255,6 +255,32 @@ def test_only_with_the_right_and_for_the_registered_commit(scene: Checks, kind: 
     assert scene.reason(kind, bound=False) == "access"
 
 
+@pytest.mark.parametrize("conclusion", [None, "success"])
+def test_a_head_with_a_workflow_run_alone_is_read_from_github(scene: Checks, conclusion: str | None) -> None:
+    """A workflow run arrives before its first check run. Neither witness counts it, so both say there is no check, but
+    the commit is not without any: the checks were answered as none while the workflow had begun."""
+    scene.send(flow(900, 501, conclusion=conclusion))
+    for kind in KINDS:
+        assert scene.reason(kind) == "incomplete"
+    # with its first check run the rows answer again
+    scene.send(job(11, 501, conclusion))
+    scene.agree()
+    assert [found["id"] for found in scene.read("runs")["runs"]] == [900]
+
+
+def test_a_head_with_a_check_run_the_reader_misses_is_never_without_any(scene: Checks) -> None:
+    last = scene.send(flow(900, 501), job(11, 501, "success"))
+    for kind in KINDS:
+        assert scene.read(kind) == {"kept": False, "reason": "projecting", "through": last}
+
+
+def test_the_rows_of_another_commit_or_owner_keep_no_answer_back(scene: Checks) -> None:
+    scene.send(flow(900, 501), ("status", status(21, "success", 1)))
+    scene.write("UPDATE hub.gh_workflow_run SET head_sha = %s", NEXT_HEAD)
+    scene.write("UPDATE hub.gh_status SET owner = 'other-org'")
+    assert scene.read()["check_runs"] == []
+
+
 def test_the_two_witnesses_must_agree(scene: Checks) -> None:
     last = scene.send(("status", status(21, "pending", 1)))
     assert scene.read() == {"kept": False, "reason": "projecting", "through": last}
@@ -268,10 +294,11 @@ def test_the_two_witnesses_must_agree(scene: Checks) -> None:
 
 @pytest.mark.parametrize("state", ["pending", "success", "failure"])
 def test_the_hub_s_entry_of_the_light_checks_is_no_check(scene: Checks, state: str) -> None:
-    """ADR-2915: neither witness counts `agent/light-checks`, so its entry alone is a head without a check and beside
-    other checks it keeps no answer back."""
+    """ADR-2915: neither witness counts `agent/light-checks`, so beside other checks it keeps no answer back. Alone it
+    is no answer: GitHub names the entry, and the rows of a head without a counted check are not read."""
     scene.send(("status", status(31, state, 1, context=derive.LIGHT_STATUS)))
-    assert scene.read() == {"kept": True, "head_sha": HEAD, "check_runs": [], "statuses": []}
+    for kind in KINDS:
+        assert scene.reason(kind) == "incomplete"
     scene.send(("status", status(32, "success", 2)))
     scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
     assert scene.read()["statuses"] == [

@@ -11,8 +11,8 @@ decision. It turns true when a change raises `policy.GATE_WORK_MINIMUM` to `poli
   own decision and in `review2_models` of the device state;
 - once a change raises it to 7 (the strict half, `strict_problems`), the light check `check` is red on that change until
   all of this holds (#1939 and the hub's refusals of gate work first). The hub's own merges (`github.merge`,
-  auto-merge) need the light checks on the head; develop requires no check and a merge by hand is never held, so a
-  person who merges that change by hand keeps the order its pull request states:
+  auto-merge) need the light checks on the head; GitHub holds no merge by hand on them (ADR-1921), so a person who
+  merges that change keeps the order its pull request states:
   - no runner module of this release decides Ready (WP-29b, #1939): the allow-lists of
     `tests/platform/hub/device/test_runner_minimum_vm_only.py` hold no pending gate (`PENDING` empty), and the
     runner's Ready rule (`agent_runner.github.ready_rule`) reads no review rule and no Review 2 model;
