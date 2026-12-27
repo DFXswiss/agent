@@ -582,8 +582,8 @@ def status(connection: Connection, *, unwritten: tuple[int, datetime | None] = (
     more wait), and the `at` of the oldest of them by `id` - a read's time, or for a repeat row the end of its window -
     (null when none waits); in the caller's transaction, reading at most `STATUS_LIMIT` + 1 waiting rows by an index
     (`audit_read_wait_open`), never the chained rows. `unwritten` are the committed records whose row is not even
-    stored here yet and the time of the oldest of them (`agent_hub.audit.pieces.unwritten`): they wait as well, so
-    they are counted with these rows."""
+    stored here yet and the time of the oldest of those counted (`agent_hub.audit.pieces.unwritten`): they wait as
+    well, so they are counted with these rows. With `more` the time is that of the counted ones alone."""
     found = connection.execute(_STATUS, (STATUS_LIMIT + 1,)).fetchone()
     assert found is not None
     counted = int(found[0]) + unwritten[0]

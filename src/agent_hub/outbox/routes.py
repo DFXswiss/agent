@@ -86,12 +86,14 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 apart = True
 
     def run() -> Outcome:
-        outcome, stored = part(None), 1
+        outcome = part(None)
+        resends = [result.status for result in outcome.results] == ["replayed"] * len(body.items)
+        stored = int(outcome.stores or resends)  # a push of nothing but resends is one part
         for _ in range(PARTS - 1):
             if outcome.following is None:
                 break
             try:
-                outcome.join(part(outcome))
+                following = part(outcome)
             except Exception as error:
                 # the parts before are committed and acknowledged: the runner pushes the rest, whose first part this
                 # one is then, and gets its failure as the answer; the class and codes only, no value of an item
@@ -103,8 +105,10 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                     getattr(error, "code", None) or getattr(error, "sqlstate", None),
                 )
                 break
-            stored += 1
-        parts.PUSHES.ended(stored, left=outcome.following is not None)
+            outcome.join(following)
+            stored += following.stores
+        if stored:
+            parts.PUSHES.ended(stored, left=outcome.following is not None)
         return outcome
 
     outcome = await run_push(device, body.items, run)

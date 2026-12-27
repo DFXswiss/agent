@@ -7,7 +7,7 @@ Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-op
 The device code `review_rule=review_head_mismatch` of section 6 remains only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Amended on 2026-12-24 by the owner's decision on #2429: while the switch `records_decide` is on, the candidates and the judgement come from the review records of the older head and their clear facts, and only a judgement of that source counts ([pull request records](../pull-request-records.md), "With the record deciding").
 A comment from before the activation is never carried, and after the way back a judgement that names a record counts no more.
-The coordinator counts a carried judgement as before, and section 6 is unchanged: auto-merge and `github.merge` count only a review of exactly the head, so the closing comment says that a person merges a carried head.
+The coordinator counts a carried judgement as before, and section 6 is unchanged: auto-merge and `github.merge` count only a review of exactly the head, so the job of a closing the hub keeps as a record says that a person merges a carried head; the closing comment on GitHub does not (#3317).
 Since [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (2026-12-26) the hub carries the review records themselves over to a head that only takes the base branch in, for every task and also for the merge; this carry stays for the working mode beside it.
 Since 2026-12-27 that holds too when the merge conflicted in nothing but CSV files.
 

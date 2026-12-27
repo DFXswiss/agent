@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["login", "text"],
+    ["set_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["ended_by", "uuid"]
+  ],
+  "primary_key": ["pull_id"],
+  "plaintext_allowed": [
+    "login"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a pull request that waits for a person (ADR-1517 section 8, migration 20261227120033_pull_person_wait)"
+    ],
+    "plaintext_allowed": [
+      "the GitHub login a label of the pull request named, which the hub kept in the clear among its labels before"
+    ]
+  }
+}

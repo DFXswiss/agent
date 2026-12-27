@@ -54,12 +54,14 @@ That decision covers the evidence-based speed-ups of the coordinator mode, among
 - With an empty list, the job says that the merge is expected to be clean: when `github.merge_base` lists no conflict, the session changes nothing, runs no tests, commits with `merge: true` and pushes at once.
 - Both forms name the measured refusals and what to do:
   - `workspace_dirty`: commit and push the change's own files, and replace them only with the person's agreement;
+    for any other files a new subagent with an empty workspace does the merge at once ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md), amendment of 2026-12-27);
   - `merge_unsupported`: one `github.rebase` of the task's own fork branch, never another `github.merge_base` for the head;
   - `conflicts_unresolved`: a merged file changed on purpose needs a decision `edited`;
   - `merge_pending`: the merge commit comes first;
   - `merge_outdated`: prepare the merge again;
   - `conflict_markers`: remove every marker.
 - Without a list (the switch off, a list that does not read, or the wait over) the job is that of ADR-1417 unchanged.
+- Every form says that the session merges itself, pushes the merge before any test and tests after the push ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md), amendment of 2026-12-27).
 
 ### 4. The switch
 

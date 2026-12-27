@@ -67,7 +67,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models.access import order_key
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions.shared import serving, usable_by
-from agent_hub.subscriptions.store import PROVIDER, provider_of
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, PROVIDER, provider_of
 
 Connection = psycopg.Connection[Any]
 SHARED = "shared"
@@ -79,9 +79,12 @@ LATEST = (
     "SELECT seq, trigger, kind, source, chosen, wait, reason, candidates, applied, decided_at"
     " FROM hub.access_decision WHERE session_id = %s ORDER BY seq DESC LIMIT 1"
 )
-RECORDS = "SELECT id::text, kind, owner_id = %s FROM hub.credential WHERE id = ANY(%s::uuid[])"
-"""The records a decision looked at that still exist: the kind, which names the provider, and whether the reader owns
-it."""
+RECORDS = (
+    "SELECT c.id::text, c.kind, c.owner_id = %s FROM hub.credential c"
+    f" WHERE c.id = ANY(%s::uuid[]) AND {IS_SUBSCRIPTION}"
+)
+"""The subscriptions a decision looked at that still exist: the kind, which names the provider, and whether the reader
+owns it. A record of another kind that has the ID of a deleted one now is not that subscription."""
 
 
 @dataclass(frozen=True)

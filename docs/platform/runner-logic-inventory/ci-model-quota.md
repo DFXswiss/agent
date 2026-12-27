@@ -374,8 +374,8 @@
   `agent_runner.model.operator:Pool.bindings`
 - kind: choose, rank, estimate, local-state
 - decides: the usable entry with the lowest estimated load: last `used_percent` plus 10 points per session bound since the reading and 2 per older one, then fewest bindings, longest unused, name.
-- inputs: this device's readings (`quota.operator`), this device's bindings (`runner.operator_binding`) and monotonic clock.
-- hub knows today: the `operator_quota` snapshot of token files and the readings of shared records; it chooses nothing and does not get the bindings.
+- inputs: this device's readings (until 2026-12-27 also those of its token files), this device's bindings (`runner.operator_binding`) and monotonic clock.
+- hub knows today: the readings of shared records (the `operator_quota` snapshot of token files ended on 2026-12-27); it chooses nothing and does not get the bindings.
 - two devices differ: each counts only its own sessions, so several devices put their new sessions on the same subscription and fill it; readings are per device.
 - verdict: moves
 - why: only a central chooser sees all sessions on all devices.

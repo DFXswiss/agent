@@ -129,18 +129,13 @@ def merged(link: str) -> str:
     return f"({link}.outcome = 'merged' OR {_kept(link, "'merged'")})"
 
 
-def watched(link: str) -> str:
-    """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`): it has
-    not ended and its task is open, or its task is closed and an open task adopted it - that task's involvement row in
-    a working role names the link, and no auto-merge outcome of the link is pending."""
-    return f"({not_ended(link)} AND {_worked(link)})"
-
-
 def _worked(link: str) -> str:
-    """The part of `watched` after `not_ended`, for a link known not to have ended: its task is open, or an open task
-    adopted it. `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may
-    hash the involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191:
-    132,400 rows, about 75 ms in each of two statements of a workgroup's open list)."""
+    """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`), for a
+    link known not to have ended (`not_ended`): its task is open, or its task is closed and an open task adopted it -
+    that task's involvement row in a working role names the link, and no auto-merge outcome of the link is pending.
+    `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may hash the
+    involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191: 132,400 rows,
+    about 75 ms in each of two statements of a workgroup's open list)."""
     from agent_hub.automerge.store import OUTCOME_PENDING  # noqa: PLC0415 - the contexts area imports this module
     from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports the readers of this area
 
@@ -185,7 +180,7 @@ def opened(alias: str) -> str:
 @functools.cache
 def counted_link() -> str:
     """`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures. Built
-    at the first call, never at import: `watched` reads `agent_hub.contexts.watch`, which reaches this module through
+    at the first call, never at import: `_worked` reads `agent_hub.contexts.watch`, which reaches this module through
     its own imports (`agent_hub.sessions.failover`, `agent_hub.contexts.store`), so a condition built at import would
     break the import of every module that loads the watch first (Review 1 at `7af7f370`)."""
     return counted("pr_link")

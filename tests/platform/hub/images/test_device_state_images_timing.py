@@ -17,10 +17,13 @@ connections of the device calls with the function the served hub calls at its st
 (`agent_hub.device.rehearsal.prepare`, `agent_hub.app`), after the seed, as V1's own timing test does; what it did is
 printed with the figures.
 
-Measured at the hub (`HubTime`, the first request cold, then `TRIES` more), each run with the hub's own timing of every
-statement of the route (`agent_hub.http.timing.TIMINGS`, per statement shape: this run's executions and those over
-100 ms):
+Measured at the hub (`HubTime`), each run with the hub's own timing of every statement of the route
+(`agent_hub.http.timing.TIMINGS`, per statement shape: this run's executions and those over 100 ms):
 
+- `build device first`, `executor first`: the first read of each of the two devices below after the start, one request
+  each, with what a first read writes once (its read log row);
+- then every run below with `1 + TRIES` requests on the warmed served pools, after those first reads, so its first
+  request is not cold;
 - `build device`: the measured device, which announced `vm.image_build`; its answer names its `PLACED` builds;
 - `executor`: the bench's serving executor (`central.images`); its answer names the `PLACED` builds whose image it
   keeps;
@@ -29,7 +32,8 @@ statement of the route (`agent_hub.http.timing.TIMINGS`, per statement shape: th
 - `neither`: the measured device with `vm.image_build` taken back; its answer has no field;
 - `before`: the same device as `neither` on the sections of the hub before the field.
 
-Asserted: every request of every run within 100 ms and no statement over 100 ms; the field adds exactly one statement to
+Asserted: every request of every run within 100 ms and no statement over 100 ms, the first reads included; each first
+read names the `PLACED` builds and runs the field's statement; the field adds exactly one statement to
 each request of the build device and of the executor, the one of `agent_hub.images.store.view_read`, and changes no
 other; `neither` and `before` answer the same bytes and ran the same statements the same number of times. Printed: every
 figure of every run, the statements of every request, and the statements the field adds. Marked `timing`, it runs in the
@@ -112,7 +116,7 @@ class Run:
 
     def lines(self, name: str) -> list[str]:
         found = [
-            f"{name}: slowest {max(self.seconds) * 1000:.1f} ms, cold {self.seconds[0] * 1000:.1f} ms,"
+            f"{name}: slowest {max(self.seconds) * 1000:.1f} ms, first {self.seconds[0] * 1000:.1f} ms,"
             f" {sum(value > BOUND for value in self.seconds)} over 100 ms, every request ms"
             f" {[round(value * 1000, 1) for value in self.seconds]}, statements of every request {self.each},"
             f" {sum(self.counts().values())} statements, {self.over()} over 100 ms"
@@ -125,15 +129,15 @@ class Run:
         return found
 
 
-def _run(client: Any, hub: Any, monkeypatch: pytest.MonkeyPatch) -> Run:
-    """`1 + TRIES` requests of the device state of `client`'s device at the hub (the first one cold)."""
+def _run(client: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, tries: int = TRIES) -> Run:
+    """`1 + tries` requests of the device state of `client`'s device at the hub."""
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
     before = _route_statements()
     each = []
-    for _ in range(1 + TRIES):
+    for _ in range(1 + tries):
         counted = _total()
         response = client.get(ROUTE)
         assert response.status_code == 200, response.text
@@ -205,11 +209,12 @@ def test_the_device_state_with_the_images_holds_the_bound_and_adds_nothing_witho
     bench.renew()  # the executor serves images at the hub's clock
     prepared = rehearsal.prepare(hub_pool, bench.hub.config, bench.hub.clock)  # the start of the served hub
     device = bench.central.fleet.client(desk.scene.device)
-    assert device.get(ROUTE).status_code == 200  # what a first read writes once falls into no run
-    assert bench.executor_client.get(ROUTE).status_code == 200
+    # the first read of each device after the start, measured on its own: what it writes once falls into no later run
+    runs = {"build device first": _run(device, bench.hub, monkeypatch, tries=0)}
+    runs["executor first"] = _run(bench.executor_client, bench.hub, monkeypatch, tries=0)
     every = state.sections()
     without = tuple(section for section in every if section is not device_state.SECTION)
-    runs = {"build device": _run(device, bench.hub, monkeypatch)}
+    runs["build device"] = _run(device, bench.hub, monkeypatch)
     runs["executor"] = _run(bench.executor_client, bench.hub, monkeypatch)
     monkeypatch.setitem(state._state, "sections", without)
     runs["build device before"] = _run(device, bench.hub, monkeypatch)
@@ -227,6 +232,11 @@ def test_the_device_state_with_the_images_holds_the_bound_and_adds_nothing_witho
     named = runs["build device"].answer.json()[device_state.FIELD]
     kept = runs["executor"].answer.json()[device_state.FIELD]
     assert (len(named["builds"]), len(kept["stores"])) == (PLACED, PLACED), "\n".join(lines)
+    first_named = runs["build device first"].answer.json()[device_state.FIELD]
+    first_kept = runs["executor first"].answer.json()[device_state.FIELD]
+    assert (len(first_named["builds"]), len(first_kept["stores"])) == (PLACED, PLACED), "\n".join(lines)
+    for name in ("build device first", "executor first"):  # the first read runs the field's statement as well
+        assert [count for shape, count in runs[name].counts().items() if VIEW in shape] == [1], "\n".join(lines)
     for found in added.values():  # one statement per request, the one of `store.view_read`, and nothing else changed
         assert [(VIEW in shape, count) for shape, count in found.items()] == [(True, 1 + TRIES)], "\n".join(lines)
     assert device_state.FIELD not in runs["neither"].answer.json()
