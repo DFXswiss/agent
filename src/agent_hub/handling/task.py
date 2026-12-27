@@ -147,8 +147,8 @@ def _refusal(connection: Connection, task: TaskRow, handling: str) -> HubError |
 
 def _fixed(connection: Connection, task: TaskRow, handling: str) -> HubError | None:
     """Why the kind of the task keeps it from `handling` whatever its state: the hosted orchestrator's task and an
-    analysis stay `session`, and a task pinned to another agent program than the first one never becomes
-    `orchestrator`; None when nothing does."""
+    analysis stay `session`, and a task pinned to the third agent program never becomes `orchestrator`; None when
+    nothing does."""
     kind = cast(
         tuple[bool, bool],
         connection.execute(
@@ -161,9 +161,9 @@ def _fixed(connection: Connection, task: TaskRow, handling: str) -> HubError | N
     if kind[0] and handling != SESSION:
         return HubError("forbidden", detail={"reason": "analysis"})
     pinned = pinning.of_task(connection, task.id)
-    if handling == ORCHESTRATOR and pinned is not None and pinned.program != combinations.CLAUDE_CODE:
-        # an orchestrator session runs only the first agent program (the owner's decision of 2026-12-13 on ADR-1027):
-        # its computed profile is a rights profile, which a further program does not run (section 13, detail `profile`)
+    if handling == ORCHESTRATOR and pinned is not None and pinned.program not in combinations.FULL_PROGRAMS:
+        # an orchestrator session runs the first and the second agent program: its computed profile is a rights profile,
+        # which the third one does not run (ADR-1027 section 13, detail `profile`)
         return combinations.unavailable(combinations.PROFILE)
     return None
 
@@ -206,8 +206,8 @@ def change(
 ) -> dict[str, Any]:
     """`PUT /v1/tasks/{task}/handling` on a locked writable task (module docstring; the route's body allows only the
     three values); the answer `{task}`. A change between `session` and `orchestrator` of a task whose model the hub
-    stored as a role model stores the new role's model (`_role_switch`); a task pinned to another agent program than
-    the first one never becomes `orchestrator` (`409 combination_unavailable`, reason `profile`, ADR-1027)."""
+    stored as a role model stores the new role's model (`_role_switch`); a task pinned to the third agent program
+    never becomes `orchestrator` (`409 combination_unavailable`, reason `profile`, ADR-1027)."""
     stored = cast(
         tuple[str, str | None],
         connection.execute(

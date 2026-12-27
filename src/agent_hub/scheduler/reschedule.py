@@ -375,9 +375,10 @@ def _one(
     owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
     # a canary task goes only to the device its rollout named (ADR-1821 section 13, `load.held`)
     owned = load.held(connection, owned, task_id, now, online_seconds)
-    # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
+    # only the devices that run the task's program (ADR-1027) and, for a main session, its type (`load.with_type`)
     runtime = load.runtime_of(connection, task_id)
-    running = load.with_runtime(connection, owned, runtime)
+    main = task_id if waiting_child is None else None
+    running, missing = load.with_type(connection, owned, runtime, main)
     # a task whose model is chosen goes only to a device that runs it (ADR-641 section 2)
     running = load.with_model(connection, running, load.task_model(connection, task_id))
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: never on its
@@ -423,8 +424,8 @@ def _one(
     # the platform's attempt after a failed start, or after a resume the watchdog ended, avoids the device it failed on
     # (rule E-78 point 6, `health.avoided`)
     avoid = health.avoided(connection, session_id)
-    if owned and not running:
-        decision = load.no_runtime(cast(str, runtime))
+    if missing is not None:
+        decision = load.no_runtime(missing)
     elif pick:
         decision = load.choose_reaching(
             connection, pick, wg, task.owner_id, task=task_id, now=now, preferred=preferred, avoid=avoid

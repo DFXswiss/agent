@@ -1052,6 +1052,8 @@ class SessionManager:
         resume = data.get("resume_claude_session_id") or existing.claude_session_id
         if staged is not None:
             resume = data["restore"]["claude_session_id"]
+        elif _agent(data) == "codex" and not self._codex_has_rollout(replace(existing, claude_session_id=resume)):
+            resume = None  # suspended before its first turn: nothing to resume, it starts a new thread as `reload` does
         start, text, rules = self._prepare(data, restarted=restarted, resume=resume)
         name = unit.user_name(existing.id)
         if self.system.user_uid(name) != existing.uid:
@@ -1418,7 +1420,7 @@ class SessionManager:
             running.terminal.serve(protocol, tap, str(opened.thread_id))
         initial = self.deferred_prompt(session_id)
         if initial is None:
-            self._codex_ready(session_id)
+            self._codex_ready(session_id, running.start)
         else:
             running.prompts.put(initial)
         return self._codex_prompt_loop(session_id, running, process, protocol)
@@ -1465,7 +1467,7 @@ class SessionManager:
         """Hold a taken prompt while the session's imported orchestrator has not reached the program
         (``orchestrator.Orchestrator.awaits_tools``, which bounds the wait), as ``delivery`` holds it for the first
         program; ``False`` when the process ended meanwhile (the loop then ends with it). The wait holds no lock and the
-        session stays ``idle``, so the reload it waits for goes on: it tells this worker to stop, and ``_codex_turn``
+        session stays between its turns, so the reload it waits for goes on: it tells this worker to stop, and ``_codex_turn``
         hands the prompt to the next worker."""
         tools = orchestrator.orchestrator(self.context)
         while tools.awaits_tools(session_id) and not running.stop.wait(self.watch_interval):
@@ -1578,14 +1580,17 @@ class SessionManager:
             body["claude_session_id"] = session.claude_session_id
         return body
 
-    def _codex_ready(self, session_id: str) -> None:
-        """Initialization without an initial prompt leaves the app-server idle."""
+    def _codex_ready(self, session_id: str, start: _Start) -> None:
+        """A start without an initial prompt: a new conversation of the second program waits in its terminal for the
+        first one (``prompt_delivering``), as the first program's does; a resumed one rests (``idle``), as the runner
+        reports the first program's, and so does the third program, which has no terminal."""
+        state = "prompt_delivering" if start.agent == "codex" and start.resume is None else "idle"
         with self._lock:
             session = self.context.state.session(session_id)
             if session is not None and session.state == "agent_starting":
-                body = self._codex_state_body(session, "idle")
+                body = self._codex_state_body(session, state)
                 with self.context.journal.transaction() as db:
-                    self.context.state.save_session(_with_state(session, "idle"), db)
+                    self.context.state.save_session(_with_state(session, state), db)
                     self.context.journal.insert(db, "session.state", body, session_id)
 
     def _codex_turn(
@@ -1765,11 +1770,15 @@ class SessionManager:
     def waits_fresh(self, session_id: str) -> bool:
         """The session's agent started a new conversation and waits in its terminal for a first prompt it does not have:
         state ``prompt_delivering``, its current run without ``--resume`` and without an initial prompt
-        (``run.deferred_prompt_id``), first program only. A moved hosted orchestrator waits like this while its runner
+        (``run.deferred_prompt_id``; the second program's run: ``_CodexRunning.start``). A moved hosted orchestrator waits like this while its runner
         holds the first prompt until the import of its state (``orchestrator.Orchestrator.import_state``)."""
         session = self.context.state.session(session_id)
         if session is None or session.state != "prompt_delivering":
             return False
+        piped = self._codex.get(session_id)
+        if piped is not None:
+            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
+            return piped.start.agent == "codex"
         run = self._meta(session_id).get("run")
         if not isinstance(run, dict) or run.get("resumed") is not False or run.get("deferred_prompt_id") is not None:
             return False
@@ -1807,8 +1816,8 @@ class SessionManager:
         """``reload`` of the second program: its worker and unit end, and a new unit runs on the same thread
         (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
-        state stays ``idle`` (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when
-        the session is not idle, has no thread yet, is being stopped or its worker is unknown. A thread that has had no
+        state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when the session
+        is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its worker is unknown. A thread that has had no
         turn has no rollout, and the program refuses to resume it (a moved orchestrator, whose prompt the runner holds
         until the import): the new unit then starts a new thread, whose ID replaces the old one (``_codex_thread``)."""
         with self._lock:
@@ -1816,12 +1825,13 @@ class SessionManager:
             running = self._codex.get(session_id)
             if (
                 session is None
-                or session.state != "idle"
+                or not (session.state == "idle" or self.waits_fresh(session_id))
                 or session_id in self._stopping
                 or running is None
                 or session.claude_session_id is None
             ):
                 return False
+            state = session.state
             # its worker's end is no exit of the agent and emits nothing: it is no longer the session's worker
             del self._codex[session_id]
             self._reloading[session_id] = running
@@ -1854,7 +1864,7 @@ class SessionManager:
         with self._lock:
             del self._reloading[session_id]
             session = self.context.state.session(session_id)
-            if session is None or session.state != "idle" or session_id in self._stopping:
+            if session is None or session.state != state or session_id in self._stopping:
                 return False
             self._add_notice(session_id, sentence)
             renewed = replace(session, token_sha256=_token_sha256(start.token))

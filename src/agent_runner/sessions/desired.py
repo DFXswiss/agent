@@ -99,6 +99,9 @@ class Desired:
     program: Program | None = None
     """The hub's decision for a session of a further agent program (the hub's `program`, rule E-76), None for every
     other session."""
+    guest_change: str | None = None
+    """The guest contract change the hub names that the guest of the session's VM must hold (the hub's `guest_change`,
+    `agent_hub.agents.session_decisions`), None when it names none: the start goes to no other VM (`sessions.start`)."""
 
 
 @dataclass(frozen=True)
@@ -214,6 +217,7 @@ def parse(item: object) -> Desired:
         raise wire.ResponseInvalid("sessions") from None
     family, bound = _binding(data.get("binding"))
     program = data.get("agent_program")
+    change = data.get("guest_change")
     if family is not None:
         # a bound session runs the model it is bound to, as a required model - the family's default for none -,
         # whatever the task and the owner name now (ADR-791; the hub decided its access for that model, ADR-818)
@@ -239,6 +243,7 @@ def parse(item: object) -> Desired:
         bound_model_id=bound,
         agent_program=None if program is None else _text(program, "sessions", PROGRAMS),
         program=_program(data.get("program")),
+        guest_change=None if change is None else _text(change, "sessions"),
     )
 
 

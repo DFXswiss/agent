@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads past guest_change of a session's entry and may start a window of the second agent program in a VM whose guest has no terminal for it, and it refuses the organization's record of that program for the hosted orchestrator"}

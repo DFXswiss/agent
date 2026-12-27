@@ -332,6 +332,11 @@ so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub l
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
 older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
+PROGRAM_SESSIONS = "program.sessions"
+"""The runner runs the session types of the second agent program that need more of it than the program's runtime
+(`agent_hub.agents.session_types`): a window of the agent tool only in a VM whose guest holds the entry's `guest_change`,
+and the hosted orchestrator on a record of an organization of its owner. The hub places such a session only on a device
+that announced it (`agent_hub.scheduler.load.with_type`)."""
 LOKI_PENDING = "loki.pending"
 """The runner takes `{outcome: "pending"}` as the answer of `POST /v1/device/loki/query` and asks again with the same
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
@@ -405,7 +410,11 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM.
+
+Since `program.sessions` (ADR-544, ADR-320) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid announcement
+is 59 tokens and 60 still leaves room for one. The token sorts in the middle and stays; a hub of 56, 52 or 48 cuts one
+more token each of a fully configured central executor (`tests/platform/hub/device/test_features.py` names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

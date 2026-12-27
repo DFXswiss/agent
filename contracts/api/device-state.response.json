@@ -854,6 +854,12 @@
                 ],
                 "description": "the agent program the session's task is pinned to (hub.task_combination, ADR-1027 owner decision 6): every start and resume of the session names it to the guest, which runs exactly it or refuses; absent for a task that is not pinned (the first program, as before)"
               },
+              "guest_change": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128,
+                "description": "the guest contract change (src/agent_guest/contract_changes/<NAME>.json) the guest of the session's VM must hold (contracts/changes/SECOND-PROGRAM-TERMINAL.md): named for a window of the second agent program, a main session of a task without any prompt, whose terminal came with that change; the runner starts the session in no other VM and fails the start combination_unavailable without one; absent means any guest"
+              },
               "logs_read": {
                 "type": "boolean",
                 "description": "the hub ran a production log query for a session of the task that answered or has not finished (hub.log_query, ADR-775 section 3): no session of the task is started, resumed or moved to a model access outside the permitted provider families (the first and the second agent program's families on their own access kinds, never DFX access; ADR-775 section 3 as amended on 2026-12-23); kept after the task's close, the runner's wipe and a move to another device; absent means false"

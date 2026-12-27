@@ -33,8 +33,12 @@ import type { OrgModels } from './models';
 
 export const MULTI_AGENT = 'multi_agent';
 
-/** The program a task of a hub without ADR-1027 runs (and the only one with a terminal of its own). */
+/** The program a task of a hub without ADR-1027 runs. */
 export const CLAUDE_CODE = 'claude-code';
+
+/** Whether the agent program runs every session type (the hub's `combinations.FULL_PROGRAMS`, ADR-1027 section 13): an
+ *  orchestrator session runs only such a program, and the hub refuses another one. */
+export const fullProgram = (program: string): boolean => program === CLAUDE_CODE || program === 'codex-app-server';
 
 /** The failure reason of a session whose combination cannot run (ADR-1027 section 6). */
 export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
