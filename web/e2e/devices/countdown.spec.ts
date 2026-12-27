@@ -1,5 +1,5 @@
 // The countdown of a session start (06-web.md section 4.4, KONZEPT §3) against the real hub with scripted session
-// transitions (device double): on time, delayed, device offline (and back), no free slot, failed with "Retry".
+// transitions (device double): on time, delayed, device offline (and back), no room for a VM, failed with "Retry".
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, setOnline, walk } from '../helpers/director.ts';
 import { expectNoSpinner, freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -78,8 +78,8 @@ test('offline: the real reason instead of digits; the task starts when the devic
   await expect(page.getByTestId('countdown.summary')).toContainText('Ready in');
 });
 
-test('no free slot: "All execution devices are full"', async ({ page, baseURL }) => {
-  // the hub places a session by the free memory a device reports (`cpuUsePct`: as a current runner), not by its slots
+test('no room for a VM: "All execution devices are full"', async ({ page, baseURL }) => {
+  // the hub places a session by the free memory a device reports (`cpuUsePct`: as a current runner)
   await freshUser(page, baseURL!, { free: 0, cpuUsePct: 10 });
   await sendPrompt(page, 'Write a short plan for the migration');
   await expect(page.getByTestId('countdown.reason')).toHaveAttribute('data-reason', 'capacity_exhausted');

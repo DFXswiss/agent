@@ -57,6 +57,9 @@ describe('membership-log entry format', () => {
   });
 });
 
+/** The signed capacity of today: the RAM of a device and its ready pool VMs. */
+const THREE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 };
+
 describe('platform-log entry format', () => {
   it('accepts every entry of the platform vector log', () => {
     for (const entry of PLATFORM) expect(checkPlatformEntry(entry)).toBe(entry.body);
@@ -69,10 +72,22 @@ describe('platform-log entry format', () => {
     ['device_certify', { arch: 7 }],
     ['device_certify', { enroll_sig: 'AAAA' }],
     ['device_certify', { capacity: { pool_ready: 0 } }],
+    // one of the two former counters alone is neither form (VM-SLOTS)
+    ['device_certify', { capacity: { ...THREE, vm_slots_total: 1 } }],
+    ['device_certify', { capacity: { ...THREE, vm_slots_free: 1 } }],
+    ['device_certify', { capacity: { ...THREE, vm_slots_total: 1, vm_slots_free: 1, vms_max: 0 } }],
+    ['device_certify', { capacity: { ...THREE, vm_slots_total: -1, vm_slots_free: 1 } }],
     ['root', { by: 'someone' }],
     ['role_grant', { role: 'admin' }],
   ])('refuses a wrong %s field %j', (type, changes) => {
     expect(refusal(() => checkPlatformEntry(withBody(of(PLATFORM, type), changes)))).toBe('header_invalid');
+  });
+
+  it('accepts a signed capacity with three counters and the former one with five', () => {
+    for (const capacity of [THREE, { ...THREE, vm_slots_total: 0, vm_slots_free: 0 }]) {
+      const entry = withBody(of(PLATFORM, 'device_certify'), { capacity });
+      expect(checkPlatformEntry(entry)).toBe(entry.body);
+    }
   });
 
   it('refuses an unknown type and an accept-style signature', () => {
