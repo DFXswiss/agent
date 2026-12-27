@@ -116,6 +116,8 @@ export const VIEW_PATTERNS = {
     '/app',
     '/o/:org/repos',
     '/o/:org/repos/all',
+    '/o/:org/repos/measuring',
+    '/o/:org/repos/measuring/runs/all',
     '/o/:org/open-pulls',
     '/o/:org/open-pulls/all',
     '/o/:org/repos/:owner/:name',
