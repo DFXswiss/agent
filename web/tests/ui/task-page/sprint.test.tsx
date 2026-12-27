@@ -1,7 +1,7 @@
 // U-WEB-work-task-sprint (ADR-906 section 4; WM-21): the section "Sprint and story points" of the task page - why it
-// offers no sprint (no topic, no Scrum board, or no planned or active sprint on its Scrum boards), and a refusal of the
-// sprint in its true words: a sub-task follows its parent, every other task meets a sprint that no longer takes tasks.
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+// offers no sprint (no topic, no Scrum board, or no planned or active sprint on its Scrum boards), what it names of the
+// row, a change of both in one write and the ways out of its form, and a refusal of the sprint in its true words: a sub-task follows its parent, every other task meets a sprint that no longer takes tasks.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { WorkRow } from '../../../src/core/work/naming';
@@ -9,7 +9,7 @@ import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { SprintSection } from '../../../src/ui/screens/task/work/SprintField';
 import { TOPIC } from '../../core/work/fixtures';
 import { mountWork, workWorld, type WorkWorld } from '../work/world';
-import { named, stored, TASK } from './kit';
+import { held, named, stored, TASK } from './kit';
 import { explained } from '../explained';
 
 afterEach(() => {
@@ -20,6 +20,7 @@ afterEach(() => {
 const BOARD = '0190f000-0000-7000-8000-00000000b001';
 const COLUMN = '0190f000-0000-7000-8000-00000000b101';
 const S1 = '0190f000-0000-7000-8000-00000000c001';
+const OLD = '0190f000-0000-7000-8000-00000000c009';
 const PARENT = '0190f000-0000-7000-8000-00000000a0f1';
 
 function boardBody(mode: 'scrum' | 'kanban'): Record<string, unknown> {
@@ -125,6 +126,175 @@ describe('why the section offers no sprint', () => {
     // the explanation closed, the form stays open
     fireEvent.change(points, { target: { value: 'x' } });
     expect(points).toHaveAttribute('aria-describedby', screen.getByTestId('task.sprint.problem').id);
+  });
+});
+
+const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+const change = () => screen.getByTestId('task.sprint.change');
+const points = () => screen.getByTestId('task.sprint.points.input');
+const FIELDS = `PUT /v1/tasks/${TASK}/fields`;
+
+describe('the sprint and the points the row holds', () => {
+  const shown = (t: WorkWorld, row: WorkRow) =>
+    mountWork(t, <SprintSection row={row} writer directory={EMPTY_DIRECTORY} />);
+
+  it('names the sprint by the number the hub answers, and only "Sprint" until then or without it', async () => {
+    const { t, row } = await world('scrum', [], { sprint_id: S1, points: 5 });
+    const answer = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/sprints/${S1}`, () => answer.promise);
+    shown(t, row);
+    expect(screen.getByTestId('task.sprint.value')).toHaveTextContent(/^Sprint: Sprint$/);
+    expect(screen.getByTestId('task.sprint.points')).toHaveTextContent('Story points: 5 story points');
+    await act(async () => answer.resolve({ sprint: sprintBody('active') }));
+    expect(screen.getByTestId('task.sprint.value')).toHaveTextContent('Sprint: Sprint 1');
+    cleanup();
+    t.client.on(`GET /v1/orgs/${t.org}/sprints/${S1}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    shown(t, row);
+    await frame();
+    expect(screen.getByTestId('task.sprint.value')).toHaveTextContent(/^Sprint: Sprint$/);
+  });
+
+  it('keeps the own sprint a choice when it is no longer open, whatever the reads answer after the page closed', async () => {
+    const { t, row } = await world('scrum', ['planned'], { sprint_id: OLD, points: 0 });
+    const late = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/sprints/${OLD}`, () => late.promise);
+    const boards = held<unknown>();
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => boards.promise);
+    shown(t, row);
+    fireEvent.click(change());
+    expect(screen.getByTestId('task.sprint.loading')).toHaveTextContent('Loading the sprints');
+    expect(points()).toHaveValue('0');
+    await act(async () => boards.resolve({ boards: [boardBody('scrum')], live: 1, archived: 0 }));
+    await waitFor(() => expect(screen.getByTestId('task.sprint.input')).not.toBeDisabled());
+    const options = within(screen.getByTestId('task.sprint.input')).getAllByRole('option');
+    expect(options.map((item) => item.textContent)).toEqual(['Backlog (no sprint)', 'Sprint', 'Sprint 1 (Planned)']);
+    expect(screen.getByTestId('task.sprint.input')).toHaveValue(OLD);
+    cleanup();
+    await act(async () => late.resolve({ sprint: { ...sprintBody('active'), sprint_id: OLD } }));
+    expect(document.body).toHaveTextContent('');
+  });
+
+  it('says why the sprints could not be read, and nothing of a read that ended after the form closed', async () => {
+    const { t, row } = await world('scrum', []);
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    opened(t, row);
+    const failed = await screen.findByTestId('task.sprint.failed');
+    expect(failed).toHaveTextContent('The sprints could not be read');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    cleanup();
+    for (const end of ['answered', 'failed'] as const) {
+      const other = await world('scrum', []);
+      const read = held<unknown>();
+      other.t.client.on(`GET /v1/orgs/${other.t.org}/topics/${TOPIC}/boards`, () => read.promise);
+      opened(other.t, other.row);
+      fireEvent.click(screen.getByTestId('task.sprint.cancel'));
+      await act(async () => {
+        if (end === 'answered') read.resolve({ boards: [], live: 0, archived: 0 });
+        else read.reject(new HubError('unavailable', 503));
+      });
+      // the form opened again reads anew
+      const next = held<unknown>();
+      other.t.client.on(`GET /v1/orgs/${other.t.org}/topics/${TOPIC}/boards`, () => next.promise);
+      fireEvent.click(change());
+      expect(screen.getByTestId('task.sprint.loading')).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it('names several Scrum boards without an open sprint', async () => {
+    const { t, row } = await world('scrum', []);
+    const second = '0190f000-0000-7000-8000-00000000b002';
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => ({
+      boards: [boardBody('scrum'), { ...boardBody('scrum'), board_id: second, position: 2 }],
+      live: 2,
+      archived: 0,
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/boards/${second}/sprints`, () => ({ sprints: [], next_before: null, total: 0 }));
+    opened(t, row);
+    expect(await screen.findByTestId('task.sprint.none')).toHaveTextContent(
+      "The Scrum boards of this task's topic have no planned or active sprint.",
+    );
+  });
+});
+
+describe('a change of the sprint and the points', () => {
+  it('sends nothing for points that do not fit or nothing new, and closes with "Cancel" and Escape alone', async () => {
+    const { t, row } = await world('scrum', ['planned'], { points: 3 });
+    opened(t, row);
+    fireEvent.change(points(), { target: { value: 'x' } });
+    fireEvent.click(screen.getByTestId('task.sprint.save'));
+    expect(screen.getByTestId('task.sprint.form')).toBeInTheDocument();
+    fireEvent.keyDown(points(), { key: 'a' });
+    expect(screen.getByTestId('task.sprint.form')).toBeInTheDocument();
+    fireEvent.keyDown(points(), { key: 'Escape' });
+    expect(screen.queryByTestId('task.sprint.form')).toBeNull();
+    await frame();
+    expect(change()).toHaveFocus();
+    fireEvent.click(change());
+    fireEvent.click(screen.getByTestId('task.sprint.cancel'));
+    expect(screen.queryByTestId('task.sprint.form')).toBeNull();
+    fireEvent.click(change());
+    fireEvent.click(screen.getByTestId('task.sprint.save'));
+    expect(screen.queryByTestId('task.sprint.form')).toBeNull();
+    expect(t.client.of(FIELDS)).toHaveLength(0);
+  });
+
+  it('writes the sprint and the points in one request, waits with the mark and says what the task now has', async () => {
+    const { t, row } = await world('scrum', ['planned']);
+    const answer = held<unknown>();
+    t.client.on(FIELDS, () => answer.promise);
+    opened(t, row);
+    await waitFor(() => expect(screen.getByTestId('task.sprint.input')).not.toBeDisabled());
+    fireEvent.change(screen.getByTestId('task.sprint.input'), { target: { value: S1 } });
+    fireEvent.change(points(), { target: { value: '8' } });
+    fireEvent.click(screen.getByTestId('task.sprint.save'));
+    expect(t.client.of(FIELDS)[0]!.body).toEqual({ sprint_id: S1, points: 8 });
+    expect(screen.getByTestId('task.sprint.pending')).toBeInTheDocument();
+    const live = screen.getByTestId('task.sprint.live');
+    expect(live).toHaveTextContent('Saving Sprint 1 and Story points: 8 story points for');
+    // a click while the write waits opens nothing
+    fireEvent.click(change());
+    expect(screen.queryByTestId('task.sprint.form')).toBeNull();
+    await act(async () => answer.resolve({ task: { ...row, sprint_id: S1, points: 8 } }));
+    await waitFor(() => expect(screen.queryByTestId('task.sprint.pending')).toBeNull());
+    expect(live).toHaveTextContent('now has Sprint 1 and Story points: 8 story points.');
+  });
+
+  it('takes points away while the sprints are still read', async () => {
+    const { t, row } = await world('scrum', [], { points: 3 });
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => held<unknown>().promise);
+    t.client.on(FIELDS, () => ({ task: { ...row, points: null } }));
+    opened(t, row);
+    fireEvent.change(points(), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('task.sprint.save'));
+    expect(t.client.of(FIELDS)[0]!.body).toEqual({ points: null });
+    await waitFor(() =>
+      expect(screen.getByTestId('task.sprint.live')).toHaveTextContent('now has Backlog and Story points: none.'),
+    );
+  });
+
+  it('offers an epic its points alone, and says a refusal of them until it is dismissed', async () => {
+    const { t, row } = await world('scrum', ['planned'], { issue_type: 'epic' });
+    t.client.on(FIELDS, () => {
+      throw new HubError('request_invalid', 400, { pointers: ['/points'] });
+    });
+    opened(t, row);
+    expect(screen.queryByTestId('task.sprint.value')).toBeNull();
+    expect(screen.queryByTestId('task.sprint.input')).toBeNull();
+    expect(points()).toHaveFocus();
+    fireEvent.change(points(), { target: { value: '13' } });
+    fireEvent.click(screen.getByTestId('task.sprint.save'));
+    expect(t.client.of(FIELDS)[0]!.body).toEqual({ points: 13 });
+    expect(screen.getByTestId('task.sprint.live')).toHaveTextContent('Saving Story points: 13 story points for');
+    expect(await screen.findByTestId('task.sprint.refused')).toHaveTextContent('story points are a whole number');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('task.sprint.refused.dismiss'));
+    expect(screen.queryByTestId('task.sprint.refused')).toBeNull();
+    expect(change()).toHaveFocus();
   });
 });
 
