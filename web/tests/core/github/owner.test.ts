@@ -70,6 +70,38 @@ describe('the page', () => {
     expect(found.failed).toEqual([{ org: third, code: 'unavailable' }]);
   });
 
+  it('keeps the order of the organizations, whichever answers first', async () => {
+    const t = await taskWorld();
+    const [late, first, second] = [
+      OTHER,
+      '0190f000-0000-7000-8000-00000000beef',
+      '0190f000-0000-7000-8000-00000000feed',
+    ];
+    const answers: string[] = [];
+    const refuse = () => {
+      throw new HubError('unavailable', 503);
+    };
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    t.client
+      .on(`GET /v1/orgs/${late}/github/invented`, async () => {
+        await waiting;
+        answers.push(late);
+        return page();
+      })
+      .on(`GET /v1/orgs/${t.org}/github/invented`, () => {
+        answers.push(t.org);
+        release();
+        return page();
+      })
+      .on(`GET /v1/orgs/${first}/github/invented`, refuse)
+      .on(`GET /v1/orgs/${second}/github/invented`, refuse);
+    const found = await findOwner(t.context, [late, t.org, first, second], 'invented');
+    expect(answers).toEqual([t.org, late]);
+    expect(found.pages.map((item) => item.org)).toEqual([late, t.org]);
+    expect(found.failed.map((item) => item.org)).toEqual([first, second]);
+  });
+
   it.each<[string, Json]>([
     ['no totals', { totals: null }],
     ['a figure that is no number', { totals: { repos: '1' } }],
