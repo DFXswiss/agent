@@ -571,6 +571,20 @@ describe('chat timeline and items', () => {
     expect(screen.queryByTestId('chat.model-access')).toBeNull();
   });
 
+  it.each([
+    ['api_key', 'einen API-Schlüssel', 'API-Schlüssel verbinden'],
+    ['subscription', 'ein Abo', 'Abo verbinden'],
+    ['auto', 'ein Abo', 'Abo verbinden'],
+  ])('asks the owner of a task without a pin for the access of the preference %s: %s', async (access, asked, link) => {
+    const failed = { state: 'failed', state_reason: 'model_access_unavailable' };
+    const { t } = await taskPage({ session: failed, task: { state: 'failed' }, locale: 'de' });
+    const settings = { model_access: access };
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
+    const card = screen.getByTestId('chat.model-access');
+    expect(card).toHaveTextContent(`Verbinde ${asked} – die Aufgabe läuft von selbst weiter`);
+    expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(link);
+  });
+
   it('shows no card for a pinned access no login of the owner gives, and says it in German', async () => {
     const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
     const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
