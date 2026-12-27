@@ -239,16 +239,13 @@ def test_with_the_switch_off_a_session_that_kept_its_rule_still_reports_and_the_
     assert _notices(ops) == []
 
 
-def test_the_harness_rules_name_the_handed_line_and_the_bound_as_built() -> None:
-    """`images/harness/RULES.md` tells the session the one form of a line the rule leaves out (`rule.HANDED_LINE`), the
-    two closing sentences a question is read in, the four sentences read in all and the bound (`MAX_CONTINUATIONS`)."""
+def test_the_harness_rules_name_the_lines_the_rule_leaves_out() -> None:
+    """`images/harness/RULES.md` tells the session the two forms of a line the rule leaves out: a point only a person
+    can do (`rule.HANDED_LINE`) and other work worth doing (`rule.OTHER_LINE`)."""
     rules = (RAISE_FILE.parents[3] / "images" / "harness" / "RULES.md").read_text(encoding="utf-8")
     flat = " ".join(rules.split())
-    assert f"in this form: `{rule.HANDED_LINE}`." in flat
-    words = {2: "two", 4: "four"}
-    assert f"a question to the reader in the last {words[rule.QUESTION_SENTENCES]} sentences" in flat
-    assert f"in the last {words[rule.CLOSING_SENTENCES]}." in flat
-    assert f"at most {words[store.MAX_CONTINUATIONS]} times per instruction of a person" in flat
+    assert f"in one line of exactly this form: `{rule.HANDED_LINE}`" in flat
+    assert f"in a line that begins with `{rule.OTHER_LINE.removesuffix(' <what>')}`" in flat
 
 
 def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:
@@ -1201,7 +1198,7 @@ def test_a_job_that_waits_for_no_turn_end_is_listed_after_the_continuation(ops: 
     at = ended - timedelta(hours=1)
     order = machine.Order(id=UUID(str(uuid7())), kind=kind, head=coordinated.HEAD, at=at)
     if kind == "review_2":
-        order = replace(order, run=2, comments=(1,))
+        order = replace(order, run=2, records=True)
     state = machine.State(step="review_1", repo=REPO, number=NUMBER, head=coordinated.HEAD, order=order)
     kept = state.json(_now(ops))
     ops.desk.execute(

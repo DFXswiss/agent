@@ -129,7 +129,8 @@ def test_every_role_gets_its_harness(make_case: Make, tmp_path: Path, role: str)
     assert found.speaker.startswith("agent.dfx.swiss instruction from: ")
     assert ("parent session" in found.speaker) is (role in ("subagent", "review"))
     assert candidate.RULES.read_text(encoding="utf-8")[:200] in found.text
-    assert "auto_merge" in found.text
+    # a mode binds the main session of a task alone: a subagent gets no line of the modes
+    assert ("- Working modes of this task: auto_merge." in found.text) is (role not in ("subagent", "review"))
     assert "shop-rules: How the shop is changed." in found.text.replace("`", "").replace("*", "")
     assert "Sell." not in found.text, "the session reads the text of a skill with read_skill"
     assert found.allows("github.push") is (role in ("main", "subagent"))
@@ -159,7 +160,7 @@ def test_the_other_texts_have_a_version_of_their_own(monkeypatch: pytest.MonkeyP
     monkeypatch.setitem(hub_texts.CAUSES, "question", "another word")
     changed = candidate.texts()
     assert changed != before
-    monkeypatch.setattr(session_request, "harness_line", lambda names: "Modes.")
+    monkeypatch.setattr(session_request, "harness_line", lambda names, short: "Modes.")
     assert candidate.texts() not in (before, changed)
 
 

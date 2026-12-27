@@ -270,7 +270,9 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 - A dedicated approval passkey keeps working and can still be created as described below; nothing demands one.
 - The approval stays the one ceremony of section 1, without extensions, so no PRF value is ever asked for with it; the sign-in and its counter stay as they are.
 - A removed sign-in passkey is neither offered nor accepted, and an approval it gave stops counting while the release is not merged, as with a retired dedicated one.
-- A sign-in passkey whose stored key is no point of P-256 is not offered either; the listing says how many there are.
+- A sign-in passkey whose stored key is no point of P-256 is not offered either; each page of the listing says how many it left out for that reason.
+  Only the point itself tells, so a number of all keys that can approve would need every active key of the person on every page, and nothing caps the sign-in passkeys: the listing names no such number, and the pages say "Show all" without one ([E-87](../KONZEPT.md#e-87)).
+  A page reads and checks its own rows and one more, over an index in the order of the last use (`passkey_user_used`), which costs one index entry per sign-in.
 - The listing answers pages over both kinds, the most recently used sign-in passkeys first, so every active key is reachable; the approval pages read the first ten and the key the person chose in the full list.
 - **The operator's part:** an operator adds the line of a sign-in passkey only after comparing its fingerprint with the person outside the platform.
   When the person removes that passkey from their account, an operator also removes its line from every device by hand, because the platform cannot do it.

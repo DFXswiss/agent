@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 
-from agent_guest import codex_stdio, harness, relay, rules_notice, sessions
+from agent_guest import codex_stdio, harness, hooks, relay, rules_notice, sessions
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
+from agent_guest.hook_addons import notice
 from agent_guest.prompts import PromptRegistry
 from agent_guest.schema import SchemaSet
 from tests.platform.guest.conftest import ControlClient
@@ -110,6 +111,32 @@ def test_a_resume_after_a_change_hands_the_rules_over_once(
     write_rules(session_paths, RULES)
     resume(manager)
     assert told(manager) == [WHOLE + RULES.strip()]
+
+
+def test_the_operation_types_and_the_index_of_the_topics_are_part_of_the_rules(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    """A new session reads them after the rules, so a resumed one gets them too, also when nothing else changed."""
+    root = Path(session_paths.rules_file).parent
+    topic, entry = root / harness.TOPICS_DIR / "tests.md", root / harness.OPERATIONS_DIR / "test.run.md"
+    topic.write_text("<!-- when: before you run a test -->\nTest it.\n", encoding="utf-8")
+    manager.create(request())
+    resume(manager)
+    assert told(manager) == []
+    # the index alone: another moment to read the topic
+    topic.write_text("<!-- when: before you run or write a test -->\nTest it.\n", encoding="utf-8")
+    resume(manager)
+    listed = [*harness.TOPICS_LINES, "", "- `tests`: before you run or write a test"]
+    index = "\n".join([harness.TOPICS_HEADING, "", *listed])
+    assert told(manager) == [f"{WHOLE}{RULES}\n{index}"]
+    # the text of a topic is read on demand: nothing to hand over
+    topic.write_text("<!-- when: before you run or write a test -->\nTest it well.\n", encoding="utf-8")
+    resume(manager)
+    assert told(manager) == []
+    entry.write_text("<!-- when: to run tests -->\nRun them.\n", encoding="utf-8")
+    resume(manager)
+    types = "\n".join([harness.OPERATIONS_HEADING, "", *harness.OPERATIONS_LINES, "", "`test`: run"])
+    assert told(manager) == [f"{WHOLE}{RULES}\n{types}\n\n{index}"]
 
 
 def test_the_rules_are_those_of_the_role_and_the_switches(
@@ -436,6 +463,25 @@ def test_an_answer_that_never_reached_claude_code_loses_no_part(
     for args in ({"session_id": SESSION}, {"session_id": SESSION, "mark": 1}, {"mark": "x"}):
         with pytest.raises(ApiSockError):
             api_client.call("session.notice_told", args)
+
+
+@pytest.mark.parametrize("event", ["PreToolUse", "PostToolUse"])
+def test_an_answer_that_left_too_late_confirms_no_part(
+    manager: sessions.SessionManager, session: object, api_port: int, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    """Claude Code went on without an answer this late, so the part it carries counts as not told and comes again. It
+    is asked for at the manager: a late ``PreToolUse`` ends the session (ADR-064 section 2), whose hooks get no text."""
+    meta = {**manager._meta(SESSION), **rules_notice.keys({}, long_rules(), start="replaced")}
+    manager._write_meta(SESSION, meta)
+    monkeypatch.setattr(hooks, "HOOK_TIMEOUT_SECONDS", hooks.LATE_MARGIN_SECONDS)  # every answer counts as late
+    HookClient(api_port).post(event, tool_body(event, "Grep", {"pattern": "x"}))
+    time.sleep(5 * notice.TOLD_SECONDS)  # a confirmation would follow the answer within this time
+    assert state(manager)["next"] == 0
+    assert state(manager)["out"] is not None  # the answer carried the part
+    monkeypatch.setattr(rules_notice, "OUT_SECONDS", 0.0)
+    text, _ = manager.hand_notice(SESSION)
+    assert text is not None
+    assert "part 1 of" in text
 
 
 def test_the_second_program_gets_all_rules_in_front_of_a_prompt_they_fit(

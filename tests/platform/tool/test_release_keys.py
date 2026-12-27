@@ -35,7 +35,7 @@ def _key(point: bytes, credential: str = "a2V5") -> dict[str, str]:
 def _body(**changed: Any) -> dict[str, Any]:
     """A well-formed answer of the hub with `changed` in it."""
     empty: dict[str, Any] = {"approval_passkeys": [], "sign_in_passkeys": [], "sign_in_unusable": 0}
-    return {"rp_id": RP, **empty, "total": 0, "next_after": None, **changed}
+    return {"rp_id": RP, **empty, "next_after": None, **changed}
 
 
 def _answer(hub: HubFake, status: int, body: Any) -> None:
@@ -97,8 +97,8 @@ def test_reads_every_page(tool: Tool, hub: HubFake, account: User) -> None:
     signs_in = [_key(_point(), b64u_encode(bytes([1, n]))) for n in range(130)]
     dedicated = [_key(_point(), b64u_encode(bytes([2, n]))) for n in range(5)]
     served = {
-        None: _body(sign_in_passkeys=signs_in[:100], sign_in_unusable=1, total=135, next_after="cGFnZTI"),
-        "cGFnZTI": _body(sign_in_passkeys=signs_in[100:], approval_passkeys=dedicated, sign_in_unusable=1, total=135),
+        None: _body(sign_in_passkeys=signs_in[:100], sign_in_unusable=1, next_after="cGFnZTI"),
+        "cGFnZTI": _body(sign_in_passkeys=signs_in[100:], approval_passkeys=dedicated, sign_in_unusable=2),
     }
     asked: list[str | None] = []
 
@@ -112,7 +112,8 @@ def test_reads_every_page(tool: Tool, hub: HubFake, account: User) -> None:
     assert asked == [None, "cGFnZTI"]
     # an old key, which may be the allowlisted one, is listed like the newest
     assert [key["credential_id"] for key in listed["keys"]] == [key["credential_id"] for key in signs_in + dedicated]
-    assert listed["sign_in_unusable"] == 2
+    # each page counts the passkeys it left out itself
+    assert listed["sign_in_unusable"] == 3
     # a list that never ends and a key named on two pages are refused
     served["cGFnZTI"] = _body(next_after="cGFnZTI")
     assert tool.run("release", "keys")[1]["reason"] == "response_invalid"
@@ -126,6 +127,14 @@ def test_an_older_hub_without_sign_in_passkeys_is_read(tool: Tool, hub: HubFake,
     assert code == 0, listed
     assert [key["kind"] for key in listed["keys"]] == ["dedicated"]
     assert (listed["registered"], listed["sign_in_unusable"]) == (1, 0)
+
+
+def test_a_hub_that_still_sends_a_total_is_read(tool: Tool, hub: HubFake, account: User) -> None:
+    _answer(hub, 200, _body(sign_in_passkeys=[_key(_point())], sign_in_unusable=1, total=1))
+    code, listed = tool.run("release", "keys")
+    assert code == 0, listed
+    assert (len(listed["keys"]), listed["sign_in_unusable"]) == (1, 1)
+    assert "total" not in listed
 
 
 @pytest.mark.parametrize(

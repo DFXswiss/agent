@@ -285,12 +285,24 @@ def test_an_error_the_writer_does_not_name_is_compared_with_the_next_read(ops: O
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEWER)]
 
 
-@pytest.mark.parametrize("scope", ["none", "unknown"])
+def _undecided(ops: Ops, scope: str) -> github_access.Scope | None:
+    """A scope nothing is decided on: `none` is not built, `unknown` got no answer of GitHub yet, `partial` one that
+    may lack the repositories of the row's account (ADR-2842)."""
+    if scope == "none":
+        return None
+    found = github_access.Scope(str(ops.desk.org), reach=lambda: (frozenset({"another-org/site"}), True))
+    if scope == "partial":
+        found.refresh_installed()
+    assert found.known is (scope == "partial")
+    return found
+
+
+@pytest.mark.parametrize("scope", ["none", "unknown", "partial"])
 def test_the_writer_waits_while_the_scope_is_not_built(ops: Ops, monkeypatch: pytest.MonkeyPatch, scope: str) -> None:
     _unconfirmed(ops)
     assert _pass(ops, Reader(_answer(head=NEWER, draft=False, by="Bot"))) == 1
     assert marks(ops) == [(HEAD, OWN, outside_write.COMPARE, True)]
-    unbuilt = None if scope == "none" else github_access.Scope(str(ops.desk.org))  # GitHub named no repository yet
+    unbuilt = _undecided(ops, scope)
     monkeypatch.setattr(github_access, "process_scope", lambda: unbuilt)
     lifecycle = Lifecycle()
     assert carried(ops, lifecycle) == {"deferred": 1}  # the comparison waits: its way back to draft is never dropped
@@ -300,9 +312,13 @@ def test_the_writer_waits_while_the_scope_is_not_built(ops: Ops, monkeypatch: py
     assert carried(ops, lifecycle) == {"reverted": 1}
 
 
-def test_a_waiting_ready_waits_while_the_scope_is_not_built(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("scope", ["unknown", "partial"])
+def test_a_waiting_ready_waits_while_the_scope_is_not_built(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
     accepted(ops)
-    monkeypatch.setattr(github_access, "process_scope", lambda: github_access.Scope(str(ops.desk.org)))
+    unbuilt = _undecided(ops, scope)
+    monkeypatch.setattr(github_access, "process_scope", lambda: unbuilt)
     lifecycle = Lifecycle()
     assert carried(ops, lifecycle) == {"deferred": 1}
     assert marks(ops) == [(HEAD, OWN, None, True)]

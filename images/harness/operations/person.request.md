@@ -1,6 +1,5 @@
 <!-- when: to record an open step, what only a person can do -->
-- `person.request` – record an open step: what only a person can do (main session only; section "Open steps of a
-  person").
+- `person.request` – record an open step: what only a person can do (main session only).
   The platform captures a task for that person (`person`: the owner of your task, `task.owner.id` of `get_context`,
   or another member from `list_members`), tells them at once and keeps it in their list of open steps until it is
   closed.

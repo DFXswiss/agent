@@ -47,6 +47,7 @@ from agent_hub.auth.fields import Uuid7
 from agent_hub.config import LokiLogin
 from agent_hub.device import features
 from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.events import tally
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.loki import answer, claims, client, pending, release, service
@@ -257,7 +258,7 @@ async def post_claim(context: Context, principal: ActiveDevice, body: ClaimReque
 
 
 def _view(context: HubContext, user: UUID, wg: UUID, before: str | None, limit: str | None) -> dict[str, Any]:
-    page = release.window(before, limit)
+    page = release.window(before, tally.bounded_limit(limit))
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         return release.view(connection, wg, configured=context.config.loki is not None, page=page)
