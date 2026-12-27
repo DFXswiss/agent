@@ -20,6 +20,7 @@ Amended in part by [ADR-840](840-coordinator-mode-first-slice.md) (proposed 2026
 Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-16, superseding ADR-840): §5 - the mode `coordinator` has no driver; the hub runs the pull-request process of its task as a state machine (rule E-88) and gives the session one bounded job at a time.
 Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-24, addendum "The hub leads every pull request"): §§2-3 - while the switch `hub_leads_pulls` is on, the hub switches the mode `coordinator` on by itself for the responsible task of an open pull request in a core repository (way `hub`).
 A person switches it off as every mode, and it then stays off.
+Amended in part by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (2026-12-27, addendum "A session leaves the mode on"): §3 "Revocable" - a session no longer switches `coordinator` off while its task has an open pull request; a person still does.
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [§10](../KONZEPT.md#k-10), [Idee 34](../KONZEPT.md#k-idee-34)
 - Deviates from DESIGN.md: no

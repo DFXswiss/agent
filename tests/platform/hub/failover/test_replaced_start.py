@@ -11,10 +11,9 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.device.features import CAPACITY_MOVE, START_CONFIRMED, SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.failover import watchdog
-from agent_hub.scheduler import health, jobs, reschedule, settings
+from agent_hub.scheduler import health, jobs, occupancy, reschedule, settings
 from agent_hub.sessions import child_retry, prompts, recovery
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.device.support import CAPACITY
@@ -318,7 +317,7 @@ def shown(ops: Ops, attempt: str) -> str | None:
 def test_a_child_whose_turn_did_not_come_is_not_shown_as_without_capacity(
     ops: Ops, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The passes of the sweep leave a waiting child while another transaction holds the audit lock: after a minute
+    """The passes of the sweep leave a waiting child while another transaction holds the placement lock: after a minute
     without a judgment nothing says any more that no device had room, and the next judgment says what is true."""
     caplog.set_level("INFO", logger="agent_hub.scheduler")
     attempt = waiting_attempt(ops)
@@ -331,7 +330,7 @@ def test_a_child_whose_turn_did_not_come_is_not_shown_as_without_capacity(
     assert shown(ops, attempt) == "capacity_exhausted"  # judged now, and true
     with _held(ops):
         jobs.sweep(hub)
-        assert f"reschedule.held session={attempt}" in [record.getMessage() for record in caplog.records]
+        assert f"reschedule.held session={attempt} lock=placement" in [record.getMessage() for record in caplog.records]
         assert shown(ops, attempt) == "capacity_exhausted"  # judged a moment ago: still known
         ops.hub.clock.advance(reschedule.JUDGED_FOR.total_seconds())
         jobs.sweep(hub)
@@ -349,7 +348,7 @@ def test_a_child_whose_turn_did_not_come_is_not_shown_as_without_capacity(
 
 
 class _held:
-    """Another transaction holds the global audit lock."""
+    """Another transaction holds the placement lock (ADR-2964: a placement waits for no other one)."""
 
     def __init__(self, ops: Ops) -> None:
         self.pool = ops.hub.pool
@@ -357,7 +356,7 @@ class _held:
     def __enter__(self) -> None:
         self.lent = self.pool.connection()
         self.connection: psycopg.Connection[Any] = self.lent.__enter__()
-        self.connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        occupancy.lock_alone(self.connection)
 
     def __exit__(self, *exc: object) -> None:
         self.connection.rollback()

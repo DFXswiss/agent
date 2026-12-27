@@ -73,9 +73,9 @@ answers `Waits`:
 - else the parent's device - never a candidate for a child of its own program - keeps the child while it is a
   candidate with room, not strained (`room_key`) and its `balance_key` (delayed runner, strain, occupancy
   once it takes the child, by ML-22 the free figure; a tie keeps it) is at most that of the first other candidate with
-  room whose runner announced `capacity.move`, which takes it otherwise; a strained one keeps it as well while that
-  other device's runner is delayed and its own is not; with none the parent's device, also a full one, or None in both
-  cases.
+  room whose runner announced `capacity.move`, which takes it otherwise; a strained one keeps it as well where the child
+  joins a session VM (ADR-3028) or while that other device's runner is delayed and its own is not; with none the
+  parent's device, also a full one, or None in both cases.
 
 The sweep places a first child that waits without a device only while the switch is on
 (`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
@@ -123,15 +123,20 @@ never the child's device: a bound child is refused (`device_for` answers None); 
 The terms are those of ADR-631 section 1 as ADR-819 amended it (`agent_hub.capacity.room`), never judged a second
 time here:
 
-**Room** for a child (`room`, `agent_hub.capacity.room.has_room`): the device is eligible, its capacity warning is
-off, and its free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its queue) covers
-the child's size `CHILD_MIB` plus everything already **booked** on it (`agent_hub.capacity.room.booked_mib`, ADR-631
-section 1): every child placed there that has not ended (`booked_mib`) - one kept with its parent as well as one whose
-parent runs on another device -, until that device reported the child's VM and then a capacity report newer than that
-(ADR-631 section 7.1: a start in flight is booked on its device) and the moves booked there (open release marks and
-moved sessions without a VM). Every placement here, on or off the switch, reads the bookings of all its candidates at
-once (`with_room`, `agent_hub.capacity.room.booked_many`), so its statements do not grow with the number of candidates
-(ADR-1191).
+**A session VM that is there comes first** (ADR-3028): the candidates where the child joins a running session VM of its
+workgroup and program, or one on its way, come before every device that would need a new VM (`Fit.reuse`, `order`,
+`balance_key`), also while they are strained, but not while their runner is delayed: such a child
+takes nothing of the device beyond what its VM holds already.
+
+**Room** for a child (`with_room`): the device is eligible, and the child joins such a VM, whose own free room is the
+whole question - or the device's free RAM (`Capacity.host_free_mib`, which already subtracts the work VMs waiting in its
+queue) covers one new session VM plus everything already **booked** on it (`agent_hub.capacity.room.booked_mib`, ADR-631
+section 1): the new VMs of every child placed there that has not ended and joins none (`booked_mib`) - one kept with its
+parent as well as one whose parent runs on another device -, until that device reported the child's VM and then a
+capacity report newer than that (ADR-631 section 7.1: a start in flight is booked on its device) and the moves booked
+there (open release marks and moved sessions without a VM). Every placement here, on or off the switch, reads the
+bookings of all its candidates at once (`with_room`, `agent_hub.capacity.room.booked_many`), so its statements do not
+grow with the number of candidates (ADR-1191).
 """
 
 from __future__ import annotations
@@ -145,6 +150,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.capacity import room as capacity_room
 from agent_hub.db import kept
 from agent_hub.device import runner_version
@@ -170,45 +176,49 @@ from agent_hub.scheduler.core import (
     free_ordered,
     room_key,
 )
-from agent_hub.scheduler.diskroom import CHILD_VM_MIB
+from agent_hub.scheduler.diskroom import CHILD_VM_MIB, new_vms_mib
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 CHILD_MIB = CHILD_VM_MIB
-"""The size of a child: one session VM (8 GiB, ADR-075 addendum 5)."""
+"""The RAM of a new session VM where its size is not known (8 GiB, ADR-075 addendum 5)."""
+
+
+BOOKED_SQL = (
+    "SELECT q.device_id::text, w.session_vm_cpus, d.vm_class, (d.capacity->>'vm_memory_budget_mib')::bigint, q.children"
+    " FROM (SELECT c.device_id, c.wg_id, count(*) AS children FROM hub.session c"
+    " LEFT JOIN hub.device_presence p ON p.device_id = c.device_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = c.id"
+    " LEFT JOIN hub.task_combination tc ON tc.task_id = c.task_id"
+    " WHERE c.device_id = ANY(%s::uuid[]) AND c.parent_session_id IS NOT NULL AND c.join_vm_id IS NULL"
+    " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
+    " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND p.last_heartbeat_at > t.received_at)"
+    f" GROUP BY c.device_id, c.wg_id, coalesce(sc.agent_program, tc.agent_program, '{CLAUDE_CODE}')) q"
+    " JOIN hub.wg w ON w.id = q.wg_id JOIN hub.device d ON d.id = q.device_id"
+)
+"""Per device, workgroup and program the children `booked_many` counts, with the size of their session VM there."""
 
 
 def booked_mib(connection: Connection, device_id: UUID | str) -> int:
-    """The RAM booked on the device by children placed there while its capacity does not show them yet (module
-    docstring): a child that has not ended stays booked until the device reported its VM (`vm_ready`) and then a
-    capacity report (a heartbeat, `device_presence.last_heartbeat_at`) newer than that - before, the device's free RAM
-    is the one without the child's VM. Wherever its parent runs: a child kept on its parent's device is a start in
-    flight there as well, so many requests in a row never all fit into the room of one."""
-    row = connection.execute(
-        "SELECT count(*) FROM hub.session c LEFT JOIN hub.device_presence d ON d.device_id = c.device_id"
-        " WHERE c.device_id = %s AND c.parent_session_id IS NOT NULL"
-        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
-        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)",
-        (device_id,),
-    ).fetchone()
-    return int(cast(tuple[int], row)[0]) * CHILD_MIB
+    """`booked_many` of one device."""
+    return booked_many(connection, [str(device_id)]).get(str(device_id), 0)
 
 
 def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]:
-    """`booked_mib` of several devices in one statement (`agent_hub.capacity.room.booked_many`): the same children,
-    counted per device; a device without one is absent."""
+    """The RAM booked on each device by children placed there that need a new session VM (module docstring), while its
+    capacity does not show that VM yet; a device without one is absent. A child that joins a running VM
+    (`hub.session.join_vm_id`) books nothing: its VM is in the device's free RAM already (ADR-3028). Of the others the
+    ones of one workgroup and program share the VMs they wait for (`diskroom.new_vms_mib`). Each counts until the device
+    reported its VM (`vm_ready`) and then a capacity report (a heartbeat, `device_presence.last_heartbeat_at`) newer
+    than that - before, the device's free RAM is the one without the child's VM -, wherever its parent runs. One
+    statement for all devices (`agent_hub.capacity.room.booked_many`)."""
     if not device_ids:
         return {}
-    rows = connection.execute(
-        "SELECT c.device_id::text, count(*) FROM hub.session c LEFT JOIN hub.device_presence d"
-        " ON d.device_id = c.device_id WHERE c.device_id = ANY(%s::uuid[]) AND c.parent_session_id IS NOT NULL"
-        " AND c.state NOT IN ('stopping', 'stopped', 'failed') AND NOT EXISTS (SELECT 1 FROM hub.session_transition t"
-        " WHERE t.session_id = c.id AND t.state = 'vm_ready' AND d.last_heartbeat_at > t.received_at)"
-        " GROUP BY c.device_id",
-        (device_ids,),
-    ).fetchall()
-    return {str(row[0]): int(row[1]) * CHILD_MIB for row in rows}
+    found: dict[str, int] = {}
+    for device, cpus, vm_class, budget, children in connection.execute(BOOKED_SQL, (device_ids,)).fetchall():
+        found[device] = found.get(device, 0) + new_vms_mib(int(children), int(cpus), vm_class, budget)
+    return found
 
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
@@ -218,15 +228,21 @@ def room(connection: Connection, item: Candidate, now: datetime) -> bool:
 
 
 def with_room(connection: Connection, items: list[Candidate], now: datetime) -> list[Candidate]:
-    """The candidates of `items` whose device has room for one more child beyond everything booked on it (`room`), in
-    their order: the bookings of all of them in one read (`capacity_room.booked_many`: the same sum as
-    `capacity_room.booked_mib`, with statements that grow neither with the number of candidates nor with the number of
-    tasks a move books on them, ADR-1191), never one round of statements per candidate; none without a statement for
-    no candidate."""
+    """The candidates of `items` whose device has room for one more child, in their order: where it joins a session VM
+    of its program that runs or is on its way (`Fit.charged` false, ADR-3028) that VM's room is the whole question
+    (`Candidate.fit`); where it needs a new VM the device's free RAM holds that VM beyond everything booked on it: the
+    bookings of all of them in one read (`capacity_room.booked_many`: the same sum as `capacity_room.booked_mib`, with
+    statements that grow neither with the number of candidates nor with the number of tasks a move books on them,
+    ADR-1191), never one round of statements per candidate; none without a statement for no candidate."""
     if not items:
         return []
     booked = capacity_room.booked_many(connection, [item.device_id for item in items], now)
-    return [item for item in items if capacity_room.has_room(item, CHILD_MIB, booked[str(item.device_id)])]
+    return [
+        item
+        for item in items
+        if not item.fit().charged
+        or capacity_room.has_room(item, item.session_memory_mib or CHILD_MIB, booked[str(item.device_id)])
+    ]
 
 
 def _bound(connection: Connection, task: TaskRow) -> bool:
@@ -535,17 +551,18 @@ def waiting_reason(
 
 
 def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:
-    """The eligible candidates of a child in the one order of every candidate (module docstring): the least strained
-    first (`strained_last`, ADR-1284), the scheduler's order among equals (`agent_hub.capacity.room.eligible`: the
-    smallest occupancy once it takes the child, the lowest load score, the turn of the round, ADR-1452); the sort is
-    stable. Nothing in it names the parent's device (rule E-92)."""
-    return [item for item, _fit in sorted(capacity_room.eligible(candidates, now), key=strained_last)]
+    """The eligible candidates of a child in the one order of every candidate (module docstring, `_first`), then the
+    scheduler's order among equals (`agent_hub.capacity.room.eligible`: the smallest occupancy once it takes the child,
+    the lowest load score, the turn of the round, ADR-1452); the sort is stable. Nothing in it names the parent's device
+    (rule E-92)."""
+    return [item for item, _fit in sorted(capacity_room.eligible(candidates, now), key=_first)]
 
 
-def strained_last(pair: tuple[Candidate, Fit]) -> tuple[bool, tuple[int, int, int]]:
-    """The first part of a child's order: a device whose runner is delayed after every other one (`core.delayed`), as
-    in the scheduler's order (`core.order`), then the least strained first (`room_key`)."""
-    return delayed(pair[0]), room_key(*pair)
+def _first(pair: tuple[Candidate, Fit]) -> tuple[bool, int, tuple[int, int, int]]:
+    """What orders a child's eligible candidates before the scheduler's own order: a device whose runner is delayed
+    after every other one (`core.delayed`), as in `core.order`, then the ones with a session VM of its program to join
+    (`Fit.reuse`, ADR-3028), then the least strained first (`room_key`, ADR-1284)."""
+    return delayed(pair[0]), pair[1].reuse, room_key(*pair)
 
 
 def usable(connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool) -> list[Candidate]:
@@ -608,9 +625,9 @@ def _beside_parent(
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     # ADR-1452: the occupancy of now, under the placement lock (the registration holds the audit lock already)
     candidates = load.refreshed(connection, candidates)
-    # the least strained first (`strained_last`, ADR-1284), the scheduler's order among equals - the smallest
+    # a VM to join first, then the least strained (`_first`), the scheduler's order among equals - the smallest
     # occupancy once it takes the child (ADR-1452) - (the sort is stable)
-    judged = sorted(capacity_room.eligible(candidates, now), key=strained_last)
+    judged = sorted(capacity_room.eligible(candidates, now), key=_first)
     weights = occupancy.weights({item.device_id: item.cores for item, _fit in judged})
     # ML-22: among equal occupancies the freer device, while every eligible one has a free figure (`core.free_ordered`)
     by_free = free_ordered(item for item, _fit in judged)
@@ -628,9 +645,10 @@ def _beside_parent(
         ),
         None,
     )
-    # a strained parent's device keeps the child only while the best other device is delayed and it is not
+    # a strained parent's device keeps the child only while the child joins a session VM there (ADR-3028), or while the
+    # best other device is delayed and it is not
     spared = other is not None and delayed(other[0]) and parent is not None and not delayed(parent[0])
-    if parent is not None and room_key(*parent) != NOT_STRAINED and not spared:
+    if parent is not None and parent[1].charged and room_key(*parent) != NOT_STRAINED and not spared:
         parent = None
     if parent is not None and (
         other is None or balance_key(parent, weights, by_free=by_free) <= balance_key(other, weights, by_free=by_free)
@@ -643,13 +661,13 @@ def _beside_parent(
 
 def balance_key(
     pair: tuple[Candidate, Fit], weights: Mapping[str, int], *, by_free: bool = False
-) -> tuple[tuple[bool, tuple[int, int, int]], Fraction, int]:
-    """Whether the device's runner is delayed and how strained it is for the child (`strained_last`), its occupancy
-    once it takes the child (ADR-1452, `occupancy.after`) and, when the decision orders by the free figure (`by_free`,
-    `core.free_ordered`, ADR-2020 D-2020-15, ML-22), that figure, the freer first: the parent's device keeps the child
-    unless its runner alone is delayed or another device is less strained, less occupied or, at equal occupancy, freer.
-    Without `by_free` the last place is 0 for every device, so the parent keeps the child at equal occupancy, as
-    before."""
+) -> tuple[tuple[bool, int, tuple[int, int, int]], Fraction, int]:
+    """Whether the device's runner is delayed, what the child uses there and how strained the device is for it
+    (`_first`), its occupancy once it takes the child (ADR-1452, `occupancy.after`) and, when the decision orders by the
+    free figure (`by_free`, `core.free_ordered`, ADR-2020 D-2020-15, ML-22), that figure, the freer first. The parent's
+    device keeps the child unless its runner alone is delayed, only another device has a VM to join, or another one is
+    less strained, less occupied or, at equal occupancy, freer. Without `by_free` the last place is 0 for every device,
+    so the parent keeps the child at equal occupancy, as before."""
     item, _fit = pair
     free = free_key(item, 0, by_free=by_free)
-    return strained_last(pair), occupancy.after(item.occupancy, weights.get(item.device_id, 1)), free
+    return _first(pair), occupancy.after(item.occupancy, weights.get(item.device_id, 1)), free

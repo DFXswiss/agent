@@ -5,17 +5,17 @@
 // Only for users who may write in the workgroup.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { searchMatches } from '../../core/calm/query';
 import { parsePullAddress } from '../../core/pulls/address';
 import { linkErrorCode, linkPull, type LinkOutcome } from '../../core/pulls/links';
 import type { TaskRow } from '../../core/store/slices/tasks';
 import { loadTasks, PAGE_SIZE, selectListRows } from '../../core/tasks/list';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { PickerSelect } from '../lists/PickerSelect';
 import { useAppEnv } from '../shell/context';
-import { useTitle, useTitles } from '../screens/tasks/hooks';
+import { useRowInfo, useTitles } from '../screens/tasks/hooks';
 import { useTaskTitle } from './hooks';
-import { useKeyedText } from '../work/TaskName';
+import { labelled, useKeyedText, useLabeler } from '../work/TaskName';
 
 type Status =
   | { kind: 'idle' }
@@ -24,35 +24,17 @@ type Status =
   | { kind: 'done'; outcome: LinkOutcome }
   | { kind: 'error'; code: string };
 
-/** One task to choose; hidden while a search text is set that its title does not contain (the chosen one stays). */
-function TaskOption({
-  row,
-  query,
-  chosen,
-}: {
-  readonly row: TaskRow;
-  readonly query: string;
-  readonly chosen: string;
-}) {
-  const { t, locale } = useI18n();
-  const title = useTitle(row);
-  const text = title.status === 'verified' ? title.text : t('pulls.task.untitled');
-  // work management on: the task's key (or handle) before its title (ADR-906 section 2; WM-06)
-  const named = useKeyedText(row.task_id, text);
-  if (row.task_id !== chosen && !searchMatches(text, query, locale)) return null;
-  return <option value={row.task_id}>{named}</option>;
-}
-
 /**
  * The workgroup's tasks to choose from: the first page of its list (`PAGE_SIZE`, newest activity first), also when the
- * task list has loaded further pages (ADR-086 section 1: a bounded choice), narrowed by a search over their titles
- * (calm pages WP-6: a long choice of titles is searched, not scrolled).
+ * task list has loaded further pages (ADR-086 section 1: a bounded choice); more than ten are searched by their titles.
  */
 function TaskChoice({
+  org,
   wg,
   value,
   onChange,
 }: {
+  readonly org: string;
   readonly wg: string;
   readonly value: string;
   readonly onChange: (task: string) => void;
@@ -60,39 +42,35 @@ function TaskChoice({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
-  const [query, setQuery] = useState('');
   const loaded = useStore(selectListRows(wg, null), app.store);
   const rows = useMemo(() => loaded.slice(0, PAGE_SIZE), [loaded]);
   useTitles(rows);
+  const infos = useRowInfo(rows);
+  // work management on: the task's key (or handle) before its title (ADR-906 section 2; WM-06)
+  const labelOf = useLabeler(org);
   useEffect(() => {
     void loadTasks(app.tasks, wg, null);
   }, [app, wg]);
+  const named = (row: TaskRow): string => {
+    const { title } = infos.get(row.task_id)!;
+    return labelled(labelOf(row), title.status === 'verified' ? title.text : t('pulls.task.untitled'));
+  };
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm">
         {t('pulls.link.task')}
       </label>
-      <input
-        type="search"
-        className="min-h-11 w-full min-w-0 rounded border border-gray-300 px-2"
-        aria-label={t('pulls.link.task.search')}
-        placeholder={t('pulls.link.task.search')}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        data-testid="pulls.link.task.search"
-      />
-      <select
+      <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-300 px-2"
+        options={[
+          { value: '', label: t('pulls.link.task.choose') },
+          ...rows.map((row) => ({ value: row.task_id, label: named(row) })),
+        ]}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-        data-testid="pulls.link.task"
-      >
-        <option value="">{t('pulls.link.task.choose')}</option>
-        {rows.map((row) => (
-          <TaskOption key={row.task_id} row={row} query={query} chosen={value} />
-        ))}
-      </select>
+        onChange={onChange}
+        testId="pulls.link.task"
+      />
     </div>
   );
 }
@@ -171,7 +149,7 @@ export function LinkForm({
         disabled={busy}
         data-testid="pulls.link.input"
       />
-      {fixed === undefined && <TaskChoice wg={wg} value={chosen} onChange={setChosen} />}
+      {fixed === undefined && <TaskChoice org={org} wg={wg} value={chosen} onChange={setChosen} />}
       <button
         type="submit"
         className="min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50"

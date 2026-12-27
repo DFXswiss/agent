@@ -197,9 +197,9 @@ def _start(
                 if deciding is not None and deciding.review1 == "clean" and done.dispatched_at is None:
                     view = pull.view
                     begun = plan.record_dispatch(
-                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
+                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen, done=done
                     )
-                    if begun is not None and begun.key not in done.keys:
+                    if begun is not None:
                         return [begun]
             else:
                 deciding = start.settled(pull, assessment)
