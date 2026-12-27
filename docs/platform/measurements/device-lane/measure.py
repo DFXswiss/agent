@@ -39,6 +39,7 @@ import tempfile
 import threading
 import time
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,6 +73,8 @@ PHASES = {
 }
 """Per phase: whether the devices pull and push, the threads that compute all the time, and whether the bursts run."""
 PARTS = ("ms", "thread", "pool", "db", "rest")
+SHORT = "devices without a push left"
+"""Counts in the answers of a phase the devices that had no push left when one was due."""
 
 
 # --- the hub process ---
@@ -304,6 +307,19 @@ def build(database: Any, pushes: int) -> Scene:
 # --- the driving process ---
 
 
+def paced(
+    bodies: list[Json], send: Callable[[Json], None], done: threading.Event, due: float, every: float = PUSH_S
+) -> bool:
+    """Sends the first of `bodies` at `due` and one more each `every` seconds until `done` is set, each once: the next
+    phase goes on with the rest. False when a push was due and none was left, so the phase had less load from there."""
+    while not done.wait(max(0.0, due - time.perf_counter())):
+        if not bodies:
+            return False
+        send(bodies.pop(0))
+        due += every
+    return True
+
+
 def drive(scene: Scene, rounds: int, *, load: bool) -> Counter[str]:
     """`rounds` times every measured request, one each `CALL_S`; with `load` beside the pulls and pushes of all
     devices. The statuses of the answers."""
@@ -326,17 +342,16 @@ def drive(scene: Scene, rounds: int, *, load: bool) -> Counter[str]:
 
     def pushes(index: int, auth: Any, bodies: list[Json]) -> None:
         with httpx.Client(base_url=base.BASE, timeout=60) as client:
-            due = time.perf_counter() + PUSH_S * index / DEVICES
-            while bodies:  # each push once: the next phase goes on with the rest
-                if done.wait(max(0.0, due - time.perf_counter())):
-                    return
-                found = client.post("/v1/device/outbox", json=bodies.pop(0), auth=auth)
+
+            def push(body: Json) -> None:
+                found = client.post("/v1/device/outbox", json=body, auth=auth)
                 answers[f"push {found.status_code}"] += 1
                 for result in found.json().get("results", []):
                     if result["status"] != "ok":
                         answers[f"item {result['status']}"] += 1
-                due += PUSH_S
-            answers["a device ran out of pushes: the rest of the phase had less load"] += 1
+
+            if not paced(bodies, push, done, time.perf_counter() + PUSH_S * index / DEVICES):
+                answers[SHORT] += 1
 
     def kept(work: Any, *args: Any) -> None:
         try:
@@ -440,8 +455,11 @@ def main() -> int:
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)
                 figures[phase] = json.loads(result.read_text(encoding="utf-8"))
                 report(options.title, phase, figures[phase])
+                short = answers.pop(SHORT, 0)
                 refused = {name: count for name, count in answers.items() if not name.endswith(" 200")}
                 print(f"\nAnswers other than 200: {refused or 'none'}", flush=True)
+                if short:
+                    print(f"\nLess load at the end: {short} of {DEVICES} devices had no push left", flush=True)
             slow = [line for line in log.read_text(encoding="utf-8").splitlines() if "hub.slow" in line]
             print(f"\nThe hub's lines of requests over {BUDGET_MS:g} ms: {len(slow)}")
         finally:
