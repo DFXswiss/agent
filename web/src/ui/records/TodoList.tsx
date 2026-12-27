@@ -497,7 +497,8 @@ function useAdding(org: string, wg: string, task: string, onAdded: (added: Added
     setFailed(null);
     try {
       onAdded(await withReason(() => addTodo(app.tasks, org, wg, task, text.trim())));
-      setText('');
+      // only the text that was sent: another one written meanwhile is the next to-do
+      setText((current) => (current === text ? '' : current));
     } catch (caught) {
       setFailed(requestErrorCode(caught));
     } finally {

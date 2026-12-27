@@ -290,6 +290,7 @@ def test_a_pass_writes_the_most_requested_rows_and_leaves_the_rest_to_the_next(
     ("caller", "kind"),
     [
         ("job pulls.read", "hub.pulls.read"),
+        ("job pulls.ready.changed", "hub.pulls.ready.changed"),
         ("signal task", "hub.signal.task"),
         ("request GET /v1/x/{id}", "hub.request"),
         ("none", "hub.none"),

@@ -654,6 +654,35 @@ describe('the tasks and their to-dos', () => {
     expect(screen.getByTestId('todos.add.submit')).toBeEnabled();
   });
 
+  it('keeps a text written while the to-do before it is still being added, also after folding the list', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosEmpty);
+    t.client.on('POST /v1/events', () => ({ results: [{ scope_id: t.wg, scope_seq: 900 }] }));
+    const answer = held<void>();
+    t.client.on(`POST /v1/tasks/${TASK}/todos`, async (body) => {
+      await answer.promise;
+      return writtenAnswer(todoRow((body as { todo_id: string }).todo_id, 1, { created_by: t.me.id }), 1);
+    });
+    features(t, { task_todos: true });
+    show(t);
+    const toggle = await screen.findByTestId('todos.folded.toggle');
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByTestId('todos.add.text'), { target: { value: 'The first' } });
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByTestId('todos.add.text'), { target: { value: 'The second' } });
+    await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/todos`)).toHaveLength(1));
+    await act(async () => answer.resolve());
+    await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(1));
+    expect(screen.getByTestId('todos.text')).toHaveTextContent('The first');
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('The second');
+    // sent without a change meanwhile, the field is empty again
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    await waitFor(() => expect(screen.getAllByTestId('todos.row')).toHaveLength(2));
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('');
+  });
+
   it('shows ten linked tasks and leads to the full list of every link for the others', async () => {
     const t = await taskWorld();
     const task = (n: number) => `0190f000-0000-7000-8000-0000000003${String(n).padStart(2, '0')}`;

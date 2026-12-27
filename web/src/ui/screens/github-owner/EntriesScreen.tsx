@@ -2,7 +2,8 @@
 // `.../ignored` (the ignored ones of both lists), each the shared sub-page shell (`FullListPage`) with filters by
 // repository, state and branch in the address. The hub filters, orders and pages (`GET /v1/orgs/{org}/github/{owner}/
 // entries`), and says how many rows match; the page sorts and counts nothing. It names the repositories whose list is
-// absent or not up to date, so a missing row is never read as "none".
+// absent or not up to date, so a missing row is never read as "none". The state `skipped` of the test runs answers every
+// ignored test of `develop`: the ignored runs and the tests the code skips, each with its file and line (ADR-3234).
 import '../../../core/i18n/lazy/github-owner';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -11,10 +12,12 @@ import {
   ENTRY_FILTERS,
   type EntryPage,
   type EntryQuery,
+  type IgnoredCell,
   LIST_BRANCHES,
   type ListFile,
   type ListName,
   loadEntries,
+  SKIPPED,
   TESTS,
 } from '../../../core/github/owner';
 import type { TasksContext } from '../../../core/tasks/pull';
@@ -59,7 +62,9 @@ interface Held {
   readonly status: Status;
 }
 
-const rowKey = (entry: Entry) => `${entry.repo} ${entry.list} ${entry.entry}`;
+/** The name of a row: a test the code skips by its file and line. */
+const nameOf = ({ entry, marker }: Entry) => (marker === null ? entry : `${entry}:${marker.line}`);
+const rowKey = (entry: Entry) => `${entry.repo} ${entry.list} ${nameOf(entry)}`;
 
 /** The rows of a further page after the ones shown; a row that moved between two pages stands once. */
 function append(shown: readonly Entry[], next: readonly Entry[]): readonly Entry[] {
@@ -78,7 +83,7 @@ function EntryLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
   const result = useResult()(item);
   // the result stands beside the reason, unless the reason says it already or there is none
-  const known = item.reason !== 'never' && item.reason !== 'unreadable';
+  const known = item.marker === null && item.reason !== 'never' && item.reason !== 'unreadable';
   const said = item.list === TESTS && item.reason === 'failed';
   const time = (key: string, at: string | null, expires = false) =>
     at !== null && (
@@ -89,11 +94,14 @@ function EntryLine({ item }: RowProps<Item>) {
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid="github-owner.entry" data-state={item.state}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4">
-        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{item.entry}</span>
+        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{nameOf(item)}</span>
         <span className="text-sm text-gray-600">{bareName(item.repo)}</span>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
         <StateLabel label={t(`github-owner.entry.${item.state}`)} tone={STATE_TONE[item.state]} code={item.state} />
+        {item.marker !== null && (
+          <span data-testid="github-owner.entry.marker">{t(`github-owner.marker.${item.marker.kind}`)}</span>
+        )}
         {known && !said && <span data-testid="github-owner.entry.result">{result.text}</span>}
         {item.reason !== null && (
           <span data-testid="github-owner.entry.reason">
@@ -106,7 +114,9 @@ function EntryLine({ item }: RowProps<Item>) {
         {item.state === 'ignored'
           ? time('github-owner.entry.ignored-until', item.ignoredUntil, true)
           : item.state === 'fresh' && time('github-owner.entry.due-at', item.dueAt)}
-        {(item.state === 'ignored' || item.target !== null) && <TargetLabel org={item.org} entry={item} />}
+        {item.marker === null && (item.state === 'ignored' || item.target !== null) && (
+          <TargetLabel org={item.org} entry={item} />
+        )}
       </div>
     </div>
   );
@@ -266,18 +276,27 @@ const keepsNone = (files: readonly ListFile[]) => files.every((file) => file.sta
 function Intro({ page }: { readonly page: EntryPage }) {
   const { t } = useI18n();
   const count = useCount();
-  const names = (wanted: (files: readonly ListFile[], old: boolean) => boolean) =>
+  const names = (wanted: (files: readonly ListFile[], old: boolean, markers: IgnoredCell | null) => boolean) =>
     page.repos
-      .filter((repo) => wanted(Object.values(repo.lists), repo.problem !== null))
+      .filter((repo) => wanted(Object.values(repo.lists), repo.problem !== null, repo.markers))
       .map((repo) => bareName(repo.repo))
       .join(', ');
   // a repository has no data only while the hub holds no row of any list asked for; with rows of one of them, a list
   // that is not up to date makes it old, and one it does not keep changes nothing
-  const absent = (files: readonly ListFile[]) => files.every((file) => file.counts === null);
-  const none = names(keepsNone);
-  const unread = names((files) => absent(files) && !keepsNone(files));
+  const absent = (files: readonly ListFile[], markers: IgnoredCell | null) =>
+    files.every((file) => file.counts === null) && (markers === null || markers.count === null);
+  const bare = (files: readonly ListFile[], markers: IgnoredCell | null) =>
+    keepsNone(files) && (markers === null || markers.state === 'none');
+  const none = names((files, _old, markers) => bare(files, markers));
+  const unread = names((files, _old, markers) => absent(files, markers) && !bare(files, markers));
   const stale = names(
-    (files, old) => !absent(files) && (old || files.some((file) => file.state !== 'current' && file.state !== 'none')),
+    (files, old, markers) =>
+      !absent(files, markers) &&
+      !bare(files, markers) &&
+      (old ||
+        [...files, ...(markers === null ? [] : [markers])].some(
+          ({ state }) => state !== 'current' && state !== 'none',
+        )),
   );
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm text-gray-700">
@@ -315,7 +334,10 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
   const { t, error } = useI18n();
   const [repo] = useQueryParam('repo');
   const [state] = useQueryParam('state');
-  const [branch] = useQueryParam('branch');
+  const [chosen] = useQueryParam('branch');
+  // the hub answers the skipped tests of one branch alone
+  const skipped = page === TESTS && state === SKIPPED;
+  const branch = skipped ? '' : chosen;
   const { status, repos, loadMore, retry } = useEntries(owner, orgs, {
     list: page === 'ignored' ? undefined : page,
     repo: orUndefined(repo),
@@ -339,21 +361,25 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
             {
               key: 'state',
               label: t('github-owner.filter.state'),
-              options: ENTRY_FILTERS.filter((name) => name !== 'slow' || page !== TESTS).map((name) => ({
-                value: name,
-                label: t(`github-owner.entry.${wordOf(name, page)}`),
-              })),
+              options: [
+                ...ENTRY_FILTERS.filter((name) => name !== 'slow' || page !== TESTS),
+                ...(page === TESTS ? [SKIPPED] : []),
+              ].map((name) => ({ value: name, label: t(`github-owner.entry.${wordOf(name, page)}`) })),
             },
           ]),
-      {
-        key: 'branch',
-        label: t('github-owner.filter.branch'),
-        // the lists of a branch stand alone: without a choice the hub answers develop, never both
-        emptyLabel: 'develop',
-        options: LIST_BRANCHES.filter((name) => name !== 'develop').map((name) => ({ value: name, label: name })),
-      },
+      ...(skipped
+        ? []
+        : [
+            {
+              key: 'branch',
+              label: t('github-owner.filter.branch'),
+              // the lists of a branch stand alone: without a choice the hub answers develop, never both
+              emptyLabel: 'develop',
+              options: LIST_BRANCHES.filter((name) => name !== 'develop').map((name) => ({ value: name, label: name })),
+            },
+          ]),
     ];
-  }, [t, repo, repos, page]);
+  }, [t, repo, repos, page, skipped]);
   const items = useMemo<Item[]>(
     () =>
       ready === null

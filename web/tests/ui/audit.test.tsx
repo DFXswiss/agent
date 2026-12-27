@@ -16,7 +16,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { idOf } from '../core/log/world';
 import { auditRow, iso, T0 } from '../core/monitoring/fixtures';
-import { choose } from './lists/choose';
+import { choices, choose } from './lists/choose';
 import { mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
@@ -781,14 +781,21 @@ describe('agent actors (ADR-095 section 4)', () => {
   it('keeps an action of a link chosen that is no known one, and offers it no more once another is chosen', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
-    mountScreen(w, '?action=future.thing');
+    const { router } = mountScreen(w, '?action=future.thing');
     await screen.findAllByTestId('audit.row');
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain('action=future.thing');
     const action = screen.getByTestId('audit.filter.action');
     expect(action).toHaveValue('future.thing');
-    fireEvent.change(action, { target: { value: 'log' } });
-    expect(action).toHaveValue('log');
-    expect(within(action).queryByRole('option', { name: 'future.thing' })).toBeNull();
+    const offered = () => {
+      fireEvent.click(action);
+      fireEvent.change(action, { target: { value: 'future' } });
+      return choices(action).map((option) => option.dataset.value);
+    };
+    expect(offered()).toContain('future.thing');
+    choose(action, 'log');
+    expect(action).toHaveAttribute('data-value', 'log');
+    expect(router.state.location.search).toBe('?action=log');
+    expect(offered()).not.toContain('future.thing');
   });
 
   it('orders the rows by the words each column shows, rows without a workgroup last', async () => {

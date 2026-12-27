@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -350,6 +350,61 @@ def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(list
     git(root, "merge", "-q", "-m", "take the base in", "base")
     assert times.held_in(file)["GET /one"].duration_ms == "2.0"
     assert touched.entered(root, "base", ["GET /one"])["GET /one"].duration_ms == "150.0"
+
+
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_slow_value_of_the_base_the_branch_only_ignored_is_none_of_the_branch(
+    listed: Listed, committed: bool
+) -> None:
+    """Also when the base measured again since and removed the entry of its slow value."""
+    times, (root, file, enter, commit) = touched.times, listed
+    folder = times.entries.folder(file)
+    enter("2026-12-24T09:00:00.000Z", "150.0")
+    commit()
+    old = set(folder.glob("*.csv"))
+    enter(NEW, "2.0")
+    assert not old & set(folder.glob("*.csv"))
+    commit()
+    git(root, "checkout", "-q", "-b", "own", "base~1")
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    git(root, "merge", "-q", "-m", "take the base in", "base")
+    if committed:
+        commit()
+    assert touched.entered(root, "base", ["GET /one"]) == {}
+
+
+def test_an_entry_a_call_removes_while_it_is_read_is_read_from_its_commit(
+    listed: Listed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    times, (root, file, enter, commit) = touched.times, listed
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    [entry] = times.entries.folder(file).glob("*.csv")
+    text, read = entry.read_text("utf-8"), Path.read_text
+
+    def removed(path: Path, *args: Any, **options: Any) -> str:
+        if path == entry:
+            path.unlink(missing_ok=True)
+        return read(path, *args, **options)
+
+    monkeypatch.setattr(Path, "read_text", removed)
+    ask, name = touched.asked(root), file.relative_to(root)
+    assert times.entries_at(ask, root, name, "HEAD", times.with_entries) == {entry.name: text}
+
+
+@pytest.mark.parametrize("name", ["20261224T100000Z-0011aabb.csv", "results.csv"])
+def test_a_wrong_file_of_the_base_holds_the_branch_only_until_it_is_removed(listed: Listed, name: str) -> None:
+    """One that is no text, also in the list the branch is compared with."""
+    times, (root, file, _enter, commit) = touched.times, listed
+    wrong = times.entries.folder(file) / name
+    wrong.write_bytes(b"\xff\xfe\n")
+    commit()
+    git(root, "checkout", "-q", "-b", "own")
+    with pytest.raises(ValueError, match="utf-8"):
+        touched.rows_of_base(root, "base", file.read_text("utf-8"))
+    wrong.unlink()
+    commit()
+    assert touched.rows_of_base(root, "base", file.read_text("utf-8")) == times.held_in(file)
 
 
 def test_an_entry_with_an_unreadable_value_holds_the_branch_only_until_it_is_removed(listed: Listed) -> None:
