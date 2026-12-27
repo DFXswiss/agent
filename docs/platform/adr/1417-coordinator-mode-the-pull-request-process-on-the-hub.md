@@ -205,6 +205,7 @@ The session does not decide the next step; it ends its turn after each job.
 
 - Behind the switch `coordinator_check_triage` (`src/agent_hub/features.json`), the step `checks` of section 3 reads `red_checks` and `checks` without the failures of an older head on the head (the CI gate's "the branch moved after the gate's check"), from the fact `triage` of auto-merge's build ([ADR-1467](1467-coordinator-triage-of-red-checks.md) §1).
 - A red head whose red runs the hub may re-run gets the job `rerun` once before `fix_checks` (ADR-1467 §2 and §3); the job counts no round.
+  While the hub's own writer re-runs red checks (ADR-1661, addendum of #3056), no job is ordered and the step waits for that re-run in its place.
 - The owner's decision of 2026-12-17 and the measurement are in ADR-1467.
 
 ## Addendum 2026-12-17: light checks on push (ADR-1478)
@@ -316,7 +317,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `checks`: auto-merge's read reason of facts the hub may not decide on (`read_failed`, `read_throttled`, `not_read_yet`, with the failed read), else `light_missing` while a light workflow of the lifecycle has no run on the head.
   Else `checks_held` when no check of the head is red yet the checks are not green (a failed A38 verdict status, a skipped or neutral run, the gate's hold), else `checks_pending`.
 - `conflict`: `auto_fix` while auto-fix (ADR-1088) orders the fix, `conflict_list` while the hub's list of the files of both sides is not built (ADR-1469).
-- After the job `rerun`: `rerun_pending` while the re-run has not shown (ADR-1467).
+- After the job `rerun`, or while the hub re-runs the head itself (ADR-1661): `rerun_pending` while the re-run has not shown (ADR-1467).
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.

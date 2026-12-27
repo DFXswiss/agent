@@ -2370,8 +2370,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per SSH forwarding into a job (`vault.ssh`) the job, the item's scope, the count of its host entries, the connections, signatures and refusals and how it ended; never the name, purpose, tags or a field (a key or a host key among them), nor the path, query, headers or body of a request
   - Purpose: routing, rights, policy, audit
 - Data: Admission (ADR-060): `user_certify` entries, the identity proof of a platform registration, the capabilities a device announced (`device.features`), which account looked up which identity or account code (read log);
-  the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`)
-  - Purpose: direct admission without consent steps; the name of a device without a label
+  the hardware name a device's runner proposes for it (`device.name_hint`: a Mac's model and chip, a Linux computer's maker and model, else its host name – never the label, which stays sealed in `device.profile`);
+  the host name of a platform device, its first label only (`device.host_name`, ADR-3033: operational metadata of the platform's own hardware, never kept in this column for an organization's own device, whose `device.name_hint` may still be its host name as above, never the label)
+  - Purpose: direct admission without consent steps; the name of a device without a label; the name of a platform device on the fleet page
 - Data: Conflict watch of pull-request links (ADR-608): per link (opaque tag, epoch) the merge state the device last read (`clean`, `conflict`, `checking`, `merged`, `closed`), when it was read (`checked_at`) and reported (`polled_at`), since when the link has been in a conflict (`conflict_since`), the opaque conflict key (an HMAC under `k_conflict`, §4.11b;
   never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`;
   never repository, number, branch, path or text

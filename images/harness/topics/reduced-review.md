@@ -3,6 +3,17 @@ A reduced review reads only what a merge of the base resolved; whatever is not p
 review.
 <!-- switch: records_decide -->
 
+- First look whether the head needs a review at all (DFXswiss/agent ADR-2930): the hub carries both records over to a
+  head that only takes the working branch (`develop` or the default branch) in and leaves the pull request's own change
+  as it was reviewed.
+  It compares a new head within seconds, and the page of the pull request names the carried review; such a head needs
+  only its green checks, so order no review of it.
+- The hub carries nothing over after a commit of the branch's own or a conflict resolution, except one that keeps the
+  rows of both sides in a list of test runs or response times.
+  Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of
+  either run names a merge blocker.
+- A row of the two lists your branch renewed before it took the base in stays renewed, also when the newer row of the
+  base replaced it: a take-in alone needs no new run and no new measurement.
 - When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
   that run, Review 1 and Review 2 alike, reads the conflict resolution only (topic `reviews`; `docs/a38.md` of
   DFXswiss/agent, "Review records").
