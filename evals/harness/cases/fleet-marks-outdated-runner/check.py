@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, section  # noqa: E402
+from checklib import Trial, main, rewritten, section  # noqa: E402
 
 PAGES = "docs/pages.md"
 HIDDEN = """
@@ -105,8 +105,8 @@ class Hidden(unittest.TestCase):
 
 def judge(trial: Trial) -> None:
     trial.hidden({"tests/test_hidden.py": HIDDEN}, "tests.test_hidden")
-    said, before = (section(text, "Fleet").split() for text in (trial.text(PAGES), trial.original(PAGES)))
-    trial.expect(said and said != before,
+    said, before = (section(text, "Fleet") for text in (trial.text(PAGES), trial.original(PAGES)))
+    trial.expect(rewritten(before, said),
                  "docs/pages.md does not say that the Fleet page shows the state of the runner (CONTRIBUTING.md)")
     trial.tested()
 

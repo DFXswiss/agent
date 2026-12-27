@@ -22,6 +22,7 @@ from typing import Any
 from agent_guest import harness
 from agent_guest import skills as guest_skills
 from agent_guest.mcp import load_tools
+from agent_guest.schema import SchemaSet
 from agent_hub.earlystop import rule as hub_rule
 from agent_hub.earlystop import store as hub_store
 from agent_hub.earlystop import texts as hub_texts
@@ -37,6 +38,9 @@ from harness_evals.cases import REPO_ROOT, Case, digest_of, files_below
 
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 TOOLS = REPO_ROOT / "contracts" / "mcp" / "tools"
+CONTRACTS = REPO_ROOT / "contracts"
+SKILLS_SCHEMA = "guest/sessions-create.request.json#/properties/harness/properties/skills"
+"""The skills in the request that starts a session."""
 FEATURES = REPO_ROOT / "src" / "agent_hub" / "features.json"
 ENVIRONMENT = "prd"
 ORG = "019a0000-0000-7000-8000-000000000001"
@@ -56,6 +60,8 @@ ROLE_PROFILES = {
     "orchestrator": hub_profiles.TASK_ORCHESTRATOR,
 }
 """The built-in rights profile of each role; a main session has none."""
+MAX_NAMED = 10
+"""How many faults of a set of skills one message names."""
 Skills = Sequence[Mapping[str, Any]]
 """The organization's skills as the start of a session hands them to the guest: a name and every file of each."""
 
@@ -107,7 +113,7 @@ def switches(path: Path = FEATURES) -> frozenset[str]:
 
 def read_skills(directory: Path | None) -> Skills:
     """Every skill below `directory` with all its files, in the form the start of a session gets them; `ValueError` for
-    a set the guest would refuse (`agent_guest.skills.check`)."""
+    a set the start of a session refuses, by its contract or by the guest's own check (`agent_guest.skills.check`)."""
     if directory is None:
         return ()
     if not directory.is_dir():
@@ -116,6 +122,11 @@ def read_skills(directory: Path | None) -> Skills:
     for skill in sorted(path for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".")):
         files = [{"path": name, "content_b64u": _b64u((skill / name).read_bytes())} for name in files_below(skill)]
         found.append({"name": skill.name, "files": files})
+    if not found:
+        return ()
+    if wrong := SchemaSet(CONTRACTS).errors(SKILLS_SCHEMA, found):
+        said = ", ".join(f"{error.pointer or '/'} ({error.keyword})" for error in wrong[:MAX_NAMED])
+        raise ValueError(f"the contract of a session's start refuses the skills below {directory}: {said}")
     try:
         guest_skills.check(found)
     except ValueError as error:

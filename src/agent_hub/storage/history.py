@@ -132,6 +132,13 @@ HUB = (("hub", ""),)
 OWNER = (("owner", "owner_id"),)
 """The owner of a subscription's row: a user or an organization (ADR-1892)."""
 
+_OWN_TEXT_KINDS = (
+    "'orchestrator_instructions', 'orchestrator_mission', 'orchestrator_repositories',"
+    " 'orchestrator_state', 'personal_rules'"
+)
+"""The credential kinds that are the user's own text, no secret: their history keeps the sealed text
+(`credential`)."""
+
 AGENT_SECRETS = ("bundle_ct", "user_ct", "handover_ct", "handover_sig", "claim_hash", "nonce")
 AGENT_WATCHED = (
     "user_id",
@@ -317,14 +324,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "platform_cred_wrap": (Kept(_user(), ("user_id", "cred_epoch", "platform_epoch"), excluded=("wrap",)),),
         "credential": (
-            # the personal rules are the user's own text and stay complete (sealed); every other kind is a secret.
+            # the personal rules and the mission of the user's orchestrators are the user's own text and stay complete
+            # (sealed); every other kind is a secret.
             # BEFORE: the history row exists before the cascade removes the record's children, which name their
             # owner through it (`github_app`)
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
                 excluded=("record_digest",),
-                when="OLD.kind = 'personal_rules'",
+                when=f"OLD.kind IN ({_OWN_TEXT_KINDS})",
                 suffix="history_rules",
                 timing="BEFORE",
             ),
@@ -332,7 +340,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 (("owner", "owner_id"),),
                 ("id",),
                 excluded=("ct", "record_digest"),
-                when="OLD.kind <> 'personal_rules'",
+                when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",
             ),
         ),
