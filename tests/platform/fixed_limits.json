@@ -2102,6 +2102,7 @@
    "_MAX_UID": "integer"
   },
   "src/agent_runner/workvm/jobmemory.py": {
+   "DISK_LIMIT": "size",
    "FETCH_LIMIT": "size",
    "MAX_COUNT": "integer",
    "MAX_INTERVAL_MS": "time",

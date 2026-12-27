@@ -66,6 +66,7 @@ DISK_SLOW_MS = 100
 DISK_TIMEOUT = 5.0
 """How long the runner waits for the disk record of a job whose timeline it just got."""
 DISK_LIMIT = 4096
+"""Answer bytes at most: the eleven numbers of a record."""
 DISK_MARGIN = 1.0
 """Seconds before the end of a run's finalization at which the runner no longer waits for the record: the timeline is
 handed over then."""

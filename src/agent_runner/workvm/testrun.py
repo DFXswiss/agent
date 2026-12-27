@@ -1309,8 +1309,8 @@ class TestRuns:
 
     async def _handed_over(self, run: Run, beside: list[asyncio.Task[bool]], until: float | None) -> None:
         """Wait for the timeline with its disk record, started beside the result files, with a lifetime at most
-        `until`."""
-        if not beside:
+        `until`. One that ended meanwhile was not cut, also when the result files used up the window."""
+        if all(step.done() for step in beside):
             return
         waiting = asyncio.wait(beside)
         if until is None:
