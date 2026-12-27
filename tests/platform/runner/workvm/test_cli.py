@@ -591,6 +591,60 @@ def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
     assert capsys.readouterr().err == "runner.error code=workvm_root_required\n"
 
 
+@pytest.mark.parametrize(
+    ("kept", "running", "name"),
+    [(2, "wvm02", "wvm02"), (2, "wvm01", None), (3, "wvm02", None), (1, "wvm01", "wvm01"), (0, None, None)],
+)
+def test_idle_names_a_vm_in_a_slot_an_installation_would_take_away(
+    fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], kept: int, running: str | None, name: str | None
+) -> None:
+    """What the release command asks before `workvm install`, whose fewer slots end what runs in the others."""
+    names = ["wvm00", "wvm01", "wvm02"]
+    fake.uids.update({account: 602 + index for index, account in enumerate(names)})
+    fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script({each: fake.uids[each] for each in names}), 0o755)
+    before = dict(fake.files)
+    for account in names:
+        fake.answers[_pgrep(account)] = (0, f"\n{unquota.EXIT_MARK}1\n")
+    if running is not None:
+        fake.answers[_pgrep(running)] = (0, f"42 limactl\n\n{unquota.EXIT_MARK}0\n")
+    asked = ("idle", "--from", str(kept))
+    if name is None:
+        assert cli(*asked) == (0, f"runner.workvm.idle result=ok slots={kept} beyond={3 - kept}\n", "")
+    else:
+        assert cli(*asked) == (1, "", f"runner.error code=workvm_slots_busy name={name}\n")
+    assert cli(*asked, euid=501)[::2] == (1, "runner.error code=workvm_root_required\n")
+    del fake.uids["wvm02"]  # a lookup without an answer is no missing account
+    assert cli(*asked) == (1, "", "runner.error code=workvm_slots_busy name=unknown\n")
+    assert fake.files == before
+    assert not any(call[0] in (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL) for call in fake.calls)
+
+
+@pytest.mark.parametrize("running", ["wvm00", "wvm02", None])
+def test_a_device_that_updates_itself_asks_whether_any_slot_runs_a_vm(
+    fake: FakeMachine,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    running: str | None,
+) -> None:
+    """`--idle` of `main`, after an installation on the way back failed; it changes nothing."""
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    names = ["wvm00", "wvm01", "wvm02"]
+    fake.uids.update({account: 602 + index for index, account in enumerate(names)})
+    fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script({each: fake.uids[each] for each in names}), 0o755)
+    before = dict(fake.files)
+    for account in names:
+        fake.answers[_pgrep(account)] = (0, f"\n{unquota.EXIT_MARK}1\n")
+    if running is not None:
+        fake.answers[_pgrep(running)] = (0, f"42 limactl\n\n{unquota.EXIT_MARK}0\n")
+    assert workvm_cli.main(["--runner-account", "runner", "--idle"]) == (0 if running is None else 1)
+    err = capsys.readouterr().err
+    assert err == ("" if running is None else f"runner.error code=workvm_slots_busy name={running}\n")
+    assert fake.files == before
+
+
 @pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "no wrapper"])
 def test_an_installation_no_person_started_adds_no_slot(
     fake: FakeMachine,
