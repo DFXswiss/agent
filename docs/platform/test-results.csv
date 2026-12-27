@@ -43,7 +43,7 @@ hub/automerge: decisions of the hub,2026-12-27T03:17:18Z,222.534,2,fail,2027-01-
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-27T07:55:35Z,62.908,4,pass,
+hub/backup,2026-12-27T08:42:18Z,60.262,4,pass,
 
 hub/backup: restore,2026-12-27T00:26:36Z,300.691,2,fail,2027-01-10T00:00:00Z
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T07:55:33Z,273.149,4,pass,
+hub/subscriptions,2026-12-27T08:43:02Z,279.710,4,pass,
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
