@@ -449,11 +449,11 @@ GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.0,2026-12-26T22:13:
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,8.4,2026-12-26T22:13:56.786Z,
 
-GET /v1/device/guest-links,2.9,2026-12-26T10:15:24.575Z,
+GET /v1/device/guest-links,6.2,2026-12-27T00:48:28.170Z,
 
-POST /v1/device/guest-links,1.8,2026-12-26T09:30:38.726Z,
+POST /v1/device/guest-links,3.8,2026-12-27T00:48:26.067Z,
 
-POST /v1/device/guest-links/end,3.3,2026-12-26T10:15:24.959Z,
+POST /v1/device/guest-links/end,5.6,2026-12-27T00:48:32.850Z,
 
 POST /v1/device/host/request,2.5,2026-12-26T11:10:36.939Z,
 
@@ -547,15 +547,17 @@ POST /v1/device/requests/{id}/release-review,2.3,2026-12-26T10:15:35.639Z,
 
 POST /v1/device/requests/{id}/responses,4.1,2026-12-26T10:55:22.611Z,
 
-POST /v1/device/run-placements/cancel,3.3,2026-12-26T09:24:57.497Z,
+POST /v1/device/run-placements/cancel,2.7,2026-12-26T20:54:41.281Z,
 
-POST /v1/device/run-placements/report,3.8,2026-12-26T09:30:13.928Z,
+POST /v1/device/run-placements/report,3.7,2026-12-26T20:52:56.079Z,
+
+POST /v1/device/run-relay-grants,14.3,2026-12-26T20:50:29.757Z,
 
 POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,7.4,2026-12-26T17:26:03.306Z,
+GET /v1/device/state,2.8,2026-12-26T20:57:29.408Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -599,7 +601,7 @@ POST /v1/device/work-placements/cancel,2.0,2026-12-26T10:16:59.340Z,
 
 POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
-POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
+POST /v1/device/work-start,2.1,2026-12-26T20:56:42.102Z,
 
 GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
@@ -647,9 +649,9 @@ PUT /v1/github-identities/{id}/workgroups,2.5,2026-12-26T09:27:00.924Z,
 
 POST /v1/github/webhooks,3.8,2026-12-26T22:22:09.774Z,
 
-POST /v1/guest/enroll,2.2,2026-12-26T09:30:38.724Z,
+POST /v1/guest/enroll,3.1,2026-12-27T00:48:29.967Z,
 
-POST /v1/guest/health,1.8,2026-12-26T09:30:38.729Z,
+POST /v1/guest/health,2.9,2026-12-27T00:48:30.982Z,
 
 GET /v1/health,1.4,2026-12-26T10:58:02.281Z,
 
@@ -1143,7 +1145,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,9.6,2026-12-26T21:59:05.765Z,
+GET /v1/platform/fleet,9.9,2026-12-27T03:18:52.500Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 

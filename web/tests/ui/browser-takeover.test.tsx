@@ -108,10 +108,10 @@ async function desk(owner?: string): Promise<Desk> {
 
 function page(t: TaskWorld, open = true, locale: 'en' | 'de' = 'en') {
   const app = appStandIn({ store: t.store, tasks: t.context, userId: null, config: {} });
-  const tree = (now: boolean, browser: string | null = BROWSER) => (
+  const tree = (now: boolean, browser: string | null = BROWSER, session = MAIN) => (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
-        <TakeOver session={MAIN} browser={browser} open={now} />
+        <TakeOver session={session} browser={browser} open={now} />
       </I18nProvider>
     </AppEnvProvider>
   );
@@ -120,7 +120,7 @@ function page(t: TaskWorld, open = true, locale: 'en' | 'de' = 'en') {
     ...view,
     setOpen: (now: boolean) => view.rerender(tree(now)),
     /** The live view: the newest open browser of the session, null without one. */
-    show: (browser: string | null) => view.rerender(tree(browser !== null, browser)),
+    show: (browser: string | null, session = MAIN) => view.rerender(tree(browser !== null, browser, session)),
   };
 }
 
@@ -270,6 +270,19 @@ describe('taking the screen over', () => {
     expect(screen.getByTestId('browser.takeover.start')).toHaveTextContent('Take over the screen');
     await offered(d);
     expect(d.requests).toHaveLength(2);
+  });
+
+  it('never shows the password of one session at another one, also with the same browser ID', async () => {
+    const d = await desk();
+    const other = '0190f000-0000-7000-8000-0000000000a2';
+    putSession(d.t.store, sessionRow(d.t, { state: 'working', session_id: other }) as never, [], 0);
+    const view = page(d.t);
+    await offered(d);
+    view.show(BROWSER, other);
+    expect(screen.queryByTestId('browser.takeover.password')).toBeNull();
+    expect(screen.getByTestId('browser.takeover.start')).toHaveTextContent('Take over the screen');
+    view.show(BROWSER); // back at the first one: its connection is still there
+    expect(await screen.findByTestId('browser.takeover.password')).toHaveTextContent('Ab3dEf7h');
   });
 
   it('keeps the connection when the chat replaces the card, without opening the viewer again', async () => {
