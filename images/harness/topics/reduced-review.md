@@ -10,6 +10,8 @@ review.
   only its green checks, so order no review of it.
 - It does so too when the merge conflicted in nothing but CSV files, the lists of test runs and response times or any
   other: take the rows by the repository's script (`--resolve`), else each row of one side, and edit nothing else.
+  A CSV file whose rows prove nothing still gets a new review, for example after a change of its first row (ADR-2930,
+  "What stays uncovered").
 - The hub carries nothing over after a commit of the branch's own or when any other file conflicted or was edited by
   hand.
   Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of

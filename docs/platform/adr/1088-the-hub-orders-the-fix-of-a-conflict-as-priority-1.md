@@ -263,7 +263,7 @@ The text block above carries the current step 8 (since #2542).
 
 **Version 3** (2026-12-27, [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)): step 7 orders no new review for a merge that conflicted in nothing but CSV files.
 `INSTRUCTION_VERSION` becomes 3, and `body_pr_fix_instruction` and its readers take 2 and 3, because older lines of a chat and a device before the change name 2.
-Where this section and section 10 name version 2, version 3 is sent now.
+Wherever this decision names version 2 (v2), version 3 is sent now.
 Every copy sends this text, and `web/tests/core/pulls/address.test.ts` compares the web's copy with it:
 
 ```text
