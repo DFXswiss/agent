@@ -15,13 +15,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { addressWith, SEARCH_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
-import {
-  type RepoRow,
-  type RepoShow,
-  type RepoSort,
-  type RepoSummary,
-  SHOWS,
-} from '../../../core/repos/overview';
+import { type RepoRow, type RepoShow, type RepoSort, type RepoSummary, SHOWS } from '../../../core/repos/overview';
 import { Card } from '../../calm/Card';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';

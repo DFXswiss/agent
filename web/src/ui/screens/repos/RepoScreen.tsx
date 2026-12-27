@@ -172,10 +172,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       : null;
   const pulls = useMemo(() => (status.kind === 'ready' ? status.pulls : []), [status]);
   const named = status.kind === 'ready' ? status.authors : undefined;
-  const authors = useMemo(
-    () => [...new Set([...(named ?? []), ...(author === '' ? [] : [author])])],
-    [named, author],
-  );
+  const authors = useMemo(() => [...new Set([...(named ?? []), ...(author === '' ? [] : [author])])], [named, author]);
   const filters: FilterDef[] = useMemo(
     () => [
       {
