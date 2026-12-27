@@ -4,8 +4,8 @@ review.
 <!-- switch: records_decide -->
 
 - When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
-  that run, Review 1 and Review 2 alike, reads the conflict resolution only (section "Where records decide", case (a);
-  `docs/a38.md` of DFXswiss/agent, "Review records").
+  that run, Review 1 and Review 2 alike, reads the conflict resolution only (topic `reviews`; `docs/a38.md` of
+  DFXswiss/agent, "Review records").
 - This holds in every repository whose reviews are records, never for a release pull request, while a person requests
   changes, after a change or a rewrite of the base or while the newest earlier record of either run names a merge
   blocker.

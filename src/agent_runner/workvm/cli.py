@@ -889,7 +889,8 @@ def _left_over(machine: Machine, names: Sequence[str], group: str, *, with_volum
 
 
 def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
-    """`runner.workvm.proof state=proven|failed cause=<proof.CAUSES|-> seconds=<n>`; exit 1 unless proven."""
+    """`runner.workvm.proof state=proven|occupied|failed cause=<proof.CAUSES|proof.OCCUPIED|-> seconds=<n>`; exit 1 when
+    failed. `occupied`: running test runs hold the room (`proof.OCCUPIED`)."""
     from agent_runner.operations.cli import connect  # noqa: PLC0415 - `main` runs without the runner's packages
     from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
     from agent_runner.workvm import proof  # noqa: PLC0415 - as above
@@ -898,9 +899,10 @@ def cmd_prove(_args: argparse.Namespace, ctx: Any) -> int:
     started = time.monotonic()
     with vm_cli.existing_store(config, ctx) as dsn, connect(dsn) as conn:
         cause = proof.ask(conn, time.monotonic, time.sleep)
-    fact = {"state": "failed" if cause else "proven", "cause": cause or "-", "seconds": int(time.monotonic() - started)}
+    state = {None: "proven", proof.OCCUPIED: "occupied"}.get(cause, "failed")
+    fact = {"state": state, "cause": cause or "-", "seconds": int(time.monotonic() - started)}
     ctx.out.fact("workvm.proof", fact)
-    return EXIT_FAILURE if cause else EXIT_OK
+    return EXIT_FAILURE if state == "failed" else EXIT_OK
 
 
 def _image_log(config: Config) -> Callable[[str], None]:
