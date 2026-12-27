@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T00:35:21Z,274.158,2,pass,
+hub/capacity,2026-12-27T05:59:59Z,353.030,4,fail,2027-01-10T00:00:00Z
 
 hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
 
@@ -377,7 +377,7 @@ runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
 runner/workvm: manager and remote shell,2026-12-27T03:47:16Z,176.450,4,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-26T23:58:46Z,164.087,4,pass,
+"runner/workvm: slots, sizing and start",2026-12-27T05:58:45Z,132.922,4,pass,
 
 runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
 
