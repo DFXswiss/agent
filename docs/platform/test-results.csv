@@ -97,11 +97,11 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T01:21:58Z,281.952,4,pass,
+hub/crypto and db,2026-12-27T02:48:47Z,106.525,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
-hub/deploy and release,2026-12-27T00:43:09Z,1055.414,4,pass,
+hub/deploy and release,2026-12-27T02:50:17Z,699.302,4,fail,2027-01-10T00:00:00Z
 
 hub/devices,2026-12-26T23:43:05Z,398.620,4,fail,2027-01-10T00:00:00Z
 
