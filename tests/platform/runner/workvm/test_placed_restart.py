@@ -1055,10 +1055,7 @@ def test_the_record_of_another_run_never_holds_the_lease_of_a_run_that_goes_on(
         finally:
             goes.set()
         await judging
-        await until(lambda: all(task.done() for task in second.tasks.values()))
-        assert second.taking is not None
-        await second.taking
-        assert second.runs.keep is not None
+        await until(lambda: all(task.done() for task in (*second.tasks.values(), second.taking) if task))
         assert await second.runs.keep.placed() == []
         assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
         return result

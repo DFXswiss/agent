@@ -759,10 +759,10 @@ class Target:
             )
 
     async def _drop(self, placement: str) -> None:
-        """Delete the kept result and its files. Its time is over first, before the disk is asked for anything: from then
-        on it is never offered again, also after a restart. A record a restart left of its run goes next: without the
-        result it would look like a run to go on with (`_take_up`). While that record cannot be removed the result
-        stays, and the next start tries again (`resume`)."""
+        """Delete the kept result and its files. Its time is over first, before the disk is asked for anything: from
+        then on it is never offered again, not after a restart either. A record a restart left of its run goes next:
+        without the result it would look like a run to go on with (`_take_up`). While that record cannot be removed the
+        result stays, and the next start tries again (`resume`)."""
         await self._until(placement, self.runs.store.now())
         if self.runs.keep is not None and not await self.runs.keep.retire(placement):
             self.log(f"runner.runplace record_left placement_id={placement}")
