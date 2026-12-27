@@ -142,9 +142,9 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     desk, scene = _desk(keys), keys.bill.scene
     _obeying(keys)
     found = _workgroup(keys)
-    # the migrated default (ADR-1027 section 5): the first program with the creator's current access
+    # the migrated default (ADR-1027 section 5): the hub chooses the program with the creator's current access
     assert found["agent_default"] == {
-        "agent_program": "claude-code",
+        "agent_program": "auto",
         "provider_family": None,
         "access_kind": None,
         "model_id": None,
@@ -229,12 +229,14 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     """ADR-1027 section 5 (the reading of owner requirement 7): no member loses the access they run on today - each
     new task stores its creator's current access by the rules of ADR-818 section 2, and keeps it."""
     desk, scene = _desk(keys), keys.bill.scene
-    hub, wg, org = keys.hub, UUID(scene.wg), UUID(desk.org)
+    hub, wg, org = keys.hub, UUID(scene.wg), desk.org
     writer, reader = scene.writer, scene.reader
 
     def current(user: str) -> Combination:
         with hub.pool.connection() as connection:
-            return defaults.current_access(connection, UUID(user), org, hub.config.platform_root_key)
+            found, model = defaults.for_creator(connection, wg, UUID(user), hub.config.platform_root_key)
+        assert model is None
+        return found
 
     platform = Combination("claude-code", "openrouter", "platform")
     # nothing at all: `auto` starts on the subscription step
@@ -250,7 +252,7 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     class Granted:
         @staticmethod
         def operator_subscribed(found: str) -> bool:
-            return found == str(org)
+            return found == org
 
     monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
     assert current(writer.id) == ALLOWED[0]

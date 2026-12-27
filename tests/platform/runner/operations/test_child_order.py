@@ -5,6 +5,8 @@ start."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -18,6 +20,11 @@ from ..reconcile.rig import Env, Rig
 from ..sessions.kit import session_id
 from .kit import ok, run, setup
 
+PROGRAM_ANSWER = (
+    Path(__file__).resolve().parents[4]
+    / "contracts/fixtures/api/device-operations.response/valid/subagent-program.json"
+)
+"""An answer that names the child's agent program (ADR-1027)."""
 SUBAGENT = {"purpose": "Review", "prompt": "Review PR 7."}
 CHILD = session_id(42)
 ORDER = {
@@ -148,12 +155,14 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
     async def body(env: Env) -> None:
         took: list[Any] = []
         sizes: list[int | None] = []
+        programs: list[Any] = []
         held: dict[str, Any] = {}
 
         async def start(_ctx: Any) -> dict[str, Any]:
             context = held["context"]
             took.append((orders.remembered(context, CHILD), orders.remembered_model(context, CHILD)))
             sizes.append(orders.remembered_cpus(context, CHILD))
+            programs.append(orders.remembered_program(context, CHILD))
             return {}
 
         kit_ = await setup(env, executors={"subagent.request": start})
@@ -189,6 +198,12 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
         assert orders.remembered_cpus(context, CHILD) is None
         await request("f", child_access=ORDER, child_vm_cpus=8, child_elsewhere=True)
         assert (took.pop(), sizes.pop()) == ((None, None), None)
+        # ADR-1027: the child's agent program (`child_program`) the same way; an answer names none for a child elsewhere
+        assert set(programs) == {None}
+        named = json.loads(PROGRAM_ANSWER.read_text(encoding="utf-8"))["child_program"]
+        await request("g", child_access=ORDER, child_program=named)
+        assert (programs.pop() or [None])[0] == "codex-app-server"
+        assert orders.remembered_program(context, CHILD) is None
         # the model reaches the child's start: required where the hub says so, else the parent's as a preference
         parent = await kit_.kit.stored(sid)
         decided = controller.child_desired(parent, CHILD, None, orders.parse(ORDER), orders.parse_model(MODEL))

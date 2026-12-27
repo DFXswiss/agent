@@ -85,8 +85,7 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
    provider family, access kind, model), editable by workgroup admins in the dashboard and by CLI and API.
    A new task
    without an explicit choice takes it at its creation and keeps it.
-   The migration gives every existing workgroup
-   `claude-code` / `claude` / its current access kind / model null.
+   A workgroup without an admin-set default has the migrated default: the hub chooses the program and the access of each new task (section 5).
 
 ### 2. Identifiers (the specification the code follows)
 
@@ -169,30 +168,51 @@ Every other triple is refused (`400 request_invalid`).
   today.
   One access kind per workgroup would do that (a member on their own API key, or on DFX access, in a workgroup
   whose others hold subscriptions).
-  So the hub migration writes no row: the **migrated default** pins the program
-  `claude-code`, and its access is **the creator's current access** - at a task's creation the hub resolves the
-  creator's current access with today's rules of ADR-818 §2 (their access preference; for `auto` the own subscription,
-  the own API key, the organization's subscriptions and DFX access, in this order) and stores that kind with the task,
-  which then never changes it (requirement 6 holds per task).
-  A creator on DFX access gets `claude-code` /
-  `openrouter` / `platform`, every other `claude-code` / `claude` / their kind.
-  `GET /v1/workgroups/{wg}` shows the
-  migrated default as `claude-code` with `provider_family`, `access_kind` and `model_id` null.
+  So the hub migration writes no row: the **migrated default** is **the creator's current access**, which the hub resolves at a task's creation over the first and the second agent program alike and stores with the task, which then never changes it (requirement 6 holds per task).
+  How the program is chosen is the section "One choice across both agent programs" below.
+  `GET /v1/workgroups/{wg}` shows the migrated default as `agent_program` `auto` with `provider_family`, `access_kind` and `model_id` null.
   A new workgroup has the
   same default.
 - An admin-set default names an explicit combination with its access kind; a task takes it at its creation and stores
   it.
   A later change of the default changes no existing task.
 
+#### One choice across both agent programs
+
+The accesses of the first and of the second agent program are treated the same: they take part in one choice, by the rules of the access decision ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md)), implemented in `agent_hub.agents.choice`.
+
+- **When the hub chooses**: for a new task that names no combination in a workgroup without an admin-set default.
+  A combination a person names and an admin-set default stay as they are.
+  A `model_id` the request names decides the program by its family; the person's default model in the settings is a preference inside the first program's catalog and decides no program.
+- **The access kind** follows the creator's preference.
+  For `auto` it is a subscription when the creator holds an own one of either program, else an API key when they hold one of either, else a subscription when one of the organization serves its sessions, else DFX access when the organization holds a DFX key.
+  DFX access exists for the first program only.
+- **The subscription**: the free one with the highest selection figure wins, then the one with the fewest placements, then the smallest ID.
+  Own subscriptions and the organization's take part under the same crossing rule for both programs.
+  A used-up, deferred or refused subscription yields to a free one of the other program.
+  While none is free, the one released first decides.
+- **The API key**: an own key of either program counts alike; of two the one with fewer live sessions wins.
+- **Only what can run takes part**: an access counts only while a device of the workgroup runs its program and opens its record - an online one, or any while none is online.
+  Without such an access the task runs the first program.
+- **The third program** is only ever named, never chosen.
+- **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
+- **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
+  It runs the other program only when that one has the better free subscription and a device can take the child now; otherwise it runs its task's program.
+  Its combination is stored in `hub.session_combination` and is read before the task's at every place.
+  A task whose program was decided by a person, an admin or a model keeps it for its subagents.
+- **A session keeps its program**: a restart, a resume, a recovery and a failover successor continue a checkpoint, which belongs to one program.
+  This is the same for both programs.
+
 ### 6. Pinned for the task's whole life, and placement
 
-Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) for one case: the Review 2 subagent of a first-program task that names the preferred Review 2 model of an accepted program runs that program with its own combination; every other session keeps the task's pin, except a subagent of a task whose program the hub chose (section 5, "One choice across both agent programs").
 Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: that reviewer exists only while the preferred model is in effect, that is while every device the hub gives gate work also takes the decision.
 
 - The combination is stored with the task and copied to every session of it: main sessions, resumes, restarts,
   re-placements, failover successors (`failover_of`) and subagents.
   A subagent request that names another program,
   family or access kind is refused; a model of the pinned family is allowed (ADR-791 §2).
+  A subagent of a task whose program the hub chose may get a combination of its own (section 5), and its own successors keep that one.
 - ADR-791's binding holds as before; the pinned family is the family it binds to, and the hub's decision of ADR-818
   walks only the pinned access kind.
 - **The program reaches the guest.**
@@ -205,6 +225,9 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
   (`id_conflict`).
   A golden from before this decision refuses the unknown field: nothing falls back to the first
   program.
+- **A child its parent's device starts** begins before the next device state lists it.
+  The answer of its registration therefore names its program (`child_program`) to a runner that announced the feature `child.program`.
+  A child of another program than the first one stays on its parent's device only where the runner announced that feature; from an older runner it goes to another device, waits for one or is denied.
 - **Placement rule.**
   A session of a task whose program is not `claude-code` is placed only on a device that announces
   the runtime feature of that program (`agent.codex-app-server`, `agent.antigravity-cli`).
@@ -414,8 +437,7 @@ and a window is that program's terminal.
 A request that names another program for such a task is `400
 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all.
 A workgroup
-default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
-the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`).
+default of a program such a task does not run does not apply to it: it takes the creator's current access (section 5) among the programs it runs, with the program's default model (`agent_hub.agents.defaults.within`).
 A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
 
@@ -434,12 +456,12 @@ What this section limits holds now as follows:
 
 - **Captured tasks and analyses** run the first and the second program (`combinations.FULL_PROGRAMS`); the third
   program they name is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives
-  them the first program with the creator's current access (`agent_hub.agents.defaults.within`).
+  them the creator's current access chosen among the first and the second program (`agent_hub.agents.defaults.within`).
 - **The main orchestrator**: a session of a task pinned to the first or the second program may become it; the second
   program's configuration carries the orchestrator's second MCP server while its session is the claimed orchestrator.
   Only a task pinned to the third program keeps the reason `program`.
 - **Subagents, rights profiles, restore and the failover successor** run in tasks of the first and the second
-  program: a subagent is a new session of the task's program at depth + 1, a rights profile narrows the second
+  program: a subagent is a new session at depth + 1 of the task's program or of the one the hub chooses for it (section 5), a rights profile narrows the second
   program's platform tools exactly as the first program's `--disallowedTools`, and the checkpoint of a session of the
   second program is the rollout of its thread, sealed, restored and continued (`thread/resume`) through the same path
   as the first program's checkpoint (`agent_kind` `codex-app-server`; it is restored only into a session of the same

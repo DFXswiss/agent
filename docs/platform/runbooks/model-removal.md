@@ -200,7 +200,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - While it is on:
   - a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created;
   - that holds for a new task of the web or the agent tool and for a captured task or an analysis while the default's program is the first or the second (`limited`);
-  - a window of the agent tool and a task handled by an orchestrator session (`window`, `first_only`) inherit only a default of the first program; for another program's default they take the creator's current access without a model (`pinning.py:134`, `defaults.py:136-140`);
+  - a window of the agent tool and a task handled by an orchestrator session (`window`, `first_only`) inherit only a default of the first program; for another program's default they take the creator's current access, chosen by `agent_hub.agents.choice`, without a model (`defaults.within`);
   - a request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
 - The hosted orchestrator is never pinned and not affected (`pinning.py:130-133`).
 - The reset: an admin of the workgroup's organization who also writes in the workgroup sets the default again without the model.

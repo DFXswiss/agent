@@ -263,7 +263,8 @@ def _kind(
         return combinations.SUBSCRIPTION
     if key:
         return combinations.API_KEY
-    if logins or not dfx or defaults._pooled(connection, asked.org, asked.user, asked.root_key, admin_on=asked.admin_on):
+    admin = asked.admin_on
+    if logins or not dfx or defaults._pooled(connection, asked.org, asked.user, asked.root_key, admin_on=admin):
         return combinations.SUBSCRIPTION
     return combinations.PLATFORM
 

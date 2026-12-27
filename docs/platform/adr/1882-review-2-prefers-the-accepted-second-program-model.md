@@ -920,6 +920,8 @@ The parent's runner starts a child it keeps before any device state lists it, fr
   In either case no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.
+  The answer names it since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (`child_program`, runner feature `child.program`): an ordinary child of a task of the second program and a child whose program the hub chose stay beside their parent on such a runner.
+  The rule above holds for the reviewer alone until the owner lifts it.
 
 ## Amendment of 2026-12-22: the runner judges no subagent's model
 
@@ -953,7 +955,7 @@ A task that had finished its reviews was idle or ended, so its pull request stoo
 
 This builds on the amendments "the runner passes the reviewer request on to the hub" and "the reviewer never starts on its parent's device".
 
-- Found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
+- Closed by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (`child_program`) - found by reading, without a test: the program missing from the registration answer also reaches every subagent of a task pinned to the second program that starts on its parent's device, which starts without its program as well.
 - The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request to the merge gates.
   It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner's parser reads it.
   It goes on with the hub's record of the model, the A38 record check and the decision of both merge gates; a second test denies the reviewer of a task that holds a dedicated Mac.

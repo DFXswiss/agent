@@ -655,9 +655,9 @@ def _answer(
     a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
     runner announced `vm.cpus`; `child_program` (the agent program of a child of another program than the first one
     that this device starts, `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
-    `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
-    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
-    read for the refusal of `request` before)."""
+    `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads
+    (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
+    `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         op_type = None if request is None else request.type
@@ -1858,11 +1858,13 @@ def _place_chosen(
 
 
 def _model_named(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> bool:
-    """Somebody named the model of the subagent (`_place_chosen`)."""
+    """Somebody named the model of the subagent (`_place_chosen`); a model the hub gave the task by its role
+    (`task.model_by_role`, ADR-1012 section 4) is nobody's choice."""
     requested = _requested(connection, task, parent, request)["requested_model"]
     if requested is not None or children.setting_model(connection, task.owner_id, None, task.id) is not None:
         return True
-    return _one(connection, "SELECT model_id FROM hub.task WHERE id = %s", (task.id,))[0] is not None
+    named = "SELECT model_id IS NOT NULL AND NOT model_by_role FROM hub.task WHERE id = %s"
+    return bool(_one(connection, named, (task.id,))[0])
 
 
 @dataclass(frozen=True)

@@ -117,8 +117,9 @@ None is implemented by this ADR.
   (c) A parent whose runner has not announced `capacity.move` gets a child only on its own device while that device is eligible with room (protocol compatibility of ADR-1284 decision 6), else the request is denied.
   (d) A review subagent of its own program (ADR-1882 decision 4) never goes to its parent's device, also when the order would choose it, and is denied where only that device could take it: a deviation from section 1 points 2 and 3.
   Since the ADR-1882 amendment of 2026-12-23 such a reviewer is no longer denied: it falls back to the base's `review2_model` (reason `no_device`) and is placed as an ordinary child of the task, also on its parent's device; the deviation stays for a reviewer of the second program.
-  Its reason ([ADR-1882, amendment "the reviewer never starts on its parent's device"](1882-review-2-prefers-the-accepted-second-program-model.md)): the parent's runner starts a child it keeps from the registration answer, which names no program, so it would start the task's program on the child's model.
-  Closing it needs the registration answer to name the child's program under a runner feature, announced like `capacity.move`, and the runner to start the child with it; the hub then drops the exception.
+  Its reason ([ADR-1882, amendment "the reviewer never starts on its parent's device"](1882-review-2-prefers-the-accepted-second-program-model.md)): the parent's runner started a child it keeps from the registration answer, which named no program, so it would have started the task's program on the child's model.
+  The registration answer names the child's program under the runner feature `child.program` ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6), and a subagent whose program the hub chose stays on its parent's device with it.
+  What is left to close the gap is that the hub drops the exception for the reviewer.
   The owner decides the deviation.
   The acceptance of section 6 on physical devices has not run; it is the condition for switching `child_anywhere` on where it is off.
 - V6, a platform check of `.agent/ci.json` runs in CI VMs of its controller's device, and a CI check with its head archive waits for that controller (ADR-1452, 13-work-vm.md §2; already a row of E-78 in part D).

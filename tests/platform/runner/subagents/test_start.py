@@ -8,24 +8,30 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import orders
+from agent_runner.model import access, orders
 from agent_runner.prompts.resume import child_model, desired_of
 from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired
+from agent_runner.sessions.desired import Desired, Program
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sessions.service import SessionService
 from agent_runner.startguard import reconcile
+from agent_runner.subagents import controller
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.room import Room
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER, PLATFORM, deciding, order_wire, wire
+from ..sessions.kit import OWN_ORDERS, OWNER, PLATFORM, deciding, desired, order_wire, wire
 from .kit import PROMPT, PURPOSE, TASK, run, setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
+SECOND = "codex-app-server"
+SECOND_RUNS = Program("gpt-5.2-codex", (("gpt-5.2-codex", 400_000),), (), ())
+"""The hub's decision for a session of the second program (`agent_hub.agents.programs.state_entry`)."""
 
 
 def creates(found: Any) -> list[dict[str, Any]]:
@@ -157,6 +163,58 @@ def test_a_child_starts_with_the_cores_its_registration_answer_named(rig: Rig) -
         assert (await found.subagent(parent, child=plain)).state == "succeeded"
         assert (vms.calls[-1]["session_id"], vms.cpus[-1], vms.named[-1]) == (plain, None, False)
         assert orders.remembered_cpus(found.ops.pipeline.env.context, plain) is None
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize("second", [False, True])
+def test_a_child_starts_on_the_agent_program_the_hub_named(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, second: bool, listed: bool
+) -> None:
+    """ADR-1027: a child its parent's device keeps runs the program the hub decided for it, with that program's model:
+    the one its registration answer named (`child_program`), or - when a device state already lists the child - its
+    entry's; a child of the first program names none to the guest."""
+
+    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+        return access.Opened("test-program-key-not-real", 1)
+
+    monkeypatch.setattr(access, "owner_opened", opened)
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        entry = wire(
+            desired(
+                session_id=child,
+                parent_session_id=parent,
+                depth=1,
+                model_access_pref="api_key",
+                agent_program=SECOND if second else None,
+                program=SECOND_RUNS if second else None,
+            )
+        )
+        if listed:
+            found.service.env.desired = deciding({"sessions": [entry]})
+        decision = {
+            "state": "accepted",
+            "child_session_id": child,
+            "child_access": order_wire(OWN_ORDERS["api_key"] if second else PLATFORM),
+        }
+        if second and not listed:
+            decision["child_program"] = {"agent_program": SECOND, "program": entry["program"]}
+        op = await found.subagent(parent, child=child, decision=decision)
+        assert op.state == "succeeded"
+        (request,) = creates(found)
+        assert (request["session_id"], request.get("agent_program")) == (child, SECOND if second else None)
+        assert SCHEMAS.errors("guest/sessions-create.request.json", request) == []
+        named = controller.child_program(found.service.env, child)
+        assert named == ((SECOND, SECOND_RUNS) if second else None)
+        # a malformed entry names no program
+        found.service.env.desired = deciding({"sessions": [{**entry, "depth": "x"}]})
+        orders.drop(found.service.env.context, child)
+        assert controller.child_program(found.service.env, child) is None
 
     run(rig, body)
 

@@ -130,8 +130,9 @@ not imported: that module imports the transitions, which import this one)."""
 
 @dataclass(frozen=True)
 class Reviewer:
-    """A child with its own combination - a review child of the second program (ADR-1882), or a subagent the hub chose the
-    other program for -: what decides whether its attempt has an access and which device feature that needs (`usable`)."""
+    """A child with its own combination - a review child of the second program (ADR-1882), or a subagent the hub chose
+    the other program for -: what decides whether its attempt has an access and which device feature that needs
+    (`usable`)."""
 
     program: str
     kind: str
@@ -375,8 +376,9 @@ def _fallback(
 
 
 def startable(connection: Connection, task: TaskRow, plan: Plan, needs: str | None) -> bool:
-    """Whether another device of the workgroup could ever start the attempt of a review child of its own program: one
-    that announced `subagent.retry`, the runtime of the child's own program and what its access needs (`needs`), and that the scheduler's conditions that do not depend on the moment let through
+    """Whether another device of the workgroup could ever start the attempt of a child with its own combination: one
+    that announced `subagent.retry`, the runtime of the child's own program and what its access needs (`needs`), and
+    that the scheduler's conditions that do not depend on the moment let through
     (`agent_hub.scheduler.load.other_structural`) - closed for new sessions, offline or full now or not, as
     `agent_hub.operations.placement.other_mover` asks it for a first child."""
     asked = (SUBAGENT_RETRY, plan.runtime, needs)

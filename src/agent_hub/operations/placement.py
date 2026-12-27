@@ -90,10 +90,10 @@ parent without `capacity.move` is refused. A child whose own program is the firs
 
 **A reviewer with its own program** (a review subagent of the second program, ADR-1882 decision 4, and its amendment
 "the reviewer never starts on its parent's device" of 2026-12-21): never the parent's device - not in the order, not
-for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.move`. Only another candidate that announced the
-program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a parent
-without `capacity.move`, `device_for` answers None; with one that runs it but none usable with room now it answers
-`Waits`, which waits like that of any child (`other_mover`): closed for new sessions, offline and full are states of the
+for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.move`. Only another candidate that
+announced the program's runtime and `capacity.move`; without another candidate that runs it, and for a bound
+task or a parent without `capacity.move`, `device_for` answers None; with one that runs it but none
+usable with room now it answers `Waits`, which waits like that of any child (`other_mover`): closed for new sessions, offline and full are states of the
 moment and never decide the program or the model of a child. Only where no other device could ever start it
 (`startable`: None, or `Waits` that is neither `routable` nor `full`) the registration takes the reviewer's fallback
 model, or refuses it where the parent's device cannot start the fallback
@@ -349,10 +349,10 @@ def device_for(
     is denied); None whenever the parent's device does not run the task's chosen model (`outdated_parent`), for a child
     that takes the subagent setting (`setting`) has not announced `model.access_order` (`outdated_for_setting`), or
     holds a bound child below the minimum runner version or of its own program: the request is refused.
-    `runtime`: the child runs another program than its task (a review subagent of the second program, ADR-1882,
+    `runtime` without `own`: the child is a review subagent of the second program (ADR-1882,
     `agent_hub.agents.review_child`) and goes only to another device that announced that program's runtime and takes a
     remote child (`capacity.move`), never to the parent's device (ADR-1882, amendment "the reviewer never starts on its
-    parent's device" of 2026-12-21: the parent's runner would start it without its program); with no other candidate
+    parent's device" of 2026-12-21); with no other candidate
     that runs it the answer is None; with candidates that run it but none usable with room now the answer is `Waits`,
     `routable` while another device could ever start it (`other_mover` with `runtime` and `needs`), and the reviewer
     waits as any child. The registration takes the reviewer's fallback only where no device could (`startable`,
@@ -625,10 +625,10 @@ def _beside_parent(
     refused (None) - is stated once, in the module docstring's section "The switch" and in
     `docs/platform/spec/03-api.md` section 4.6.2; this docstring does not restate it.
 
-    `setting`: the child takes the subagent setting (`outdated_for_setting` applies). `runtime`: the child runs another
-    program than its task (a review subagent of the second program, ADR-1882, `agent_hub.agents.review_child`): only
-    devices that announced that program's runtime and take a remote child (`capacity.move`) are its candidates, never
-    the parent's device, whose runner would start it without its program (ADR-1882, amendment of 2026-12-21)."""
+    `setting`: the child takes the subagent setting (`outdated_for_setting` applies). `runtime` without `own`: the child
+    is a review subagent of the second program (ADR-1882, `agent_hub.agents.review_child`): only devices that announced
+    that program's runtime and take a remote child (`capacity.move`) are its candidates, never the parent's device
+    (ADR-1882, amendment of 2026-12-21). `own`: the hub chose the child's program (`device_for`)."""
     if outdated_parent(connection, task, parent_device):
         return None
     if setting and outdated_for_setting(connection, parent_device):

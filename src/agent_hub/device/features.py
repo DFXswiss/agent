@@ -72,6 +72,12 @@ a subscription login (`agent_hub.requests.purposes.can`).
 of `GET /v1/device/state` and reports `session.prompt_withdrawn`. The hub refuses to request a withdrawal from a device
 that has not announced it (`409 peer_outdated`).
 
+`child.program` (ADR-1027 section 6): the runner reads `child_program` of the registration answer of a
+`subagent.request` and starts a child it keeps with that agent program. The hub leaves a child of another program than
+the first one on its parent's device only when that device announced it
+(`agent_hub.operations.placement.parent_starts`): an older runner refuses the unknown field, and
+without it would start the first program.
+
 `model.access_order` (KONZEPT E-73, ADR-818 sections 5 and 7): the runner carries out the access order of a session
 (`sessions[].access` of `GET /v1/device/state`, `child_access` of the registration answer of `subagent.request`) and
 chooses no model access itself. The hub records an order as applied - a placement that counts for the next choice -

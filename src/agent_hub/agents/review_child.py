@@ -1,7 +1,9 @@
 """The review subagent of the second program for a task of the first program (ADR-1882 section 4; rule E-76).
 
 ADR-1027 section 6 pins every session of a task to the task's combination: a subagent runs the task's program, family
-and access kind. ADR-1882 makes one narrow exception, for Review 2 only: once a base's preferred Review 2 model is in
+and access kind, unless the hub chose the task's program and chooses another one for the subagent (section 5,
+`agent_hub.agents.choice.for_child`, whose combination `pin` stores too). ADR-1882 makes one narrow exception, for
+Review 2 only: once a base's preferred Review 2 model is in
 effect (`agent_hub.automerge.rules.policy.in_effect`: the release accepts its program, `agent_hub.agents.acceptance`,
 and every device the hub gives gate work takes the decision, ADR-1932 section 2), a `subagent.request` of a session
 of a first-program task that asks for exactly that model with the rights profile `review` gets a child that runs the

@@ -117,9 +117,9 @@ START_FAILED_SQL = (
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
 of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
-(a review child of the second program is the only row there with a model, `agent_hub.agents.review_child.pin`). One a device had no
-room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out: full devices never decide the
-model of a review (module docstring)."""
+(a review child of the second program is the only row there with a model, `agent_hub.agents.review_child.pin`). One a
+device had no room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out: full devices never
+decide the model of a review (module docstring)."""
 
 
 def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
