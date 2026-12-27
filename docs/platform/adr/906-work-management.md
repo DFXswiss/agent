@@ -3596,6 +3596,7 @@ of work management").
      that frame (`opensUp` of `ui/calm/ActionGroup.tsx`; found by the end-to-end run on the short phone).
      It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only the rows of these pages set:
      every other menu opens below as before, so nothing changes while the switch is off (invariant 11).
+     Since #3485 the rows of the pull requests set it too, for the same reason on the same phone.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the entries do not render and nothing is read; a
   reader without the organization's scope sees no entry and, at the address, that the configuration is open to members

@@ -370,7 +370,7 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     dfx, other = account.own("seat@example.com"), account.own("seat@elsewhere.org")
     args = SimpleNamespace(org=account.org, domain="@Example.com", dry_run=True, job=None, back=False)
     planned = orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
-    assert [item["id"] for item in planned["subscriptions"]] == [dfx]
+    assert [(item["id"], item["provider"]) for item in planned["subscriptions"]] == [(dfx, "claude")]
     assert planned["dry_run"] is True
     assert account.hub.jobs == {}
     # the organization has no key yet: the first admin makes epoch 1 (no record), then the records move
@@ -434,7 +434,8 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
     one, other = account.own("one@example.com"), account.own("two@example.com")
     planned = orgsubs.transfer(account, _one_args(account, one, dry_run=True), None)  # type: ignore[arg-type]
     assert (planned["dry_run"], planned["subscriptions"][0]["id"]) == (True, one)
-    assert planned["subscriptions"][0]["email"] == "one@example.com"
+    [shown] = planned["subscriptions"]
+    assert (shown["email"], shown["provider"]) == ("one@example.com", "claude")
     assert account.hub.jobs == {}
     moved = orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(one, "done")]
@@ -513,7 +514,7 @@ def test_a_record_that_does_not_open_is_named_and_its_item_ends_failed(account: 
     account.ck = {1: secrets.token_bytes(32)}  # the record no longer opens with the user's key
     args = SimpleNamespace(org=account.org, domain="example.com", dry_run=False, job=None, back=False)
     found = orgsubs.transfer(account, args, None)  # type: ignore[arg-type]
-    assert found["subscriptions"] == [{"id": rid, "unverifiable": "decrypt_failed"}]
+    assert found["subscriptions"] == [{"id": rid, "provider": "claude", "unverifiable": "decrypt_failed"}]
     assert account.hub.jobs == {}
     # a job whose record stopped opening in between: the item ends failed with the reason
     job = uuid7()
@@ -960,7 +961,7 @@ def test_the_program_login_moves_to_the_organization_without_a_new_login_and_bac
         "org_id": account.org,
         "program": True,
         "dry_run": True,
-        "subscriptions": [{"id": rid, "kind": PROGRAM, "version": 1, "renewal_due": False}],
+        "subscriptions": [{"id": rid, "kind": PROGRAM, "provider": "openai", "version": 1, "renewal_due": False}],
     }
     assert account.hub.jobs == {}
     moved = orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]

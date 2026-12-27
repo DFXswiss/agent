@@ -37,6 +37,7 @@ export function SubscriptionLogin({
   org,
   onDone,
   onClose,
+  onLeft,
 }: {
   readonly input: LoginInput;
   /** The organization that owns the subscription (ADR-1892): the login of an active admin goes to a device of the
@@ -44,6 +45,10 @@ export function SubscriptionLogin({
   readonly org?: string;
   readonly onDone: () => void;
   readonly onClose: () => void;
+  /** Reads the caller's list again and nothing more: for a caller whose page offers other actions beside a finished
+   *  login that stays shown. It is called once when that login goes away, by "Close" or by another action, in place of
+   *  `onDone`, which would also close what the other action opened. */
+  readonly onLeft?: () => void;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -88,6 +93,14 @@ export function SubscriptionLogin({
     if (prepared !== null && loginTakenOver(app.store, prepared)) setKept(true);
     else onDone();
   }, [app, prepared, onDone]);
+  const left = useRef(onLeft);
+  useEffect(() => {
+    left.current = onLeft;
+  }, [onLeft]);
+  useEffect(() => {
+    if (!kept) return;
+    return () => left.current?.();
+  }, [kept]);
   const retry = () => setPhase({ kind: 'starting' });
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="sublogin.flow">
@@ -114,7 +127,12 @@ export function SubscriptionLogin({
         </>
       )}
       {phase.kind === 'request' && <LoginRequest prepared={phase.prepared} onDone={done} onRetry={retry} />}
-      <button type="button" className={BUTTON} onClick={kept ? onDone : onClose} data-testid="sublogin.close">
+      <button
+        type="button"
+        className={BUTTON}
+        onClick={kept && onLeft === undefined ? onDone : onClose}
+        data-testid="sublogin.close"
+      >
         {t('subscription-login.close')}
       </button>
     </section>

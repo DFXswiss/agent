@@ -76,11 +76,12 @@ class Value:
         self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription", *, measured: bool = True
     ) -> str:
         """A further record of `owner` (default `writer`), created at `created`, with an outcome of its measurement
-        unless `measured` is off (ADR-1892 section 6d)."""
+        unless `measured` is off (ADR-1892 section 6d); one of the second program is a person's only one, the primary
+        (`credential_primary_check`)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
             record,
             (owner or self.scene.writer).id,
             kind,
@@ -88,6 +89,7 @@ class Value:
             secrets.token_bytes(64),
             created,
             created,
+            kind == "openai_subscription",
         )
         if measured:
             outcome_support.measured(self.costs.execute, record)

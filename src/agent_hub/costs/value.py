@@ -70,7 +70,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outcomes import COSTED, LISTED
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
-from agent_hub.subscriptions.store import provider_of
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
 TIERS: tuple[str, ...] = get_args(Tier)
@@ -778,7 +778,7 @@ _NEWEST_ASSIGNMENTS = (
     f" SELECT sub.id, c.kind, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER}, c.owner_id FROM sub"
     " JOIN LATERAL (SELECT a.tier, a.set_at, a.set_by FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id = sub.id ORDER BY a.set_at DESC LIMIT 1) n ON true"
-    " LEFT JOIN hub.credential c ON c.id = sub.id WHERE sub.id IS NOT NULL ORDER BY sub.id"
+    f" LEFT JOIN hub.credential c ON c.id = sub.id AND {IS_SUBSCRIPTION} WHERE sub.id IS NOT NULL ORDER BY sub.id"
 )
 """The newest assignment row of every subscription that has one, in the order of the IDs: the subscriptions are
 found by skipping from one ID to the next on the primary key and each newest row by one probe of it, so the time

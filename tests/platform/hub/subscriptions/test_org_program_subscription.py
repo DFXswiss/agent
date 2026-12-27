@@ -994,6 +994,17 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
     studio.execute("DELETE FROM hub.credential WHERE id = %s", record_id)
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
     assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
+    # also while a record of another kind has its ID
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        record_id,
+        admin.id,
+        bytes(40),
+        bytes(64),
+    )
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
 
 
 # --- one lock order for every write of a record (Review 2 of #2266 at 9974eb5) ----------------------------------------

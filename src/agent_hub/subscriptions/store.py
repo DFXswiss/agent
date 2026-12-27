@@ -63,6 +63,7 @@ from agent_hub.credentials.eligibility import eligible_users, org_key_owners
 from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
+    SUBSCRIPTION_KINDS,
     Identity,
     identity_of,
     load_identity,
@@ -79,10 +80,14 @@ from agent_hub.subscriptions.shared import released_in
 from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
+IS_SUBSCRIPTION = "c.kind IN (" + ", ".join(f"'{kind}'" for kind in sorted(SUBSCRIPTION_KINDS)) + ")"
+"""SQL over the record `c`: it is a subscription. A row that keeps the ID of a subscription without a foreign key (a
+decision, a transfer's item, a tier) joins the record with it: the ID of a deleted one may be another record's now."""
 
 
 def provider_of(kind: str) -> str:
-    """The provider family of a subscription record by its kind, as every list names it (`provider`)."""
+    """The provider family of a subscription record by its kind (`SUBSCRIPTION_KINDS`), as every list names it
+    (`provider`)."""
     return PROVIDER if kind == SUBSCRIPTION else KIND_FAMILIES[kind]
 
 

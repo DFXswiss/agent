@@ -1090,6 +1090,22 @@ describe('All subscriptions: the rows of the list', () => {
     }
   });
 
+  it('reads the list again at once when the reader becomes operator after its first read failed', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    const list = t.client.routes.get(LIST)!;
+    t.client.on(LIST, unavailable);
+    mount(t, PAGES, '/subscriptions/all');
+    expect(await screen.findByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(t.client.of(LIST)).toHaveLength(1);
+    t.client.on(LIST, list);
+    // no minute passes: the figures of the new role wait for this list
+    await act(() => operatorOf(t));
+    await listed();
+    expect(keys()).toHaveLength(13);
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+  });
+
   it('says that none waits only while the newest answers say so', async () => {
     byMinutes();
     const t = await manyWorld();
@@ -1118,6 +1134,29 @@ describe('All subscriptions: the rows of the list', () => {
       await minute();
       await waitFor(none);
     }
+  });
+
+  it('keeps the waiting rows after a failed refresh and says in the same live region that their number is unknown', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 4);
+    const figures = t.client.routes.get(SUMMARY)!;
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    await listed();
+    const region = screen.getByTestId('subscriptions.all.count').parentElement!;
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveTextContent(/^4 entries$/);
+    t.client.on(SUMMARY, unavailable);
+    await minute();
+    expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(keys()).toHaveLength(4);
+    expect(region).toBeInTheDocument();
+    expect(region).toHaveTextContent(UNKNOWN);
+    expect(screen.queryByTestId('subscriptions.all.count')).toBeNull();
+    t.client.on(SUMMARY, figures);
+    await minute();
+    await waitFor(() => expect(region).toHaveTextContent(/^4 entries$/));
+    expect(region).toBeInTheDocument();
   });
 
   it.each([
