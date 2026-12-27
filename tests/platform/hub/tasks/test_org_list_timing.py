@@ -17,7 +17,7 @@ reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the t
 slowest trees of the query language found on this route are four of the filters, one that half of the tasks match, two
 that none does and one of 49 different `linkedTasks` that few tasks match; two more hold 24 pairs of such a list and
 another clause. All the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
-inventory (`P-PR2831.md`).
+inventory (`V-PR3275.md`).
 """
 
 from __future__ import annotations
