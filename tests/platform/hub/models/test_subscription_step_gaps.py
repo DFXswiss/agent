@@ -508,6 +508,36 @@ def test_a_pass_of_the_job_goes_on_past_the_records_and_token_files_a_request_ho
     assert _file_table(meter, first_file, "seat-a") == _kept(held_reference, file_at)
 
 
+def test_a_pass_of_the_job_goes_on_past_more_held_records_than_one_step_tries(keys: Keys) -> None:
+    """Review 2 of #2981 at 3c393783 (merge blocker, harm regression): a step whose `steps.GAP_TRIES` tries all met a
+    record a request held returned None, so the pass ended and dropped its `steps.Busy`, and a free gap behind more held
+    records than one step tries waited for a pass in which fewer were held. Such a step writes nothing and returns 0,
+    and the pass goes on with the same `Busy`: its next step passes the held records over and completes the free record
+    and the free token file; once the requests committed, the job completes the held records as well."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    rng = random.Random(29815)
+    records = sorted((_further(meter, writer) for _ in range(steps.GAP_TRIES + 2)), key=UUID)
+    held, free = records[:-1], records[-1]  # the free record's gap row comes after every held one
+    device = new_id()
+    _, at, file_at = _made_gaps(keys, rng, records, [device])
+    pauses: list[float] = []
+    with transaction(keys.hub.pool) as holding:  # requests of the first GAP_TRIES + 1 records, not committed
+        for record in held:
+            steps.lock_record(holding, UUID(record))
+        assert jobs.fill_gaps(keys.hub, sleep=pauses.append) > 0  # waits for no lock, or it would never return
+        assert pauses == [jobs.FILL_PAUSE_SECONDS] * 3  # every try held, then the free record, then the free file
+        left = meter.rows("SELECT credential_id::text FROM hub.subscription_step_gap ORDER BY credential_id")
+        assert left == [(record,) for record in held]
+        assert meter.rows("SELECT count(*) FROM hub.operator_step_gap") == [(0,)]
+    assert _table(meter, free, writer.id) == _kept(_reference(meter, free, writer.id), at)
+    assert _file_table(meter, device, "seat-a") == _kept(_file_reference(meter, device, "seat-a"), file_at)
+    assert drained(keys.hub) > 0
+    assert _gaps(meter) == 0
+    for record in held:
+        assert _table(meter, record, writer.id) == _kept(_reference(meter, record, writer.id), at), record
+
+
 def test_a_push_during_a_step_of_the_job_waits_for_it_and_then_replaces_the_sample_before_its_gap(keys: Keys) -> None:
     """The other order of Review 2 of #2792: the step holds the record's lock first, and a push replaces the sample
     before its gap at the same time with other figures. The push waits for the step's commit (one step, at most

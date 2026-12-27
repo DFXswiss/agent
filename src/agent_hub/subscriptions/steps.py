@@ -943,8 +943,9 @@ def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
     no other step holds (a record's first, then a token file's) of a record (a file) whose lock the step gets, locked to
     the commit; every step the sample of its bucket changes, written as the write path writes them (`_write_record`,
     `_write_file`: the same lookups and the same function, without the bound); the row deleted. The rows written (0 for
-    a bucket without a sample any more); None when no row is left to take or the step tried `GAP_TRIES` locks a request
-    held: then the step has written nothing.
+    a bucket without a sample any more, and 0 as well when the step tried `GAP_TRIES` locks a request held: then it has
+    written nothing, and the next step of the pass goes on past them with the same `busy`); None when no row is left
+    to take.
 
     The step tries the lock of `STEP_LOCK` without waiting (`TRY_LOCK`) before it reads a sample. A request takes the
     same lock before it stores a sample of the record (`lock_record`, `lock_file`) and holds it to its commit, so while
@@ -954,8 +955,8 @@ def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
     that stores several samples never waits in a circle with it (Review 2 of #2981), and a request waits at most for
     one step. A record (a file) whose lock a request holds goes into `busy` and its gap rows stay: the step goes on
     with the next record, and so do the later steps of the pass that share `busy`, so a record a request holds again
-    and again never holds up the gaps of the others (Review 2 of #2981 at 585f5a9f); the next pass, with a new `busy`,
-    tries it first again."""
+    and again never holds up the gaps of the others (Review 2 of #2981 at 585f5a9f), also when more than `GAP_TRIES`
+    of them are held at once (Review 2 of #2981 at 3c393783); the next pass, with a new `busy`, tries it first again."""
     held = Busy.none() if busy is None else busy
     for _ in range(GAP_TRIES):
         found = connection.execute(GAP_NEXT_RECORD, {"records": held.records}).fetchone()
@@ -985,7 +986,7 @@ def fill_gap(connection: Connection, busy: Busy | None = None) -> int | None:
             written = _write_file(connection, found[0], found[1], sample[0], sample[1], near=False)
         connection.execute(GAP_DONE_FILE, params)
         return written
-    return None
+    return 0  # every try met a held lock: rows are left, so the pass goes on (Review 2 of #2981 at 3c393783)
 
 
 Found = dict[tuple[int, datetime], tuple[datetime, bool, float | None, float | None]]
