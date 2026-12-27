@@ -14,6 +14,15 @@
       },
       "minItems": 1,
       "maxItems": 200
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next_before of the page before"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|20)$",
+      "description": "the tasks of the page, 1 to 20, 10 without it; with before or limit the answer is one page of the tasks, the one that took part last first (LISTS-TOOK-PART)"
     }
   },
   "required": [

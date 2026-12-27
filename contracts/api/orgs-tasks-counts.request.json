@@ -103,6 +103,11 @@
       "type": "string",
       "const": "1",
       "description": "query parameter text: 1 adds people to the answer, the open tasks (status todo or inProgress) per responsible person - the task's person, else the person who opened it, an agent read as its user - matching every other filter, and how many of them work now (agent_hub.tasks.people); only while the feature work_management is on"
+    },
+    "members": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(,[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}){0,49}$",
+      "description": "query parameter text: the user IDs of the people a table shows, separated by commas, at most 50; people then holds one entry for each of them, with zeros for one without an open task in the counted workgroups, and complete is true; only with people=1 and without assignee, topic, mine, query and group, with which the hub reads every task instead of the counts it keeps (400 request_invalid /members otherwise) and only while the feature work_management is on"
     }
   },
   "additionalProperties": false

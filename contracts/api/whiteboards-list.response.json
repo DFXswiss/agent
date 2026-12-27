@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/whiteboards-list.response.json",
   "title": "GET /v1/whiteboards response",
-  "description": "Body of a successful response to GET /v1/whiteboards (03-api.md section 4.9).",
+  "description": "Body of a successful response to GET /v1/whiteboards (03-api.md section 4.9). With `events=true` a page holds at most 1 MiB of stored events beyond those of its first entry, so it may be shorter than `limit` while next_before goes on.",
   "type": "object",
   "properties": {
     "entries": {
@@ -58,6 +58,15 @@
           },
           "latest_event": {
             "$ref": "objects.json#/$defs/latest_event"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "../common.json#/$defs/stored_event"
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "description": "with `events=true`: the stored events that say what the entry is now, ascending: its creating whiteboard.entry, its newest whiteboard.edit and its whiteboard.delete (LISTS-HUB-PARTS)"
           }
         },
         "required": [

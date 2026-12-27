@@ -1126,7 +1126,19 @@
       "group": "read"
     },
     {
+      "action": "read.task.charges.people",
+      "group": "read"
+    },
+    {
       "action": "read.task.consumption",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption.sessions",
+      "group": "read"
+    },
+    {
+      "action": "read.task.consumption.workvms",
       "group": "read"
     },
     {
@@ -1263,6 +1275,18 @@
     },
     {
       "action": "read.workgroup.attachment.chunk",
+      "group": "read"
+    },
+    {
+      "action": "read.task.ci_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.history",
+      "group": "read"
+    },
+    {
+      "action": "read.task.people",
       "group": "read"
     },
     {

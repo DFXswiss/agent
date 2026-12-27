@@ -186,6 +186,7 @@ def test_thousands_of_tasks_with_deep_subagent_trees(
         assert summary == {
             "needs_decision": counts["needs_decision"],
             "needs_decision_mine": len(mine),
+            "needs_decision_mine_tasks": len(mine),
             "blocked": counts["blocked"],
             "working": counts["working"],
             "done_since": counts["done"],

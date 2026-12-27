@@ -316,6 +316,7 @@ BOUNDS: dict[str, str] = {
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
     "/v1/orgs/{org}/attention": "paged",
+    # at most 50 named members (`agent_hub.events.chosen`), or
     # ADR-1811: a page of members after `after` (`limit` at most agent_hub.orgs.access.PAGE_MAX, 200), the stored totals
     "/v1/orgs/{org}/access": "paged",
     "/v1/orgs/{org}/attention/summary": "structural: five counters of the org's attention categories",
@@ -450,12 +451,18 @@ BOUNDS: dict[str, str] = {
     "/v1/stream": "structural: the live channel, bounded per connection (4 096 frames / 8 MiB, then resync)",
     "/v1/tasks/{task}": "capped:100",
     "/v1/tasks/{task}/charges": "paged",
+    "/v1/tasks/{task}/charges/people": "paged",
     # ADR-477: the breakdown holds at most 1000 sessions and 1000 work VMs; the summary covers all
     "/v1/tasks/{task}/consumption": "capped:1000",
+    "/v1/tasks/{task}/consumption/sessions": "paged",
+    "/v1/tasks/{task}/consumption/workvms": "paged",
+    "/v1/tasks/{task}/ci-runs": "paged",  # LISTS-CI-RUNS: `before` and `limit` (1 to 20)
     "/v1/tasks/{task}/contexts": "capped:1000",
+    "/v1/tasks/{task}/history": "paged",
     # #2825: the links and the queue take a cursor and a `limit` too; without one they answer up to these bounds
     "/v1/tasks/{task}/links": "capped:1000",
     "/v1/tasks/{task}/operations": "paged",
+    "/v1/tasks/{task}/people": "paged",
     "/v1/tasks/{task}/queue": "capped:10000",
     "/v1/users/lookup": ONE,
     "/v1/users/{user}/identity": ONE,

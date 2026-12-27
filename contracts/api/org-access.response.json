@@ -12,7 +12,7 @@
       "$ref": "../common.json#/$defs/time"
     },
     "totals": {
-      "description": "the stored totals on the first page (no `after`), null before the first count and on every later page",
+      "description": "the stored totals on the first page (no `after`) and in an answer to `members`, null before the first count and on every later page",
       "anyOf": [
         {
           "$ref": "#/$defs/totals"
@@ -23,7 +23,7 @@
       ]
     },
     "counting": {
-      "description": "the first page: a count of the totals runs or is due; a later page: false",
+      "description": "the first page and an answer to `members`: a count of the totals runs or is due; a later page: false",
       "type": "boolean"
     },
     "members": {
@@ -272,12 +272,24 @@
         "registered_at",
         "restricted",
         "counts",
-        "inactive",
-        "sessions_unlisted",
-        "passkeys",
-        "agents"
+        "inactive"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "the items (`sessions_unlisted`, `passkeys`, `agents`) are given together, in every answer but one to a request with `detail=false`, which has none of them",
+      "dependentRequired": {
+        "sessions_unlisted": [
+          "passkeys",
+          "agents"
+        ],
+        "passkeys": [
+          "sessions_unlisted",
+          "agents"
+        ],
+        "agents": [
+          "sessions_unlisted",
+          "passkeys"
+        ]
+      }
     },
     "totals": {
       "type": "object",

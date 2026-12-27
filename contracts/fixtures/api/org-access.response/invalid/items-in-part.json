@@ -1,0 +1,32 @@
+{
+  "org_id": "01936a8e-0000-7000-8000-0000000000aa",
+  "as_of": "2026-01-05T13:00:00.000Z",
+  "totals": null,
+  "counting": true,
+  "members": [
+    {
+      "user_id": "01936a8e-0000-7000-8000-000000000002",
+      "role": "member",
+      "own": false,
+      "enabled": true,
+      "joined_at": "2026-01-02T09:00:00.000Z",
+      "registered_at": null,
+      "restricted": [
+        "registered_at",
+        "times"
+      ],
+      "counts": {
+        "passkeys": 2,
+        "agents": 1,
+        "permanent": 3,
+        "sessions": 4
+      },
+      "inactive": {
+        "passkeys": 0,
+        "agents": 5
+      },
+      "passkeys": []
+    }
+  ],
+  "next_after": null
+}

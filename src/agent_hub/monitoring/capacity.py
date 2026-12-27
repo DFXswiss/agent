@@ -825,14 +825,17 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     for source, condition, _ in parts:
         if source == "fine":
             # the rows of the edge by their time (`metric_rollup_ts`, fenced as the raw part below: on the primary key
-            # the edge read every session's rollups), each row's person by its key (fenced too: flattened into a hash
-            # join, it read all 200 000 entities at 150 000 sessions, measured)
+            # the edge read every session's rollups), summed per entity first and then each entity's person by its key
+            # (fenced too: flattened into a hash join, it read all 200 000 entities at 150 000 sessions, measured): one
+            # look per entity, not one per 5-minute row, of which an edge holds up to 24 per entity
             sums.append(
-                f"SELECT u.owner_id, r.entity_kind, {_USAGE['fine'][0]} AS core, {_USAGE['fine'][1]} AS secs"
+                f"SELECT u.owner_id, r.entity_kind, r.core, r.secs FROM (SELECT r.entity_kind, r.entity_id,"
+                f" sum({_USAGE['fine'][0]}) AS core, sum({_USAGE['fine'][1]}) AS secs"
                 f" FROM (SELECT * FROM hub.metric_rollup r WHERE {condition} OFFSET 0) r"
+                " WHERE r.entity_kind = ANY(%(kinds)s) GROUP BY r.entity_kind, r.entity_id OFFSET 0) r"
                 " CROSS JOIN LATERAL (SELECT u.owner_id FROM hub.runner_usage_entity u"
                 " WHERE u.entity_kind = r.entity_kind AND u.entity_id = r.entity_id"
-                " AND u.wg_id = ANY(%(wgs)s::uuid[]) OFFSET 0) u WHERE r.entity_kind = ANY(%(kinds)s)"
+                " AND u.wg_id = ANY(%(wgs)s::uuid[]) OFFSET 0) u"
             )
     sums.append("SELECT t.owner_id, t.entity_kind, t.core, t.secs FROM tail t")
     # the samples of the raw part by their time (`metric_sample_ts`), fenced: the newest minutes lie past the

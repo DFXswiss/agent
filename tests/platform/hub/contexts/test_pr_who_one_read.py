@@ -94,7 +94,7 @@ def _before_read(connection: Any, wg_id: UUID, epoch: int, tag: str, *, now: dat
         )
     return {
         "link": link,
-        "involved": [involvement._row(row) for row in rows[: involvement.INVOLVED_MAX]],
+        "involved": [involvement.row_json(row) for row in rows[: involvement.INVOLVED_MAX]],
         "truncated": len(rows) > involvement.INVOLVED_MAX,
         "tasks": tasks,
         "tasks_truncated": len(order) > involvement.TASKS_MAX,

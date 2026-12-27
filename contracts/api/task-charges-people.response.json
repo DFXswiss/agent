@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-charges-people.response.json",
+  "title": "GET /v1/tasks/{task}/charges/people response",
+  "description": "Body of a successful response to GET /v1/tasks/{task}/charges/people (03-api.md section 4.11, LISTS-HUB-PARTS): one page of the consumption of the task per person, the rows of `people` of GET /v1/tasks/{task}/charges. Amounts in micro-USD.",
+  "type": "object",
+  "properties": {
+    "people": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/charge_person"
+      },
+      "minItems": 0,
+      "maxItems": 200,
+      "description": "the largest amount first, then by user_id; the row without a person (user_id null) last"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "the people of the whole list, the same on every page; counted up to 10001, which means that many or more"
+    }
+  },
+  "required": [
+    "people",
+    "next_before",
+    "total"
+  ],
+  "additionalProperties": false
+}
