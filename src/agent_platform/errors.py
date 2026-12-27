@@ -615,9 +615,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "up."
     ),
     ("invalid_argument", "owner_only"): (
-        "This command replaces or shows the passwords of the mail provider, and an agent of a person never runs it. "
-        "Your user sets a mailbox password in the provider's web panel; then store it with `agent-platform "
-        "subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`."
+        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
+        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`."
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -697,7 +697,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
         "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password to no agent of a person. The screen of a "
+        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
+        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
         "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (

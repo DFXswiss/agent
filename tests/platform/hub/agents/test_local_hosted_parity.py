@@ -223,6 +223,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "parts, its records and its finish (ADR-1882) - is refused to such an agent while the organization holds it "
         "(`human_only`); G1 (`TOOL_GAPS`, `subscriptions org-rotate`)",
     ),
+    "vnc/routes.py": (
+        2,
+        "the viewer of a screen opens on the person's computer, which a session has not (ADR-106 section 3b): an agent "
+        "paired to a session sends no `vnc.open` and holds no client end (`human_only`); G1 (`TOOL_GAPS`, `vnc`)",
+    ),
     "tasks/service.py": (
         1,
         "a session rule (E-72): an agent that acts as a session never creates the canary of a production rollout "

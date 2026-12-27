@@ -1,7 +1,8 @@
 """`agent-platform vnc` and `subscriptions add|login --vnc` against the hub double (ADR-106): a person's paired agent
 opens the screen for its user (section 3b), the tunnel is listened for on the loopback only, the viewer is started by
-the tool with the password handed over outside every program argument (Screen Sharing on macOS, `vncviewer`), only the local connection that
-answers the one-time password in the tool's RFB handshake is joined and the tool authenticates to the device's server,
+the tool with the password handed over outside every program argument (Screen Sharing on macOS, `vncviewer`), only
+the local connection that answers the one-time password in the tool's RFB handshake is joined and the tool
+authenticates to the device's server,
 the tunnel is read (and the hub's pings answered) while the person types, the device's records are opened with the
 key of the `vnc` step, `needs_human` opens the connection by itself and the login is followed again afterwards; the
 responses of `vnc.open` and the new login step are checked like every response."""
@@ -166,7 +167,8 @@ async def rfb_viewer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
 
 
 def viewer(seen: list[bytes], password: str = PASSWORD) -> vnc.Opener:
-    """The person's viewer started for the tool's port; it answers with the password the tool hands over, else with `password`."""
+    """The person's viewer started for the tool's port; it answers with the password the tool hands over, else with
+    `password`."""
 
     def opener(port: int, password: str = password) -> str:
         async def view() -> None:
@@ -331,7 +333,7 @@ def test_a_runner_that_still_refuses_an_agent_is_outdated(monkeypatch: pytest.Mo
     with pytest.raises(PlatformError) as refused:
         vnc.command(cast(Any, PAIRED_AGENT), _args(session=uuid7()), cast(Any, None))
     assert (refused.value.code, refused.value.fields["reason"]) == ("no_device", "device_outdated")
-    assert "device list" in refused.value.to_json()["next"]
+    assert "device list" in str(refused.value.to_json()["next"])
 
 
 def test_the_session_and_task_targets_name_the_sessions_device(monkeypatch: pytest.MonkeyPatch) -> None:

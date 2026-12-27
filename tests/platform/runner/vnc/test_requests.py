@@ -1,7 +1,7 @@
 """U-RUN-vnc (handler): `vnc.open` (ADR-106) with the VNC double behind the screen and the hub's real relay in
-memory - the owner's agent is served like the owner, a malformed body, no screen and a server that does not start fail, and the connection
-ends with every reason the final response names: `ended`, `idle`, `closed`, `unpaired`, `timeout`, `broken`,
-`unreachable`; the VNC server is stopped on every path and the password never reaches the log."""
+memory - the owner's agent is served like the owner, a malformed body, no screen and a server that does not start
+fail, and the connection ends with every reason the final response names: `ended`, `idle`, `closed`, `unpaired`,
+`timeout`, `broken`, `unreachable`; the VNC server is stopped on every path and the password never reaches the log."""
 
 from __future__ import annotations
 

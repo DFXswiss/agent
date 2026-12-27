@@ -18,6 +18,7 @@ from websockets.sync.client import connect as ws_connect
 from agent_hub.crypto.ids import uuid7
 from agent_hub.vnc.passes import PASS_SECONDS
 from tests.platform.hub.agents.support import TestAgent, stored_agent
+from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, World
@@ -155,13 +156,13 @@ def _pass(user: Actor, request_id: str) -> str:
     return str(response.json()["pass"])
 
 
-def _own_identity(hub: HubHarness, agent: TestAgent) -> None:
+def _own_identity(hub: HubHarness, agent: TestAgent, gen: int = 1) -> None:
     """The agent converted to its own identity (ADR-082)."""
     with hub.pool.connection() as connection:
         connection.execute(
-            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL"
+            "UPDATE hub.agent SET own_identity = true, gen = %s, cert = %s, user_ct = %s, bundle_ct = NULL"
             " WHERE id = %s",
-            (bytes(64), bytes(64), agent.agent_id),
+            (gen, bytes(64), bytes(64), agent.agent_id),
         )
 
 
@@ -270,9 +271,9 @@ def test_only_a_key_acting_with_the_users_own_identity_holds_the_client_end(
     assert client_end.recv(timeout=10) == PAIRED
 
 
-def _agent(hub: HubHarness, user: Actor) -> TestAgent:
+def _agent(hub: HubHarness, user: Actor, gen: int = 1) -> TestAgent:
     agent = stored_agent(hub, uuid.UUID(user.id), state="active")
-    _own_identity(hub, agent)
+    _own_identity(hub, agent, gen)
     return agent
 
 
@@ -282,7 +283,7 @@ def test_the_users_agent_holds_the_client_end_of_its_own_request_only(
     """ADR-106 section 3b: no other agent, no other user and not the user's own key join a screen the agent asked for,
     and the agent joins it once, while its request is active."""
     writer, device = desk.scene.writer, desk.scene.device
-    agent, second, stranger = _agent(hub, writer), _agent(hub, writer), _agent(hub, desk.scene.reader)
+    agent, second, stranger = _agent(hub, writer), _agent(hub, writer, 2), _agent(hub, desk.scene.reader)
     request_id, persons = _open(desk, writer, slot=uuid7()), _open(desk, writer, slot=uuid7())
     path = f"/v1/vnc/{request_id}"
     _sent_by(hub, request_id, agent)
@@ -305,9 +306,8 @@ def test_the_users_agent_holds_the_client_end_of_its_own_request_only(
 def test_an_agent_paired_to_a_session_gets_no_screen(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
     """The viewer opens on the person's computer, which a session has not (ADR-106 section 3b): the hub stores no
     `vnc.open` of it and closes the client end; its other requests and the person's agent are untouched."""
-    writer, device = desk.scene.writer, desk.scene.device
-    agent = _agent(hub, writer)
-    actor = Actor(str(agent.agent_id), "agent", agent.identity, agent.client(hub))
+    device, own_agent = desk.scene.device, admin_agent(desk)
+    agent, actor = own_agent.agent, own_agent.actor
     target = {"kind": "session", "id": uuid7()}
 
     def ask() -> Any:
@@ -316,6 +316,11 @@ def test_an_agent_paired_to_a_session_gets_no_screen(hub: HubHarness, live: Live
 
     own, answer = ask()
     assert answer.status_code == 200, answer.text
+    device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{own}")
+    client_end = _connect(live, agent.signing_key(), f"/v1/vnc/{own}")
+    assert device_end.recv(timeout=10) == PAIRED
+    assert client_end.recv(timeout=10) == PAIRED
+    client_end.close()
     with hub.pool.connection() as connection:
         connection.execute(
             "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",

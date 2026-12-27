@@ -14,10 +14,11 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
 3. The tool sends `vnc.open {kind, id}` (sealed to the device, slot = the target) and waits up to `--wait` seconds for
    `{step: "vnc", key, password}`; a failure is `device_request_failed` with its code (`no_screen`, `forbidden`, ...).
 4. It listens on `127.0.0.1` only (a free port) and opens the viewer itself, no link to click, no password to type:
-   on macOS the built-in Screen Sharing, elsewhere `vncviewer` when installed. The viewer gets the one-time password from
-   the tool (`open_viewer`): on macOS inside the address a script on the stdin of `osascript` opens, elsewhere through
-   a pipe that `vncviewer` reads as its password file. The password is never in the result, in a file or in another
-   program's arguments. Only where no viewer starts, the port and the password are printed on stderr for the person.
+   on macOS the built-in Screen Sharing, elsewhere `vncviewer` when installed. The viewer gets the one-time password
+   from the tool (`open_viewer`): on macOS inside the address a script on the stdin of `osascript` opens, elsewhere
+   through a pipe that `vncviewer` reads as its password file. The password is never in the result, in a file or in
+   another program's arguments. Only where no viewer starts, the port and the password are printed on stderr for the
+   person.
 5. Every local connection first runs the RFB handshake with the tool itself (`admit`: RFB 3.8, VNC authentication
    with a fresh challenge of the tool); a connection that does not answer the one-time password is refused and
    closed, and the listener waits on. The tool opens the hub's tunnel at once (`GET /v1/vnc/{request}`, signed; the

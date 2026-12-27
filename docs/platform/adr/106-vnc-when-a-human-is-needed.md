@@ -1,4 +1,4 @@
-# ADR-106: Remote control by VNC when a process needs a human – a real RFB connection to the sandbox's screen, only for the owner's own identity, tunnelled end to end through the hub, opened by the agent tool without a link
+# ADR-106: Remote control by VNC when a process needs a human – a real RFB connection to the sandbox's screen, only for the owner and the owner's paired agent, tunnelled end to end through the hub, opened by the agent tool without a link
 
 Status: Accepted (2026-11-26)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the login VM runs on the central executor's host instead of a runner device (one VM per login, isolated from the executor's keys, its `xvfb` and `x11vnc` as described here), and `vnc.open {kind: "login"}` is routed to the central executor;

@@ -826,10 +826,7 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
         )
         if not found.get("vnc_available"):
             return human
-        return (
-            f"{human}; or open its screen for your user with "
-            f"`agent-platform vnc --login {request_id}`"
-        )
+        return f"{human}; or open its screen for your user with `agent-platform vnc --login {request_id}`"
     if found["step"] in ("progress", "waiting"):
         return f"agent-platform subscriptions check --request {request_id}"
     return None

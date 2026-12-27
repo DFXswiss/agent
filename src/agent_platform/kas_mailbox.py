@@ -1,7 +1,8 @@
 """`subscriptions mailbox --from-kas`: further subscriptions without an own mailbox take it over from the KAS account
 of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
-Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the provider.
+Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the
+provider.
 
 Whose KAS login and subscriptions (ADR-418 as amended on 2026-12-23): while the hub's switches `org_kas` and
 `org_subscriptions` are both on (`orgkas.org_kas_on`; "the switch" below means both) the KAS login is the
