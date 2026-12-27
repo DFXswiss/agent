@@ -1,6 +1,6 @@
 // U-WEB-credentials (KOR-73, ADR-100): subscriptions logged in side by side – the own mailbox of a subscription in its
-// sealed record (only the address leaves), nothing written before the login is complete and what is stored after it,
-// the login with `extended`, its slot and the data of a new account, several logins at once, the human check (`verify`,
+// sealed record (only the address leaves), nothing written before the login is complete and the use set after it,
+// the login with `extended`, its slot, the data of a new account and its own mailbox, several logins at once, the human check (`verify`,
 // click, relay), the reason of a fallback, the check of the own mailbox, and the bodies and the `slot` of the request
 // client.
 import { describe, expect, it } from 'vitest';
@@ -12,13 +12,13 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { loginProgress, sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
 import {
   addSubscriptions,
-  completes,
-  completeSubscription,
+  batchLogin,
   isMailbox,
   isSubscriptionRecord,
   loadSubscriptions,
   MAX_BATCH,
   setSubscriptionMailbox,
+  setSubscriptionUse,
   RATE_RETRY_FALLBACK_S,
   START_ATTEMPTS,
   START_REQUESTS,
@@ -147,49 +147,39 @@ describe('the own mailbox', () => {
   });
 });
 
-describe('what is stored after the login of a new subscription', () => {
-  /** The record as the device stores it once the login is complete. */
-  const LOGIN = { email: 'account@example.com', kind: 'oauth_login', token: 'token-of-a-test', name: 'Team' };
+describe('the use of a new subscription, set once its login is done', () => {
+  /** The record as the device stores it with the login. */
+  const LOGIN = {
+    email: 'account@example.com',
+    kind: 'oauth_login',
+    token: 'token-of-a-test',
+    name: 'Team',
+    mailbox: MAILBOX,
+  };
 
-  it('is its own mailbox and its organizations, in one change that keeps the address of its account', async () => {
+  it('names its organizations in one change that brings them the address of its account', async () => {
     const { t, hub } = await world();
     await hub.add(A, LOGIN);
-    await completeSubscription(t.context, A, { mailbox: MAILBOX, orgs: [t.org, t.org] });
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [t.org] });
     expect(hub.puts).toHaveLength(1);
     const use = { pool: false, orgs: [t.org] };
-    // never the mailbox's address in place of the account's
-    expect(await hub.opened(A)).toEqual({ ...LOGIN, mailbox: MAILBOX, use });
+    expect(await hub.opened(A)).toEqual({ ...LOGIN, use });
     const sent = hub.puts[0]!.body as unknown as AddressedWrite;
     expect(sent).toMatchObject({ expected_version: 1, use });
     const { epoch, key } = memberKey(t.store, t.org);
     expect(sent.addresses!.map((item) => [item.org_id, item.epoch])).toEqual([[t.org, epoch]]);
     const members = { orgId: t.org, epoch, recordId: A };
+    // never the mailbox's address in place of the account's
     expect(await openAddress(key, members, sent.addresses![0]!.sealed)).toBe(LOGIN.email);
-  });
-
-  it('changes only what was given', async () => {
-    const { t, hub } = await world();
-    await hub.add(A, LOGIN);
-    await completeSubscription(t.context, A, { mailbox: MAILBOX, orgs: [] });
-    expect(await hub.opened(A)).toEqual({ ...LOGIN, mailbox: MAILBOX });
-    expect([{}, { orgs: [] }, { orgs: [ORG] }, { mailbox: MAILBOX }].map(completes)).toEqual([
-      false,
-      false,
-      true,
-      true,
-    ]);
   });
 
   it('creates no record: without the one of the login, or for a foreign organization, nothing is stored', async () => {
     const { t, hub } = await world();
-    const mailbox = { mailbox: MAILBOX };
-    await expect(completeSubscription(t.context, A, mailbox)).rejects.toMatchObject({ code: 'not_found' });
+    const use = (org: string) => setSubscriptionUse(t.context, A, { pool: false, orgs: [org] });
+    await expect(use(t.org)).rejects.toMatchObject({ code: 'not_found' });
     await hub.add(A, LOGIN);
-    const malformed = { mailbox: { ...MAILBOX, email: 'no' } };
-    await expect(completeSubscription(t.context, A, malformed)).rejects.toMatchObject({ code: 'invalid_argument' });
     // an organization whose key this browser does not hold
-    const missing = { code: 'address_key_missing' };
-    await expect(completeSubscription(t.context, A, { orgs: [ORG] })).rejects.toMatchObject(missing);
+    await expect(use(ORG)).rejects.toMatchObject({ code: 'address_key_missing' });
     expect(hub.puts).toEqual([]);
   });
 });
@@ -268,12 +258,33 @@ describe('the parallel login', () => {
     expect(third).toEqual({ plain: { slot: B }, body: { mode: 'manual', subscription_id: B, extended: true } });
   });
 
+  it('brings the own mailbox of a new subscription, which makes the login automatic, sealed to the device', async () => {
+    const { t, hub } = await world();
+    accept(t);
+    const input = { subscriptionId: A, mode: 'manual' as const, name: 'Team', mailbox: MAILBOX };
+    const { id, slot, envelope } = await startSubscriptionLogin(t.context, t.device.id, input, true);
+    expect((await sent(t))[0]).toEqual({
+      plain: { slot: A },
+      body: { mode: 'automatic', subscription_id: A, extended: true, name: 'Team', mailbox: MAILBOX },
+    });
+    // neither what is kept of the request nor what is posted shows it
+    expect(JSON.stringify([id, slot, envelope, t.client.calls])).not.toContain(MAILBOX.imap_password);
+    // a malformed one is refused before anything is sent
+    const malformed = { ...input, mailbox: { ...MAILBOX, email: 'no' } };
+    await expect(startSubscriptionLogin(t.context, t.device.id, malformed, true)).rejects.toMatchObject({
+      code: 'invalid_argument',
+    });
+    expect(await sent(t)).toHaveLength(1);
+    expect(hub.puts).toEqual([]);
+  });
+
   it('refuses what needs the new path on an older device', async () => {
     const { t } = await world();
     accept(t);
     for (const input of [
       { subscriptionId: A, mode: 'manual' as const, ownMailbox: true },
       { subscriptionId: A, mode: 'automatic' as const, account: { name: 'x' } },
+      { subscriptionId: A, mode: 'automatic' as const, mailbox: MAILBOX },
     ])
       await expect(startSubscriptionLogin(t.context, t.device.id, input)).rejects.toMatchObject({
         code: 'no_device_available',
@@ -322,7 +333,7 @@ describe('the parallel login', () => {
     expect(START_SPACING_MS).toBe((START_REQUESTS * 60_000) / START_REQUESTS_PER_MINUTE);
     expect([START_REQUESTS, START_REQUESTS_PER_MINUTE, START_SPACING_MS]).toEqual([5, 150, 2000]);
     // a start is the login alone: no record is read or written before it is complete, and the third entry is refused
-    // before anything is sent; with the first read of its row (`watchRequest`) and the three requests of its completion
+    // before anything is sent; with the first read of its row (`watchRequest`) and the three requests of its use
     // an entry is START_REQUESTS
     expect(asked).toEqual(['POST /v1/device-requests', 'POST /v1/device-requests']);
     expect(MAX_BATCH).toBe(200);
@@ -333,7 +344,7 @@ describe('the parallel login', () => {
     ]);
     const bodies = (await sent(t)).map((item) => item.body);
     const ids = started.map((item) => item.subscriptionId);
-    // the login names neither the mailbox nor the organizations: they are stored after it (`completeSubscription`)
+    // the login brings the mailbox and names no organization: the use is set once it is done (`setSubscriptionUse`)
     expect(bodies).toEqual([
       {
         mode: 'automatic',
@@ -343,10 +354,19 @@ describe('the parallel login', () => {
         note: 'for reviews',
         email: 'one@example.com',
         account: { name: 'Ada' },
+        mailbox: MAILBOX,
       },
       { mode: 'manual', subscription_id: ids[1], extended: true, name: 'Two' },
     ]);
     expect(hub.puts).toEqual([]);
+    // a new attempt of a row is the same login, with the same ID
+    expect(batchLogin(A, { name: 'Two', note: 'n', mailbox: MAILBOX, orgs: [t.org] })).toEqual({
+      subscriptionId: A,
+      mode: 'manual',
+      name: 'Two',
+      note: 'n',
+      mailbox: MAILBOX,
+    });
     // once the dialog is closed (`active` false) no further login starts
     let open = true;
     const entries = ['A', 'B'].map((name) => ({ name }));
@@ -454,6 +474,18 @@ describe('bodies', () => {
     expect(login({ mode: 'automatic', extended: true, account: { name: 'Ada', consents: ['marketing'] } })).toBe(true);
     expect(login({ mode: 'manual', extended: false })).toBe(false);
     expect(login({ mode: 'manual', account: { name: 'Ada' } })).toBe(false);
+    // the own mailbox: only automatic, only with its subscription and exactly the fields of its contract
+    const own = { mode: 'automatic', subscription_id: A, mailbox: MAILBOX };
+    expect(login(own)).toBe(true);
+    for (const bad of [
+      { ...own, mode: 'manual' },
+      { mode: 'automatic', mailbox: MAILBOX },
+      { ...own, mailbox: { ...MAILBOX, extra: 1 } },
+      { ...own, mailbox: { imap_host: MAILBOX.imap_host } },
+      { ...own, mailbox: 'x' },
+    ])
+      expect(login(bad)).toBe(false);
+    expect(login({ mailbox: MAILBOX }, true)).toBe(false);
     expect(isAccount({ name: 'Ada', birth_date: '1990-04-01', consents: ['terms', 'age', 'marketing'] })).toBe(true);
     for (const bad of [
       null,

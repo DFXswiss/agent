@@ -16,7 +16,9 @@
 //   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
 //   the primary login of the settings and the flows of "My subscriptions".
 // - `startSubscriptionLogin`: `claude.login` with `subscription_id` (a new UUIDv7 for `newSubscriptionId`), `name`,
-//   `note` and, automatic only, `email`; the rest of the flow is the relay of `login.ts` (`sendCode`, `loginProgress`).
+//   `note` and, automatic only, `email`, `account` and `mailbox`; the rest of the flow is the relay of `login.ts`
+//   (`sendCode`, `loginProgress`). A login that fails or is given up leaves nothing behind, and a new attempt names the
+//   same ID.
 // - `changeSubscription`: an own further subscription opened, changed and sealed again under the newest own `CK`
 //   (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use; one retry after a
 //   concurrent write. `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and
@@ -32,13 +34,14 @@
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
 //   sealed like the rest; only its address leaves this module). A device that announced `subscriptions.parallel`
 //   (`subscriptionDevices().parallel`) gets the new path: the login of a stored record is automatic with its own
-//   mailbox, one of a new subscription may carry the data of a new account (`account`), and each is posted with the
-//   subscription as its `slot`, so several logins run side by side (`addSubscriptions`: one login per entry, all at
-//   once, each with its own outcome). The mailbox and the organizations of a new one are stored after its login
-//   (`completeSubscription`). Every login root to such a device says `extended: true` (this client reads
-//   `verify`, `reason` and the new stages). `setSubscriptionMailbox` sets or removes the mailbox of an existing one. A
-//   login that needs the new path (own mailbox, registration) is refused for an older device
-//   (`no_device_available`); otherwise the single login of KOR-69 stays (no slot).
+//   mailbox, one of a new subscription may carry the data of a new account (`account`) and its own mailbox (`mailbox`,
+//   sealed to the device with the request: the device signs in with it and stores it with the login; it is never kept
+//   or logged here), and each is posted with the subscription as its `slot`, so several logins run side by side
+//   (`addSubscriptions`: one login per entry, all at once, each with its own outcome). The organizations a new one is
+//   for are set once its login is done, by `setSubscriptionUse`. Every login root to such a device says
+//   `extended: true` (this client reads `verify`, `reason` and the new stages). `setSubscriptionMailbox` sets or
+//   removes the mailbox of an existing one. A login that needs the new path (own mailbox, registration) is refused for
+//   an older device (`no_device_available`); otherwise the single login of KOR-69 stays (no slot).
 // - ADR-1892: an active admin manages the organization's subscriptions like its own. `openSubscription`,
 //   `changeSubscription` and `setSubscriptionMailbox` take the organization (`org`): opened and sealed with its key
 //   (`orgkeys.ts`), the user the author; `orgLoginDevices` names the devices that hold its key and
@@ -55,7 +58,7 @@ import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
+import { type Consent, EMAIL_RE, isLabel, MAILBOX_FIELDS } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
@@ -87,7 +90,6 @@ const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
-const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
 const IMAP_USER_RE = /^[ -~]{1,256}$/;
 const KINDS = ['setup_token', 'login_token', 'oauth_login'];
@@ -205,8 +207,8 @@ const isContractLabel =
 /** `mailbox` of the contract (`$defs/mailbox`): exactly its five fields, each of its form. */
 const isContractMailbox = (value: unknown): boolean =>
   isRecord(value) &&
-  Object.keys(value).length === MAILBOX_KEYS.length &&
-  MAILBOX_KEYS.every((key) => Object.hasOwn(value, key)) &&
+  Object.keys(value).length === MAILBOX_FIELDS.length &&
+  MAILBOX_FIELDS.every((key) => Object.hasOwn(value, key)) &&
   matches(HOST_RE)(value.imap_host) &&
   Number.isSafeInteger(value.imap_port) &&
   (value.imap_port as number) >= 1 &&
@@ -517,7 +519,10 @@ export interface LoginInput {
   readonly email?: string;
   /** KOR-73, a parallel device only: the data of a new account (automatic). */
   readonly account?: Account;
-  /** KOR-73: the subscription holds its own mailbox – automatic on a parallel device, the relay otherwise. */
+  /** KOR-73, a parallel device only: the own mailbox of a new subscription, which makes its login automatic; the
+   *  device stores it with the login. */
+  readonly mailbox?: Mailbox;
+  /** KOR-73: the stored record holds its own mailbox, so its login is automatic; a parallel device only. */
   readonly ownMailbox?: boolean;
 }
 
@@ -568,7 +573,7 @@ export async function orgLoginDevices(
 /** Seals and posts `claude.login` for a further subscription to `device` (module comment); with `org` the login of
  *  that organization's subscription by an active admin (ADR-1892: the request names the organization, its device holds
  *  the organization's key). No record is written here: a new `subscriptionId` is a new subscription, which the device
- *  stores with its label, its note and its account's own address once the login is complete. */
+ *  stores with its label, its note, its own mailbox and its account's own address once the login is complete. */
 export async function startSubscriptionLogin(
   context: RequestsContext,
   device: string,
@@ -577,10 +582,11 @@ export async function startSubscriptionLogin(
   org?: string,
 ): Promise<PreparedRequest> {
   if (org !== undefined && input.account !== undefined) refuse('invalid_argument');
+  if (input.mailbox !== undefined && !isMailbox(input.mailbox)) refuse('invalid_argument');
   // a subscription with its own mailbox and a registration need a device that reads them
-  const extended = input.ownMailbox === true || input.account !== undefined;
-  if (extended && !parallel) refuse('no_device_available');
-  const mode: LoginMode = input.ownMailbox === true ? 'automatic' : input.mode;
+  const own = input.ownMailbox === true || input.mailbox !== undefined;
+  if ((own || input.account !== undefined) && !parallel) refuse('no_device_available');
+  const mode: LoginMode = own ? 'automatic' : input.mode;
   const body: Record<string, unknown> = { mode, subscription_id: input.subscriptionId };
   if (parallel) body.extended = true;
   for (const field of ['name', 'note', 'email'] as const) {
@@ -588,6 +594,7 @@ export async function startSubscriptionLogin(
     if (value !== undefined && (field !== 'email' || mode === 'automatic')) body[field] = value;
   }
   if (mode === 'automatic' && input.account !== undefined) body.account = accountBody(input.account);
+  if (input.mailbox !== undefined) body.mailbox = { ...input.mailbox };
   const request = { device, kind: 'claude.login' as const, body, ...(org !== undefined && { org }) };
   const prepared = await prepareRequest(context, parallel ? { ...request, slot: input.subscriptionId } : request);
   await submitRequest(context, prepared);
@@ -602,16 +609,8 @@ function accountBody(account: Account): Record<string, unknown> {
   return body;
 }
 
-/** What only the browser adds to a new subscription, once its login stored it (`completeSubscription`): the login
- *  request carries neither. */
-export interface Completion {
-  readonly mailbox?: Mailbox;
-  /** The organizations it serves. */
-  readonly orgs?: readonly string[];
-}
-
 /** One entry of "add several subscriptions" (KOR-73). */
-export interface BatchEntry extends Completion {
+export interface BatchEntry {
   readonly name: string;
   readonly note?: string;
   /** Signed in through the user's own mailbox (`automatic`), else on the page the device opens (`manual`). */
@@ -619,6 +618,10 @@ export interface BatchEntry extends Completion {
   /** Automatic only: the address to sign in with; the record names the one the account itself has. */
   readonly email?: string;
   readonly account?: Account;
+  /** Its own mailbox, which makes the login automatic (`LoginInput.mailbox`). */
+  readonly mailbox?: Mailbox;
+  /** The organizations it serves, set once the login is done (`setSubscriptionUse`). */
+  readonly orgs?: readonly string[];
 }
 
 export type BatchStarted =
@@ -628,9 +631,10 @@ export type BatchStarted =
 /** The rows of one batch at most: the subscriptions a user may hold (`agent_hub.credentials.records`). */
 export const MAX_BATCH = 200;
 
-/** The requests of one entry of a batch: the login posted, the first read of its row (`watchRequest`) and, after the
- *  login, the record read (`GET /v1/subscriptions/{id}`), the own keys (`GET /v1/wraps`) and the record written
- *  (`completeSubscription`). */
+/** The requests of one entry of a batch at most: the login posted, the first read of its row (`watchRequest`) and,
+ *  once the login is done, those of its use (`setSubscriptionUse`): the record read (`GET /v1/subscriptions/{id}`), the
+ *  own keys (`GET /v1/wraps`) and the record written. Nothing is written before the login; an entry without
+ *  organizations writes nothing at all. */
 export const START_REQUESTS = 5;
 
 /** The starts of a batch per minute at most, in requests: a quarter of what the hub allows a browser session (600,
@@ -660,6 +664,17 @@ export interface BatchOptions {
   /** Asked before each start: false starts no further login (the dialog was closed). */
   readonly active?: () => boolean;
 }
+
+/** The login of a batch entry; a new attempt of its row sends the same one again, with the same ID. */
+export const batchLogin = (id: string, entry: BatchEntry): LoginInput => ({
+  subscriptionId: id,
+  mode: entry.automatic === true ? 'automatic' : 'manual',
+  name: entry.name,
+  ...(entry.note !== undefined && { note: entry.note }),
+  ...(entry.email !== undefined && { email: entry.email }),
+  ...(entry.account !== undefined && { account: entry.account }),
+  ...(entry.mailbox !== undefined && { mailbox: entry.mailbox }),
+});
 
 /** One start of a batch: refused for the rate (`rate_limited`), it waits the refusal's `Retry-After` and tries again,
  *  `START_ATTEMPTS` times in all. */
@@ -697,15 +712,7 @@ export async function addSubscriptions(
   for (const [index, entry] of entries.entries()) {
     if (index > 0) await wait(START_SPACING_MS);
     if (options.active?.() === false) break;
-    const input: LoginInput = {
-      subscriptionId: newSubscriptionId(),
-      mode: entry.automatic === true ? 'automatic' : 'manual',
-      name: entry.name,
-      ...(entry.note !== undefined && { note: entry.note }),
-      ...(entry.email !== undefined && { email: entry.email }),
-      ...(entry.account !== undefined && { account: entry.account }),
-    };
-    const started = await startOne(context, device, input, wait);
+    const started = await startOne(context, device, batchLogin(newSubscriptionId(), entry), wait);
     found.push(started);
     options.onStarted?.(started);
   }
@@ -790,26 +797,6 @@ export async function changeSubscription(
 ): Promise<void> {
   if (await changeOnce(context, id, edit, org)) return;
   if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
-}
-
-/** Whether a new subscription has something left to store after its login (`completeSubscription`). */
-export const completes = (completion: Completion): boolean =>
-  completion.mailbox !== undefined || (completion.orgs ?? []).length > 0;
-
-/** Stores the own mailbox and the organizations of a new subscription in the record its login wrote, in one change;
- *  the address stays the one its account has. */
-export async function completeSubscription(
-  context: RequestsContext,
-  id: string,
-  completion: Completion,
-): Promise<void> {
-  const { mailbox } = completion;
-  const orgs = [...new Set(completion.orgs ?? [])].sort();
-  await changeSubscription(context, id, (body) => {
-    if (mailbox !== undefined) body.mailbox = { ...mailbox };
-    if (orgs.length > 0) body.use = { pool: false, orgs };
-    if (!isSubscriptionRecord(body)) refuse('invalid_argument');
-  });
 }
 
 /** A change of a subscription's sealed body. */

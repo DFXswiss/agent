@@ -3,10 +3,11 @@
 // KOR-73 (ADR-100): with a device that runs logins side by side (`useParallel`) the form also takes the data of a new
 // account with the account holder's consents (automatic login), the subscription's own mailbox and the organizations
 // that may use it; otherwise it stays the single login of KOR-69. No record is written before the login is complete:
-// the device stores it with the account's own address (ADR-1892 section 6e), then the mailbox and the organizations are
-// stored in it (`CompleteSubscription.tsx`).
+// the device stores it with the account's own address and the mailbox the request brought (ADR-1892 section 6e), then
+// its use is set (`CompleteSubscription.tsx`). A login that fails or is closed leaves nothing behind; closed before it
+// ended, a login that still completes is a subscription without a use, which is only measured.
 import { type FormEvent, useState } from 'react';
-import { completes, type Completion, type LoginInput, newSubscriptionId } from '../../core/credentials/subscriptions';
+import { type LoginInput, newSubscriptionId } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
@@ -30,10 +31,10 @@ const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 const emailOk = (email: string) => email.trim() === '' || (EMAIL_RE.test(email.trim()) && email.trim().length <= 254);
 
-/** What the form starts: the login, and what is stored once it is complete (`completeSubscription`). */
+/** What the form starts: the login, and the organizations its use names once it is done (`setSubscriptionUse`). */
 export interface AddInput {
   readonly login: LoginInput;
-  readonly completion: Completion;
+  readonly orgs: readonly string[];
 }
 
 /** The input of the form (`null` while it is not valid). The address is what the automatic login signs in with: the
@@ -61,14 +62,19 @@ export function addInput(
     note,
     ...(automatic && { email }),
   };
-  if (!parallel) return { login, completion: {} };
+  if (!parallel) return { login, orgs: [] };
   const mailbox = mailboxOf(form.mailbox);
   // registration data count only for an automatic login
   const account = automatic ? accountOf(form.account) : undefined;
   if (mailbox === null || account === null) return null;
   return {
-    login: { ...login, ...(account !== undefined && { account }) },
-    completion: { orgs: form.orgs, ...(mailbox !== undefined && { mailbox }) },
+    // the own mailbox makes the login automatic, like the agent tool's
+    login: {
+      ...login,
+      ...(account !== undefined && { account }),
+      ...(mailbox !== undefined && { mode: 'automatic' as const, mailbox }),
+    },
+    orgs: form.orgs,
   };
 }
 
@@ -87,7 +93,8 @@ export function AddSubscription({
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [started, setStarted] = useState<AddInput | null>(null);
-  const [loggedIn, setLoggedIn] = useState(false);
+  // the login is done: the organizations its use still has to name
+  const [use, setUse] = useState<readonly string[] | null>(null);
   const [automatic, setAutomatic] = useState(false);
   const [email, setEmail] = useState('');
   const [mailbox, setMailbox] = useState<MailboxDraft>(EMPTY_MAILBOX);
@@ -100,24 +107,25 @@ export function AddSubscription({
     setStarted(input);
   };
   const added = () => onAdded([id]);
-  if (started !== null && loggedIn)
+  const loggedIn = (wanted: readonly string[]) => {
+    if (wanted.length === 0) return added();
+    setUse(wanted);
+    // the device holds the mailbox now: its password stays nowhere on the page
+    setStarted(null);
+    setMailbox(EMPTY_MAILBOX);
+  };
+  if (use !== null)
     return (
       <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="subadd.complete">
-        <CompleteSubscription id={id} completion={started.completion} onDone={added} />
-        {/* the subscription is there already: closing leaves only what could not be stored */}
+        <CompleteSubscription id={id} orgs={use} onDone={added} />
+        {/* the subscription is there already: closing leaves only the use that could not be set */}
         <button type="button" className={BUTTON} onClick={added} data-testid="subadd.complete.close">
           {t('subscription-login.close')}
         </button>
       </section>
     );
   if (started !== null)
-    return (
-      <SubscriptionLogin
-        input={started.login}
-        onDone={completes(started.completion) ? () => setLoggedIn(true) : added}
-        onClose={onClose}
-      />
-    );
+    return <SubscriptionLogin input={started.login} onDone={() => loggedIn(started.orgs)} onClose={onClose} />;
   return (
     <form className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" onSubmit={submit} data-testid="subadd">
       <label htmlFor="subadd-name">{t('subscription-login.name')}</label>

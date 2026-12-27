@@ -4,13 +4,14 @@
 // own sandbox and slot; no further one once the dialog is closed). The progress of each subscription is shown in its
 // row as soon as its login started (`LoginRequest`: stages, the check for humans, link and code, done or failed);
 // "again" restarts the login of that row alone. No record is written before its login is complete: the device stores it
-// with the account's own address, then the mailbox and the organizations are stored in it (`CompleteSubscription.tsx`).
+// with the account's own address and the mailbox of its row, then its use is set (`CompleteSubscription.tsx`). A login
+// that fails leaves nothing behind.
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import {
   type BatchEntry,
   type BatchStarted,
   addSubscriptions,
-  completes,
+  batchLogin,
   MAX_BATCH,
   type NoDeviceCause,
   noDeviceCause,
@@ -62,7 +63,8 @@ const emptyRow = (key: number): Row => ({
   account: EMPTY_ACCOUNT,
 });
 
-/** The batch entry of a row (`null` while it is not valid); only an automatic login signs in with the address. */
+/** The batch entry of a row (`null` while it is not valid); only an automatic login signs in with the address, and a
+ *  row with its own mailbox is always one (`startSubscriptionLogin`). */
 export function entryOf(row: Row, orgs: readonly string[]): BatchEntry | null {
   const { automatic } = row;
   const email = row.email.trim();
@@ -104,21 +106,14 @@ function Started({
     onDone(id);
   }, [onDone, id]);
   const loggedIn = useCallback(() => {
-    if (completes(entry)) setStage('complete');
+    if ((entry.orgs ?? []).length > 0) setStage('complete');
     else finished();
   }, [entry, finished]);
   const again = async () => {
     setError(null);
     setPrepared(null);
     try {
-      const input = {
-        subscriptionId: started.subscriptionId,
-        mode: entry.automatic === true ? ('automatic' as const) : ('manual' as const),
-        name: entry.name,
-        ...(entry.email !== undefined && { email: entry.email }),
-        ...(entry.account !== undefined && { account: entry.account }),
-      };
-      setPrepared(await startSubscriptionLogin(app.tasks, device, input, true));
+      setPrepared(await startSubscriptionLogin(app.tasks, device, batchLogin(id, entry), true));
     } catch (failure) {
       setError(failureCode(failure));
     }
@@ -141,9 +136,7 @@ function Started({
         </>
       )}
       {prepared !== null && <LoginRequest prepared={prepared} onDone={loggedIn} onRetry={() => void again()} />}
-      {stage === 'complete' && (
-        <CompleteSubscription id={started.subscriptionId} completion={entry} onDone={finished} />
-      )}
+      {stage === 'complete' && <CompleteSubscription id={id} orgs={entry.orgs ?? []} onDone={finished} />}
       {stage === 'done' && (
         <p role="status" data-testid="subbatch.done">
           {t('subscription-login.batch.done')}

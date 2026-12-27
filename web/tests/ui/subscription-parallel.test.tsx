@@ -1,6 +1,6 @@
 // The dialogs of subscriptions logged in side by side (KOR-73, ADR-100) in jsdom, with a device that announced
 // `subscriptions.parallel`: adding one with its own mailbox, a new account and organizations (nothing is written before
-// the login, which carries `extended`, the account and its slot; the mailbox and the organizations follow it), the
+// the login, which carries `extended`, the account, the mailbox and its slot; its use follows the login), the
 // check for humans (picture, click, relay, the reason of the fallback), adding several at once with progress per
 // subscription, and the own mailbox on the card (set, check, remove) – and that no mailbox password reaches the DOM.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -56,10 +56,12 @@ describe('adding one subscription on a parallel device', () => {
     fireEvent.click(await screen.findByTestId('submanage.add'));
     const fields = await screen.findByTestId('subadd.mailbox');
     // the group keeps its own name; who reads what is entered stands on the page, the rest behind the (i)
-    expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional, for later automatic logins)");
+    expect(fields).toHaveAccessibleName("This subscription's own mailbox (optional)");
     expect(screen.getByTestId('subadd.mailbox.access')).toHaveTextContent(/The device reads .* never shown again\.$/);
     expect(infoTexts('subadd.mailbox.info')).toEqual([
-      expect.stringMatching(/^The mailbox is stored once this login is complete; .* Without one you log in with link/),
+      expect.stringMatching(
+        /^With its own mailbox the platform logs the subscription in by itself.* Without one you log in with link/,
+      ),
     ]);
     type('subadd.name', 'Team 3');
     fillMailbox('subadd.mailbox');
@@ -92,6 +94,7 @@ describe('adding one subscription on a parallel device', () => {
       name: 'Team 3',
       email: 'alias@example.com',
       account: { name: 'Ada Example', birth_date: '1990-04-01', consents: ['terms'] },
+      mailbox: MAILBOX,
     });
     await d.respond(0, { step: 'progress', stage: 'registered' });
     expect(await screen.findByTestId('claude.progress')).toHaveAttribute('data-stage', 'registered');
@@ -150,12 +153,12 @@ describe('adding one subscription on a parallel device', () => {
 });
 
 describe('a new subscription and the address of its account (ADR-1892 section 6e)', () => {
-  it('asks for no address, writes nothing before the login and stores the mailbox and the use after it', async () => {
+  it('asks for no address, sends the mailbox with the login and sets the use once it is done', async () => {
     const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
-    // by link and code nobody types an address: the record names the one the account itself has
+    // nobody has to type an address: the record names the one the account itself has
     expect(screen.queryByTestId('subadd.email')).toBeNull();
     expect(screen.queryByTestId('subadd.account.on')).toBeNull();
     fillMailbox('subadd.mailbox');
@@ -163,13 +166,22 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
     fireEvent.click(screen.getByTestId('subadd.start'));
     await screen.findByTestId('claude.waiting');
     const id = await opensNew(d, 0);
-    expect(await d.opened(0)).toEqual({ mode: 'manual', subscription_id: id, extended: true, name: 'Team' });
+    expect(await d.opened(0)).toEqual({
+      mode: 'automatic',
+      subscription_id: id,
+      extended: true,
+      name: 'Team',
+      mailbox: MAILBOX,
+    });
     expect([hub.puts.length, hub.rows.size]).toEqual([0, 0]);
-    // the device stores the record with the account's own address, then ends the login; the first write is refused
-    await hub.add(id, body({ name: 'Team', email: 'account@example.com' }));
+    // the device stores the record with the account's own address and the mailbox, then ends the login; the first write
+    // of the use is refused: the login stays
+    await hub.add(id, body({ name: 'Team', email: 'account@example.com', mailbox: MAILBOX }));
     hub.failPut = [new HubError('unavailable', 503)];
     await d.respond(0, { step: 'done', email: 'account@example.com' }, true);
     expect(await screen.findByTestId('subcomplete.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('subcomplete.failed')).toHaveTextContent(/^The subscription is logged in, but its use/);
+    expect(hub.rows.has(id)).toBe(true);
     expect(screen.getByTestId('subadd.complete.close')).toBeVisible();
     fireEvent.click(screen.getByTestId('subcomplete.retry'));
     await waitFor(() => expect(screen.queryByTestId('subadd.complete')).toBeNull());
@@ -182,18 +194,26 @@ describe('a new subscription and the address of its account (ADR-1892 section 6e
     noPassword();
   });
 
-  it('leaves no record behind when the login fails or is closed', async () => {
-    const { hub, d } = await page();
+  it('sends no write of a record when the login fails, is tried again and is closed', async () => {
+    const { t, hub, d } = await page();
     fireEvent.click(await screen.findByTestId('submanage.add'));
     await screen.findByTestId('subadd.mailbox');
     type('subadd.name', 'Team');
+    fillMailbox('subadd.mailbox');
+    fireEvent.click(screen.getByTestId(`subadd.orgs.${t.org}`));
     fireEvent.click(screen.getByTestId('subadd.start'));
     await screen.findByTestId('claude.waiting');
     await d.respond(0, { step: 'failed', code: 'timeout' }, true);
-    await screen.findByTestId('claude.retry');
-    fireEvent.click(screen.getByTestId('sublogin.close'));
+    // the new attempt is the same login of the same subscription
+    fireEvent.click(await screen.findByTestId('claude.retry'));
+    await waitFor(() => expect(d.sent).toHaveLength(2));
+    expect(await d.opened(1)).toEqual(await d.opened(0));
+    fireEvent.click(await screen.findByTestId('sublogin.close'));
     expect(await screen.findByTestId('submanage.add')).toBeVisible();
     expect([hub.puts.length, hub.rows.size]).toEqual([0, 0]);
+    const writes = t.client.calls.filter((call) => call.method === 'PUT');
+    expect(writes.filter((call) => call.target.startsWith('/v1/subscriptions'))).toEqual([]);
+    noPassword();
   });
 
   it('takes an address only for the automatic login, which signs in with it', async () => {
@@ -291,7 +311,8 @@ describe('adding several subscriptions', () => {
     expect(await within(progress).findByTestId('claude.progress')).toHaveAttribute('data-stage', 'email_entered');
     expect(await within(progress).findByTestId('claude.authorize')).toBeVisible();
     const first = await opensNew(d, auto);
-    await hub.add(first, body({ name: 'One', email: 'account-1@example.com' }));
+    expect(bodies[auto]).toMatchObject({ mailbox: MAILBOX });
+    await hub.add(first, body({ name: 'One', email: 'account-1@example.com', mailbox: MAILBOX }));
     await d.respond(auto, { step: 'done', email: 'account-1@example.com' }, true);
     expect(await within(progress).findByTestId('subbatch.done')).toBeVisible();
     expect(await hub.opened(first)).toMatchObject({
@@ -381,7 +402,7 @@ describe('adding several subscriptions', () => {
     d.refuse(null);
     fireEvent.click(screen.getByTestId('subbatch.again'));
     await screen.findByTestId('claude.waiting');
-    expect(await d.opened(0)).toMatchObject({ mode: 'automatic', account: { name: 'Ada' } });
+    expect(await d.opened(0)).toMatchObject({ mode: 'automatic', account: { name: 'Ada' }, mailbox: MAILBOX });
   });
 
   it('reports no parallel device and a failed device lookup', async () => {

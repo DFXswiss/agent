@@ -1,8 +1,8 @@
 // Subscriptions logged in side by side (KOR-73, ADR-100) against the real hub and the device double, which announces
 // `subscriptions.parallel`: on the page "Manage subscriptions" (ADR-642) the owner adds two subscriptions at once – one with its own
 // mailbox and the data of a new account (automatic), one with link and code – for the organization; each is
-// logged in by its own request with its own slot, and nothing is written before its login is complete: the device
-// stores the record with the account's own address, then the page stores the mailbox and the organization in it. The
+// logged in by its own request with its own slot, and nothing is written before its login is complete: the request
+// brings the mailbox, the device stores the record with the account's own address, then the page sets its use. The
 // progress of each shows in its row; the automatic one meets a check for humans: the picture shows (relayed by the hub,
 // never stored - ADR-100 amendment of 2026-12-12), the owner's click reaches the device
 // as a follow-up, the check passes and the login ends; the other one is given up to the relay ("sign in myself"), names
@@ -21,7 +21,16 @@ interface LoginBody {
   readonly subscription_id: string;
   readonly extended?: boolean;
   readonly account?: { readonly name: string; readonly consents?: readonly string[] };
+  readonly mailbox?: unknown;
 }
+
+const mailboxOf = (address: string) => ({
+  imap_host: 'imap.example.com',
+  imap_port: 993,
+  imap_user: address,
+  imap_password: PASSWORD,
+  email: address,
+});
 
 test('two subscriptions log in side by side with progress, a check for humans and the relay', async ({
   page,
@@ -61,7 +70,10 @@ test('two subscriptions log in side by side with progress, a check for humans an
   const autoBody = auto.body as LoginBody;
   const manualBody = manual.body as LoginBody;
   expect(autoBody).toMatchObject({ extended: true, account: { name: 'Ada Example', consents: ['terms'] } });
+  // the mailbox reaches the device alone, sealed with its login
+  expect(autoBody.mailbox).toEqual(mailboxOf('seat-1@example.com'));
   expect(manualBody).toMatchObject({ mode: 'manual', extended: true });
+  expect(manualBody).not.toHaveProperty('mailbox');
   const autoRow = page.getByTestId(`subbatch.row.${autoBody.subscription_id}`);
   const manualRow = page.getByTestId(`subbatch.row.${manualBody.subscription_id}`);
   await expect(autoRow.getByTestId('claude.progress')).toHaveAttribute('data-stage', 'browser_started');
@@ -148,7 +160,7 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(2);
 });
 
-test('one subscription of a new account is logged in automatically, then keeps its mailbox and use', async ({
+test('one subscription of a new account is logged in automatically with its own mailbox, then gets its use', async ({
   page,
   baseURL,
 }) => {
@@ -183,6 +195,7 @@ test('one subscription of a new account is logged in automatically, then keeps i
     extended: true,
     email: 'seat-3@example.com',
     account: { name: 'Grace Example', birth_date: '1990-04-01', consents: ['terms', 'age'] },
+    mailbox: mailboxOf('seat-3@example.com'),
   });
   await expect(page.getByTestId('claude.progress')).toHaveAttribute('data-stage', 'registered');
   await answer(
@@ -196,7 +209,7 @@ test('one subscription of a new account is logged in automatically, then keeps i
     ],
     { request_id: started.request_id },
   );
-  // the mailbox and the organization are stored in the record of the login: the form closes when they are
+  // the use is set in the record of the login: the form closes once it is
   await expect(page.getByTestId('submanage.add')).toBeVisible();
   // its use names an organization: it counts in DFX Workspace and is listed once
   await page.getByTestId('shell.subnav.subscriptions').click();

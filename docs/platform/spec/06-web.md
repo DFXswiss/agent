@@ -4949,7 +4949,10 @@ No subscription of either agent program is stored without the e-mail address of 
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
 - The client writes no record before its login is complete, and never an address somebody typed: the device stores the record with the address the account itself has.
-  What the login request does not carry - the subscription's own mailbox and the organizations that may use it - is stored in that record right after the login, in one change (`completeSubscription`, `ui/subscriptions/CompleteSubscription.tsx`); a failure says why and offers to try again.
+  The own mailbox of a new subscription goes with the login request (`mailbox` of `claude.login`, exactly the fields of `contracts/credentials/mailbox.json`, only with the mode `automatic` and `subscription_id`), sealed to the device, which signs in with it and stores it with the login; the client never stores, logs or shows it.
+  The use for organizations is set once the login is done (`setSubscriptionUse`, `ui/subscriptions/CompleteSubscription.tsx`), with the address sealed for each of them; when that write fails the page says why and offers to try again, and the login stays.
+  A dialog closed before the login ended sets no use: a login that still completes is a subscription without a use, listed as only measured.
+  A login that fails or is given up leaves nothing behind, and a new attempt names the same record ID; this holds for both programs and for an organization's subscriptions.
   An address is entered for an automatic login only, to sign in with.
   The form of a pasted token takes only a token that names the address of its account and says so otherwise.
 - A login is offered only on a device that stores the address with it (it announced `subscriptions.addresses`; the hub names no login in `can` of any other one).
@@ -5023,8 +5026,8 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   mailbox (a checkbox), the address to sign in with and the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
   e-mails – each unticked and worded as given by the account holder, the person whose address it is).
   Nothing is written before the login: `claude.login` goes out with `extended: true`, the name, the note and the subscription as plaintext `slot`; an automatic one
-  may carry `account`. The device stores the record; the own mailbox and the organizations follow it ("The address of a
-  subscription" above), so the platform logs in through that mailbox from the next login on.
+  may carry `account`. A subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
+  The device stores the record with it; the use for the organizations follows ("The address of a subscription" above).
 - "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
   automatic login with address and new account, own mailbox) and one choice of organizations for all; "Log them all in" starts the logins one
   after another, `START_SPACING_MS` (2 s: five requests a start with the row's first read, 150 a minute, a quarter of

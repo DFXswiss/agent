@@ -25,7 +25,7 @@ describe('addInput', () => {
   it('builds the single login without a parallel device', () => {
     expect(addInput('id', FORM, false)).toEqual({
       login: { subscriptionId: 'id', mode: 'manual', name: 'Team', note: '' },
-      completion: {},
+      orgs: [],
     });
     expect(addInput('id', { ...FORM, automatic: true }, false)?.login).toMatchObject({ mode: 'automatic' });
     expect(addInput('id', { ...FORM, name: '' }, false)).toBeNull();
@@ -49,10 +49,19 @@ describe('addInput', () => {
     expect(addInput('id', { ...FORM, automatic: true, email: '  ' }, true)).not.toBeNull();
   });
 
-  it('keeps the own mailbox and the organizations for after the login', () => {
+  it('logs in automatically with the own mailbox and keeps the organizations for after the login', () => {
     const input = addInput('id', { ...FORM, mailbox: MAILBOX, orgs: ['org-1'] }, true);
-    expect(input?.completion).toMatchObject({ orgs: ['org-1'], mailbox: { email: 'a@example.com' } });
-    expect(input?.login).toEqual({ subscriptionId: 'id', mode: 'manual', name: 'Team', note: '' });
+    const mailbox = {
+      imap_host: 'imap.example.com',
+      imap_port: 993,
+      imap_user: 'a@example.com',
+      imap_password: 'pw',
+      email: 'a@example.com',
+    };
+    expect(input).toEqual({
+      login: { subscriptionId: 'id', mode: 'automatic', name: 'Team', note: '', mailbox },
+      orgs: ['org-1'],
+    });
   });
 
   it('logs in automatically with and without account data', () => {
