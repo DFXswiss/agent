@@ -18,11 +18,12 @@ measure only). The token is created on the device and never printed here.
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
   `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
   the block, cause `provider_refused`, blocker `manual`, unless its device stored a need) and a record from before
-  whose account nobody names (`login_needed`, cause `address_unknown`, its `title` the record ID; the login stores the
-  address, ADR-1892 section 6e); a refused token without a need (an older hub) is `login_needed` since the refusal;
-  `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
-  `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
-  own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
+  whose account nobody names (`login_needed`, cause `address_unknown`, blocker `manual`, its `title` the record ID; the
+  login stores the address, ADR-1892 section 6e); a refused token without a need (an older hub) is `login_needed`
+  since the refusal; `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`,
+  `login_token`), `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for
+  the primary record its own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last
+  reading
   (`week_percent`, `week_resets_at`, `window_percent`, `window_resets_at`, `measured_at`, `device_id`; one whose
   measurement failed: `measured_at` null and `failure` `{cause, at, text}` - the hub lists a subscription only with a
   reading or its failure, ADR-1892 section 6d) and, for a
@@ -63,13 +64,10 @@ measure only). The token is created on the device and never printed here.
   credential and needs no browser. A failure after the command wrote something says what it did, so the caller goes
   on with it instead of adding another subscription: after the login was sent the failure names `subscription_id`,
   `request_id` and as `resume` the command that follows it (`subscriptions check --request <id>`); a failed login of a
-  record that exists names `subscription_id` and `resume` `subscriptions login --id <id>`, which is also the step
-  after the record of a login side by side was written (below) but its login could not be sent, and after a failed
-  write of that record when a send may have taken effect with its answer lost (`hub.may_have_taken_effect`; `login
-  --id` answers `not_found` when nothing was written); a verified refusal of that write names nothing. A failure of
-  the login's own send after which it may exist all the same (its answer lost, `hub.may_have_taken_effect`) names its
-  `request_id` and `resume` `subscriptions check --request <id>`, with or without a record of its own. A failed login
-  of a record the device was to write left nothing behind.
+  record that exists names `subscription_id` and `resume` `subscriptions login --id <id>`. A failure of the login's own
+  send after which it may exist all the same (its answer lost, `hub.may_have_taken_effect`) names its `request_id` and
+  `resume` `subscriptions check --request <id>`. A failed login of a record the device was to write left nothing
+  behind.
 - `subscriptions add --for-org <org>` (its admins): the new subscription belongs to the organization (ADR-1892), with
   every option above; its first subscription also makes the organization's credential key (`orgsubs.ensure_key`).
   With `--program` it is one of the second agent program (ADR-1882, amendment of 2026-12-25; `--name` and `--note`
@@ -130,13 +128,13 @@ Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33),
 `subscriptions.parallel` (the purpose `subscription_parallel`; `no_device` as above); every `claude.login` to such a
 device names its subscription as the plaintext `slot`, so logins of different subscriptions do not replace each other:
 - `subscriptions add` with `--mailbox-host`, `--mailbox-user`, `--mailbox-email` and the password on stdin
-  (`--mailbox-password-stdin`, never on the command line), `--org` (use) or the registration (`--register-name`,
-  `--birth-date`, `--consent terms|age|marketing`, only what the user gave) first creates the record without a token
-  (`PUT /v1/subscriptions/{id}`, version 0: `email` the account's address - `--email`, else the own mailbox's, without
-  both `email_required` before anything is sent -, `kind` `oauth_login`, name, note, `mailbox`, `use` and its mirror,
-  with the sealed `address` and `addresses` of ADR-1892 section 6e, `agent_platform.subaddresses`), then sends
-  `claude.login {mode: "automatic", subscription_id, email?, account?}`; a mailbox or a registration means the automatic
-  login.
+  (`--mailbox-password-stdin`, never on the command line) or the registration (`--register-name`, `--birth-date`,
+  `--consent terms|age|marketing`, only what the user gave) sends `claude.login {mode: "automatic", subscription_id,
+  name, note?, email?, account?, mailbox?}`, sealed to the device; both mean the automatic login. No record exists
+  before its login completed (ADR-1892 section 6e): the device stores it with the login, the mailbox and the address
+  the login itself names, and a login that fails leaves nothing behind.
+- `--org` (use), with every device: the use is set once the login is done (`use` of the result), as `subscriptions use`
+  does. While the login still runs, or when that write failed (`use_failed`), `then` names the command that sets it.
 - `subscriptions add-many --file F` (`-` = stdin): a JSON list of at most `MAX_MANY` (200) entries with the same
   fields (`name`, `note`, `email`, `automatic`, `mailbox`, `orgs`, `account`), all checked before anything is sent;
   then every login starts and the tool follows them up to `--wait` seconds, its starts and rounds of reads paced to
@@ -191,7 +189,7 @@ from agent_platform.devicereq import (
 )
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import may_have_taken_effect, rate_pause, segment
+from agent_platform.hub import rate_pause, segment
 from agent_platform.orgs import find_org
 from agent_platform.reader import excluded
 from agent_platform.resign import Resigner, left
@@ -254,7 +252,9 @@ REQUESTS_PER_MINUTE = 300
 allows an agent or a browser session (`agent_hub.http.limits.SESSION_PER_MINUTE`, a bucket of 600 that refills 10 a
 second), so 200 logins started and followed leave room for the rest."""
 START_REQUESTS = 2
-"""The requests of one start at most: the record written first (`PUT /v1/subscriptions/{id}`) and the login."""
+"""The requests one start counts as: the login, and the room its later steps need (the use set once it is done)."""
+REQUEST_FIELDS = ("name", "note", "email", "account", "mailbox")
+"""The fields of an entry its `claude.login` carries, sealed to the device; the use (`orgs`) follows the login."""
 MAX_FILE = 1024 * 1024
 STEPS = frozenset({"authorize", "verify", "done", "failed"})
 Target = tuple[str, Keys, bool]
@@ -934,10 +934,9 @@ def _mailbox_body(value: object) -> dict[str, Any]:
 
 
 def entry_of(raw: object) -> dict[str, Any]:
-    """One subscription to add, checked (module docstring): `mode` and, when it needs the record written before the
-    login, `extended`. Such a record needs the account's address: `email`, else the one of its own mailbox
-    (`email_required` without both). Every other login names the address itself, and `email` is what it signs in
-    with."""
+    """One subscription to add, checked (module docstring): `mode` and, when only a device that runs logins side by side
+    takes it, `extended`. `email` is the address the login signs in with; the record carries the one the login
+    names."""
     if not isinstance(raw, dict) or not set(raw) <= ENTRY_FIELDS:
         raise PlatformError("invalid_argument", reason="entry")
     if not label(raw.get("name"), LIMITS["name"]) or not _optional_label(raw.get("note"), LIMITS["note"]):
@@ -963,12 +962,7 @@ def entry_of(raw: object) -> dict[str, Any]:
             raise PlatformError("invalid_argument", reason="email")
         entry["email"] = email
     entry["mode"] = "automatic" if automatic else "manual"
-    entry["extended"] = any(name in entry for name in ("mailbox", "orgs", "account"))
-    if entry["extended"] and "email" not in entry:
-        # the record is written before the login, never without the account's address (ADR-1892 section 6e)
-        if "mailbox" not in entry:
-            raise PlatformError("invalid_argument", reason="email_required")
-        entry["email"] = entry["mailbox"]["email"]
+    entry["extended"] = "mailbox" in entry or "account" in entry
     return entry
 
 
@@ -986,8 +980,8 @@ def _seal_put(
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
     use (the first program's only: a second-program record has none) and what the write brings of the account's address
-    (`named`: `address`, `addresses`; `agent_platform.subaddresses`); a new record of the organization names it
-    (`org_id`)."""
+    (`named`: `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module
+    docstring), so there is a stored version."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -1002,8 +996,6 @@ def _seal_put(
     put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
     if kind == KIND:
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    if org is not None and version == 0:
-        put["org_id"] = org
     return account.call("PUT", f"/v1/subscriptions/{segment(record_id)}", put)
 
 
@@ -1018,55 +1010,34 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
     return owner, account.org_cred_keys(owner)
 
 
-def _named(
-    account: Account, record_id: str, entry: dict[str, Any], keys: dict[int, bytes], org: str | None
-) -> dict[str, Any]:
-    """The account's address of a new record (`subaddresses.address_fields`), sealed for its owner and with it for the
-    organizations whose members see it: the owning organization, or for a record of the user's own those it is released
-    to and every other one the user is a member of (`entry["members"]`, read here unless the caller read it)."""
-    released = list(entry.get("orgs", []))
-    if org is not None:
-        required, further = [org], released
-    else:
-        members = entry["members"] if "members" in entry else subaddresses.own_orgs(account)
-        required, further = [item for item in released if item in members], [*released, *members]
-    epoch = max(keys)
-    record = subaddresses.SealedFor(record_id, account.user_id if org is None else org, epoch, keys[epoch])
-    return subaddresses.address_fields(account, record, entry["email"], required, further)
+def _used(account: Account, record_id: str, entry: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """The result of the login of a new subscription with the use of its entry (`orgs`): set once the login is done,
+    for only then the record exists; before that, or when the write fails, `then` names the command that sets it. A
+    failed login leaves nothing to use."""
+    orgs = entry.get("orgs")
+    if not orgs or result.get("step") in (None, "failed"):
+        return result
+    then = " ".join([f"agent-platform subscriptions use --id {record_id}", *(f"--org {org}" for org in orgs)])
+    if result["step"] != "done":
+        return {**result, "then": f"once the login is done: {then}"}
+    wanted = {"pool": False, "orgs": list(orgs)}
 
+    def edit(body: dict[str, Any]) -> None:
+        body["use"] = dict(wanted)
 
-def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | None = None) -> None:
-    """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login; with
-    `org` a record of that organization (`subscriptions add --for-org`). It names its account from the start
-    (`_named`). A failure of its `PUT` after which it may exist all the same (`hub.may_have_taken_effect`) names it
-    and the command that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
-    body: dict[str, Any] = {"email": entry["email"], "kind": "oauth_login", "name": entry["name"]}
-    for name in ("note", "mailbox"):
-        if name in entry:
-            body[name] = dict(entry[name]) if name == "mailbox" else entry[name]
-    if "orgs" in entry:
-        body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
     try:
-        keys = account.cred_keys() if org is None else account.org_cred_keys(org)
-        named = _named(account, record_id, entry, keys, org)
-        try:
-            _seal_put(account, record_id, 0, body, keys, org=org, named=named)
-        except PlatformError as error:
-            explain(error)
-            if may_have_taken_effect(error):
-                resume = f"agent-platform subscriptions login --id {record_id}"
-                error.fields.update(subscription_id=record_id, resume=resume)
-            raise
-    finally:
-        body.pop("mailbox", {}).clear()
-        body.clear()
+        change(account, record_id, edit)
+    except PlatformError as error:  # the subscription is logged in: its use alone is missing
+        return {**result, "use_failed": {"error": error.code, **error.fields}, "then": then}
+    return {**result, "use": wanted}
 
 
 def _start(
     account: Account, target: Target, record_id: str, entry: dict[str, Any], org: str | None = None
 ) -> dict[str, Any]:
-    """Write the record when the entry needs it, then send its `claude.login` (with its slot to a device that runs
-    logins side by side); `org`: the login of the organization's subscription (ADR-1892), which names it."""
+    """Send the `claude.login` of an entry (with its slot to a device that runs logins side by side), which stores the
+    record once the login completed; `org`: the login of the organization's subscription (ADR-1892), which names
+    it."""
     device, keys, side = target
     body: dict[str, Any] = {"mode": entry["mode"], "subscription_id": record_id}
     if org is not None:
@@ -1075,17 +1046,8 @@ def _start(
         body["extended"] = True
     if entry.get("vnc") is True:
         body["vnc"] = True
-    written = False  # the record exists (a failure of its own write names it in `_create` when it may)
+    body.update({name: entry[name] for name in REQUEST_FIELDS if name in entry})
     try:
-        if entry["extended"]:
-            _create(account, record_id, entry, org)
-            written = True
-            if "account" in entry:
-                body["account"] = entry["account"]
-        else:
-            body.update({name: entry[name] for name in ("name", "note") if name in entry})
-        if "email" in entry:
-            body["email"] = entry["email"]
         return submit(account, (device, keys), "claude.login", body, org=org, slot=record_id if side else None)
     except PlatformError as error:
         explain(error)
@@ -1094,25 +1056,18 @@ def _start(
             # the login may run: the failure names it and the command that follows it (`check` answers `not_found`
             # when it was not sent), never a second login or another record
             error.fields["resume"] = f"agent-platform subscriptions check --request {sent}"
-            if written:
-                error.fields["subscription_id"] = record_id
-        elif written:
-            # the record is written, its login is not sent: the failure names the record and the command that sends
-            # its login, so the caller goes on with it instead of adding another one
-            resume = f"agent-platform subscriptions login --id {record_id}"
-            error.fields.update(subscription_id=record_id, resume=resume)
         raise
 
 
-def _resumable(error: PlatformError, record_id: str, prepared: dict[str, Any], written: bool) -> PlatformError:
-    """A failure after the login was sent (`written`: the record exists already), naming the record, the request and
+def _resumable(error: PlatformError, record_id: str, prepared: dict[str, Any], known: bool) -> PlatformError:
+    """A failure after the login was sent (`known`: the record exists already), naming the record, the request and
     the command that goes on with it: a login still running is followed (`subscriptions check --request`), a failed
     one of an existing record starts again for that record (`subscriptions login --id`); a second `add` would start
     another login and another record. A failed login of a record the device was to write left nothing behind. Only a
     failure of the login's own request is the login's (`request_id`): a failed screen take-over (`vnc.open`, `--vnc`)
     leaves the login running, so it is followed and the failure names the login's request."""
     if error.code == "device_request_failed" and error.fields.get("request_id") == prepared["id"]:
-        if written:
+        if known:
             again = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=again)
         return error
@@ -1161,10 +1116,10 @@ def _run_login(
             show_in_browser(context.environ, found["url"], "authorize the Claude login at")
         result = _result(record_id, prepared, found)
     except PlatformError as error:
-        raise _resumable(error, record_id, prepared, known or entry["extended"]) from None
+        raise _resumable(error, record_id, prepared, known) from None
     if taken is not None:
         result["vnc"] = taken
-    return result
+    return _used(account, record_id, entry, result)
 
 
 def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
@@ -1367,14 +1322,12 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """Several subscriptions at once (ADR-100 section 2): every login starts before any is followed; the starts and
     the rounds of reads are paced to `REQUESTS_PER_MINUTE`, and a read the hub refuses for the rate (`rate_limited`)
-    waits its `retry_after` and is read again in the next round."""
+    waits its `retry_after` and is read again in the next round. The use of every subscription whose login is done is
+    set at the end (`_used`)."""
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
-    if any(entry["extended"] for entry in entries):
-        members = subaddresses.own_orgs(account)  # read once: the starts keep to `START_REQUESTS`
-        entries = [{**entry, "members": members} for entry in entries]
-    started:list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
+    started: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     results: dict[str, dict[str, Any]] = {}
     for index, entry in enumerate(entries):
         if index:
@@ -1410,7 +1363,12 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
         # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
         # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
-    return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
+    return {
+        "subscriptions": [
+            {"name": entry["name"], **_used(account, record_id, entry, results[record_id])}
+            for record_id, entry, _prepared in started
+        ]
+    }
 
 
 def _point(text: str) -> dict[str, float]:

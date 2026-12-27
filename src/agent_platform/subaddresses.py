@@ -372,7 +372,7 @@ def needs_login(entry: dict[str, Any], command: str | None) -> None:
     if entry.get("status") in ("logged_in", "renewing"):
         entry["status"] = "login_needed"
     if entry.get("need") is None:
-        entry["need"] = {"cause": UNKNOWN, "blocker": None}
+        entry["need"] = {"cause": UNKNOWN, "blocker": "manual"}
     if command is not None:
         entry.setdefault("next", command)
 

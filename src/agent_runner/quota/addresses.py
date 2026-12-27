@@ -20,8 +20,13 @@ record has its address when it is first listed:
   (`subaddress.token_address`). A record of the first program from before without one is asked for at the provider's
   profile endpoint with its own token (`account.read_address`). When that names none either, nothing is written and the
   record is logged by its ID (`address_unknown id=…`), at most once per version and `UNAVAILABLE_S`: its owner logs it
-  in again. While the hub marks such a record (`owner_due`), the readings report it with the need `address_unknown`
-  (`need.unnamed`, `need.with_address`).
+  in again. While the hub marks such a record (`owner_due`), the readings report it with the need `address_unknown`, or
+  `login_incomplete` once its login has ended for good (`need.unnamed`, `need.with_address`). An address the record
+  names is stored whatever became of its login;
+- **before the reading**: the versions this round judged are kept (`need.judged`), and a version it has not judged is
+  read only after the next round (`need.waits`). When the hub or the provider gives no answer about a new version of a
+  record nobody named before, that version stays unjudged and is asked about with the next round; every other record is
+  read.
 
 The address, the token and the keys are never logged; a failure of one owner or record never stops the others or the
 readings.
@@ -64,6 +69,8 @@ class AddressWriter:
     owners: dict[str, OwnerView] = field(default_factory=dict)
     absent: dict[str, tuple[int, float]] = field(default_factory=dict)
     """Record ID -> (the version whose provider named no address, when it is asked again)."""
+    unread: dict[str, int] = field(default_factory=dict)
+    """Record ID -> the version whose provider gave no answer."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -74,6 +81,7 @@ class AddressWriter:
         for owner in [name for name in self.owners if name not in named]:
             del self.owners[owner]
             need.unnamed(self.context).pop(owner, None)
+            need.judged(self.context).pop(owner, None)
         for owner in named:
             try:
                 await self._owner(owner, now)
@@ -100,19 +108,34 @@ class AddressWriter:
         held = await self._held(owner)
         versions = {record_id: item.version for record_id, item in held.items()}
         view = self.owners.setdefault(owner, OwnerView())
-        if not versions or (view.versions == versions and now < view.next_at):
+        if versions and view.versions == versions and now < view.next_at:
             return
+        before, judged = need.unnamed(self.context).get(owner, {}), need.judged(self.context)
+        # until this round has its answer: a new version of a record nobody named waits, every other one is read
+        judged[owner] = {name: version for name, version in versions.items() if before.get(name, version) == version}
         sync = runtime(self.context)
-        if sync is None:
+        if not versions or sync is None:
             return
         view.versions, view.next_at = versions, now + POLL_S
         try:
             answer = await sync.client.request("GET", f"{TARGET}?owner_id={owner}")
-        except (HubRefusal, HubTransportError):
+            listed = wire.array(answer.get("addresses"), "addresses")
+        except (HubRefusal, HubTransportError, wire.ResponseInvalid):
             view.versions = {}  # asked again with the next round
             raise
+        unnamed = await self._listed(sync, listed, held, now)
+        kept = {name: before[name] for name in before if self.unread.get(name) == versions.get(name, 0)}
+        need.unnamed(self.context)[owner] = {**kept, **unnamed}
+        judged[owner] = {name: version for name, version in versions.items() if kept.get(name, version) == version}
+        if len(judged[owner]) < len(versions):
+            view.versions = {}  # a version that still waits for its reading is asked about with the next round
+
+    async def _listed(self, sync: Any, listed: list[Any], held: dict[str, Subscription], now: float) -> dict[str, int]:
+        """Write what the hub's list names due; the marked records nobody names, with their versions."""
+        for record_id in held:
+            self.unread.pop(record_id, None)  # only an answer missing in this round counts
         unnamed: dict[str, int] = {}
-        for entry in wire.array(answer.get("addresses"), "addresses"):
+        for entry in listed:
             data = wire.obj(entry, "addresses")
             record_id = wire.uuid_text(data.get("id"), "addresses")
             due = [wire.uuid_text(org, "addresses") for org in wire.array(data.get("due"), "addresses")]
@@ -123,11 +146,11 @@ class AddressWriter:
             try:
                 await self._write(sync, item, due, now, own=own)
             except (HubRefusal, HubTransportError, cache.CredentialUnavailable) as exc:
-                view.versions = {}
+                self.owners[item.owner].versions = {}  # asked again with the next round
                 self.line(f"address_failed id={record_id} error={type(exc).__name__}")
             if own and self.absent.get(item.id, (0, 0.0))[0] == item.version:
                 unnamed[item.id] = item.version
-        need.unnamed(self.context)[owner] = unnamed
+        return unnamed
 
     async def _address(self, item: Subscription, now: float) -> str | None:
         """The record's address; None while the provider gives no answer, and for a record that names none (logged once
@@ -143,6 +166,8 @@ class AddressWriter:
         known, found = True, None
         if item.kind != PROGRAM_KIND and isinstance(token, str) and token:
             known, found = await read_address(self.client, self.usage_url, token)
+        if not known:
+            self.unread[item.id] = item.version
         if found is not None:
             self.absent.pop(item.id, None)
         elif known:

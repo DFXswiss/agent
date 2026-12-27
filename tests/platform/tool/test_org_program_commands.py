@@ -16,7 +16,6 @@ from agent_platform import cli, credentials, creds, devicereq, orgsubs, subscrip
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
-from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.request import open_request
@@ -626,28 +625,21 @@ def test_a_new_first_program_subscription_belongs_to_the_organization(
     assert started == [("Team", routes.account.org), ("Mine", None)]
 
 
-def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its_login_sent(
+def test_the_login_of_a_new_first_program_subscription_names_the_organization_and_writes_no_record(
     routes: Routes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The way of `add --for-org` with a mailbox of its own to the hub: the record is stored for the organization, opens
-    with the organization's key and not with the admin's own one, and its login is sealed to the device and names the
-    organization. Replaced are only the choice of the device and the wait for its answer."""
+    """The way of `add --for-org` with a mailbox of its own to the hub: only the login goes out, sealed to the device.
+    It names the organization and brings the mailbox and the words of the record, which the device stores once the login
+    completed (ADR-1892 section 6e). Replaced are only the choice of the device and the wait for its answer."""
     found, inner = routes.account, routes.call
     device, device_id = v.identity("device"), v.pid("device")
-    writes: list[Json] = []
     logins: list[Json] = []
 
     def call(method: str, path: str, body: Any = None) -> Json:
         if (method, path) == ("POST", "/v1/device-requests"):
             logins.append(body)
             return {"request_id": body["envelope"]["header"]["id"], "state": "queued"}
-        if method == "PUT" and path.startswith("/v1/subscriptions/"):  # a new record, as the hub's `_write_owner`
-            rid = path.rsplit("/", 1)[1]
-            header, owner = body["record"]["header"], body.get("org_id", found.user_id)
-            assert (header["id"], header["owner"], body["expected_version"]) == (rid, owner, 0)
-            writes.append(body)
-            found.hub.records[rid], found.hub.owners[rid] = body["record"], owner
-            return {"version": 1}
+        assert not (method == "PUT" and path.startswith("/v1/subscriptions/")), "a record before its login"
         return inner(method, path, body)
 
     def serving(_account: Any, org: str, _device: Any, purpose: str) -> tuple[str, tuple[bytes, bytes], list[str]]:
@@ -668,30 +660,25 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
     args = cli.build_parser().parse_args([*argv, *box, "--mailbox-password-stdin"])
     rid = subscriptions.add(found, args, context)["subscription_id"]  # type: ignore[arg-type]
 
-    [write] = writes
-    assert write["org_id"] == found.org
-    assert write["use"] == {"pool": False, "orgs": []}
-    # the record names its account from the start (ADR-1892 section 6e), here the address of its mailbox
-    assert (write["address"]["epoch"], [item["org_id"] for item in write["addresses"]]) == (1, [found.org])
-    assert found.hub.owners == {rid: found.org}
-    record = found.hub.records[rid]
-    assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)
-    kept = json.loads(open_credential(found.ok[1], record, found.signer.sig_public()))
-    assert (kept["name"], kept["note"], kept["email"], "token" in kept) == ("Team", "reviews", email, False)
-    assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == (email, "mail-password")
-    with pytest.raises(CryptoError) as closed:
-        open_credential(found.ck[1], record, found.signer.sig_public())
-    assert closed.value.code == "decrypt_failed"
+    assert found.hub.records == {}
     login, body = sent()
     assert (login["org_id"], login["slot"]) == (found.org, rid)
-    named = {"subscription_id": rid, "owner": found.org, "email": email}
+    assert "mail-password" not in json.dumps(login)
+    mailbox = {
+        "imap_host": "imap.example.com",
+        "imap_port": 993,
+        "imap_user": "team",
+        "imap_password": "mail-password",
+        "email": email,
+    }
+    named = {"subscription_id": rid, "owner": found.org, "name": "Team", "note": "reviews", "mailbox": mailbox}
     assert body == {"mode": "automatic", "extended": True, **named}
 
-    # without options of its own the device writes the record: only the login goes out, with the words of the record
     plain = subscriptions.add(found, cli.build_parser().parse_args(argv), context)  # type: ignore[arg-type]
     login, body = sent()
     assert (login["org_id"], body["owner"], body["subscription_id"]) == (found.org, found.org, plain["subscription_id"])
-    assert (body["name"], body["note"], len(writes)) == ("Team", "reviews", 1)
+    assert (body["name"], body["note"], "mailbox" in body) == ("Team", "reviews", False)
+    assert found.hub.records == {}
 
 
 @pytest.mark.parametrize(

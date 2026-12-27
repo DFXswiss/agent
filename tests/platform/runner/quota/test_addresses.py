@@ -31,6 +31,7 @@ from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, 
 NOW = 1_795_000_000.0
 DESIRED = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 10, "outcomes": True}}
 KEY = v.scope_key("org", ORG_A, 1)
+WORKS = need.facts({"token": "t", "kind": "setup_token"})
 
 
 class AddressHub:
@@ -112,7 +113,12 @@ class AddressHub:
 Body = Callable[[Env, SubscriptionHub, AddressHub, addresses.AddressWriter, list[httpx.Request]], Awaitable[None]]
 
 
-def run(dsn: str, body: Body, profile: httpx.Response | Exception | None = None) -> None:
+Profile = httpx.Response | Exception
+
+
+def run(dsn: str, body: Body, profile: Profile | list[Profile] | None = None) -> None:
+    """`profile`: the provider's answer to every read of the profile, or a list with one answer each."""
+
     async def main() -> None:
         async with kit_env(dsn) as env:
             await env.add_ck()
@@ -124,9 +130,10 @@ def run(dsn: str, body: Body, profile: httpx.Response | Exception | None = None)
 
             def provider(request: httpx.Request) -> httpx.Response:
                 seen.append(request)
-                if isinstance(profile, Exception):
-                    raise profile
-                return profile or httpx.Response(500)
+                answer = profile.pop(0) if isinstance(profile, list) else profile
+                if isinstance(answer, Exception):
+                    raise answer
+                return httpx.Response(500) if answer is None else answer
 
             writer = addresses.AddressWriter(
                 env.context,
@@ -247,15 +254,15 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
         takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
 
         def wanted(record_id: str, version: int = 1, state: dict[str, Any] = takes) -> need.Need | None:
-            return need.with_address(env.context, state, (ALICE, record_id, version), None)
+            return need.with_address(env.context, state, (ALICE, record_id, version), None, found=WORKS, now=NOW)
 
         assert wanted(record) is None
         for at in (NOW, NOW + POLL_S):  # asked at the provider once, needed in every round
             await writer.tick(takes, [ALICE], at)
-            assert wanted(record) == need.Need("address_unknown", None)
+            assert wanted(record) == need.Need("address_unknown", "manual")
         assert (wanted(unmarked), wanted(record, 2), wanted(record, state=DESIRED)) == (None, None, None)
-        token = need.Need("token_expired", "manual")
-        assert need.with_address(env.context, takes, (ALICE, record, 1), token) == token
+        token = need.Need("token_refused", "manual")
+        assert need.with_address(env.context, takes, (ALICE, record, 1), token, found=WORKS, now=NOW) == token
         routes.owner_due.clear()  # a client stored it
         await writer.tick(takes, [ALICE], NOW + 2 * POLL_S)
         assert wanted(record) is None
@@ -263,9 +270,70 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
         await writer.tick(takes, [ALICE], NOW + 3 * POLL_S)
         assert wanted(record) is not None
         await writer.tick(takes, [], NOW + 3 * POLL_S + 1)  # no longer the measuring device
-        assert need.unnamed(env.context) == {}
+        assert (need.unnamed(env.context), need.judged(env.context)) == ({}, {})
 
     run(store_dsn, body, httpx.Response(403))
+
+
+@pytest.mark.parametrize("silent", [httpx.Response(500), httpx.Response(429), httpx.ConnectError("no route"), None])
+def test_a_new_version_of_a_record_nobody_named_waits_until_the_round_has_an_answer(
+    store_dsn: str, silent: httpx.Response | Exception | None
+) -> None:
+    """`need.waits`: neither the provider (`silent`) nor the hub (None: its list fails) without an answer lets the new
+    version send a reading without its need, or keeps another record from being read."""
+    answers: list[Profile] = [httpx.Response(403), httpx.Response(403)]
+    if silent is not None:
+        answers.insert(1, silent)
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        record = hub.add(subscription_body(email=None), owner=ALICE)
+        routes.owner_due.add(record)
+        await synced(env)
+        takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
+
+        def waits(record_id: str, version: int) -> bool:
+            return need.waits(env.context, takes, (ALICE, record_id, version))
+
+        await writer.tick(takes, [ALICE], NOW)
+        assert (waits(record, 1), need.unnamed(env.context)) == (False, {ALICE: {record: 1}})
+        hub.add(subscription_body(email=None), owner=ALICE, version=2, record_id=record)
+        other = hub.add(subscription_body(), owner=ALICE)
+        await synced(env)
+        assert (waits(record, 2), waits(other, 1)) == (True, True)  # new here: read after this round
+        listing = routes.listing
+        if silent is None:
+            routes.listing = lambda _owner: (503, {"error": "unavailable"})  # type: ignore[method-assign]
+        await writer.tick(takes, [ALICE], NOW + 30)
+        assert (waits(record, 2), waits(other, 1)) == (True, False)
+        assert need.unnamed(env.context) == {ALICE: {record: 1}}
+        routes.listing = listing  # type: ignore[method-assign]
+        await writer.tick(takes, [ALICE], NOW + 60)  # asked again with the next round, not after `POLL_S`
+        assert (waits(record, 2), need.unnamed(env.context)) == (False, {ALICE: {record: 2}})
+        assert (len(seen), answers) == (2 if silent is None else 3, [])
+
+    run(store_dsn, body, answers)
+
+
+@pytest.mark.parametrize(
+    "ended",
+    [
+        {"kind": "oauth_login", "relogin": "renewal_refused"},
+        {"kind": "login_token", "token": "over", "expires_at": "2026-11-17T00:00:00.000Z"},
+        {"kind": "oauth_login"},
+    ],
+)
+def test_the_address_a_record_names_is_stored_although_its_login_has_ended(
+    store_dsn: str, ended: dict[str, Any]
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
+        record = hub.add({"email": "team@example.com", **ended}, owner=ALICE)
+        routes.owner_due.add(record)
+        await synced(env)
+        await writer.tick(DESIRED, [ALICE], NOW)
+        assert (routes.own(), routes.named()) == ([(record, "team@example.com")], [(record, "team@example.com")])
+        assert (need.unnamed(env.context), seen) == ({ALICE: {}}, [])
+
+    run(store_dsn, body)
 
 
 def test_a_record_of_the_second_program_nobody_names_is_reported(store_dsn: str) -> None:

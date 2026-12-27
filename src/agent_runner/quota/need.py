@@ -16,9 +16,17 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `renewal_failed`: the renewal with the refresh token failed - the provider refused it (`relogin:
     "renewal_refused"`, the record holds no token any more) or the endpoint still refuses the renewed login;
   - `address_unknown` (ADR-1892 section 6e): a record from before without its account's address, which neither the
-    record nor the provider names (`quota.addresses`) - its owner logs it in once. It has no blocker, counts only
-    while the token needs nothing (`with_address`), goes only to a hub that takes it (`takes_address`), and never
-    starts a login of the platform or an alert of the monitoring: the record may well be measurable.
+    record nor the provider names (`quota.addresses`) - its owner logs it in once (`manual`). It counts only while the
+    token needs nothing (`with_address`), goes only to a hub that takes it (`takes_address`), and never starts a login
+    of the platform or an alert of the monitoring: the record may well be measurable;
+  - `login_incomplete` (ADR-1892 section 6e, `with_address`; `manual`): the record is no subscription - its login never
+    completed (`unfinished`), or it has ended for good (`ended`) and nobody names its account (as `address_unknown`).
+    **The hub removes such a record** while the version the need names, the one this device opened, is still the stored
+    one, so it is reported on proof alone and before every other cause; it goes only to a hub that takes it, like
+    `address_unknown`. No proof is: a provider or a hub without an answer, a refusal of the access token (the provider
+    refuses the profile and the usage also to setup tokens that work), a login the platform is at work on (no blocker,
+    or a renewal the hub has not confirmed), a record that does not open, and one the address round has not judged yet
+    (`waits`).
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
   - `mailbox_missing`: the record holds no mailbox (and the owner has no single one), so the platform cannot sign in
     by itself;
@@ -29,8 +37,10 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `manual`: the subscription's way of logging in needs its owner (the primary record, logged in through the
     endpoints from before or the agent tool).
 
-A record without token and without `relogin` was logged out by its owner (or never logged in): it needs nothing, the
-owner decides. A full login with a refresh token is renewed before its end (`renewal`), so only its failure is a cause.
+A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
+one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which
+a record written before its login does not. A full login with a refresh token is renewed before its end (`renewal`), so
+only its failure is a cause.
 """
 
 from __future__ import annotations
@@ -49,7 +59,25 @@ EXPIRING_S = 6 * 3600.0
 """How long before the end of a token without refresh token the platform logs a subscription with a mailbox in again
 by itself, and asks the person for one without."""
 ADDRESS_UNKNOWN = "address_unknown"
-CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed", ADDRESS_UNKNOWN)
+LOGIN_INCOMPLETE = "login_incomplete"
+CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed", ADDRESS_UNKNOWN, LOGIN_INCOMPLETE)
+LOGIN_S = 1800.0
+"""How old a record without a login must be to count as one whose login never completed: twice the 15 minutes a login
+request lives, so a client that wrote the record before its login never loses it while that login runs."""
+LEFT = frozenset(
+    {
+        "token",
+        "refresh_token",
+        "relogin",
+        "expires_at",
+        "scopes",
+        "subscription_type",
+        "rate_limit_tier",
+        "account_id",
+    }
+)
+"""The body fields only a completed login writes; a logout leaves some of them or says why there is none (`relogin`)."""
+FULL_LOGIN = "oauth_login"
 BLOCKERS = ("mailbox_missing", "human_check", "login_failed", "manual")
 
 
@@ -61,7 +89,8 @@ def api(desired: Mapping[str, Any] | None) -> bool:
 
 
 def takes_address(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes the cause `address_unknown` (`subscriptions.addresses` of its device state)."""
+    """The hub takes the causes `address_unknown` and `login_incomplete` (`subscriptions.addresses` of its device
+    state)."""
     found = None if desired is None else desired.get("subscriptions")
     return api(desired) and isinstance(found, Mapping) and found.get("addresses") is True
 
@@ -79,15 +108,24 @@ class Facts:
     """The provider refused the refresh token (`relogin: "renewal_refused"`)."""
     mailbox: bool
     """The record holds a well-formed mailbox of its own."""
+    empty_since: float | None = None
+    """When this version was written, for a record that holds no login and nothing a login left (`LEFT`); None for every
+    other record, and for one whose time is not known."""
 
 
-def facts(body: Mapping[str, Any]) -> Facts:
-    """The facts of an opened body."""
-    token = body.get("token")
+def _time(value: object) -> float | None:
     try:
-        expires = datetime.fromisoformat(str(body["expires_at"])).timestamp() if "expires_at" in body else None
+        return datetime.fromisoformat(str(value)).timestamp()
     except ValueError:
-        expires = None
+        return None
+
+
+def facts(body: Mapping[str, Any], record: Mapping[str, Any] | None = None) -> Facts:
+    """The facts of an opened body; `record`: the sealed record it was opened from, whose header names its time."""
+    token = body.get("token")
+    expires = _time(body["expires_at"]) if "expires_at" in body else None
+    header = None if record is None else record.get("header")
+    empty = body.get("kind", FULL_LOGIN) == FULL_LOGIN and not any(name in body for name in LEFT)
     box = body.get("mailbox")
     return Facts(
         token=isinstance(token, str) and bool(token),
@@ -95,6 +133,7 @@ def facts(body: Mapping[str, Any]) -> Facts:
         renewable=renewal.renewable(body),
         relogin=body.get("relogin") == renewal.RELOGIN,
         mailbox=isinstance(box, dict) and mailbox_fields(box) is not None,
+        empty_since=_time(header.get("ts")) if empty and isinstance(header, Mapping) else None,
     )
 
 
@@ -104,10 +143,13 @@ class Need:
 
     cause: str
     blocker: str | None
+    version: int | None = None
+    """The version of the record this device opened, with `login_incomplete` alone."""
 
     def body(self) -> dict[str, Any]:
         """`quota.need`."""
-        return {"cause": self.cause, "blocker": self.blocker}
+        named = {} if self.version is None else {"version": self.version}
+        return {"cause": self.cause, "blocker": self.blocker, **named}
 
 
 def cause(found: Facts, now: float, *, refused: bool) -> str | None:
@@ -140,28 +182,74 @@ def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:
     return None if reason is None else Need(reason, "manual")
 
 
-UNNAMED = "subscription_unnamed"
+def unfinished(found: Facts, now: float) -> bool:
+    """The login of the record never completed (`Facts.empty_since`), and no login that could fill it still runs."""
+    return found.empty_since is not None and now >= found.empty_since + LOGIN_S
 
 
-def unnamed(context: Any) -> dict[str, dict[str, int]]:
-    """Owner -> record ID -> version of every record the hub holds no address of and nobody names one for; kept by the
-    address round (`quota.addresses`)."""
-    found = getattr(context, UNNAMED, None)
+def ended(found: Facts, now: float) -> bool:
+    """The record's login has ended for good: the provider refused its renewal, or its access token ended and nothing
+    renews it. A renewable login has not ended before its renewal was refused (`renewal`), and a refused access token
+    alone proves nothing (module docstring)."""
+    if not found.token:
+        return found.relogin
+    return not found.renewable and found.expires is not None and now >= found.expires
+
+
+UNNAMED, JUDGED = "subscription_unnamed", "subscription_judged"
+Versions = dict[str, dict[str, int]]
+"""Owner -> record ID -> version."""
+
+
+def _versions(context: Any, name: str) -> Versions:
+    found = getattr(context, name, None)
     if not isinstance(found, dict):
         found = {}
-        setattr(context, UNNAMED, found)
+        setattr(context, name, found)
     return found
 
 
-def with_address(
-    context: Any, desired: Mapping[str, Any] | None, record: tuple[str, str, int], wanted: Need | None
-) -> Need | None:
-    """`wanted`, what the token of `record` (owner, ID, version) needs, else `address_unknown` for a record nobody names
-    the address of, towards a hub that takes it (module docstring)."""
+def unnamed(context: Any) -> Versions:
+    """Every record the hub holds no address of and nobody names one for; kept by the address round
+    (`quota.addresses`)."""
+    return _versions(context, UNNAMED)
+
+
+def judged(context: Any) -> Versions:
+    """Every record version the address round has judged, for each owner it ran for (`quota.addresses`)."""
+    return _versions(context, JUDGED)
+
+
+def waits(context: Any, desired: Mapping[str, Any] | None, record: tuple[str, str, int]) -> bool:
+    """The address round has not judged this version of `record` (owner, ID, version) yet, so its reading waits for the
+    round: sent now it would withdraw a need the version may still have."""
     owner, record_id, version = record
-    if wanted is not None or not takes_address(desired):
+    known = judged(context).get(owner)
+    return takes_address(desired) and known is not None and known.get(record_id) != version
+
+
+def with_address(
+    context: Any,
+    desired: Mapping[str, Any] | None,
+    record: tuple[str, str, int],
+    wanted: Need | None,
+    *,
+    found: Facts,
+    now: float,
+    alive: bool = False,
+) -> Need | None:
+    """The need of `record` (owner, ID, version) with the facts `found`, given what its token needs (`wanted`), towards
+    a hub that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`. `alive`: the
+    login has not ended whatever the record says - the provider just answered its token, or this device holds a renewal
+    of it the hub has not confirmed."""
+    if not takes_address(desired):
         return wanted
-    return Need(ADDRESS_UNKNOWN, None) if unnamed(context).get(owner, {}).get(record_id) == version else None
+    owner, record_id, version = record
+    nameless = unnamed(context).get(owner, {}).get(record_id) == version
+    at_work = wanted is not None and wanted.blocker is None
+    if unfinished(found, now) or (nameless and ended(found, now) and not (alive or at_work)):
+        return Need(LOGIN_INCOMPLETE, "manual", version)
+    return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
 
 
 @dataclass

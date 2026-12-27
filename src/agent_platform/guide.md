@@ -2590,7 +2590,7 @@ agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per ho
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
-agent-platform subscriptions add --name "Ada" --automatic --email ada@example.com --org <org_id>   # side by side: its own slot, used by that org
+agent-platform subscriptions add --name "Ada" --automatic --email ada@example.com --org <org_id>   # used by that org once its login is done (`then` when it still runs)
 printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbox-host imap.example.com --mailbox-user ada@example.com --mailbox-email ada@example.com --mailbox-password-stdin   # its own mailbox
 agent-platform subscriptions add --name "Ben" --automatic --email ben@example.com --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
 agent-platform subscriptions add-many --file subscriptions.json --wait 120   # several at once, each in its own sandbox; one result each
@@ -2746,11 +2746,17 @@ after the login, and it appears in the lists with that reading, seconds after `a
 A measurement that failed shows `failure` with its `cause`, the time `at` and a `text`, instead of the figures or beside those of an older reading.
 No subscription is stored without the e-mail address of its account: whatever creates, uploads, moves or releases one
 stores the address with it, sealed for its owner and for the members who see it.
-Where the login does not name it before the record is written - `add` with `--org` or `--register-name`, an `add-many`
-entry with `orgs` or `account` - name it with `--email` (`email` in the file) unless the own mailbox does; else the
-command is refused before anything is sent (`email_required`).
+A subscription exists only once its login completed: `add` and `add-many` send the login, and the device stores the
+record with the address the login itself names; a login that fails leaves nothing behind.
+The use of `--org` (`orgs` in the file) is set right after the login: `use` in the answer says so, and while the login
+still runs, or when that step failed (`use_failed`), `then` names the command that sets it - run it once the login is
+done.
+Where no login names the account, a pasted or setup token, name it with `--email`; else the command is refused before
+anything is sent (`email_required`).
 A subscription from before whose account nobody names shows its ID as `title` and is `login_needed` (cause
 `address_unknown`): the login stores the address.
+One whose login never completed, or ended for good without an address, is removed by the platform (cause
+`login_incomplete`): add it again.
 `address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
 of an organization is not here yet, so its members could not read the address.
 `subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses

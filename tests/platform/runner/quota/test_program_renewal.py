@@ -1197,7 +1197,9 @@ def test_nothing_is_read_regularly_from_an_older_hub_or_without_the_organization
 
 
 LATER = NOW + renewal.RENEW_BEFORE_S + 90_000
-UNKNOWN = {"cause": "address_unknown", "blocker": None}
+UNKNOWN = {"cause": "address_unknown", "blocker": "manual"}
+INCOMPLETE = {"cause": "login_incomplete", "blocker": "manual", "version": 1}
+DEAD = {"account_id": "acct-1", "kind": "oauth_login", "relogin": renewal.RELOGIN}
 
 
 def addressed(owner: str) -> dict[str, Any]:
@@ -1224,22 +1226,72 @@ def test_an_unknown_address_of_an_organizations_record_is_reported_by_its_id(sto
     run_org(store_dsn, body)
 
 
-@pytest.mark.parametrize("dead", [False, True])
-def test_of_a_persons_login_only_an_unknown_address_is_reported(store_dsn: str, dead: bool) -> None:
-    """A login whose token needs something is not reported here, so the weaker need never hides it."""
+@pytest.mark.parametrize(
+    ("dead", "unnamed", "told"), [(False, True, UNKNOWN), (True, True, INCOMPLETE), (True, False, None)]
+)
+def test_of_a_persons_login_only_a_missing_address_is_reported(
+    store_dsn: str, dead: bool, unnamed: bool, told: dict[str, Any] | None
+) -> None:
+    """What only the token of the login needs is not reported here."""
 
     async def body(env: Env, endpoint: Endpoint) -> None:
-        gone = {"account_id": "acct-1", "kind": "oauth_login", "relogin": renewal.RELOGIN}
-        add(env, gone if dead else login(LATER))
-        need.unnamed(env.context)[ALICE] = {RECORD_ID: 1}
+        add(env, DEAD if dead else login(LATER))
+        need.unnamed(env.context)[ALICE] = {RECORD_ID: 1} if unnamed else {}
         found = renewer(env, endpoint)
         await found.tick(desired(ALICE, api=program_records.API), NOW)
         assert await needs(env, ALICE) == []
         await found.tick(addressed(ALICE), NOW + 1)
         await found.tick(addressed(ALICE), NOW + 2)
-        assert await needs(env, ALICE) == [(RECORD_ID, None if dead else UNKNOWN)]
+        assert await needs(env, ALICE) == [(RECORD_ID, told)]
 
     run(store_dsn, body)
+
+
+def test_a_refused_login_nobody_names_is_incomplete_unless_a_renewal_waits_for_the_hub(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A renewal this device holds and the hub has not confirmed may still bring the login back."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        dead = hub.add(DEAD, owner=ORG_A, kind=KIND, primary=True)
+        renewing = hub.add(DEAD, owner=ORG_A, kind=KIND)
+        need.unnamed(env.context)[ORG_A] = {dead: 1, renewing: 1}
+        found = renewer(env, endpoint)
+        await found.tick(BY_ID, NOW)
+        refused = {"cause": "renewal_failed", "blocker": "manual"}
+        assert dict(await needs(env)) == {dead: refused, renewing: refused}
+
+        async def waiting(_context: Any) -> list[Any]:
+            return [SimpleNamespace(id=renewing)]
+
+        found.desired = addressed(ORG_A)
+        with monkeypatch.context() as patched:
+            patched.setattr(program_renewal, "pending_further", waiting)
+            await found._report(ORG_A, [dead, renewing], NOW + 1, tokens=True)
+        assert (await needs(env))[2:] == [(dead, INCOMPLETE)]
+        await found._report(ORG_A, [dead, renewing], NOW + 2, tokens=True)
+        assert (await needs(env))[3:] == [(renewing, INCOMPLETE)]
+
+    run_org(store_dsn, body)
+
+
+def test_a_record_of_the_second_program_waits_for_the_address_round_and_counts_as_unfinished(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        record = hub.add({"kind": "oauth_login", "name": "Seat"}, owner=ORG_A, kind=KIND)
+        written = hub.served[record].record["header"]["ts"]
+        need.judged(env.context)[ORG_A] = {}
+        found = renewer(env, endpoint)
+        await found.tick(addressed(ORG_A), NOW)
+        assert await needs(env) == []
+        need.judged(env.context)[ORG_A] = {record: 1}
+        since = found.facts[record][1].empty_since
+        assert since is not None
+        assert time_text(since) == written
+        await found._report(ORG_A, [record], since + need.LOGIN_S - 1, tokens=True)
+        await found._report(ORG_A, [record], since + need.LOGIN_S, tokens=True)
+        assert await needs(env) == [(record, None), (record, INCOMPLETE)]
+
+    run_org(store_dsn, body)
 
 
 @pytest.mark.parametrize("step", ["further", "need"])

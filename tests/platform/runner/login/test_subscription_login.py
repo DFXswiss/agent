@@ -26,6 +26,13 @@ from ..sync.fakehub import SCHEMAS
 from .conftest import FAST, USER, Login, Run, code_for, full_argv, mailbox_body, run_request, script_argv
 
 RECORD = "01930099-0000-7000-8000-0000000000b1"
+BOX: dict[str, object] = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "sub@example.com",
+    "imap_password": "mailbox-password",
+    "email": "sub@example.com",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -267,6 +274,16 @@ def test_a_login_of_the_primary_record_through_its_id_is_refused(
         {"mode": "automatic", "account": {"name": "Ada", "birth_date": "1990-13-01"}},
         {"mode": "automatic", "account": {"name": "Ada", "birth_date": 1990}},
         {"mode": "automatic", "extended": False},
+        {"mode": "manual", "subscription_id": RECORD, "mailbox": BOX},
+        {"mode": "automatic", "mailbox": BOX},  # only a further subscription has a mailbox of its own
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": "sub@example.com"},
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": {**BOX, "folder": "INBOX"}},
+        {"mode": "automatic", "subscription_id": RECORD, "mailbox": {**BOX, "imap_port": "993"}},
+        {
+            "mode": "automatic",
+            "subscription_id": RECORD,
+            "mailbox": {name: value for name, value in BOX.items() if name != "email"},
+        },
     ],
 )
 def test_malformed_subscription_fields_end_upstream_error(
@@ -307,6 +324,43 @@ def test_an_automatic_login_signs_in_with_the_given_address(
         automation=True,
         records={"mailbox": mailbox_body(login)},
         opts=opts,
+    )
+
+
+@pytest.mark.parametrize("variant", [(), ("--variant", "other-account")])
+def test_a_new_subscription_brings_its_mailbox_and_exists_only_once_its_login_completed(
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], variant: tuple[str, ...]
+) -> None:
+    """ADR-1892 section 6e: no client writes the record before the login. The mailbox comes with the request, signs in
+    and is stored with the login and the address the program reports; a login that fails leaves nothing behind."""
+    login = doubles()
+    hubs: list[SubscriptionHub] = []
+    mailbox = mailbox_body(login)
+
+    async def check(run: Run) -> None:
+        await run.settle()
+        run.secrets_absent(str(mailbox["imap_password"]))
+        if variant:
+            assert run.bodies()[-1] == {"step": "failed", "code": "token_invalid"}
+            assert (hubs[0].puts, hubs[0].served) == ([], {})
+            return
+        assert run.bodies()[-1] == {"step": "done", "email": USER}
+        stored = hubs[0].opened(RECORD)
+        assert (stored["name"], stored["note"], stored["mailbox"]) == ("Ada", "team", mailbox)
+        assert (stored["email"], stored["token"]) == (USER, codes.access_token(codes.DEFAULT_SEED, 1))
+        assert SCHEMAS.errors("credentials/claude_subscription.json", stored) == []
+        assert [opened_addresses(body) for body in hubs[0].puts] == [(USER, {})]
+
+    body = {"mode": "automatic", "subscription_id": RECORD, "name": "Ada", "note": "team", "mailbox": mailbox}
+    run_request(
+        store_dsn,
+        tmp_path,
+        "claude.login",
+        body,
+        check,
+        config={"subscription_login_argv": full_argv(login, *variant)},
+        automation=True,
+        before=lambda env: hubs.append(SubscriptionHub(env.hub).install()),
     )
 
 

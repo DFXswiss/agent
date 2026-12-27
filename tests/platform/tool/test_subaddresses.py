@@ -218,7 +218,7 @@ def test_a_record_from_before_without_an_address_needs_a_login() -> None:
     row: dict[str, Any] = {"id": REC, "email": None, "status": "logged_in", "need": None}
     subaddresses.needs_login(row, command)
     assert row["status"] == "login_needed"
-    assert row["need"] == {"cause": "address_unknown", "blocker": None}
+    assert row["need"] == {"cause": "address_unknown", "blocker": "manual"}
     assert row["next"] == command
     # the hub's own need and another next step stay
     need = {"cause": "refused", "blocker": None}

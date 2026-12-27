@@ -373,9 +373,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
     ),
     ("invalid_argument", "email_required"): (
-        "No subscription is stored without its account's e-mail address, and nothing names it here before the record "
-        "is written: run the command again with `--email <address>` (`email` of an entry of `subscriptions "
-        "add-many`), the address the account signs in with. Nothing was sent."
+        "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
+        "again with `--email <address>`, the address the account signs in with. Nothing was sent."
     ),
     ("invalid_argument", "login_unnamed"): (
         "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "

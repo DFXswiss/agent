@@ -5,6 +5,7 @@ device that announced `subscriptions`), `rename`, `note`, `logout` (sealed again
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,7 +22,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
-from agent_runner.crypto.subaddress import open_owner_address, seal_address
+from agent_runner.crypto.subaddress import seal_address
 
 from .conftest import Tool, wait_for
 from .fakes.relay import opened, relay
@@ -1123,10 +1124,10 @@ def test_a_setup_token_shows_the_address_the_platform_stored(tool: Tool, hub: Hu
     [bare] = tool.run("subscriptions", "list")[1]["subscriptions"]
     login = f"agent-platform subscriptions login --id {record}"
     assert (bare["title"], bare["status"], bare["next"]) == (record, "login_needed", login)
-    assert bare["need"] == {"cause": "address_unknown", "blocker": None}
+    assert bare["need"] == {"cause": "address_unknown", "blocker": "manual"}
     # the hub's own need of such a record reads the same, with its time
     since = "2026-12-27T14:00:00.000Z"
-    state_of(hub).needs[record] = {"cause": "address_unknown", "blocker": None, "since": since}
+    state_of(hub).needs[record] = {"cause": "address_unknown", "blocker": "manual", "since": since}
     [needed] = tool.run("subscriptions", "list")[1]["subscriptions"]
     assert (needed["title"], needed["status"], needed["since"]) == (record, "login_needed", since)
     state_of(hub).needs.clear()
@@ -1150,30 +1151,65 @@ def _opened_for(tool: Tool, record: str, sent: Json) -> tuple[str, str]:
     return sent["org_id"], email
 
 
-def test_a_new_record_names_its_account_for_everyone_who_sees_it(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-1892 section 6e: the record `add` writes before the login brings the account's address in the same request,
-    for its owner and for the user's organizations; without an address nothing is sent."""
-    acme, beta = team(tool, "Acme"), team(tool, "Beta")
-    _org, _wg, device = assign_device(tool, hub, account)
-    state_of(hub).parallel.add(device)
-    argv = ("subscriptions", "add", "--name", "Team", "--org", acme, "--wait", "0")
-    code, refused = tool.run(*argv)
-    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "email_required")
-    assert "--email <address>" in refused["next"]
-    assert (state_of(hub).puts, relay(hub).requests) == ([], {})
-    code, added = tool.run(*argv, "--email", "team@example.com")
-    assert code == 0, added
-    record = added["subscription_id"]
-    assert stored(hub, account, record)["email"] == "team@example.com"
+def completes(hub: HubFake, user: User, email: str = "signed-in@example.com") -> Callable[[Json], Json]:
+    """The device's part of a login that completes: it stores the record under the ID of the request, with the address
+    the login itself names, and answers `done`."""
+
+    def answer(request: Json) -> Json:
+        kept = {name: request[name] for name in ("name", "note", "mailbox") if name in request}
+        content = body(**{**kept, "email": email, "kind": "oauth_login"})
+        add(hub, user.id, sealed(hub, user, content, record_id=request["subscription_id"]))
+        return {"step": "done", "email": email}
+
+    return answer
+
+
+def test_no_record_exists_before_its_login_completed_and_its_use_follows(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1892 section 6e: `add --org` writes nothing itself. While the login runs there is no record and `then` names
+    the command that sets the use; once it is done the use follows, with the address the login named (not the typed one)
+    sealed for the organization it is released to."""
+    acme = team(tool, "Acme")
+    assign_device(tool, hub, account)
+    argv = ("subscriptions", "add", "--name", "Team", "--email", "typed@example.com", "--org", acme)
+    relay(hub).script["claude.login"] = [[(AUTHORIZE, False)], [(completes(hub, account), True)]]
+    code, running = tool.run(*argv, "--wait", "5")
+    assert (code, running["step"], "use" in running) == (0, "authorize", False), running
+    use = f"agent-platform subscriptions use --id {running['subscription_id']} --org {acme}"
+    assert running["then"] == f"once the login is done: {use}"
+    assert (state_of(hub).records, state_of(hub).puts) == ({}, [])
+    code, done = tool.run(*argv, "--wait", "5")
+    assert (code, done["step"], done["use"], "then" in done) == (0, "done", {"pool": False, "orgs": [acme]}, False)
+    record = done["subscription_id"]
+    kept = stored(hub, account, record)
+    assert (kept["email"], kept["name"], kept["use"]) == ("signed-in@example.com", "Team", done["use"])
     [put] = state_of(hub).puts
-    assert put["address"]["epoch"] == put["record"]["header"]["epoch"] == 1
-    owned = open_owner_address(
-        account.cred_keys[1], owner_id=account.id, epoch=1, record_id=record, sealed=put["address"]["sealed"]
-    )
-    assert owned == "team@example.com"
-    found = dict(_opened_for(tool, record, item) for item in put["addresses"])
-    assert set(found) >= {acme, beta}
-    assert set(found.values()) == {"team@example.com"}
+    assert (put["expected_version"], put["use"], "address" in put) == (1, done["use"], False)
+    assert [_opened_for(tool, record, item) for item in put["addresses"]] == [(acme, "signed-in@example.com")]
+
+
+def test_a_use_that_could_not_be_set_after_the_login_names_its_command(tool: Tool, hub: HubFake, account: User) -> None:
+    """The subscription is logged in all the same: the result says so, with the error and the command that sets the use,
+    which then works; a login that failed has no use to set."""
+    acme = team(tool, "Acme")
+    assign_device(tool, hub, account)
+    argv = ("subscriptions", "add", "--name", "Team", "--org", acme, "--wait", "5")
+    relay(hub).script["claude.login"] = [
+        [(completes(hub, account), True)],
+        [({"step": "failed", "code": "timeout"}, True)],
+    ]
+    state_of(hub).refuse_put = True
+    code, done = tool.run(*argv)
+    assert (code, done["step"], "use" in done) == (0, "done", False), done
+    assert (done["use_failed"]["error"], done["use_failed"]["hub_error"]) == ("hub_refused", "forbidden")
+    assert done["then"] == f"agent-platform subscriptions use --id {done['subscription_id']} --org {acme}"
+    state_of(hub).refuse_put = False
+    assert tool.run(*done["then"].split()[1:])[0] == 0
+    assert stored(hub, account, done["subscription_id"])["use"] == {"pool": False, "orgs": [acme]}
+    failed = tool.run(*argv)[1]
+    assert (failed["error"], "then" in failed) == ("device_request_failed", False)
+    assert list(state_of(hub).records) == [done["subscription_id"]]
 
 
 def test_a_use_that_names_a_new_organization_brings_its_address(tool: Tool, hub: HubFake, account: User) -> None:
@@ -1199,13 +1235,12 @@ def test_the_hubs_refusal_of_a_record_without_its_address_is_explained(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hub refuses a write that brings no address (`address_required`): the tool says so in its own words."""
-    _org, _wg, device = assign_device(tool, hub, account)
-    state_of(hub).parallel.add(device)
-    monkeypatch.setattr(subaddresses, "address_fields", lambda *_args, **_options: {})
-    code, refused = tool.run(
-        "subscriptions", "add", "--name", "x", "--automatic", "--email", "x@example.com", "--org", ORG
-    )
+    acme = team(tool, "Acme")
+    record = add(hub, account.id, sealed(hub, account, body(name="Team")))
+    monkeypatch.setattr(subaddresses, "org_fields", lambda *_args, **_options: {})
+    refusal: Json = {"error": "request_invalid", "detail": {"pointers": ["/addresses"], "reason": "address_required"}}
+    hub.hooks[("PUT", f"/v1/subscriptions/{record}")] = lambda _body, _request: (400, refusal)
+    code, refused = tool.run("subscriptions", "use", "--id", record, "--org", acme)
     assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "address_required")
     assert "stores no subscription without its account's e-mail address" in refused["next"]
-    assert state_of(hub).records == {}
-    assert relay(hub).requests == {}
+    assert "use" not in stored(hub, account, record)

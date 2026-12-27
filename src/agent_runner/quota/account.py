@@ -85,7 +85,9 @@ async def read_ref(client: ClientFactory, usage_url: str, token: str) -> str | N
 
 async def read_address(client: ClientFactory, usage_url: str, token: str) -> tuple[bool, str | None]:
     """Whether the provider told the address of the account behind `token` now, and that address: `(True, None)` for a
-    token without the right to the profile and for a profile that names none, `(False, None)` without an answer."""
+    token without the right to the profile (`401`, `403`) and for a profile that names none, `(False, None)` without an
+    answer (a transport error, `429`, `5xx`, any other status, a malformed document). A refusal says nothing about the
+    login itself: the provider refuses the profile also to setup tokens that work (`quota.need`)."""
     sent = headers(token)
     try:
         async with client() as http:

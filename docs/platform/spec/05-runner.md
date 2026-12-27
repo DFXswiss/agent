@@ -4065,7 +4065,11 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
   The address is the one the record names, for the second program the one of its access token first; a record of the first program without one is asked for at the provider's profile endpoint, at most once per version and 24 h.
-  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), a record the hub marks `owner_due` is reported with the need `address_unknown` (§10.6a), and its owner logs it in again.
+  An address the record names is stored whatever became of its login.
+  When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub marks `owner_due` is reported with the need `address_unknown`, or `login_incomplete` once its login has ended for good (§10.6a).
+  The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
+  A record version is measured only after the round that judged it, so a new version of a record nobody names sends no reading without its need.
+  While the hub or the provider gives no answer about such a version it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.
   An epoch the device does not hold is left for the next round; the address, the token and the keys are never logged.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
@@ -4173,9 +4177,16 @@ from the usage endpoint's answer (`quota/need.py`):
   A full login with a refresh
   token is renewed before its end (§10.6), a record logged out by its owner needs nothing.
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
-  It has no blocker, yields to every cause of the token, and starts neither a login of the platform nor an alert.
+  Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
+  `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record is no subscription, and **the hub removes it**.
+  It names the `version` of the record the device opened, and no other cause does: the hub removes nothing while another version is stored.
+  - Either its login never completed: the opened record holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
+    A record logged out by its owner keeps what its login left, so it is never one.
+  - Or its login has ended for good and nobody names its address (as `address_unknown`): the renewal was refused (`relogin`), or `expires_at` of a token nothing renews has passed.
+  - It is reported on proof alone.
+    No proof is: a provider or hub without an answer, a refused access token by itself (the provider refuses profile and usage also to setup tokens that work), a token the usage endpoint just took, a renewal the hub has not confirmed, a login the platform is at work on (no blocker), a record that does not open, and a version the address round has not judged.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record:
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record, `address_unknown` and `login_incomplete`:
   its owner logs it in).
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
@@ -4192,8 +4203,8 @@ again after 30, 60, 120 and 240 s instead of 900 s, until a reading, a `401`/`40
 last try the record waits for its round.
 A failed reading reports nothing, so it never reports the withdrawn need
 again.
-The need `address_unknown` goes only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a record of the first program until an address is stored, for a record without a token as `unavailable`.
-For a record of the second program the renewing device reports it by the record's ID, when it changes and for each new version (`quota/program_renewal.py`), as its readings with `family` carry no need.
+The needs `address_unknown` and `login_incomplete` go only to a hub whose device state says `subscriptions.addresses: true`: with every reading of a record of the first program until an address is stored, for a record without a token as `unavailable`.
+For a record of the second program the renewing device reports them by the record's ID, when it changes and for each new version (`quota/program_renewal.py`), as its readings with `family` carry no need.
 The hub keeps the need until a reading without one,
 names it in `GET /v1/me/subscriptions` and notifies the owner of a new blocker (`subscription.attention`).
 The device
@@ -4671,8 +4682,8 @@ golden's Claude Code pin; a pin change re-checks them (`runbooks/claude-code-upg
 KOR-73, ADR-100.
 Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 
-- **Mailbox:** the own `mailbox` of the further subscription's record (`subscription_id`), else the owner's single
-  `mailbox` credential (`credential_missing` without either).
+- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the further subscription's record, else the owner's single
+  `mailbox` credential (`credential_missing` without any).
   Address: the request's `email`, else the record's,
   else the mailbox's own.
   A login keeps the record's `mailbox` (with name, note and use).
@@ -5175,6 +5186,9 @@ Logged:
 
 The writers of a login (`credentials/subscriptions.py` `store_login`, `credentials/cache.py` `put`) call `credentials/addresses.py` themselves, so no login of either program can leave its address out.
 
+- **No record before its login.**
+  A new record exists only once its login completed: the request brings what it is to hold (`name`, `note`, `mailbox`), and the device stores it with the login in one write.
+  A login that fails leaves nothing behind; a record a client from before wrote first and no login filled is reported `login_incomplete` (§10.6a).
 - **Which address.**
   For the second program the one its access token names, else the login's own `email`; for the first program the login's own `email`, else the provider's profile asked with the new token.
   It is stored as the record's `email`, never as null.

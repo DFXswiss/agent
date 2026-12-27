@@ -44,7 +44,8 @@ starts. `program_login`:
 Failures end with `{step: "failed", code}`: `timeout` (no address in time, or no end of the program before the request
 expires), `login_cli_failed` (cannot start, ends early or with a failure), `token_invalid` (no usable tokens, or an
 account without a mail address), `credential_missing` (no `CK` on this device), `upstream_error`,
-`upstream_unreachable`. The temporary directory is removed on every path. The address, the code and the tokens are never logged.
+`upstream_unreachable`. The temporary directory is removed on every path. The address, the code and the tokens are
+never logged.
 
 The token never reaches the session's VM: the runner provisions it to the guest gateway, which injects it
 (`model.provision`); the refresh token never leaves the record (`quota.program_renewal`).

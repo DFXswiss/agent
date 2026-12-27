@@ -9,12 +9,10 @@ from __future__ import annotations
 from datetime import timedelta
 
 from agent_hub.subscriptions.outbox import slot_of
-from agent_platform import subscriptions
-from agent_runner.crypto.ids import uuid7
 from tests.platform.hub.orgs.support import new_id
 
 from .support import RealHub, pair, person, run_ok
-from .test_replaced_agent_realhub import account_of
+from .test_replaced_agent_realhub import account_of, further_subscription
 
 
 def _session(real: RealHub, task: str, access: str, tokens: int) -> str:
@@ -51,8 +49,7 @@ def test_every_session_names_its_subscriptions(real: RealHub) -> None:
     pair(real, ada)
     account = account_of(ada)
     try:
-        team = uuid7()
-        subscriptions._create(account, team, {"name": "Team", "note": "for the reviews", "email": "team@example.com"})
+        team = further_subscription(account, "for the reviews")
     finally:
         account.close()
     org = str(

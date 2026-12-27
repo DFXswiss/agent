@@ -71,8 +71,10 @@ refused (`renewal_failed`), or a login without a refresh token ends or has ended
 logs it in. The item is `quota {owner_id, subscription_id, unavailable: true, fetched_at, need}`; it is sent when the
 need changes and for each new version while there is one, and once without `need` when the record needs nothing (also
 at first sight after a start of the daemon), which clears it at the hub. A record whose token needs nothing and whose
-address nobody names is reported the same way with `address_unknown` and no blocker (`need.with_address`, ADR-1892
-section 6e), and so is a person's primary record, for which nothing else is reported here.
+address nobody names is reported the same way with `address_unknown` (`need.with_address`, ADR-1892 section 6e), and one
+whose login never completed, or ended for good without an address, with `login_incomplete` instead of any other cause;
+so is a person's primary record, for which nothing else is reported here. A version the address round has not judged yet
+is reported after the next one (`need.waits`).
 
 Unlike the first program's further subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
 the central executor yet: this login's record is an owner record of the device's cache, whose central measurement the
@@ -299,7 +301,8 @@ class ProgramRenewer:
 
     async def _by_id(self, owner: str, now: float) -> list[str]:
         """The steps over the records of an owner by their ID (module docstring): an organization's further records and
-        the needs of all of its records, of a person's primary record only an unknown address. The records seen."""
+        the needs of all of its records, of a person's primary record only an unknown address or an incomplete login.
+        The records seen."""
         org = await program_records.is_org(self.context, owner)
         if not org and not need.takes_address(self.desired):
             return []
@@ -380,7 +383,7 @@ class ProgramRenewer:
         if known is None or known[0] != item.version:
             try:
                 async with subscriptions.opened(self.context, item) as body:
-                    known = (item.version, need.facts(body))
+                    known = (item.version, need.facts(body, item.record))
             except cache.CredentialUnavailable:
                 return  # perhaps a key not synced yet: read again at the next tick
             self.facts[item.id] = known
@@ -390,14 +393,24 @@ class ProgramRenewer:
 
     async def _report(self, owner: str, records: list[str], now: float, *, tokens: bool) -> None:
         """Report what each record needs (module docstring); `tokens`: also what its token needs (an organization)."""
+        first = await pending(self.context, owner)
+        renewing = {item.id for item in [*await pending_further(self.context), *([] if first is None else [first])]}
         for record_id in records:
             known = self.facts.get(record_id)
-            if known is None:
+            if known is None or need.waits(self.context, self.desired, (owner, record_id, known[0])):
                 continue
             version, token = known[0], need.judge_primary(known[1], now, refused=False)
-            wanted = need.with_address(self.context, self.desired, (owner, record_id, version), token)
-            if token is not None and not tokens:
-                wanted = None  # the token's need is the stronger one, and of a person's record it is not reported here
+            wanted = need.with_address(
+                self.context,
+                self.desired,
+                (owner, record_id, version),
+                token,
+                found=known[1],
+                now=now,
+                alive=record_id in renewing,
+            )
+            if token is not None and wanted == token and not tokens:
+                wanted = None  # what the token of a person's record needs is not reported here
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue
@@ -450,7 +463,7 @@ class ProgramRenewer:
             version = int(record["header"]["version"])
             if slot.record is None:
                 self.primary[slot.owner] = _record_id(record)
-            self.facts[_record_id(record)] = (version, need.facts(body))
+            self.facts[_record_id(record)] = (version, need.facts(body, record))
             expiry = renewal.expires(body)
             if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False

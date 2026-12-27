@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import credentials, mailboxes, subscriptions
+from agent_platform import credentials, mailboxes, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
@@ -67,13 +67,28 @@ def github_identity(account: Account, login: str) -> str:
     return record_id
 
 
+def further_subscription(account: Account, note: str) -> str:
+    """A further subscription "Team" of the account's user, as a logout leaves it (no token), written by the account's
+    actor with its address sealed for the owner (version 1 under the newest `CK`; ADR-1892 section 6e)."""
+    record_id, email = uuid7(), "team@example.com"
+    epoch, key = account.cred_key()
+    named = subaddresses.address_fields(
+        account,
+        subaddresses.SealedFor(record_id, account.user_id, epoch, key),
+        email,
+        further=subaddresses.own_orgs(account),
+    )
+    body = {"email": email, "kind": "oauth_login", "name": "Team", "note": note}
+    subscriptions._seal_put(account, record_id, 0, body, {epoch: key}, named=named)
+    return record_id
+
+
 def write_records(who: Person) -> dict[str, str]:
     """What the person's current agent writes: a further subscription ("measure only"), a primary and a further
     mailbox and a primary and a further GitHub account; the IDs of the further ones."""
     account = account_of(who)
     try:
-        sub = uuid7()
-        subscriptions._create(account, sub, {"name": "Team", "note": "measure only", "email": "team@example.com"})
+        sub = further_subscription(account, "measure only")
         mailboxes.create(account, {**MAILBOX, "email": "first@example.com", "name": "first"})
         mailbox = mailboxes.create(account, {**MAILBOX, "email": "second@example.com", "name": "second"})["mailbox_id"]
         github_identity(account, "example-primary")

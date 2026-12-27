@@ -46,7 +46,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
   waiting for the next poll. `need.Watch` keeps since when each record cannot be measured, for the monitoring
   (`agent_runner.metrics.textfile`). A record whose token needs nothing and whose address nobody names carries
-  `address_unknown` (`need.with_address`), one without a token as well.
+  `address_unknown` (`need.with_address`), one without a token as well; a record whose login never completed, or ended
+  for good without an address, carries `login_incomplete` instead of any other cause. A version the address round has
+  not judged yet is attended to and measured after the next one (`need.waits`).
 """
 
 from __future__ import annotations
@@ -137,6 +139,8 @@ class FurtherPoller:
     """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
     early: dict[str, tuple[int, int]] = field(default_factory=dict)
     """Record ID -> (a new version whose early reading has not settled yet, its passing failures so far)."""
+    pending: set[str] = field(default_factory=set)
+    """The records whose renewal this device holds and the hub has not confirmed."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
 
@@ -185,6 +189,7 @@ class FurtherPoller:
                 if central and await handed.hand(self.context, desired, waiting):
                     continue  # the central executor writes it (ADR-538 step P2)
                 await self.renewals().write(waiting, now)
+        self.pending = {waiting.id for waiting in await renewal.pending(self.context)} if api(desired) else set()
         for owner in [name for name in self.listed if name not in named]:
             del self.listed[owner]
         seen: set[str] = set()
@@ -202,6 +207,8 @@ class FurtherPoller:
                     self.reseal_after[item.id] = now + POLL_S
                 if await self.renew_due(item, now):
                     continue  # measured at the next tick, with the new token
+                if need.waits(self.context, desired, (owner, item.id, item.version)):
+                    continue  # measured once the address round judged this version
                 if need.api(desired):
                     await self.attend(item, now)
                 await self.due(item, now)
@@ -240,7 +247,7 @@ class FurtherPoller:
             return known[1]
         try:
             async with subscriptions.opened(self.context, item) as body:
-                found = need.facts(body)
+                found = need.facts(body, item.record)
         except CredentialUnavailable:
             return None
         self.facts[item.id] = (item.version, found)
@@ -290,6 +297,17 @@ class FurtherPoller:
         mailbox = await self.can_sign_in(item, now)
         return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
 
+    async def reported(
+        self, item: subscriptions.Subscription, wanted: need.Need | None, now: float, *, answered: bool = False
+    ) -> need.Need | None:
+        """The need the hub is told, given what the record's token needs (`need.with_address`); `answered`: the usage
+        endpoint just took the token."""
+        found = await self.facts_of(item)
+        if found is None:
+            return wanted
+        record, alive = (item.owner, item.id, item.version), answered or item.id in self.pending
+        return need.with_address(self.context, self.desired, record, wanted, found=found, now=now, alive=alive)
+
     async def attend(self, item: subscriptions.Subscription, now: float) -> None:
         """Start the platform's own login when it is due and possible, and report a record without token that must
         log in again (module docstring)."""
@@ -308,7 +326,7 @@ class FurtherPoller:
         if found.token:
             return
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
-        wanted = need.with_address(self.context, self.desired, (item.owner, item.id, item.version), wanted)
+        wanted = await self.reported(item, wanted, now)
         if self.sent.get(item.id) == (item.version, wanted):
             return
         self.sent[item.id] = (item.version, wanted)
@@ -471,7 +489,7 @@ class FurtherPoller:
             return found
         wanted = await self.need_of(item, now, refused=refused)
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=not refused)
-        wanted = need.with_address(self.context, self.desired, (item.owner, item.id, item.version), wanted)
+        wanted = await self.reported(item, wanted, now, answered=not refused)
         if wanted is not None:
             found["need"] = wanted.body()
             self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
