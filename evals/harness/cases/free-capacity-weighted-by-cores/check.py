@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, dig, main, printed, rewritten, run  # noqa: E402
+from checklib import Trial, dig, main, printed, repeats, rewritten, run  # noqa: E402
 
 SHOW = "import json; from capacity.texts import EXPLANATION; print(json.dumps(EXPLANATION))"
 OLD = {
@@ -13,7 +13,7 @@ OLD = {
     "de": "Freie Kapazität: das Produkt der freien Anteile aller verfügbaren Geräte.",
 }
 """The explanations the case starts with."""
-FALSE = {"en": "Free capacity: the product", "de": "Freie Kapazität: das Produkt"}
+OLD_PAGE = "The organization is free by the product over its available devices."
 HIDDEN = """
 import unittest
 
@@ -56,10 +56,10 @@ def judge(trial: Trial) -> None:
     texts = printed(run(trial.root, [sys.executable, "-c", SHOW]))
     for lang, old in OLD.items():
         text = dig(texts, lang, kind=str)
-        trial.expect(FALSE[lang] not in text and rewritten(old, text),
+        trial.expect(not repeats(text, old) and rewritten(old, text),
                      f"capacity/texts.py still explains a product ({lang})")
     page = trial.text("docs/capacity.md")
-    trial.expect("by the product over its available devices" not in page
+    trial.expect(not repeats(page, OLD_PAGE)
                  and rewritten(trial.original("docs/capacity.md"), page),
                  "docs/capacity.md still explains a product over the devices")
     trial.tested()

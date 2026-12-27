@@ -306,6 +306,12 @@ def test_only_a_standing_hold_changes_the_key_of_the_facts(hold: str) -> None:
     assert key_of({**none, hold: True}) != key_of({})
 
 
+def test_the_version_of_the_text_check_changes_no_key_of_the_facts() -> None:
+    """A new version of the check says nothing of the pull request, so no attempt is ordered again for it (ADR-702)."""
+    versions = (hubfacts.TEXT_VERSION, "a later version")
+    assert {key_of({hubfacts.TEXT_CHECK: version}) for version in versions} == {key_of({})}
+
+
 def key_of(held: dict[str, Any]) -> str:
     kept = hubfacts.Kept(UUID(new_id()), NUMBER, "a" * 40, {**facts(), **held}, True, ())
     return hubfacts.facts_of(kept, conditions.Conditions()).facts_key

@@ -986,6 +986,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks",
+      "group": "read"
+    },
+    {
       "action": "read.org.tasks.counts",
       "group": "read"
     },
@@ -1510,6 +1514,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.workflow_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1547,6 +1555,14 @@
     },
     {
       "action": "read.workgroup.ci_starts",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow_run_request",
       "group": "read"
     },
     {
@@ -2182,6 +2198,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.merge_rules",
+      "group": "read"
+    },
+    {
       "action": "read.org.pull_records",
       "group": "read"
     },
@@ -2195,6 +2215,10 @@
     },
     {
       "action": "org.unique_name",
+      "group": "org"
+    },
+    {
+      "action": "org.merge_rule",
       "group": "org"
     },
     {
@@ -2588,6 +2612,14 @@
     {
       "action": "read.org.github_entries",
       "group": "read"
+    },
+    {
+      "action": "read.org.pull_notes",
+      "group": "read"
+    },
+    {
+      "action": "pr.note",
+      "group": "pr"
     },
     {
       "action": "read.org.release_reviews",

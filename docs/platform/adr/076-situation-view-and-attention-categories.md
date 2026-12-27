@@ -120,6 +120,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A pull request the hub knows as merged or closed does not count.
       For each the first of these holds, and with several the record names the one furthest from its merge:
       - `done/pull_unread`: the hub keeps no row of it (the link is not named yet, or its repository is not listed and no review of it is recorded), or it does not know GitHub's state of it;
+      - `done/pull_late_<cause>`: the hub did not start the review of its head, or its light checks after a clean Review 1, within 15 minutes, one reason per cause (ADR-1417, addendum "A review needs no fresh read");
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
       - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations; migrations the hub could not read are no failed ones;
@@ -132,17 +133,21 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       - `done/pull_person`: a label says that it waits for a named person;
       - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a quiet time of the link;
       - `done/pull_undecided`: the hub has no decision for its head yet.
-      The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
+      The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: a late start of the hub, draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
       A refresh of a record reads at most ten pages of the open links of its task, a little over 500, the newest first; the job `attention.recheck` reads every link, page by page.
       A task with more is at best `done/pull_unread` until the job read it, also after each further turn of work; otherwise a refresh keeps what the job found.
       A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
       A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub found this head ready before and the pull request was linked before the record was written, so neither a later head nor a later pull request ever takes it.
+      The stored decision itself names the head it last found ready (`ready_sha`) and keeps it only while the next decisions of the same head wait for GitHub's state.
       `pull_hub_merge` stays likewise for a task with one open link.
       Outside the core repositories no reason is kept: until the hub read GitHub's merge state again, the record names `done/pull_undecided`.
-      There the hub's hold and its merge request count only for the base GitHub names now, and an earlier pull request that is open again is `done/pull_held` at once.
+      There the hub's hold and its merge request count only for the base GitHub names now.
+      A request of the hub that waits, runs or merged comes first (`done/pull_hub_merge`); otherwise an earlier pull request that is open again is `done/pull_held` at once.
+      A request that ended without the merge leaves it to a person, unless the hub's newest build or the refusal names a condition a person's merge waits for as well (`done/pull_held`).
+      A release base there is a person's merge only once no such condition is open.
       What the row itself says is missing, a label that names a person as well, is named at once.
-      A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision.
+      A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision; a failed check of that commit is named also beside a newer one that runs.
       The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.
 
 A follow-up prompt is a new human input: everything before it no longer counts, so answering a question moves the
@@ -213,6 +218,9 @@ A turn that ends with a question in plain text, an announced next step or open w
   (empty balance, no computer) gets `task.attention` instead of `task.failed`; `task.idle` is not sent for a task whose record
   is `needs_decision` or `blocked`.
   Changed by the addendum of 2026-12-14 (section 10): a failed task whose record shows an open question or approval gets `task.failed` as well.
+  Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (decision 5) for an open step (`needs_decision/assigned`):
+  the notice of the step and the one of what its agent waits for each hold back only their own kind while unread,
+  and the step holds back `task.idle` and `task.failed` only while its agent waits for credit, a computer or model quota.
   Repeated derivations of the same occasion never notify twice.
 
 ### 6. Who sees what

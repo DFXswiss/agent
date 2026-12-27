@@ -148,6 +148,7 @@ READ_TYPES = frozenset(
         "milestone.list",
         "milestone.show",
         "monitor.result",
+        "pull.note_list",
         "task.todo_list",
         "telegram.find",
     }
@@ -646,12 +647,13 @@ class Releaser:
 
     async def _instructed(self, conn: Any, child_ids: list[str], seen: Seen) -> bool:
         """An instruction to a subagent waits to be handed over or to be accepted, or was accepted since the request
-        was read."""
+        was read; one the agent did not take (`Instruction.not_taken`) waits for nothing."""
         if not child_ids:
             return False
         cur = await conn.execute(
             "SELECT 1 FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
-            f" AND ((i.accepted_at IS NULL AND {instructions.LIVE}) OR i.accepted_at >= %s) LIMIT 1",
+            f" AND ((i.accepted_at IS NULL AND i.ended_at IS NULL AND {instructions.LIVE})"
+            " OR i.accepted_at >= %s) LIMIT 1",
             (child_ids, datetime.fromtimestamp(seen.store_at, UTC)),
         )
         return await cur.fetchone() is not None

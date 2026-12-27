@@ -112,6 +112,49 @@ def test_a_text_without_the_german_block_is_refused_but_holds_no_merge(markdown_
     assert (missing.code, missing.holds) == ("summary_missing", False)
 
 
+@pytest.mark.parametrize("markdown_only", [False, True])
+def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
+    """ADR-702, amendment of 2026-12-26: a label with nothing a person reads under it is an empty block."""
+    rest = "Production impact: none - docs only\n" if markdown_only else IMPACT + DEPENDS + DETAILS
+
+    def judged(body: str) -> list[tuple[str, bool]]:
+        rule = RULE or text_rules.TEAM
+        found = text_rules.pull_request(TITLE, body, rule, markdown_only=markdown_only, release=False)
+        return [(item.code, item.holds) for item in found]
+
+    missing = ("summary_missing", False)
+    for empty in ("<span></span>", "---", "&nbsp;", "&#160;", "...", "TODO", "<!-- German -->", "`---`", "`TODO`"):
+        assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
+        assert judged(f"**EN:** {empty}\n\n**DE:** Eins.\n\n" + rest) == [missing], empty
+        assert judged(f"Early.\n\nEN: One.\nDE: {empty}\n\n" + rest) == [("summary_labels", True), missing], empty
+    # the marks a line starts with and the address of a link or an image are no words; the text of a link is
+    marks = ("- TODO", "* TBD", "1. n/a", "- [ ] TODO", "> TODO", "- 1. > TODO", "-", "- # TODO")
+    links = ("[](https://example.com)", "- [](https://example.com/a_(b))", "![](a.png)", "[![](a.png)](b)", "[TODO](b)")
+    for empty in (*marks, *links):
+        assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
+    words = ("- Eins.", "1. Eins", "> Eins", "[Eins](b)", "- [ ] Eins", "<https://example.com>", "3.5 Eins", "#1")
+    for german in words:
+        assert judged(f"EN:\nOne.\n\nDE:\n{german}\n\n" + rest) == [], german
+    assert judged("**EN:** One.\n\n**DE: **\n\n" + rest) == [missing]
+    # a code block counts with the words in it, not with its fences
+    for block in ("```\n```", "~~~text\n\n---\n~~~", "\n    ---"):
+        assert judged(f"EN:\nOne.\n\nDE:\n{block}\n\n" + rest) == [missing], block
+        above = judged(f"EN:\nOne.\n\nDE:\n{block}\n\n<details>\n")
+        assert above[:2] == [("details_unclosed", True), missing], block
+    assert judged("EN:\nOne.\n\nDE:\n```\n<Eins>\n```\n\n" + rest) == []
+    # words below a closed <details> belong to no block
+    assert judged("EN:\nOne.\n\nDE:\n\n<details>\nMore.\n</details>\n\nA footer.\n\n" + rest) == [missing]
+    # an unclosed <details> holds the merge, and a missing or empty block above it is named beside it
+    unclosed = ("details_unclosed", True)
+    for german, named in (("", 1), ("DE:\n\n", 1), ("DE:\n<details>\n", 1), ("DE:\nEins.\n\n", 0)):
+        assert judged(f"EN:\nOne.\n\n{german}{rest}\n<details>\n") == [unclosed, *[missing] * named], german
+    # the blocks count below a closed <details> and above a </details> without a partner, and words in inline code too
+    both = "EN:\nOne.\n\nDE:\n`git push` hilft.\n\n"
+    assert judged(both + rest) == []
+    assert judged("<details>\nMore.\n</details>\n\n" + both + rest + "\n<details>\n") == [unclosed]
+    assert judged(both + "</details>\n\n" + rest) == [unclosed]
+
+
 @pytest.mark.parametrize(
     "body",
     [

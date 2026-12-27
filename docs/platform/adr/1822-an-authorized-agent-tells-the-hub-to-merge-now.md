@@ -65,6 +65,7 @@ A refused request named only its first reason.
 ### 4. The hosted orchestrator's rules name it
 
 - `images/harness/RULES.md`, "Hosted orchestrator" point 4: on its user's order to merge, the orchestrator runs `pr merge` (or `--all --repo`) and passes on the answer; its own merge operation (`github.merge`) stays refused.
+  Since #3125 this stands in the topic `hosted-orchestrator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - The guide (`src/agent_platform/guide.md`) shows both forms.
 
 ## Consequences

@@ -7,7 +7,8 @@ result is the release record its main session gives (`agent_hub.operations.relea
 task was started for, `finish` writes the result in the transaction that stores the record.
 
 **No words from outside.** While a review runs, and while the task of a replaced one is still to be closed (`closing`,
-`agent_hub.release.review_close`, within half a minute), nobody may put words into its session, so that nobody
+`agent_hub.release.review_close`, within half a minute, or about 35 s right after a start of the hub), nobody may
+put words into its session, so that nobody
 talks it into a result and no words are lost in a task that closes: `require_none` refuses with `409 conflict` and the
 reason `release_review_running`. Asked by the one way every event takes into the hub
 (`agent_hub.events.store.append_events`) for the kinds of `WORDS` that name the task - a prompt, an entry of its
@@ -43,6 +44,16 @@ IS_RUNNING = "release_review_running"
 """The reason of refused words or a refused working mode (module docstring)."""
 WORDS = frozenset({"prompt", "whiteboard.entry", "whiteboard.edit", "task.todo"})
 """The kinds of events by which a person puts words before the sessions of a task."""
+
+DECIDES = (
+    "state IN ('passed', 'failed')"
+    " ORDER BY (CASE WHEN state = 'failed' THEN updated_at ELSE created_at END) DESC, state, task_id DESC LIMIT 1"
+)
+"""The end of a query of the reviews of one repository, commit and type: the finished one that decides for the commit,
+whichever pull request it was started from (`release_review_run_head`). Reviews of two pull requests can overlap: a
+failed one counts from its result (`updated_at`, which nothing changes after `finish`), a passed one from its start, and
+of two at one time the failed one. So a pass decides only when no review of the commit failed after it was started. The
+status on GitHub (`agent_hub.release.record_status`) and the page (`agent_hub.release.review_page`) both ask with it."""
 
 _ANY_RUNNING = (
     "SELECT 1 FROM hub.release_review_run WHERE task_id = ANY(%s::uuid[]) AND (state = 'running' OR closing) LIMIT 1"

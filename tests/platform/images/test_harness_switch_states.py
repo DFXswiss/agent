@@ -48,7 +48,7 @@ WORDS: dict[str, tuple[str, ...]] = {
     "pull_records_all_repositories": ("the organization does not list",),
     "finding_classes": ("merge_blocker", "merge blocker", "task_todo", "hint"),
     "task_todos": ("to-do", "task.todo_", "reopens"),
-    "hub_self_merge": ("no auto-merge class is needed", "not_admin"),
+    "hub_self_merge": ("no auto-merge class is needed", "not_admin", "review 1 and green checks alone decide"),
     "pull_records_outside_hub": ("guard_sets_ready", "pr-guard.json"),
 }
 """The words that belong to the rule of a switch: they stand in no text while it is off."""

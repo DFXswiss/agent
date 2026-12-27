@@ -14,8 +14,10 @@ it is on those that waited longer than `agent_hub.sessions.child_retry.OVERDUE`
 neither that pass nor a failure of the placement after it keeps the other from running.
 
 `scheduler.delivery` measures every 15 s how long prompts wait for their delivery on each device
-(`agent_hub.scheduler.delivery`): the placement leaves out a device whose runner is delayed, and the hub's textfile
-names the wait for the alarm. A failed pass keeps the measurement before it, which counts for 45 s.
+(`agent_hub.scheduler.delivery`): the placement takes a device whose runner is delayed last, and the hub's textfile
+names the wait for the alarm. A failed pass keeps the measurement before it, which counts for 45 s. Its first pass
+comes one interval after the hub's start (plus its start offset, `agent_hub.jobs.runner`); until then no device counts
+as delayed.
 """
 
 from __future__ import annotations
@@ -57,11 +59,17 @@ def measure_delivery(context: Any) -> int:
     after = load.online_after(now, context.config.device_online_seconds)
     with transaction(context.pool) as connection:
         waits = delivery.measure(connection, now, after)
-    delivery.STATE.keep(delivery.Measured(now, waits))
+        late = delivery.delivered(connection, after, delivery.STATE.since(now))
+    delivery.STATE.keep(delivery.Measured(now, waits, late))
     return len(waits)
 
 
 JOBS = (
     Job("scheduler.reschedule", SWEEP_INTERVAL_SECONDS, sweep),
-    Job("scheduler.delivery", delivery.INTERVAL_SECONDS, measure_delivery),
+    Job(
+        "scheduler.delivery",
+        delivery.INTERVAL_SECONDS,
+        measure_delivery,
+        initial_delay_seconds=delivery.INTERVAL_SECONDS,
+    ),
 )

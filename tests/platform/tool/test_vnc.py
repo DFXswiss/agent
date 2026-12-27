@@ -1,7 +1,8 @@
-"""`agent-platform vnc` and `subscriptions add|login --vnc` against the hub double (ADR-106): only the user's own
-identity takes a screen over, the tunnel is listened for on the loopback only, the viewer is started by the tool with
-the port only (Screen Sharing on macOS, `vncviewer`; port and password on stderr), only the local connection that
-answers the one-time password in the tool's RFB handshake is joined and the tool authenticates to the device's server,
+"""`agent-platform vnc` and `subscriptions add|login --vnc` against the hub double (ADR-106): a person's paired agent
+opens the screen for its user (section 3b), the tunnel is listened for on the loopback only, the viewer is started by
+the tool with the password handed over outside every program argument (Screen Sharing on macOS, `vncviewer`), only
+the local connection that answers the one-time password in the tool's RFB handshake is joined and the tool
+authenticates to the device's server,
 the tunnel is read (and the hub's pings answered) while the person types, the device's records are opened with the
 key of the `vnc` step, `needs_human` opens the connection by itself and the login is followed again afterwards; the
 responses of `vnc.open` and the new login step are checked like every response."""
@@ -11,9 +12,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import shutil
 import socket
 import struct
+import subprocess
+import time
 from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -163,9 +168,10 @@ async def rfb_viewer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
 
 
 def viewer(seen: list[bytes], password: str = PASSWORD) -> vnc.Opener:
-    """The person's viewer started for the tool's port; the person types `password` (module docstring)."""
+    """The person's viewer started for the tool's port; it answers with the password the tool hands over, else with
+    `password`."""
 
-    def opener(port: int) -> str:
+    def opener(port: int, password: str = password) -> str:
         async def view() -> None:
             reader, writer = await asyncio.open_connection(vnc.HOST, port)
             try:
@@ -189,16 +195,16 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     assert login["step"] == "needs_human"
     assert login["next"] == (
         f"a person answers the check for humans: `agent-platform subscriptions check --request {login['request_id']} "
-        "--out frame.jpg` writes its picture once the step is `verify`; where this tool is signed in as the user, also "
-        f"on its screen with `agent-platform vnc --login {login['request_id']}`"
+        "--out frame.jpg` writes its picture once the step is `verify`; or open its screen for your user with "
+        f"`agent-platform vnc --login {login['request_id']}`"
     )
     without = subscriptions._next(login["request_id"], {"step": "needs_human", "vnc_available": False})
-    assert without == login["next"].split("; where")[0]  # a login without a screen names none
+    assert without == login["next"].split("; or open")[0]  # a login without a screen names none
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     device = Device(hub)
     seen: list[bytes] = []
     monkeypatch.setattr(vnc, "websocket_connect", device.connect)
-    monkeypatch.setattr(vnc, "open_viewer", viewer(seen))
+    monkeypatch.setattr(vnc, "open_viewer", viewer(seen, "unknown1"))  # only the tool's hand-over is right
     code, taken = tool.run("vnc", "--login", login["request_id"], "--wait", "5")
     assert code == 0, taken
     assert (taken["step"], taken["reason"], taken["kind"]) == ("done", "ended", "login")
@@ -216,7 +222,9 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     assert url.startswith("ws://")
     assert headers["Agent-Key"].startswith("agent.")
     assert PASSWORD not in repr(taken)
-    assert f"enter the one-time password {PASSWORD}" in capsys.readouterr().err  # the person types it
+    told = capsys.readouterr().err
+    assert "the screen opens in the viewer (viewer-double, 127.0.0.1:" in told
+    assert PASSWORD not in told  # nothing for the person to type
 
 
 def test_subscriptions_add_with_vnc_opens_the_screen_by_itself_and_follows_the_login(
@@ -266,15 +274,7 @@ def test_a_screen_the_device_does_not_have_is_its_failure(
     assert (code, failed["error"], failed["failure"]) == (1, "device_request_failed", "no_screen")
 
 
-def test_only_the_users_own_identity_and_one_target(tool: Tool, hub: HubFake, account: User) -> None:
-    agent = SimpleNamespace(identity=None)
-    for target in ("login", "mac"):
-        with pytest.raises(PlatformError) as refused:
-            vnc.command(cast(Any, agent), _args(**{target: uuid7()}), cast(Any, None))
-        assert refused.value.fields["reason"] == "human_only"
-    with pytest.raises(PlatformError) as refused:
-        subscriptions._run_login(cast(Any, agent), SimpleNamespace(vnc=True), cast(Any, None), uuid7(), {})
-    assert refused.value.fields["reason"] == "human_only"
+def test_exactly_one_target_and_a_wait_in_range(tool: Tool, hub: HubFake, account: User) -> None:
     for argv in (("vnc",), ("vnc", "--login", uuid7(), "--task", uuid7())):
         code, wrong = tool.run(*argv)
         assert (code, wrong["error"], wrong["reason"]) == (1, "invalid_argument", "vnc_target")
@@ -287,22 +287,123 @@ def _args(**given: Any) -> SimpleNamespace:
     return SimpleNamespace(**{"login": None, "session": None, "task": None, "mac": None, "wait": 5, **given})
 
 
-def test_a_tool_with_an_identity_of_its_own_opens_the_page_with_the_button(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-106 section 3a: every pairing since ADR-082 has an identity of its own; it takes nothing over and asks no
-    device, the person does it in the web."""
-    session, org = uuid7(), uuid7()
-    shown: list[tuple[Any, str]] = []
-    monkeypatch.setattr(vnc, "session_row", lambda account, found: {"session": {"session_id": found}})
-    monkeypatch.setattr(vnc, "org_of", lambda account, row: org)
-    monkeypatch.setattr(vnc, "show_in_browser", lambda environ, url, what: shown.append((environ, url)))
-    monkeypatch.setattr(vnc, "_open_browser_session", lambda account, task: session)
-    agent = SimpleNamespace(identity=None, origin="https://hub.example/")
-    context = SimpleNamespace(environ={"HOME": "/x"})
-    url = f"https://hub.example/o/{org}/s/{session}?tab=browser"
-    for args in (_args(session=session), _args(task=uuid7())):
-        found = vnc.command(cast(Any, agent), args, cast(Any, context))
-        assert found == {"session_id": session, "opened": "web_page", "url": url}
-    assert shown == [({"HOME": "/x"}, url)] * 2
+PAIRED_AGENT = SimpleNamespace(
+    identity=None,
+    upgrade=lambda path: ("ws://hub.test" + path, {"Agent-Key": "agent.test"}),
+)
+"""The tool of a person's paired agent: since ADR-082 it has an identity of its own and holds none of the user."""
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, *steps: dict[str, Any]) -> list[tuple[Any, ...]]:
+    """The device answers the next `vnc.open` with `steps`; the requests that were sent."""
+    sent: list[tuple[Any, ...]] = []
+    left = list(steps)
+
+    def submit(account: Any, target: Any, kind: str, body: Any, **named: Any) -> dict[str, Any]:
+        sent.append((account, kind, body, named))
+        return {"id": uuid7(), "device": target[0], "keys": target[1]}
+
+    monkeypatch.setattr(vnc, "submit", submit)
+    monkeypatch.setattr(vnc, "wait", lambda account, prepared, seconds, steps: left.pop(0))
+    monkeypatch.setattr(vnc, "device_keys", lambda account, device: "keys")
+    monkeypatch.setattr(vnc, "session_row", lambda account, found: {"session": {"device_id": "device"}})
+    return sent
+
+
+@pytest.mark.parametrize("option", ["login", "session", "task", "mac"])
+def test_the_paired_agent_of_a_person_opens_the_screen_connected(option: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-106 section 3b: an agent with an identity of its own opens every kind of screen for its user in the native
+    viewer, which gets the password from the tool; it was refused (`human_only`) or sent to a web page before."""
+    target, seen, device = uuid7(), list[bytes](), Device()
+    monkeypatch.setattr(vnc, "resume", lambda account, found, kinds: {"id": found, "device": "device"})
+    monkeypatch.setattr(vnc, "_open_browser_session", lambda account, task: task)
+    sent = _answers(monkeypatch, OFFER, {"step": "done", "reason": "ended"})
+    monkeypatch.setattr(vnc, "open_viewer", viewer(seen, "unknown1"))
+    monkeypatch.setattr(vnc, "websocket_connect", device.connect)
+    taken = vnc.command(cast(Any, PAIRED_AGENT), _args(**{option: target}), cast(Any, None))
+    kind = "session" if option == "task" else option
+    assert (taken["step"], taken["reason"], taken["kind"], taken["id"]) == ("done", "ended", kind, target)
+    assert seen == [OK + b"hello"]
+    assert device.authenticated
+    assert [(kind, body) for _account, kind, body, _named in sent] == [("vnc.open", {"kind": kind, "id": target})]
+    assert PASSWORD not in repr(taken)
+
+
+def _no_secret(result: object) -> None:
+    assert PASSWORD not in repr(result)
+    assert str(OFFER["key"]) not in repr(result)
+
+
+def test_a_late_final_response_puts_neither_password_nor_key_into_the_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The newest response is still the offer when the device's final one does not come in time: the result says
+    `waiting` and why the connection ended here, and nothing of the offer."""
+    _answers(monkeypatch, OFFER, OFFER)
+    monkeypatch.setattr(vnc, "open_viewer", viewer([]))
+    monkeypatch.setattr(vnc, "websocket_connect", Device().connect)
+    session = uuid7()
+    taken = vnc.command(cast(Any, PAIRED_AGENT), _args(session=session), cast(Any, None))
+    assert set(taken) == {"request_id", "device_id", "step", "kind", "id", "local"}
+    assert (taken["step"], taken["local"], taken["id"]) == ("waiting", "peer_closed", session)
+    _no_secret(taken)
+
+
+def test_a_late_final_response_puts_no_secret_into_the_result_of_a_login(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    screen_device(tool, hub, account)
+    relay(hub).script["claude.login"] = [[(NEEDS_HUMAN, False)]]
+
+    def connect(url: str, headers: Mapping[str, str]) -> Any:
+        login = next(r for r, s in relay(hub).requests.items() if s["kind"] == "claude.login")
+        return Device(hub, login_done=login).connect(url, headers)
+
+    relay(hub).script["vnc.open"] = [[(OFFER, False)]]
+    monkeypatch.setattr(vnc, "wait", lambda account, prepared, seconds, steps: OFFER)
+    monkeypatch.setattr(vnc, "websocket_connect", connect)
+    monkeypatch.setattr(vnc, "open_viewer", viewer([]))
+    code, added = tool.run("subscriptions", "add", "--name", "Ada", "--automatic", "--vnc", "--wait", "5")
+    assert (code, added["step"], added["vnc"]["step"]) == (0, "done", "waiting")
+    _no_secret(added)
+
+
+def test_a_viewer_that_cannot_start_leaves_neither_listener_nor_pipe_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    ports: list[int] = []
+
+    def opener(port: int) -> str:
+        ports.append(port)
+        raise OSError("no viewer")
+
+    with pytest.raises(OSError, match="no viewer"):
+        _bridge(Device().connect, opener)
+    with pytest.raises(ConnectionRefusedError):
+        socket.create_connection(("127.0.0.1", ports[0]), timeout=5)
+
+    pipes: list[tuple[int, int]] = []
+    pipe = os.pipe
+
+    def kept() -> tuple[int, int]:
+        pipes.append(pipe())
+        return pipes[-1]
+
+    def full(descriptor: int, data: bytes) -> int:
+        raise OSError("not written")
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/vncviewer")
+    monkeypatch.setattr(os, "pipe", kept)
+    monkeypatch.setattr(os, "write", full)
+    with pytest.raises(OSError, match="not written"):
+        vnc.open_viewer(5900, PASSWORD, platform="linux")
+    for descriptor in pipes[0]:
+        with pytest.raises(OSError, match="Bad file descriptor"):
+            os.fstat(descriptor)
+
+
+def test_a_runner_that_still_refuses_an_agent_is_outdated(monkeypatch: pytest.MonkeyPatch) -> None:
+    _answers(monkeypatch, {"step": "failed", "code": "forbidden"})
+    with pytest.raises(PlatformError) as refused:
+        vnc.command(cast(Any, PAIRED_AGENT), _args(session=uuid7()), cast(Any, None))
+    assert (refused.value.code, refused.value.fields["reason"]) == ("no_device", "device_outdated")
+    assert "device list" in str(refused.value.to_json()["next"])
 
 
 def test_the_session_and_task_targets_name_the_sessions_device(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -339,9 +440,7 @@ def test_a_device_the_user_cannot_address_is_refused(monkeypatch: pytest.MonkeyP
     assert (refused.value.code, refused.value.fields["reason"]) == ("no_device", "device_not_assigned")
 
 
-def test_the_viewer_is_started_by_the_tool_with_the_port_only(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_the_viewer_of_the_webs_button_is_started_with_the_port_only(monkeypatch: pytest.MonkeyPatch) -> None:
     started: list[list[str]] = []
     monkeypatch.setattr("subprocess.Popen", lambda argv: started.append(list(argv)))
     assert vnc.open_viewer(5901, platform="darwin") == "screen_sharing"
@@ -351,18 +450,61 @@ def test_the_viewer_is_started_by_the_tool_with_the_port_only(
     assert started[-1] == ["/usr/bin/vncviewer", "127.0.0.1::5901"]
     monkeypatch.setattr("shutil.which", lambda name: None)
     assert vnc.open_viewer(5901, platform="linux") is None
+
+
+def test_screen_sharing_gets_the_password_on_the_scripts_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[tuple[list[str], str]] = []
+    ends: list[int | Exception] = [0, 1, FileNotFoundError("osascript"), subprocess.TimeoutExpired("osascript", 30)]
+
+    def run(argv: list[str], *, input: str, **named: Any) -> Any:
+        ran.append((argv, input))
+        end = ends.pop(0)
+        if isinstance(end, Exception):
+            raise end
+        return SimpleNamespace(returncode=end)
+
+    monkeypatch.setattr("subprocess.run", run)
+    assert vnc.open_viewer(5901, PASSWORD, platform="darwin") == "screen_sharing"
+    assert ran == [(["osascript", "-"], f'open location "vnc://:{PASSWORD}@127.0.0.1:5901"\n')]
+    for _ in range(3):  # macOS refused the address, has no `osascript`, or did not answer
+        assert vnc.open_viewer(5901, PASSWORD, platform="darwin") is None
+
+
+def test_vncviewer_reads_the_password_file_from_a_pipe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A real program started like the viewer: it reads the file its `-passwd` names; no argument holds the password."""
+    program, out = tmp_path / "vncviewer", tmp_path / "out"
+    program.write_text(f'#!/bin/sh\ncat "$2" > {out}.part\necho "$1 $3" > {out}.args\nmv {out}.part {out}\n')
+    program.chmod(0o755)
+    monkeypatch.setattr("shutil.which", lambda name: str(program))
+    started: list[list[str]] = []
+    popen = subprocess.Popen
+
+    def start(argv: list[str], **named: Any) -> Any:
+        started.append(argv)
+        return popen(argv, **named)
+
+    monkeypatch.setattr("subprocess.Popen", start)
+    assert vnc.open_viewer(5901, "password", platform="linux") == "vncviewer"
+    for _ in range(500):
+        if out.exists():
+            break
+        time.sleep(0.01)
+    assert out.read_bytes() == bytes.fromhex("dbd83cfd727a1458")  # as `vncpasswd -f` writes it for "password"
+    assert Path(f"{out}.args").read_text() == "-passwd 127.0.0.1::5901\n"
+    assert not any(argument == "password" for argument in started[0])
+
+
+def test_the_password_is_told_only_where_no_viewer_started(capsys: pytest.CaptureFixture[str]) -> None:
     vnc._tell(5901, PASSWORD, "screen_sharing")
+    assert PASSWORD not in capsys.readouterr().err
     vnc._tell(5901, PASSWORD, None)
-    err = capsys.readouterr().err
-    assert f"the viewer opens 127.0.0.1:5901; enter the one-time password {PASSWORD}" in err
-    assert f"VNC on 127.0.0.1:5901, one-time password {PASSWORD}" in err
+    assert f"VNC on 127.0.0.1:5901, one-time password {PASSWORD}" in capsys.readouterr().err
 
 
 def test_the_answer_to_a_challenge_is_des_under_the_bit_reversed_password() -> None:
     # the answer was computed independently with `openssl enc -des-ecb -nopad -K 8246cc26a266ec16`
-    assert vnc.vnc_key(PASSWORD) == bytes.fromhex("8246cc26a266ec16")  # the bits of each byte reversed
-    assert vnc.vnc_key("short") == bytes.fromhex("ce16f64e2e000000")  # padded with zero bytes
     assert vnc_response(PASSWORD, bytes(range(16))) == bytes.fromhex("4bac91fed2322a73783d686a4e9d49f5")
+    assert vnc_response("short", bytes(16)) == vnc_response("short\0\0\0", bytes(16))  # padded with zero bytes
 
 
 def _bridge(connect: Any, opener: vnc.Opener, **options: Any) -> str:

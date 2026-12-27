@@ -11,7 +11,8 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_encode
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_encode, canonical
+from agent_hub.errors import HubError
 from agent_hub.milestones import service
 from agent_hub.milestones import state as rule
 from tests.platform.hub.kept import history
@@ -252,6 +253,41 @@ def test_every_ended_milestone_is_counted(board: Board, owner: psycopg.Connectio
     assert (in_wg["live"], in_wg["ended"], in_wg["all"]) == (0, 750, 750)
 
 
+def test_the_ended_ones_are_paged_over_every_readable_workgroup(board: Board) -> None:
+    """The page is read per workgroup and for the organization itself: together in one order, and none of a workgroup
+    the caller does not read."""
+    scene, hidden = board.scene, board.second_wg()
+    made: list[tuple[str, str | None]] = []
+    for wg in (None, board.wg, hidden, hidden, board.wg, None, hidden):
+        made.append((board.created(wg=wg), wg))
+        assert board.cancel(scene.admin, made[-1][0]).status_code == 200
+        board.hub.clock.advance(1)
+    for actor, wgs in ((scene.writer, (None, board.wg)), (scene.admin, (None, board.wg, hidden))):
+        expected = [milestone for milestone, wg in reversed(made) if wg in wgs]
+        found: list[str] = []
+        after: dict[str, str] | None = {}
+        while after is not None:
+            page = board.listed(actor, state="ended", limit="2", **after).json()
+            found += [item["id"] for item in page["items"]]
+            assert page["counts"]["ended"] == len(expected)
+            after = {"cursor": page["next_cursor"]} if page["next_cursor"] else None
+        assert found == expected
+
+
+def test_targets_after_the_year_2255_are_listed_by_pages(board: Board) -> None:
+    """Their due time is more microseconds than canonical JSON has integers for."""
+    far = [board.created(day=day) for day in ("2255-06-04", "2255-06-06", "2900-01-01", "2999-12-31")]
+    found: list[str] = []
+    after: dict[str, str] | None = {}
+    while after is not None:
+        response = board.listed(board.scene.admin, limit="1", **after)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        found += [item["id"] for item in page["items"]]
+        after = {"cursor": page["next_cursor"]} if page["next_cursor"] else None
+    assert found == far
+
+
 def test_the_list_by_task(board: Board) -> None:
     scene = board.scene
     task = board.task()
@@ -368,13 +404,21 @@ def test_a_huge_limit_and_cursor_are_refused_before_they_are_read(board: Board, 
 
 
 def test_every_cursor_the_hub_makes_is_far_shorter_than_the_bound() -> None:
-    """With the largest time and the longest ID a cursor can hold (the year 2255, the last exact integer)."""
+    """With the largest time and the longest ID a cursor can hold: the last exact integer (the year 2255), as text the
+    times after it to the end of the last target day."""
     last = UUID(int=2**128 - 1)
     latest = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(microseconds=MAX_SAFE_INTEGER)
     place = (len(rule.PR_RANK), MAX_SAFE_INTEGER, str(last))
-    listed, part = service._cursor(latest, last), service._place_cursor(place)
-    assert max(len(listed), len(part)) * 2 < service.CURSOR_MAX
-    assert (service.decode_cursor(listed), service.decode_place(part)) == ((latest, last), place)
+    part = service._place_cursor(place)
+    assert len(part) * 2 < service.CURSOR_MAX
+    assert service.decode_place(part) == place
+    for at in (latest, latest + timedelta(microseconds=1), datetime(3000, 1, 1, tzinfo=UTC)):
+        listed = service._cursor(at, last)
+        assert len(listed) * 2 < service.CURSOR_MAX
+        assert service.decode_cursor(listed) == (at, last)
+    # one form per time: text only where the integer is not exact
+    with pytest.raises(HubError):
+        service.decode_cursor(b64u_encode(canonical({"at": "5", "id": str(last)})))
 
 
 # --- edit and cancel -------------------------------------------------------------------------------------------------
