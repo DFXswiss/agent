@@ -54,5 +54,16 @@ def current_principal(request: HTTPConnection) -> Principal:
     return principal
 
 
-Context = Annotated[HubContext, Depends(hub_context)]
-CurrentPrincipal = Annotated[Principal, Depends(current_principal)]
+async def _context(request: HTTPConnection) -> HubContext:
+    """`hub_context` on the event loop: FastAPI hands a dependency that is no coroutine to a worker thread, which cost
+    every request a thread for reading one attribute (ADR-1191)."""
+    return hub_context(request)
+
+
+async def _principal(request: HTTPConnection) -> Principal:
+    """`current_principal` on the event loop, as `_context`."""
+    return current_principal(request)
+
+
+Context = Annotated[HubContext, Depends(_context)]
+CurrentPrincipal = Annotated[Principal, Depends(_principal)]

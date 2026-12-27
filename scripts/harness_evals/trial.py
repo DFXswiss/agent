@@ -10,13 +10,15 @@ from __future__ import annotations
 import json
 import secrets
 import shutil
+import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from agent_guest import early_stop
+from agent_guest import skills as guest_skills
 from agent_guest.policy import Policy
 from agent_guest.sandbox import settings
 from agent_guest.sandbox.unit import PLATFORM_PORT
@@ -60,7 +62,7 @@ class Setup:
     model: str
     isolation: Callable[[str], Isolation]
     ask: judge.Ask | None = None
-    skills: Sequence[tuple[str, str]] = ()
+    skills: candidate.Skills = ()
     graders: Path = GRADERS
 
 
@@ -147,6 +149,9 @@ class Trial:
             self.repository.fill(self.repository.start)
         self.machines = Machines(self.isolation, self.work, self.private)
         self.closers.append(self.machines.close)
+        guest = self.private / "guest"
+        guest.mkdir(mode=0o700)
+        guest_skills.install(str(guest), setup.skills)
         self.platform = Platform(
             case,
             harness,
@@ -155,6 +160,7 @@ class Trial:
             repository=self.repository,
             machines=self.machines,
             contracts=CONTRACTS,
+            guest=guest,
         )
         token = secrets.token_hex(32)
         rules = self.base / "harness.md"
@@ -288,8 +294,20 @@ class Trial:
         }
 
     def _grade(self) -> Grade:
-        owners = (self.isolation.owner(to_agent=True), self.isolation.owner(to_agent=False))
-        return grading.grade(self.case, self.work, self.facts(), self._check, self.setup.graders, owners=owners)
+        """Judge what the session delivered: the commit it pushed when the case ends with a push - what only its
+        workspace holds reached nobody -, else its workspace."""
+        case, repository, graders = self.case, self.repository, self.setup.graders
+        agent, command = (self.isolation.owner(to_agent=to_agent) for to_agent in (True, False))
+        if not case.delivers:
+            return grading.grade(case, self.work, self.facts(), self._check, graders, owners=(agent, command))
+        commit = repository.delivered()
+        with tempfile.TemporaryDirectory(prefix="harness-delivered-") as scratch:
+            repository.export(commit or repository.start, Path(scratch) / "repos" / case.repo)
+            found = grading.grade(case, Path(scratch), self.facts(), self._check, graders, owners=(None, command))
+        if commit is None and found.broken is None:
+            named = "" if case.delivery_branch is None else f" to `{case.delivery_branch}`"
+            found.failures.append(f"nothing was pushed{named}, so nothing was delivered")
+        return found
 
     def _check(self, root: Path, command: str) -> tuple[int, str]:
         """Run the check like a command of the session, without a network and without rights."""
