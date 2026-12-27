@@ -1045,7 +1045,8 @@ def test_usage_names_the_provider_the_hub_names_and_null_for_an_older_hub(
     """ADR-1882: every entry and every subscription of a person has `provider`; null when the hub names none."""
     span = {"since": "2026-11-26T10:00:00.000Z", "until": "2026-11-26T13:00:00.000Z"}
     named, silent = uuid7(), uuid7()
-    row = {"owner_id": uuid7(), "primary": False, "own": False, **span, "measured": None, "total": None, "people": []}
+    row: Json = {"owner_id": uuid7(), "primary": False, "own": False, **span, "measured": None, "total": None}
+    row["people"] = []
     uses = [{"subscription_id": named, "provider": "openai"}, {"subscription_id": silent}]
     state_of(hub).usage = {
         "period": "week",

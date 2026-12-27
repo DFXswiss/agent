@@ -6,8 +6,8 @@ of the page "Model access" (ADR-642) and the card `quota_choice` of the situatio
   newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit), the
   operator's subscriptions when the organization may use them (per subscription its label, its `provider` as in
   `subscriptions list`, null from an older hub, its state, whether its quota is readable, the used share of its fullest
-  window, the reset, the latest observed limit and its end) and whether DFX access over OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions"
-  (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
+  window, the reset, the latest observed limit and its end) and whether DFX access over OpenRouter is available.
+  No count: the one count of the subscriptions is that of "My subscriptions" (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
   observed limit time; nothing is estimated. Rows that do not have the web's form are left out; an answer without the
   two flags or the own part is `response_invalid`. A hub of an older release has no such route and answers
   `not_found`.

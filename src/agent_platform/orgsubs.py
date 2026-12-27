@@ -835,7 +835,7 @@ def _transfer_one(account: Account, org: str, record_id: str, *, dry_run: bool) 
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     # `open_own` takes a record of the first program's kind only
-    entry = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
+    entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
     entry.update(name=body.get("name"), email=body.get("email"))
     body.pop("mailbox", {}).clear()
     body.clear()
