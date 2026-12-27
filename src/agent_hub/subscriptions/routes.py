@@ -104,7 +104,19 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write, bind_record, bound_record, login_record
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import addresses, checks, hours, orders, orgowned, refusals, store, summary, tokens, usage
+from agent_hub.subscriptions import (
+    addresses,
+    checks,
+    hours,
+    orders,
+    orgowned,
+    refusals,
+    store,
+    summary,
+    tokens,
+    usage,
+    usagedays,
+)
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
 
@@ -353,6 +365,7 @@ def _hours(context: HubContext, user: UUID, asked: Asked, read: Callable[[Any, h
         def work() -> bytes:
             begun = kept.query.begun(context.clock())
             with context.pool.connection() as connection, connection.transaction():
+                connection.execute(usagedays.SNAPSHOT)
                 return read(connection, begun, kept)
 
         found = orders.place(context, user, asked.named, work, scope=asked.scope, about=kept)

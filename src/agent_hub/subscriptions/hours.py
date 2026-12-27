@@ -28,11 +28,12 @@ The span: `since` (required) and `until` (default now), at most 92 days (`agent_
 `until` is listed, oldest first, also an hour without use (`tokens` 0). A slot of five minutes (`outbox.SLOT`) lies in
 exactly one hour, so the figures are exact; the last hour counts only the slots before `until`.
 
-The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880). The hub reads a bounded
-number of rows whatever it has still to sum, and every answer says with `prepared` whether it holds every hour
-(SUB-HOURS-PREPARED): then it equals the sums of the five-minute rows; false means that tokens may be missing. The
-answer is made after the request (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER) and handed out only while the
-caller may still see all it shows (`still_shown`).
+The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880). Every
+statement reads a bounded number of rows whatever the hub has still to sum, and every answer says with `prepared`
+whether it holds every hour (SUB-HOURS-PREPARED): then it equals the sums of the five-minute rows; false means that
+tokens of the past the hub has still to sum are missing. The answer is made after the request
+(`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER) and handed out only while the caller may still see all it shows
+(`still_shown`).
 
 Numbers only: no person, no session, no subscription.
 """
@@ -88,9 +89,11 @@ def _single(rows: str, tokens: str, within: str) -> str:
     )
 
 
-_DAYS = (
+_SEEN = (
     " seen AS MATERIALIZED (SELECT p.id, p.org FROM unnest(%(seen_ids)s::uuid[], %(seen_orgs)s::uuid[]) AS p(id, org))"
-    " SELECT CASE WHEN d.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END,"
+)
+_DAYS = (
+    f"{_SEEN} SELECT CASE WHEN d.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END,"
     f" {usagedays.DAY_AT}, {usagedays.DAY_SUMS} FROM hub.subscription_usage_org_day d"
     f" WHERE d.credential_id = ANY(%(own)s::uuid[]) AND {usagedays.IN_DAYS} GROUP BY 1, 2"
     f" UNION ALL SELECT 'workspace', {usagedays.DAY_AT}, {usagedays.DAY_SUMS} FROM hub.subscription_usage_org_day d"
@@ -117,15 +120,20 @@ HOURS = (
     f"WITH {usagedays.BOUNDED.format(source=_SOURCE)},"
     + _DAYS
     + _single("l u", "u.tokens", usagedays.LATE_IN)
-    + f" UNION ALL SELECT NULL, NULL, {usagedays.WHOLE.format(source=_SOURCE, first=_FIRST)}"
+    + f" UNION ALL SELECT NULL, NULL, {usagedays.WHOLE.format(first=_FIRST)}"
 )
-"""The tokens of the rows the module docstring counts over the span, in one statement and so at one moment
-(`agent_hub.subscriptions.usagedays`). The 24 hours of each day and line: the caller's records and the workspace's with
-their workspace organizations (`seen`: one pair of record and organization each) by the rows per record, the caller's
-use of the workspace's records beyond these and of every other record by the rows per person. Then the slots that are
-not summed and the late rows, by their record or person and slot, both bounded (`usagedays.BOUNDED`). Each row: line,
-the place of its first hour in the span, the tokens of its hours; one row more, without a line, holds whether nothing is
-missing (`usagedays.WHOLE`)."""
+"""The tokens of the rows the module docstring counts over the span (`agent_hub.subscriptions.usagedays`). The
+24 hours of each day and line: the caller's records and the workspace's with their workspace organizations (`seen`: one
+pair of record and organization each) by the rows per record, the caller's use of the workspace's records beyond these
+and of every other record by the rows per person. Then the slots that are not summed and the late rows, by their
+record or person and slot, both bounded (`usagedays.BOUNDED`). Each row: line, the place of its first hour in the span,
+the tokens of its hours; one row more, without a line, holds what is left out (`usagedays.WHOLE`)."""
+REST = usagedays.Rest(
+    _SOURCE,
+    after=f"WITH{_SEEN} " + _single("hub.subscription_usage u", usagedays.TOKENS, usagedays.AFTER),
+    late=f"WITH {usagedays.PAGE.format(source=_SOURCE)},{_SEEN} " + _single("l u", "u.tokens", usagedays.LATE_IN),
+)
+"""The rest of a job that is late, by the same rule (`usagedays.rest`); each row as in `HOURS`."""
 
 
 @dataclass(frozen=True)
@@ -259,12 +267,14 @@ def answer(
         **span.params,
     }
     used: dict[str, list[int]] = defaultdict(span.line)
-    prepared = True
+    left: usagedays.Left = (1, None, None)
     connection.execute(usagedays.NO_JIT)
     for line, at, figures in connection.execute(HOURS, params).fetchall():
         if line is None:
-            prepared = figures == [1]
+            left = figures
             continue
+        span.put(used[line], at, figures)
+    for line, at, figures in usagedays.rest(connection, REST, params, left):
         span.put(used[line], at, figures)
     categories = found.categories() + ([OTHER] if any(used[OTHER]) else [])
     return {
@@ -276,5 +286,5 @@ def answer(
             for start, *values in zip(starts(query, span.count), *used.values(), strict=True)
         ],
         "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
-        "prepared": prepared,
+        "prepared": left[0] == 1,
     }

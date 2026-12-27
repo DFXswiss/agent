@@ -3607,8 +3607,8 @@ A token file of a platform device has no rows there, adds nothing and makes no l
 The span as `range` of the usage overview (`since` required, `until` default now, at most 92 days); `minute` (`0` to `55` in steps of 5, default `0`) the minute after the full UTC hour at which the viewer's hours begin (`30` at UTC+05:30).
 `since` of the answer is the start of the hour that holds the requested `since`; every hour from it that begins before `until` is listed, oldest first, also an hour without use (`tokens` 0); a five-minute slot lies in exactly one hour, the last hour counts only the slots before `until`.
 The figures are read from the stored day rows and equal the sums of the five-minute rows (ADR-2880).
-The hub reads a bounded number of rows in every state, and every answer with figures names `prepared`: false while the hub still sums hours of the span, so that tokens of its hours may be missing in every figure (SUB-HOURS-PREPARED); that ends by itself.
-Two reasons hold for the whole hub, so they make it false for every span: more than three hours after the last summed ones wait to be summed, or more than 1,000 late rows wait.
+Every statement of the hub reads a bounded number of rows in every state, and every answer with figures names `prepared`: false while the hub still sums past hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED); that ends by itself.
+Late use and the hours of a late job never make it false: the answer holds them, however many wait.
 `partial=true`, by which older clients asked for this, changes nothing; any other value is `400 request_invalid` with the pointer `/partial`.
 Numbers only: no person, session or subscription.
 Malformed query: `400 request_invalid` with the pointer.

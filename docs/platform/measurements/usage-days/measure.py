@@ -4,7 +4,7 @@
     AGENT_HUB_TEST_POSTGRES=postgresql://postgres:...@127.0.0.1:5432/postgres \\
         python docs/platform/measurements/usage-days/measure.py <sessions at a time> [report file [<mode>]]
 
-`<mode>` is `start`, `requests`, `writes`, `profile` or `together` (below).
+`<mode>` is `start`, `requests`, `behind`, `writes`, `profile` or `together` (below).
 
 90 days of 40 people on 40 subscriptions of the caller, beside 200 of another member the caller may use, which every
 fetch checks again; `sessions` at a time: 10 give 259,200 five-minute rows per
@@ -24,11 +24,13 @@ then, and with one reader for at least `REPEATS` answers while the passes beside
 rest, and the next start after such a pass; the job's whole first
 pass, which runs before the hub serves, and every job of a start; both routes after it, for 24 hours, 7, 30 and 90 days
 with one reader, with six and with ten at once, and their answers compared with the sums of the five-minute rows; both routes
-while a late job left hours on both ends of the summed ones, and with 30 days of use that was reported after the past
-was summed; with late rows; beside the job's passes and a writer of late rows; a push with and without the triggers, one and eight writers at once; the withdrawal of
+while a late job left hours on both ends of the summed ones, with 30 days of use that was reported after the past
+was summed, with a job that stood still for 30 hours or seven days, and with the late rows of 30 days of another
+organization; with late rows; beside the job's passes and a writer of late rows; a push with and without the triggers, one and eight writers at once; the withdrawal of
 a registration and its job, at rest and beside the job that sums; the deletion of a subscription. With `start` it ends
 after the jobs of a start, with `requests` it leaves out what no request of the two routes needs (the migration, the
-pushes, the withdrawal and the deletion), with `writes` it measures these alone, with `profile` what the time of an
+pushes, the withdrawal and the deletion), with `behind` it measures the state after the first pass and those of a job
+that left hours or late rows alone, with `writes` it measures these alone, with `profile` what the time of an
 answer over 90 days consists of, and with `together` how long a reader of the summary waits for its figures alone and
 beside readers of the hours, whose orders the same thread makes. `together` also runs on a hub that makes the hours in
 the request, for the comparison.
@@ -557,13 +559,50 @@ def moved(bench: Bench, change: str) -> Iterator[None]:
 
 def most(bench: Bench) -> None:
     """The states in which the most is not summed while the day rows hold nearly the whole span: a job that is late on
-    both ends, and 30 days of use reported after the past was summed. A bounded read takes `usagedays.RAW_HOURS` at
-    most in either; the job sums the rest."""
+    both ends, 30 days of use reported after the past was summed, a job that stood still for 30 hours or for seven days,
+    and the late rows of 30 days of use of another organization. The hours after the summed ones and the late rows an
+    answer reads whole, in statements of `usagedays.RAW_HOURS` and `usagedays.LATE_PAGE`; the past the job sums."""
     late_job = "folded_from = fill_to + interval '2 days', folded_to = folded_to - interval '30 hours'"
     with moved(bench, late_job):
         bench.cases("a job that is late on both ends", 30, 10)
     with moved(bench, "folded_from = fill_to + interval '30 days', fill_to = fill_to + interval '30 days'"):
         bench.cases("30 days reported late", 30, 10)
+    for word in ("30 hours", "7 days"):
+        with moved(bench, f"folded_to = folded_to - interval '{word}'"):
+            bench.cases(f"a job that stood still for {word}", 10, 3)
+            alongside(bench, f"a job that stood still for {word}")
+    foreign(bench)
+
+
+def alongside(bench: Bench, word: str) -> None:
+    """The summary's reader beside one of each route, whose orders the same thread makes, in the state `word`."""
+    summary = [[bench.target(SUMMARY, "90 d", 0, number) for number in range(10)]]
+    hours_ = {route: [[bench.target(route, "90 d", 0, number) for number in range(10)]] for route in ROUTES}
+    for route, case in bench.serve({SUMMARY: summary, **hours_}).items():
+        bench.row(f"summary beside two readers, {word}", route, "90 d", 1, case)
+
+
+def foreign(bench: Bench) -> None:
+    """The late rows of 30 days of use of another organization, by people and on a subscription the caller does not see:
+    the answers over them are the bytes from before (`Bench.over`)."""
+    unseen = test_subscription_usage._record(bench.meter, bench.meter.scene.reader, primary=False)
+    with bench.database.admin() as admin:
+        for table, key, value in (
+            ("token_usage", "access", "u.access"),
+            ("subscription_usage", "credential_id", f"'{unseen}'::uuid"),
+        ):
+            count = admin.execute(
+                f"INSERT INTO hub.{table}_late (slot, org_id, user_id, {key}, tokens) SELECT u.slot, gen_random_uuid(),"
+                f" gen_random_uuid(), {value}, 1 FROM hub.{table} u WHERE u.slot < %s AND u.slot >= %s",
+                (bench.clock() - timedelta(hours=2), bench.clock() - timedelta(days=30)),
+            ).rowcount
+            say(f"late rows of another organization, {table}: {count}")
+    quiet(bench.database, *NEW)
+    bench.cases("late rows of another organization", 10, 3)
+    alongside(bench, "late rows of another organization")
+    say(f"answers equal beside them: {'no' if bench.over else 'yes'} ({len(bench.kept)} questions)")
+    with bench.database.admin() as admin:
+        admin.execute("TRUNCATE hub.token_usage_late, hub.subscription_usage_late")
 
 
 def beside(bench: Bench) -> None:
@@ -927,7 +966,7 @@ def main() -> None:
             jobs.DAY_START_SECONDS = whole
             bench, only = Bench(fixtures, live), sys.argv[3] if sys.argv[3:] else ""
             quiet(bench.database, *OLD)
-            if only not in ("requests", "profile", "together"):
+            if only not in ("requests", "behind", "profile", "together"):
                 migration(bench)
             gc.collect()
             gc.freeze()
@@ -953,6 +992,14 @@ def main() -> None:
                 return
             for route in ROUTES:  # the warm-up of the hub, not measured
                 bench.read(route, "24 h", 6, 5)
+            if only == "behind":
+                fill(bench)
+                quiet(bench.database, *OLD, *NEW)
+                bench.cases("after", 30, 10)
+                alongside(bench, "after")
+                equal(bench)
+                most(bench)
+                return
             with bench.database.admin() as admin:  # the start of the served hub left marks and rows
                 admin.execute(f"TRUNCATE {', '.join((*NEW, MARK))}")
             bench.cases("no day rows", 30, 10)

@@ -7,9 +7,10 @@ each source, on `RECORDS` subscriptions of the caller, beside `SHARED` of anothe
 which every fetch of an answer checks again (`hours.still_shown`). Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90
 days, with hours that begin at :00, :30 and :45, by one reader who follows the orders (SUB-HOURS-ORDER): while no hour
 is summed; then the job sums them all, each step measured; then beside late rows; then after old use was reported that
-lies before the past the job summed; then by `READERS` readers of one user at once, who all get their figures. Every
-request and every statement, also those of the orders' thread, must hold the bound, no percentile (ADR-1191 section 2).
-Marked `timing`: CI runs it without coverage tracing."""
+lies before the past the job summed; then by `READERS` readers of one user at once, who all get their figures; then
+behind a job that stood still for `BEHIND` and has `LATE_LEFT` late rows of another organization to move. Every request
+and every statement, also those of the orders' thread, must hold the bound, no percentile (ADR-1191 section 2). Marked
+`timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -39,9 +40,7 @@ DAYS, SESSIONS, PEOPLE, RECORDS, SHARED = 90, 10, 40, 40, 200
 SPANS = tuple(timedelta(hours=hours_) for hours_ in (1, 5, 24, 7 * 24, 30 * 24, 90 * 24))
 LONGEST = timedelta(days=92)
 """The longest span a request may name."""
-UNSUMMED_READ = timedelta(hours=usagedays.RAW_HOURS - 1)
-"""The longest of `SPANS` a bounded read holds whole while no hour is summed; the hours of the clock add up to one
-hour."""
+BEHIND, LATE_LEFT = timedelta(hours=24), 3 * usagedays.LATE_PAGE
 MINUTES = ("0", "30", "45")
 ROUNDS = 5
 BOUND_MS = 100.0
@@ -230,6 +229,20 @@ def _old(meter: Meter, database: HubDatabase) -> None:
             )
 
 
+def _behind(meter: Meter, database: HubDatabase) -> None:
+    """The job stood still for `BEHIND`, and `LATE_LEFT` late rows of another organization on the caller's subscriptions
+    wait. The mark alone is moved, so only the time of these answers counts, not their figures."""
+    with database.admin() as admin, admin.transaction():
+        admin.execute("UPDATE hub.usage_day_fill SET folded_to = folded_to - %s", (BEHIND,))
+        for table, key in (("token_usage", "access"), ("subscription_usage", "credential_id")):
+            admin.execute(
+                f"INSERT INTO hub.{table}_late (slot, org_id, user_id, {key}, tokens)"
+                f" SELECT slot, gen_random_uuid(), gen_random_uuid(), {key}, 1 FROM hub.{table} WHERE slot < %s"
+                " ORDER BY slot DESC LIMIT %s",
+                (slot_of(meter.hub.clock()) - BEHIND, LATE_LEFT),
+            )
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
 def test_the_bar_charts_stay_below_100_ms_for_every_span(
@@ -246,13 +259,15 @@ def test_the_bar_charts_stay_below_100_ms_for_every_span(
         _report(figures)
 
     _seed(meter, migrated_db)
-    measured("no hour summed", lambda: _read(meter, whole=UNSUMMED_READ))
+    measured("no hour summed", lambda: _read(meter, whole=timedelta(0)))
     step, late = _sum(meter), _late(meter)
     print(f"\nthe job's longest step {step:.1f} ms, the longest write of a summed slot {late:.1f} ms")
     measured("all summed, late rows", lambda: _read(meter))
     measured(f"{READERS} readers at once", lambda: _read_at_once(meter))
     _old(meter, migrated_db)
     measured("old use reported late", lambda: _read(meter, further=(LONGEST,)))
+    _behind(meter, migrated_db)
+    measured("a job far behind", lambda: _read(meter))
     assert max(step, late) <= BOUND_MS
 
 

@@ -1196,7 +1196,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      The rest of the page does not wait for it.
      When a read is still on its way at the next one, the newer one counts: a result or failure of the older one that comes after it changes nothing (`refreshed`).
      While the hub still sums them (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
-     Besides hours of the span that are not summed, two states of the whole hub cause it for every span: more than three hours after the last summed ones wait, or more than 1,000 late rows wait.
+     Only past hours of the span that are not summed cause it: late use and the hours of a late job are in the figures, however many wait.
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may
