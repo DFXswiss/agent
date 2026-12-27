@@ -46,6 +46,26 @@
           },
           "log_head": {
             "$ref": "../common.json#/$defs/log_head"
+          },
+          "unique_name": {
+            "description": "The organization's unique name in its addresses, null while it has none (ADR-2813). Sent by every hub since that change.",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/org_unique_name"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "former_names": {
+            "description": "Every other name the organization ever had, newest first: links with them lead to it for ever (ADR-2813). Sent by every hub since that change.",
+            "type": "array",
+            "items": {
+              "$ref": "../common.json#/$defs/org_unique_name"
+            },
+            "maxItems": 20,
+            "uniqueItems": true
           }
         },
         "required": [
