@@ -5,9 +5,17 @@ body. Pacing (KOR-13, ADR-048): a push starts at once when an item is due and no
 `MIN_INTERVAL_S` (leading edge); otherwise it starts `MIN_INTERVAL_S` after the *start* of the previous push (start to
 start), so items written while a push is on the way are collected and leave together with the next one. One push is on
 the way at a time (`lock`). The hub's pacer counts arrivals with a token bucket of the same rate and a reserve of
-several pushes, so the jitter of the way never costs a `429`. A batch that had to wait is taken again after the wait,
-so items committed meanwhile go with it (PERF-03). Before anything is sent the events of the batch are sealed (first
-attempt) and the sealed bytes are committed, so every retry sends the same bytes.
+several pushes, so the jitter of the way never costs a `429`. A batch is taken after
+that wait, never before it, so items committed meanwhile go with it (PERF-03) and are sealed in the same transaction as
+the rest. Before anything is sent the events of the batch are sealed (first attempt) and the sealed bytes are committed,
+so every retry sends the same bytes.
+
+One commit per push (HOT-25: each one waits for the disk of the device). The loop (`run`) keeps the position the hub
+acknowledged (`_acked`) and stores it in the transaction that seals the next batch, at the end of the interval at the
+latest; before, a push of a busy device wrote three times: the batch before the wait, the batch after it and the
+acknowledgement. Nothing is confirmed before it is durable: the position only says what the *hub* has stored. A runner
+that ends before it is written sends those items again, the hub answers `replayed`, and the position is stored then. A
+direct call (`push_once`, `drain`) stores it before it returns, and so does the end of the loop.
 
 Hedged push (ACC-FINAL, ADR-050): a push still unanswered `hedge_after` seconds after it left is sent once more, with
 the same body and a new signature, on another connection of the pool (the first one is busy). The first verified
@@ -202,6 +210,8 @@ class Pusher:
         self.wake = asyncio.Event()
         self.lock = asyncio.Lock()
         self._last_start: float | None = None
+        # the position the hub acknowledged that the store does not have yet (`run`; module docstring)
+        self._acked: int | None = None
         # (scope, scope_id) -> clock time the waiting queue was last logged
         self._waiting_logged: dict[tuple[str, str], float] = {}
 
@@ -303,6 +313,9 @@ class Pusher:
             if fatal is not None:
                 self.fatal = fatal
                 raise SyncFatal(fatal)
+            acked = self._acked
+            if acked is not None:
+                await outbox.acknowledge(conn, acked)
             pushed = await outbox.pushed_origin_seq(conn)
             if pushed is None:
                 if not await self._fetch_position(conn):
@@ -323,22 +336,39 @@ class Pusher:
             if corrupt:
                 await conn.rollback()
                 raise await self._fail(CORRUPT)
+        self._acked = None  # committed with the batch
         return pushed, batch
+
+    async def _store_acked(self) -> None:
+        """Store the acknowledged position now, when one waits for the next push's transaction (module docstring)."""
+        if self._acked is not None:
+            async with self.pool.connection() as conn:
+                await outbox.acknowledge(conn, self._acked)
+            self._acked = None
 
     async def _rate_limit(self) -> bool:
         """Wait until `min_interval` after the start of the previous push (nothing when that has passed: a push that
-        took longer than the interval is followed at once). True when it waited."""
+        took longer than the interval is followed at once). False without a wait when nothing is left to do then."""
         if self._last_start is not None:
             due = self._last_start + self.min_interval - self.clock()
             if due > 0:
+                if self._acked is None and not await self._due():
+                    return False
                 await self.sleep(due)
-                return True
-        return False
+        return True
+
+    async def _due(self) -> bool:
+        """Whether the next transaction has anything to do; a read, so a quiet device does not wait for nothing."""
+        async with self.pool.connection() as conn:
+            return await outbox.due(conn)
 
     async def _fail(self, code: str) -> SyncFatal:
         self.fatal = code
         async with self.pool.connection() as conn:
+            if self._acked is not None:
+                await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
+        self._acked = None
         self.line(f"alert code={code}")
         self.log.write(f"runner.alert {code}\n")
         self.log.flush()
@@ -436,26 +466,32 @@ class Pusher:
         return None, last
 
     async def push_once(self) -> PushOutcome:
-        """Send at most one batch; see the module docstring for the answer handling."""
+        """Send at most one batch and store the position the hub acknowledged; see the module docstring for the answer
+        handling."""
         async with self.lock:
-            pushed, batch = await self._prepare()
-            if not batch.wire:
-                return PushOutcome(waiting=batch.waiting)
-            if await self._rate_limit():
-                # taken again after the wait: items committed meanwhile go out now, not one interval later (PERF-03)
-                pushed, batch = await self._prepare()
-                if not batch.wire:  # its items moved to a scope queue meanwhile
-                    return PushOutcome(waiting=batch.waiting)
-            self._last_start = self.clock()
-            try:
-                answer = await self._post({"items": batch.wire})
-            except HubRefusal as refusal:
-                if refusal.code == CONFLICT:
-                    return await self._conflict(pushed, batch)
-                if refusal.code == GAP:
-                    return await self._gap(refusal, pushed)
-                raise
-            return await self._apply(answer, pushed, batch)
+            outcome = await self._push()
+            await self._store_acked()
+            return outcome
+
+    async def _push(self) -> PushOutcome:
+        """`push_once` under the lock, which leaves the acknowledged position to the caller (`_acked`)."""
+        if not await self._rate_limit():
+            self.probe = False
+            return PushOutcome(waiting="idle")
+        # taken after the wait: items committed meanwhile go out now, not one interval later (PERF-03)
+        pushed, batch = await self._prepare()
+        if not batch.wire:
+            return PushOutcome(waiting=batch.waiting)
+        self._last_start = self.clock()
+        try:
+            answer = await self._post({"items": batch.wire})
+        except HubRefusal as refusal:
+            if refusal.code == CONFLICT:
+                return await self._conflict(pushed, batch)
+            if refusal.code == GAP:
+                return await self._gap(refusal, pushed)
+            raise
+        return await self._apply(answer, pushed, batch)
 
     def hedge_after(self) -> float | None:
         """Seconds an unanswered push waits before it is sent once more; None when hedging is off."""
@@ -539,9 +575,11 @@ class Pusher:
         if not replayed:
             # the hub stored something of this process: a later conflict is real; single items end
             self.conflict_repairable = self.probe = False
-        async with self.pool.connection() as conn:
-            await outbox.acknowledge(conn, acked)
-        reported = await self._resync(refused) if refused else False
+        self._acked = acked if acked > pushed else None
+        reported = False
+        if refused:
+            await self._store_acked()
+            reported = await self._resync(refused)
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
 
@@ -614,14 +652,23 @@ class Pusher:
     async def run(self, stopping: asyncio.Event) -> None:
         """Push whenever items are due until `stopping`; returns on `SyncFatal` after logging it. After a refused or
         failed push the loop waits the whole `Retry-After` or backoff: new items (`notify()`) end only the idle wait
-        (KOR-13; a reconnect drains on its own, `agent_runner.sync.ws`)."""
+        (KOR-13; a reconnect drains on its own, `agent_runner.sync.ws`). The position the hub acknowledged goes with
+        the next transaction (module docstring), so the loop waits for new items only when none is left to store."""
+        try:
+            await self._run(stopping)
+        finally:
+            async with self.lock:
+                await self._store_acked()
+
+    async def _run(self, stopping: asyncio.Event) -> None:
         while not stopping.is_set():
             delay: float | None = None
             failed = True
             # cleared before the attempt, so a notification during the attempt still ends the next wait at once
             self.wake.clear()
             try:
-                outcome = await self.push_once()
+                async with self.lock:
+                    outcome = await self._push()
             except SyncFatal as fatal:
                 self.line(f"stopped code={fatal.code}")
                 return
@@ -638,7 +685,7 @@ class Pusher:
             else:
                 failed = False
                 self.backoff.reset()
-                if outcome.more:
+                if outcome.more or self._acked is not None:
                     continue
                 if outcome.waiting == "position_unknown":
                     delay = IDLE_POLL_S

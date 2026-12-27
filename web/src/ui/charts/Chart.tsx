@@ -1,7 +1,7 @@
 // One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, a sparkline
-// on phones (section 12.1), "No data" for a series without values, and the "Data table" toggle with the accessible
-// table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it. A page may keep the
-// toggle out of sight until it has the keyboard focus (`quietTable`).
+// on phones (section 12.1), "No data" (or the page's own sentence, `empty`) for a series without values, and the "Data
+// table" toggle with the accessible table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three
+// show it. A page may keep the toggle out of sight until it has the keyboard focus (`quietTable`).
 import '../../core/i18n/lazy/monitoring';
 import { lazy, type ReactNode, Suspense, useEffect, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
@@ -33,9 +33,16 @@ const SHOWN = 'min-h-11 px-2';
 /** The same out of sight until it has the focus (`quietTable`): visually hidden, the target only with the focus. */
 const QUIET = 'sr-only focus:not-sr-only focus:min-h-11 focus:px-2';
 
+/** What a chart says in place of the drawing when it has nothing to draw, and the test ID of that sentence. */
+export interface ChartEmpty {
+  readonly text: string;
+  readonly testId: string;
+}
+
 export function Chart({
   info,
   quietTable = false,
+  empty: emptyText,
   ...props
 }: ChartProps & {
   readonly id: string;
@@ -45,6 +52,9 @@ export function Chart({
    *  reach it as always) or the table is open (then it stays visible, so the mouse closes it again): the start page of
    *  net free (ADR-1189). */
   readonly quietTable?: boolean;
+  /** The sentence in place of the drawing when no series has a value (the capacity chart names why its total is
+   *  missing); absent, "No data in this time range". */
+  readonly empty?: ChartEmpty | undefined;
 }) {
   const { t } = useI18n();
   const wide = useWide();
@@ -78,8 +88,8 @@ export function Chart({
         </button>
       </div>
       {empty ? (
-        <p className="text-sm text-gray-600" data-testid="monitoring.chart.empty">
-          {t('monitoring.chart.empty')}
+        <p className="text-sm text-gray-600" data-testid={emptyText?.testId ?? 'monitoring.chart.empty'}>
+          {emptyText?.text ?? t('monitoring.chart.empty')}
         </p>
       ) : wide ? (
         <ChunkBoundary fallback={<Sparkline {...props} emptyLabel={t('monitoring.value.none')} />}>
