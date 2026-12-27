@@ -34,7 +34,7 @@ import functools
 import importlib.util
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -258,14 +258,15 @@ def entered(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
     file = times.FILE.relative_to(times.ROOT)
 
     @functools.cache
-    def before() -> Mapping[str, Any]:
-        text = base_text(root, base, [file.as_posix()])[file.as_posix()]
-        rows: Mapping[str, Any] = times.values_of(rows_of_base(root, base, text).values())
-        return rows
+    def runs_at(commit: str) -> Collection[Any]:
+        texts = times.entries_at(asked(root), root, file, commit, times.with_entries)
+        rows = times.values_of(rows_at(root, [commit])[commit].values())
+        held: Collection[Any] = times.runs_of(times.entries.TIMES, rows, texts)
+        return held
 
     found: dict[str, Any] = {}
-    added = times.branch_entries(asked(root), root, file, times.entries.TIMES, start=base, base=base)
-    for name, values in times.runs_in(times.entries.TIMES, added, before):
+    added = times.branch_entries(asked(root), root, file, times.with_entries, start=base, base=base)
+    for name, values in times.runs_in(times.entries.TIMES, added, runs_at):
         row = times.row_of((name, *values))
         if name in names and row is not None and times.newer(row, found.get(name)):
             found[name] = row

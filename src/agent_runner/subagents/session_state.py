@@ -86,9 +86,9 @@ async def _refused(
     parent is pinged and reads `texts.NOT_TAKEN`, and the next instruction is handed over. The marks of a child whose
     parent runs on another device begin and end it there with the ceiling of a turn without an answer
     (`remote.NO_ANSWER`), so a turn typed into the pane later is not its result. A child still in its start is left to
-    the watch over starts, as before."""
+    the watch over starts, as before, and one the runner had given up (`Turns._undeliver`) is no instruction to end."""
     found = await _awaited(conn, session, prompt_id)
-    if session.state in records.START_CHAIN or found is None or found.not_taken:
+    if session.state in records.START_CHAIN or found is None or found.not_taken or found.delivered_at is None:
         return
     await instructions.refused(conn, str(prompt_id), at)
     await remote.mark_accepted(env, conn, session, str(prompt_id))

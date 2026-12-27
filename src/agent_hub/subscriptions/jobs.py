@@ -68,7 +68,8 @@ SWEEP_STEPS = 20
 959f4cd2, and holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
-summed (ADR-2880). A pass without work reads its two marks and the late rows."""
+summed (ADR-2880). A pass without work reads its two marks and the late rows, and looks up the oldest stored slot of
+each source (`usagedays.Source.first`), in case use older than the summed past was written since."""
 DAY_START_SECONDS = 30.0
 """How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
 1.27 million five-minute rows of each source, ADR-2880). The release turns red when a new hub does not answer its health

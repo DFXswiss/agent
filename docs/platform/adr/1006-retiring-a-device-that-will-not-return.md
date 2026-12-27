@@ -281,9 +281,9 @@ After the commit (a failure here is logged and never turns the stored retirement
    device that connected after the check ends with the policy close code.
 2. `signals.emit("device.retired", device_id=<device>)`.
    Its handler (`agent_hub.scheduler.signals.on_retired`) runs
-   one pass of `failover.sweep.sweep` at once and then re-runs the scheduler for the waiting sessions of the device's
-   workgroups (what the signal `device.pause` does after an opening), both on the scheduler's one background thread,
-   so in this order.
+   one pass of `failover.sweep.sweep` at once on the scheduler's thread for audited work and then queues the scheduler's
+   re-run for the waiting sessions of the device's workgroups (what the signal `device.pause` does after an opening) on
+   its placement thread, so in this order ([ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md)).
    The 15 s job `failover.sweep` is the fallback.
 
 3. The hint `reconcile` to every device whose DFX key the transaction revoked and, when one was revoked, to the
