@@ -119,7 +119,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
    - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 1 core as the device's admission could
      admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
-     2026-12-03);
+     2026-12-03 and 2026-12-26);
    - the `limactl` wrapper and the sudoers rule;
    - the anchor `com.apple/000.agent.workvm`, its template and the watcher's LaunchDaemon
      `swiss.dfx.agent-runner.pf`.
@@ -135,7 +135,10 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
    So does a device installed before DFXswiss/agent#3013, whose accounts were counted in VMs of four cores (32 GiB: 6 instead of 25).
-   Until then it works with the accounts it has, an update it starts itself adds none, and `workvm status` and `workvm firewall check` name the missing ones.
+   Until then it works with the accounts it has, and an update it starts itself adds none.
+   Such a run ends the device's work VMs: the running runner knows only the accounts of its start, so with one account more the filter is no longer its own (`anchor_mismatch`) and no work VM starts until a restart.
+   So run it only when the device may lose its work VMs, and restart the runner right after it whenever its line `step=accounts` says `created=` above 0.
+   `workvm status` prints how many are missing; `workvm firewall check` stops at the first missing one and ends with 1, also while the boundary of the others holds.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
    The warm pool
    fills within a minute (`runner.workvm pool_ready … start_ms=`).
@@ -149,7 +152,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    `--plan`; on a platform device the release command does it by itself whenever the installation's own code changed
    since the release it last ran with - and once on the device's first release -, without any quota,
    [platform-release.md §2](platform-release.md#2-a-runner-devices-side)); it
-   keeps what exists and adds what a newer version needs (since HOT-25 the `/etc/fstab` entry; the
+   keeps what exists and adds what a newer version needs (missing slot accounts, which need a restart of the runner, step 4; since HOT-25 the `/etc/fstab` entry; the
    output line `step=volume … fstab=added|present mount=ok|remounted`).
    `agent-runner doctor` warns
    `workvm_volume fstab_missing` until then.

@@ -22,16 +22,21 @@ from agent_hub.capacity import disk
 from agent_hub.scheduler import diskroom
 from agent_hub.scheduler.core import Candidate
 
+Placed = tuple[int, datetime | None]
+"""A VM placed on a device: its cores, and when the device first sampled it running, by the device's own clock; None
+while the hub knows of no such sample."""
 
-def unmeasured(figures: Mapping[str, int], placed: Iterable[tuple[int, datetime]]) -> list[int]:
-    """Of the VMs `placed` on a device, each `(cores, time of its placement)`, the cores of those the device's
-    measurement does not hold: placed after its time less `diskroom.SKEW`, as the disk reservations count
-    (`diskroom.RESERVED_SQL`). All of them for a device that does not say when it measured."""
+
+def unmeasured(figures: Mapping[str, int], placed: Iterable[Placed]) -> list[int]:
+    """Of the VMs `placed` on a device the cores of those its measurement does not hold: every VM the device has not
+    sampled yet, however long ago it was placed, and a sampled one until a measurement after that sample. Both times
+    are the device's own, so no clock is compared with another one. All of them for a device that does not say when it
+    measured."""
     measured_s = figures.get(diskroom.MEASURED_AT)
     if measured_s is None:
-        return [cores for cores, _at in placed]
-    since = datetime.fromtimestamp(measured_s, UTC) - diskroom.SKEW
-    return [cores for cores, at in placed if at > since]
+        return [cores for cores, _seen in placed]
+    measured = datetime.fromtimestamp(measured_s, UTC)
+    return [cores for cores, seen in placed if seen is None or measured <= seen]
 
 
 def short(candidate: Candidate, vm_class: str | None, cpus: int, held: Sequence[int] = ()) -> str:
@@ -46,10 +51,21 @@ def short(candidate: Candidate, vm_class: str | None, cpus: int, held: Sequence[
     free = candidate.capacity.free_ram_mib - candidate.reserved.memory_mib
     if need > free:
         return f"memory need_mib={need} free_mib={free}"
+    clones = [disk.clone_mib(candidate.capacity, disk.need_mib(cores, vm_class)) for cores in (cpus, *held)]
+    return "" if _disk_fits(candidate, clones[0], clones[1:]) else "disk"
 
-    def clone(cores: int) -> int:
-        return disk.clone_mib(candidate.capacity, disk.need_mib(cores, vm_class))
 
-    promised = sum(disk.start_mib(clone(cores)) for cores in held)
+def _disk_fits(candidate: Candidate, need: int, held: Sequence[int]) -> bool:
+    """Whether the device holds the disk `need` of the new VM beside the disks `held`, both in MiB. Measured figures are
+    judged less every promise, each charged with what a start takes (`disk.judge`). The room of a runner before
+    DISK-MEASURED.md (`diskroom.ROOM`) is what it may still promise in whole disks, and `disk.judge` reads it without
+    the reservations: the promises that came after the report are taken from it here, once."""
+    promised = sum(disk.start_mib(clone) for clone in held)
     reserved = replace(candidate.reserved, work_mib=candidate.reserved.work_mib + promised)
-    return "" if disk.judge(candidate.capacity, clone(cpus), reserved=reserved) == disk.FITS else "disk"
+    if disk.judge(candidate.capacity, need, reserved=reserved) != disk.FITS:
+        return False
+    figures = candidate.capacity.optional
+    if diskroom.complete(figures) or diskroom.ROOM not in figures:
+        return True
+    room = figures[diskroom.ROOM] + figures.get(diskroom.RECLAIM, 0) - candidate.reserved.container_mib
+    return need + sum(held) <= room
