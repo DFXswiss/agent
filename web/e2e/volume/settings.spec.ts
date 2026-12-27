@@ -2,7 +2,7 @@
 // subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
 // "Credit and usage" of the organization, and the organization's "Task handling" of ADR-1012) and every settings
 // section on its page, for a member of a large org (the security activity reads the user's audit), and the list
-// pages of the cards of the page "Account".
+// pages of the cards of the pages "Account" and "Billing".
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import type { VolumeData } from './data.ts';
@@ -119,6 +119,12 @@ export const COVERS = [
   'route:/subscriptions/access',
   'route:/o/:org/skills',
   'route:/o/:org/billing',
+  'route:/o/:org/billing/credits',
+  'route:/o/:org/billing/days',
+  'route:/o/:org/billing/workgroups',
+  'route:/o/:org/billing/people',
+  'route:/o/:org/billing/prices',
+  'route:/o/:org/billing/market-prices',
   'route:/o/:org/settings/task-handling',
   'settings:account',
   'settings:activity',
@@ -141,6 +147,12 @@ export const COVERS = [
   'settings:telegram',
   'settings:vault',
   'settings:work-notifications',
+  'list:billing.credits',
+  'list:billing.days',
+  'list:billing.workgroups',
+  'list:billing.people',
+  'list:billing.prices',
+  'list:billing.market',
   'list:settings.agents',
   'list:settings.agents.activity',
 ];
@@ -188,3 +200,29 @@ test('route:/settings/activity', async ({ volume }, info) => {
     also: ['list:settings.agents.activity'],
   });
 });
+
+/** The list pages of the billing, each with the id of its list. */
+const BILLING_LISTS = [
+  ['credits', 'billing.credits'],
+  ['days', 'billing.days'],
+  ['workgroups', 'billing.workgroups'],
+  ['people', 'billing.people'],
+  ['prices', 'billing.prices'],
+  ['market-prices', 'billing.market'],
+] as const;
+
+for (const [list, id] of BILLING_LISTS)
+  test(`route:/o/:org/billing/${list}`, async ({ volume }, info) => {
+    await openView(volume, info, {
+      id: `route:/o/:org/billing/${list}`,
+      path: orgPath(volume.data, `/billing/${list}`),
+      // the volume hub books nothing and has no price list: a page without a row says so
+      ready: (page) =>
+        page
+          .getByTestId(`billing.list.${list}.empty`)
+          .or(page.getByTestId(`billing.list.${list}.rows`))
+          .or(page.getByTestId('billing.load-failed')),
+      primary: (page) => page.getByTestId(`billing.list.${list}.back`),
+      also: [`list:${id}`],
+    });
+  });

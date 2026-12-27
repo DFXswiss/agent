@@ -710,6 +710,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/monitoring/UnassignedScreen.tsx',
   ],
   '/o/:org/billing': [
+    // the addresses of its own list pages and their way back
+    'src/ui/settings/sections/billing/paths.ts',
     'src/ui/shell/header/billing.tsx',
     'src/ui/subscriptions/UsageOverview.tsx',
     // the cost monitoring links an admin to the market prices of the span in the section "Credit and usage", their one
@@ -839,6 +841,13 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every row of the lists of an organization's billing, from the cards of its page
+  '/o/:org/billing/credits': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/days': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/workgroups': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/people': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/prices': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
+  '/o/:org/billing/market-prices': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
   // every agent ever connected to the account and every row of its audit, from the two cards of the page "Account"
   '/settings/agents': { landing: '/settings', module: 'src/ui/settings/sections/agents/AgentsScreen.tsx' },
   '/settings/activity': { landing: '/settings', module: 'src/ui/settings/sections/agents/SecurityActivityScreen.tsx' },

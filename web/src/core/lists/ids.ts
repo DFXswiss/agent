@@ -49,6 +49,13 @@ export const LIST_IDS = [
   'open-pulls.every.release',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
+  // the list pages of the billing of an organization (12-billing.md section 9)
+  'billing.credits',
+  'billing.days',
+  'billing.workgroups',
+  'billing.people',
+  'billing.prices',
+  'billing.market',
   'settings.agents.activity',
   // every agent ever connected to the account, the list page of the card "Connected agents"
   'settings.agents',

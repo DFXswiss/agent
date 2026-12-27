@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   formatRuntime,
   formatUsd,
+  loadBillingPage,
   loadOrgBilling,
   loadTaskChargesPage,
   orgBilling,
@@ -64,8 +65,24 @@ describe('org billing', () => {
     ]);
     expect(people(undefined)).toBeNull();
     expect(people([])).toEqual([]);
-    expect(found?.creditsTruncated).toBe(false);
-    expect(orgBilling({ ...BILLING, credits_truncated: true })?.creditsTruncated).toBe(true);
+  });
+
+  it('reads the totals of the whole lists and the course of the days, and nothing of a malformed one', () => {
+    const found = orgBilling({ ...BILLING, totals: { credits: 12, days: 1, workgroups: 10_001, people: 'x' } });
+    // a count past the bound of the hub (10 001) is no number of the list
+    expect(found?.totals).toEqual({ credits: 12, days: 1 });
+    expect(found?.series).toEqual([{ day: '2026-11-21', tokensMicroUsd: 445_200, runtimeMicroUsd: 3000 }]);
+    expect(orgBilling({ ...BILLING, totals: undefined })?.totals).toEqual({});
+    const series = { days: ['2026-11-21'], tokens_micro_usd: [1], runtime_micro_usd: [2] };
+    for (const wrong of [
+      undefined,
+      { ...series, days: 'x' },
+      { ...series, tokens_micro_usd: null },
+      { ...series, runtime_micro_usd: 3 },
+      { ...series, runtime_micro_usd: [] },
+      { ...series, days: [5] },
+    ])
+      expect(orgBilling({ ...BILLING, series: wrong })?.series).toEqual([]);
   });
 
   it('accepts an answer without price list and lists, and refuses malformed answers', () => {
@@ -144,14 +161,47 @@ describe('task charges', () => {
 describe('loaders', () => {
   it('loads org billing and task charges, refusing malformed answers', async () => {
     const t = await credWorld();
-    t.client.on('GET /v1/orgs/o%2F1/billing', () => BILLING);
-    expect((await loadOrgBilling(t.context, 'o/1')).version).toBe(1);
+    const targets: string[] = [];
+    t.client.on('GET /v1/orgs/o%2F1/billing', (_body, target) => {
+      targets.push(String(target));
+      return BILLING;
+    });
+    expect((await loadOrgBilling(t.context, 'o/1', 10)).version).toBe(1);
+    expect(targets).toEqual(['/v1/orgs/o%2F1/billing?limit=10']);
     t.client.on('GET /v1/orgs/o%2F1/billing', () => ({}));
-    await expect(loadOrgBilling(t.context, 'o/1')).rejects.toBeInstanceOf(HubError);
+    await expect(loadOrgBilling(t.context, 'o/1', 10)).rejects.toBeInstanceOf(HubError);
     t.client.on('GET /v1/tasks/t1/charges', () => null);
     await expect(loadTaskChargesPage(t.context, 't1', null)).rejects.toBeInstanceOf(HubError);
     t.client.on('GET /v1/tasks/t1/charges', () => ({ sessions: [] }));
     await expect(loadTaskChargesPage(t.context, 't1', null)).rejects.toBeInstanceOf(HubError);
+  });
+
+  it('reads one list of the billing page by page with the total of the hub', async () => {
+    const t = await credWorld();
+    const targets: string[] = [];
+    t.client.on('GET /v1/orgs/o1/billing', (_body, target) => {
+      targets.push(String(target));
+      return { part: 'credits', credits: BILLING.credits, next_before: 'c', total: 12 };
+    });
+    const page = await loadBillingPage(t.context, 'o1', 'credits', null, 50);
+    expect(page.rows.map((row) => row.kind)).toEqual(['grant', 'start']);
+    expect(page).toMatchObject({ nextBefore: 'c', truncated: false, total: 12 });
+    t.client.on('GET /v1/orgs/o1/billing', (_body, target) => {
+      targets.push(String(target));
+      return { part: 'token_prices', token_prices: BILLING.price_list.customer.tokens, next_before: null, total: 1 };
+    });
+    expect(await loadBillingPage(t.context, 'o1', 'token_prices', 'c', 50)).toEqual({
+      rows: [{ label: 'deepseek/flash', input: 0.6, output: 2.4 }],
+      nextBefore: null,
+      truncated: false,
+      total: 1,
+    });
+    expect(targets).toEqual([
+      '/v1/orgs/o1/billing?part=credits&limit=50',
+      '/v1/orgs/o1/billing?part=token_prices&limit=50&before=c',
+    ]);
+    // an answer without the list asked for
+    await expect(loadBillingPage(t.context, 'o1', 'people', null, 50)).rejects.toBeInstanceOf(HubError);
   });
 
   it('reads the charges of a task page by page, the total from the newest page', async () => {

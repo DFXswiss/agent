@@ -454,6 +454,24 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/billing`
   - Screen: credit and usage of the organization (12-billing.md §9)
   - Right: org:member
+- Route: `/o/:org/billing/credits`
+  - Screen: every entry of the credit history, newest first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/days`
+  - Screen: every day of the last 30 with usage, newest first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/workgroups`
+  - Screen: the usage of the last 30 days of every workgroup, the largest amount first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/people`
+  - Screen: the usage of the last 30 days of every person, the largest amount first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/prices`
+  - Screen: every model price of the price list in force (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/market-prices`
+  - Screen: every market price with its source, newest first (12-billing.md §9)
+  - Right: admin
 - Route: `/o/:org/skills`
   - Screen: the organization's skill source and the source of each workgroup (§8.2b, ADR-433)
   - Right: org:member

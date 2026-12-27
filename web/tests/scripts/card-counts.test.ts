@@ -2,7 +2,7 @@
 // narrows by a state or a search, names no number beside its title - the length of the loaded rows is no figure of the
 // database. This source test finds the opening tag of each such card (`<Card` or `<ResponsiveTable`) by a marker of it
 // and fails when the tag passes `count` again; the cards of complete lists (the members and workgroups of the verified
-// log, a task's labels, the market prices) and the hub's own figures keep theirs.
+// log, a task's labels) and the hub's own figures keep theirs.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';

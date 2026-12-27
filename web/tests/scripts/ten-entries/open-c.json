@@ -48,15 +48,6 @@
   },
   { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
   {
-    "file": "src/ui/settings/sections/billing/index.tsx",
-    "kind": "limit",
-    "what": "billing.credits.length",
-    "count": 1
-  },
-  { "file": "src/ui/settings/sections/billing/index.tsx", "kind": "limit", "what": "lines.length", "count": 1 },
-  { "file": "src/ui/settings/sections/billing/index.tsx", "kind": "limit", "what": "prices.length", "count": 1 },
-  { "file": "src/ui/settings/sections/billing/index.tsx", "kind": "limit", "what": "props.rows.length", "count": 1 },
-  {
     "file": "src/ui/settings/sections/confirmations/index.tsx",
     "kind": "markup",
     "what": "list-markup.test.ts",
