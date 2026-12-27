@@ -421,8 +421,8 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
 
 def test_every_entry_names_the_provider_also_of_a_record_the_caller_cannot_open(meter: Meter) -> None:
     """ADR-1882 as amended on 2026-12-27: `provider` is the family of the record's kind, also of another owner's record
-    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub keeps no
-    use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here."""
+    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub keeps
+    no use of a record that may not serve the session (`outbox._UPSERT`), so the rows are written here."""
     writer, reader = meter.scene.writer, meter.scene.reader
     records = {
         _record(meter, reader, primary=True): "claude",
