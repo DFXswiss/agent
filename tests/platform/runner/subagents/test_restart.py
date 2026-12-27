@@ -20,7 +20,8 @@ from ..settle import until
 from .kit import ORG, PROMPT, PURPOSE, TASK, WG, Book, SKit, run
 from .kit import setup as kit_setup
 from .test_reconcile import child_desired, parents
-from .test_remote import listed, placed_elsewhere, routed, sql, state
+from .test_remote import listed, placed_elsewhere, routed, sql
+from .test_remote import state as device_state
 from .test_start import creates
 from .test_turns import full_child, guest, rows, setup, turn_ends
 
@@ -237,7 +238,7 @@ def test_an_instruction_to_a_child_elsewhere_waits_for_the_first_device_state(ri
         await until(lambda: len(found.env.clock.sleeps) > slept, "the wait for the device state")
         assert not task.done()
         assert [item for item in await routed(found) if item["operation_id"] == op_id] == []
-        state(found, remote_children=[listed(child, parent, accepted=[op_id])])
+        device_state(found, remote_children=[listed(child, parent, accepted=[op_id])])
         await task
         op = await found.ops.op(op_id)
         assert (op.state, op.result) == ("succeeded", {"session_id": child, "instruction_id": op_id})
@@ -257,7 +258,7 @@ def test_an_instruction_a_child_elsewhere_accepted_is_answered_also_after_its_en
         noted = await instructed(found, parent, child, delivered=True)
         lost = await instructed(found, parent, child, delivered=False)
         await sql(env, "UPDATE runner.remote_child SET state = 'stopped', ended_at = now()")
-        state(found, remote_children=[listed(child, parent, "stopped", accepted=[accepted])])
+        device_state(found, remote_children=[listed(child, parent, "stopped", accepted=[accepted])])
         for op_id in (accepted, noted):
             await found.ops.pipeline.process(op_id)
             op = await found.ops.op(op_id)
