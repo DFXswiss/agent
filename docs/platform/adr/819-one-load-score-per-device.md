@@ -284,9 +284,16 @@ score:
    passed the points before has fewer than three; when every such device has three or more, all stay candidates.
    The
    order is unchanged.
+10. **Its runner is not delayed while another device's is not** (added on 2026-12-26 by the owner's order of that day,
+    after a device with a free machine and a runner at its limit took 36 further sessions): a device on which three or
+    more prompts wait longer than 10 seconds for their delivery, measured by the hub from its own rows
+    (`agent_hub.scheduler.delivery`; `03-api.md` §4.6.2 point 9), is not a candidate of a new session while a device
+    that passed the points before has fewer than three; when every such device has three or more, all stay candidates.
+    For a move, a child, a placed test run and a placed work VM it comes after every other device instead, since their
+    room is tested after the order.
 
-**An attempt after a failed start** (the same addendum): the platform's attempt of ADR-371 whose session failed to
-start avoids that session's device - it is left out of the devices points 1-9 found eligible while another of them
+**An attempt after a failed start** (the addendum of point 9): the platform's attempt of ADR-371 whose session failed to
+start avoids that session's device - it is left out of the devices points 1-10 found eligible while another of them
 remains (`core.choose(avoid=...)`) - and takes it again only when none remains.
 A chosen device (below) on which
 the session failed to start is no preference for that attempt: it is avoided like any other device.
@@ -299,7 +306,8 @@ as without a choice (changed by rule E-78 point 6, pull request #960: a chosen d
 
 Points 5 to 7 and the chosen device are simplifications this ADR decides; each is listed under the open decisions.
 There are no further exceptions (point 8 is the owner's decision recorded in ADR-910, point 9 and the attempt after
-a failed start are rule E-78 point 6 recorded in the addendum of 2026-12-11 of ADR-371).
+a failed start are rule E-78 point 6 recorded in the addendum of 2026-12-11 of ADR-371, point 10 is the owner's order
+of 2026-12-26).
 
 **No candidate.**
 The reasons of today stay (`device_offline`, `placement_offline`, `credit_exhausted`,
@@ -561,7 +569,7 @@ scheduler.placed session=<id> device=<id> score=<n> new_vm=yes|no pinned=yes|no 
 - `not_eligible`: every other device of the workgroup with the first reason it failed on, in the order of section 5:
   `offline`, `keys`, `unpaid`, `stale(<seconds>)`, `none` (never reported a score), `full`, `refused`,
   `strained(<strains joined by +>)` (point 8, ADR-910), `failing(<start failures>)` (point 9, ADR-371 addendum of
-  2026-12-11); `-` for none.
+  2026-12-11), `delayed(<prompts waiting>)` (point 10); `-` for none.
   An attempt that avoided the device its session failed to start on ends the line with
   `avoided=<device>`.
 - It replaces `level=`, `cpu=<reported>+<starts_pct>/<bound>`, `starting=`, `memory_free_mib=` and
