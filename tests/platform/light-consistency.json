@@ -102,6 +102,7 @@
     "tests/platform/test_konzept.py",
     "tests/platform/test_konzept_part_d.py",
     "tests/platform/test_light_consistency.py",
+    "tests/platform/test_list_checks.py",
     "tests/platform/test_list_entries.py",
     "tests/platform/test_migration_files.py",
     "tests/platform/test_modes_no_default.py",
