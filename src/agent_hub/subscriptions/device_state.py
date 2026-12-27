@@ -1,10 +1,11 @@
 """The section `subscriptions` of `GET /v1/device/state` (03-api.md section 6.1, ADR-090; ADR-027 section 4
-`<area>/device_state.py:SECTION`): `{api: 10, shared, duplicates, outcomes, addresses}`. `api` tells the runner that
-this hub accepts `quota.subscription_id` and the subscription endpoints of section 6.1 (1), `usage.subscription_id`
-(2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a), so a runner sends them
-only to such a hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub decides the model access
-of every session (6, ADR-818 section 5: `sessions[].access`, `child_access` of a registration answer; it accepts the
-outbox items `access_observation` and `access_refused` and `child_model` of a registration), and that it accepts the
+`<area>/device_state.py:SECTION`): `{api: 10, shared, duplicates, outcomes, addresses, usage_unknown}`. `api` tells the
+runner that this hub accepts `quota.subscription_id` and the subscription endpoints of section 6.1 (1),
+`usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, 05-runner.md section 10.6a),
+so a runner sends them only to such a hub, that every row of `shared` carries `orgs` (5, ADR-788), and that this hub
+decides the model access of every session (6, ADR-818 section 5: `sessions[].access`, `child_access` of a registration
+answer; it accepts the outbox items `access_observation` and `access_refused` and `child_model` of a registration), and
+that it accepts the
 renewal of the second agent program's subscription login without a request (7, the owner decision of 2026-12-14: `PUT
 /v1/device/credentials/{owner}/openai_subscription` with `renewal: true`, `agent_hub.credentials.renewal`), so a runner
 renews such a login only towards such a hub, and that it accepts `quota.family` (8, the readings of that login's quota),
@@ -30,6 +31,8 @@ selection.
 `agent_hub.subscriptions.outcomes`) and the addresses of the records it measures (`GET
 /v1/device/subscription-addresses`); a field of its own and no level of `api`, because it holds for both programs, also
 while `multi_agent` is off.
+`usage_unknown: true` tells the runner that this hub takes `subscription_unknown` of a `usage` item (ADR-103 section 1),
+on every hub since the field, whatever the switches.
 `admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
 central relay admit an order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
@@ -95,6 +98,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "duplicates": duplicates,
         "outcomes": True,
         "addresses": True,
+        "usage_unknown": True,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)

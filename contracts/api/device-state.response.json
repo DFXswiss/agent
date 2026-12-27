@@ -1375,6 +1375,11 @@
               "const": true,
               "description": "ADR-1892 section 6e: the hub stores a subscription only with the address of its account (address and addresses of the credential writes) and takes the needs address_unknown and login_incomplete; absent from an older hub, which refuses these fields"
             },
+            "usage_unknown": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: the hub accepts usage.subscription_unknown; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and the runner then leaves the field out"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,
