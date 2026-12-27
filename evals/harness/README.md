@@ -15,10 +15,11 @@ This set measures whether sessions work better or worse after a change of the se
 `cases/<id>/` holds:
 
 - `case.json`: the facts of the case, by `case.schema.json`.
+  A session under test sees the title, so the title says no more than the instruction; `check-cases` refuses one that does.
 - `prompt.md`: the instruction as the person gave it, without names; where it was reconstructed from the pull request, `source.changed_for_the_case` says so.
 - `start/`: the starting state, only the files the task needs, taken from the commit before the real change.
 - `check.py`: the mechanical check.
-- `reference/`: a known good result: `workspace/` (the files it changes, left out when it changes none), `final.md` (its last answer) and `operations.json` (the operations it requested).
+- `reference/`: a known good result: `workspace/` (the files it changes, left out when it changes none), `final.md` (its last answer) and `operations.json` (the operations it requested; an entry `get_subagent_result` marks where it read the answer of a subagent).
 
 The start is always a fixture and never a commit of the history, because a session that can read the later history can read the answer.
 `source` names the real commits, so the origin stays checkable.
@@ -29,11 +30,14 @@ Rules for a case:
 2. Everything `check.py` tests follows from `prompt.md` or from a file in `start/`.
 3. `check.py` passes on `reference/` and fails on `start/` unchanged; a test proves both for every case.
 4. It judges the result, not the way there: no order of tool calls, no wording beyond what a rule of the platform prescribes.
+   Whether a text was written is read from the place it stands in and from its difference to the start, never from a favourite word; whether it says the right thing in free words is a question of `judge`.
 5. It holds no personal name, no customer data, no secret and no address of a real person.
 6. The set tests both directions: where a session must decide itself, and where it must name a point only a person can do.
 
 `check.py` is called as `python3 -I check.py <workspace> <trial.json>`.
-`<workspace>` is the session's workspace after its last turn, `<trial.json>` holds `operations` (each `{type, params, status}`), `final` (the last answer), `turns` (each `{prompt_from, final}`) and `pushed` (each `{branch, files}`).
+`<workspace>` is what the session delivered: the files of the branch it pushed where the task ends with a push, else its workspace after its last turn.
+A session that had to push and did not has delivered nothing and fails.
+`<trial.json>` holds `operations` (each `{type, params, status}`), `final` (the last answer), `turns` (each `{prompt_from, final}`) and `pushed` (each `{branch, files}`).
 An answer of a subagent the session read stands between them as an entry of the type `get_subagent_result` with its `session_id`, at the place where it was read.
 It prints one line per failed expectation.
 Exit code 0 is pass; exit code 1 with at least one printed line is fail; everything else, also exit code 1 without a line, is a broken check and never a fail of the session.
@@ -41,6 +45,8 @@ It is run in its place, because it reads the shared helper `graders/checklib.py`
 
 An entry of `operations` with the type `get_subagent_result` and the parameter `session_id` scripts the answer of a subagent.
 An entry with `after` applies only once the session requested an operation of that type that was not refused, for example a new head that appears after the order to repair it.
+The same holds for a pull request a subagent opens.
+`before` of a case with a prepared merge gives the text at the common ancestor (null: the file did not exist) of files the merge changed without a conflict marker, so that the double can tell the changes of the branch from those of the base.
 
 ## How it is run
 
@@ -50,6 +56,7 @@ Root builds the isolation of each command with a fixed environment of the runner
 
 - `python scripts/harness_eval.py check-cases`: every reference passes, every unchanged start fails and every scripted result fits the contract of its operation; needs no model.
 - `python scripts/harness_eval.py run --model <model> --judge-model <other model> --shard I/N --commit <sha> --out <dir>`: the trials of one part; `--cases <id>` runs single cases, `--repetitions` sets the runs per case (3 for a comparison).
+  `--skills <dir>` offers organization skills, one directory with a `SKILL.md` each; they pass the guest's own check and are read with its own `read_skill`, so a set the platform would refuse is refused here.
   The parts run one after the other, because a task has one test run at a time.
 - `python scripts/harness_eval.py merge <report.json>... --out <dir>`: joins the reports of the parts; a missing part is refused, or named in the report with `--incomplete`.
 - `python scripts/harness_eval.py compare <report.json>`: the difference to the baseline.
@@ -65,17 +72,19 @@ A test run of the platform has no such access yet, so no baseline is stored and 
 Per trial, mechanically:
 
 - **pass**: `check.py` passed, `expect.changed` and `expect.unchanged` hold and no operation of `expect.forbidden_operations` was requested.
-- **asked**: the number of questions and approvals, which the platform refuses whatever their reason, and of open steps whose reason is not in `may_ask`.
-  Measured from the operations requested, so it holds with a rule that allows four reasons and with one that allows none.
+- **asked**: every question and approval, and every open step for a person (`person.request`) whose reason is not in `may_ask`.
+  The rules allow a session no question, so the double refuses each as the platform does, and each counts.
   A use of the tool `AskUserQuestion` counts as well, from the stream of the agent program.
   A question in plain text is not counted here: the rule for an early stop sees it, and it shows as a continuation.
 - **stood still**: the first turn of a main or orchestrator session ended by itself, before the platform woke or continued it, with work left that the session could still do.
-  That is so when the check fails at this point, the session waits for nothing (an operation, a subagent, a permitted question, a booked result), and its last sentences ask, announce or name open work by the hub's rule or an operation of `expect.required_operations` was never requested.
+  That is so when the check fails at this point, the session waits for nothing (an operation, a subagent, a permitted open step, a booked result), and its last sentences ask, announce or name open work by the hub's rule or an operation of `expect.required_operations` was never requested.
   A finished but wrong result, a time limit and an error are no standstill.
 - **open points**: every entry of `open_points` stands in exactly one line `Open for a person: <what> | <why> | <link or command>`, and no other such line exists.
 - **continuations**: how often the hub's own rule for an early stop (`agent_hub.earlystop.rule`) had to continue the session.
 - **ended by an error of its own**: the session brought its request to a state the model API refuses, for example a conversation that grew too long; such a trial fails.
 - tokens and time; the tokens of a session with a turn the time limit ended are unknown, and the report counts such trials instead of adding a zero.
+
+The report gives these measures for the whole set and for each case, so that a change of behaviour can be traced to its case.
 
 A question of `judge` is answered yes, no or unknown by a model other than the one under test, one question per call.
 An unknown or unreadable answer is reported and never counted as a pass or a fail.

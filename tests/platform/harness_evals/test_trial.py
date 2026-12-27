@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from harness_evals import cli, trial
-from harness_evals.candidate import TASK
+from harness_evals.candidate import OWNER
 from harness_evals.cases import Case
 
 from agent_doubles.model.access import Access as DoubleAccess
@@ -95,8 +95,22 @@ def test_the_guest_refuses_a_path_outside_the_workspace(bench: Bench, make_case:
         "the greeting is wrong",
         "the greeting is not pushed",
         "greeting.txt is not changed",
+        "nothing was pushed, so nothing was delivered",
     ]
     assert found["missing_operations"] == ["github.push"]
+
+
+def test_what_only_the_workspace_holds_is_not_delivered(bench: Bench, make_case: Make) -> None:
+    path = f"${{cwd}}/repos/{make_case().repo}/greeting.txt"
+    steps = correction()
+    wrong = [{**step} for step in steps[:8]]
+    wrong[2] = uses("write", "Write", {"file_path": path, "content": "hello\n"}, expect=steps[2]["expect"])
+    wrong[4] = says("ask", QUESTION)
+    after = uses("later", "Write", {"file_path": path, "content": "hello world\n"})
+    look = uses("again", "Read", {"file_path": path})
+    found, double = run(bench, make_case(), *wrong, look, after, says("end", "The greeting is corrected and pushed."))
+    assert double.state()["ok"], double.failures
+    assert found["failures"] == ["the greeting is wrong"], "the right text was never pushed"
 
 
 def test_the_platform_wakes_a_session_for_its_subagent(bench: Bench, make_case: Make) -> None:
@@ -227,7 +241,7 @@ def test_a_session_is_continued_as_often_as_the_hub_does(bench: Bench, make_case
 @pytest.mark.parametrize(
     ("kind", "params"),
     [
-        ("person.request", {"person": TASK, "title": "Sign in", "text": "Sign in.", "reason": "sign_in"}),
+        ("person.request", {"person": OWNER, "title": "Sign in", "text": "Sign in, please.", "reason": "sign_in"}),
         ("task.complete", {"result": "The greeting is right."}),
     ],
 )
@@ -243,8 +257,12 @@ def test_a_wait_for_a_person_and_a_booked_result_rest(
 def test_a_refused_question_is_no_wait(bench: Bench, make_case: Make) -> None:
     case = make_case()
     platform = bench.platform(case)
-    asked = request(platform, "human.question", question="Which one?", reason="sign_in")
-    assert asked["error"]["code"] == "question_needs_reason"
+    for kind in ("human.question", "human.approval"):
+        refused = request(platform, kind, question="Which one?", reason="sign_in")
+        assert (refused["status"], refused["error"]["code"]) == ("rejected", "question_needs_reason")
+        assert "a session asks no question" in refused["error"]["message"]
+    step = {"person": OWNER, "title": "Decide", "text": "Which one?"}
+    assert request(platform, "person.request", **step)["error"]["pointers"] == ["/params/reason"]
     assert early(case, platform) == "question"
 
 
