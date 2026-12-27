@@ -1,8 +1,7 @@
 # Pull request lifecycle
 
 This document is the **canonical** central rule for when a draft pull request is published, what may wait until after publication, and what Ready for review / completion still requires.
-Entrypoints in this repository link here.
-Tool plugins add only a short pointer; they do not redefine the standard.
+It is part of the [A38 method](a38.md), which links it; tool plugins and other repositories refer to that entry point and do not redefine it.
 
 Session-specific review waivers are not a global default.
 
@@ -208,7 +207,7 @@ Do not instruct merging through red statuses.
 
 Stay draft until Ready for review is earned for the current head.
 Checks and the local CI report stay bound to that exact clean signed final head.
-Leaving draft for a merge into `develop` of `DFXswiss/agent` before Review 2 follows the [amendment of 2026-12-24 of ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) instead of the Review 2 condition of this section.
+Where the organization's setting lets Review 2 follow the merge ([ADR-1153, amendment of 2026-12-26](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)), leaving draft follows that ADR instead of the Review 2 condition of this section.
 The review follows item 4:
 
 1. The runs and measurements [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures) asks for.
@@ -356,9 +355,9 @@ The hub merges with the method the base allows (a merge commit, else a squash; D
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
 A person who sets a pull request's auto-merge to `off` keeps it out; the workgroup's switch stops all of it.
 A person merging a finished pull request by hand is a bug of the hub, not the process.
-A person still merges every
-release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork and every pull
-request that changes a protected path of ADR-695 §4, this document included.
+The hub merges no release pull request by itself.
+An agent merges the finished one `develop` -> `staging`, and only a person the one into a production branch ([the A38 method](a38.md#ready-and-who-merges)).
+A person still merges every pull request from a fork and every pull request that changes a protected path of ADR-695 §4, this document included.
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
 
@@ -382,8 +381,13 @@ While it is off, the rules above hold as written.
   "Draft" alone holds nothing: once Review 1 and Review 2 are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
   Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).
   A new commit starts the conditions anew, since both reviews name exactly one head.
-- **Into `develop` of DFXswiss/agent, Review 2 follows the merge** ([ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md), amendments of 2026-12-24 and 2026-12-27).
-  Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge.
+- **When the hub merges is a setting** per repository and target branch ([ADR-1153, amendment of 2026-12-26](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-26-when-the-hub-merges-is-a-setting)).
+  Without a rule the hub merges after both reviews.
+  A rule lets it merge after Review 1 with Review 2 following, for every pull request or only for those whose creating task belongs to an admin of the organization.
+  An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
+  The values of 2026-12-26 are Review 1 for `develop` of DFXswiss/agent, for every pull request, and for `develop` of DFXswiss/app, for those of admins.
+  A rule never lets the hub merge by itself what does not come from an admin: such a pull request still waits `not_admin`.
+- **Where Review 2 follows the merge**, Review 1 without a merge blocker and green checks at the head are enough while Review 2 still runs; a merge blocker any review has recorded at the head holds Ready and the merge (ADR-1153, amendment of 2026-12-27).
   The hub takes the draft out of draft once its checks passed.
   Review 2 stays mandatory for the same head, and what it finds after the merge is repaired in one follow-up pull request.
 - **A person still holds a merge back**, each with a reason the pull request's page shows: the merge freeze of the organization, `off` on the pull request, the workgroup's switch, and the draft hold (a person sets the pull request back to draft).

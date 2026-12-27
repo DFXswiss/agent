@@ -5,7 +5,7 @@ production volume of `tests/platform/hub/images/test_images_timing.py` (`_seed`)
 The holder is the job's real placement (`jobs.place`), in a thread of its own, with `store.PLACE_LIMIT` waiting builds
 of the estate's workgroup, older than every other waiting build, on the estate's 300 devices, each placed in a
 transaction of its own. The order is fixed for every call: right after the pass took the placement's lock for its first
-build (`store._try_lock` with `occupancy.LOCK`, the audit lock) it stops; the call is sent only then, and the pass goes
+build (`occupancy.try_lock`, after the audit lock) it stops; the call is sent only then, and the pass goes
 on only once the call's backend waits behind the pass's backend (`pg_blocking_pids`, as
 `tests/platform/hub/merging/test_merge_requests.py` and `tests/platform/hub/loki/test_claims.py` wait for it). So each
 call waits for the whole rest of that build under the lock - the ranking of its plan, its claim, its write and its
@@ -79,21 +79,21 @@ class Held:
 
 
 class Holding:
-    """The hooks of the pass: once it took the placement's lock for its first build (`store._try_lock`), the first notes
-    the backend and the pass's statements so far, signals the scene and waits until the scene saw the call wait behind
-    it; the second notes the end of that build's transaction right after its commit, before the pass borrows a
+    """The hooks of the pass: once it took the placement's lock for its first build (`occupancy.try_lock`), the first
+    notes the backend and the pass's statements so far, signals the scene and waits until the scene saw the call wait
+    behind it; the second notes the end of that build's transaction right after its commit, before the pass borrows a
     connection for the next build (`jobs.transaction`)."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.current: Held | None = None
-        self.real = store._try_lock
-        monkeypatch.setattr(store, "_try_lock", self.hooked)
+        self.real = occupancy.try_lock
+        monkeypatch.setattr(occupancy, "try_lock", self.hooked)
         monkeypatch.setattr(jobs, "transaction", self.transaction)
 
-    def hooked(self, connection: Any, key: int) -> bool:
-        taken = self.real(connection, key)
+    def hooked(self, connection: Any) -> bool:
+        taken = self.real(connection)
         held = self.current
-        if key != occupancy.LOCK or not taken or held is None or held.pid:
+        if not taken or held is None or held.pid:
             return taken
         owner = timing.CURRENT.get()
         assert owner is not None

@@ -241,8 +241,8 @@ child, its `session`/`task` frames and the `session.start` hint).
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -263,7 +263,9 @@ from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.db import kept as kept_reads
 from agent_hub.device import decisions
+from agent_hub.device import row as device_row
 from agent_hub.device.features import (
     MAC_REFUSAL,
     MODEL_ACCESS_ORDER,
@@ -2221,8 +2223,9 @@ def register(
     The statements of a `subagent.request` go out in pipeline mode, as those of `tasks.completion.report`: a write or
     a lock whose answer the registration does not read costs no wait of its own (ADR-1191: it runs about a hundred
     statements). Only this type: the work of others reads `rowcount` right after a write (`readying.record`, the Mac
-    booking), which a pipeline knows only once the answer is fetched."""
-    with connection.pipeline() if request.type == SUBAGENT_REQUEST else nullcontext():
+    booking), which a pipeline knows only once the answer is fetched. In the same block the rows several of its checks
+    ask for are read once (`_one_read`)."""
+    with _one_read(connection) if request.type == SUBAGENT_REQUEST else nullcontext():
         return _register(
             connection,
             device,
@@ -2234,6 +2237,30 @@ def register(
             switches=switches,
             origin=origin,
         )
+
+
+@contextmanager
+def _one_read(connection: Connection) -> Iterator[None]:
+    """The registration of a `subagent.request`: its statements in pipeline mode, and the rows it does not write read
+    once (V33 of the hub call inventory) - the parent's device (`agent_hub.device.row`, kept by `_held_state` once it
+    is read) and what `agent_hub.db.kept.once_registered` keeps: the task's pin and model, the profiles and the
+    scheduler's inputs."""
+    with connection.pipeline(), kept_reads.registration(connection), device_row.kept(None):
+        yield
+
+
+def _held_state(connection: Connection, request: RegistrationRequest, task: TaskRow, device: UUID) -> str:
+    """The state of the registering session, read under AUDIT_LOCK and the task lock, once the task is not moving
+    (ADR-631: the mark is read again under these locks, so no operation slips past a release request); for a
+    `subagent.request` the row of the parent's device is read with it and kept for every check of that device
+    (`_one_read`). The reads go out before the first answer is read: one wait in the pipeline."""
+    state_sent = connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,))
+    device_sent = device_row.sent(connection, device) if request.type == SUBAGENT_REQUEST else None
+    marks.refuse_operation(connection, task.id)
+    state = cast(tuple[str], state_sent.fetchone())[0]
+    if device_sent is not None:
+        device_row.keep(device_sent())
+    return state
 
 
 def _requested_at(request: RegistrationRequest, now: datetime) -> datetime:
@@ -2299,12 +2326,7 @@ def _register(
         return replayed
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
-    # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
-    marks.refuse_operation(connection, task.id)
-    state_row = cast(
-        tuple[str],
-        connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
-    )
+    session_state = _held_state(connection, request, task, device)
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
     dispatched = dispatch.decide(
@@ -2322,7 +2344,7 @@ def _register(
         connection,
         request,
         task,
-        session_state=state_row[0],
+        session_state=session_state,
         parent=parent,
         now=now,
         subagent_limits=subagent_limits,

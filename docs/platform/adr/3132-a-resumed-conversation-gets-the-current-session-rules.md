@@ -20,7 +20,8 @@ Status: Accepted (2026-12-27).
 1. **What a conversation knows.**
    The session's meta file keeps the rules of the system prompt and the rules told last, each as one digest per section and one of the whole order.
    So a section that only moved, also below another heading, is a change.
-   The rules are `RULES.md` as the session reads it, without the generated context, the skills and the personal rules.
+   The rules are `RULES.md` as the session reads it, followed by the operation types it may request and the index of its topics (`agent_guest.harness.rules_text`), without the generated context, the skills and the personal rules.
+   So a conversation learns of a new topic, and a change of the index alone is a change.
    A fresh start knows the current rules.
    A restore, a resume into a new sandbox and a meta file from before this change know none.
 2. **The whole text, once per change.**

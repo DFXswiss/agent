@@ -7,7 +7,8 @@ result is the release record its main session gives (`agent_hub.operations.relea
 task was started for, `finish` writes the result in the transaction that stores the record.
 
 **No words from outside.** While a review runs, and while the task of a replaced one is still to be closed (`closing`,
-`agent_hub.release.review_close`, within half a minute), nobody may put words into its session, so that nobody
+`agent_hub.release.review_close`, within half a minute, or about 35 s right after a start of the hub), nobody may
+put words into its session, so that nobody
 talks it into a result and no words are lost in a task that closes: `require_none` refuses with `409 conflict` and the
 reason `release_review_running`. Asked by the one way every event takes into the hub
 (`agent_hub.events.store.append_events`) for the kinds of `WORDS` that name the task - a prompt, an entry of its

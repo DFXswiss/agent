@@ -150,11 +150,16 @@ def test_a_head_that_never_held_is_no_finished_head(owner: Connection, writer: C
 
 
 def test_a_missing_review_2_holds_nothing_where_it_follows_the_merge(owner: Connection, writer: Connection) -> None:
-    """`selfmerge.REVIEW2_AFTER`, also while the switch is off: Review 1 and the checks finish the head, a merge blocker
-    of its later Review 2 is counted apart, and one of Review 1 stays an open one. A merge blocker a Review 2 recorded
-    before the merge is an open one too (10, red before: DFXswiss/agent#3120 counted as no failure), and a head whose
-    decision already named it was never finished (11)."""
+    """By the organization's setting (`agent_hub.automerge.mergerules`), also while the switch is off: Review 1 and the
+    checks finish the head, a merge blocker of its later Review 2 is counted apart, and one of Review 1 stays an open
+    one. A merge blocker a Review 2 recorded before the merge is an open one too (10, red before: DFXswiss/agent#3120
+    counted as no failure), and a head whose decision already named it was never finished (11)."""
     repo = _repo(owner, "dfxswiss/agent")
+    owner.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
+        " VALUES (%s, 'dfxswiss/agent', 'develop', 'review1', 'all', now())",
+        (ORG,),
+    )
     failing = {7: ["review2"], 8: ["draft", "review2"], 9: ["review1", "merge_blockers"], 10: ["review2"],
                11: ["review2", "merge_blockers"]}  # fmt: skip
     for number, base_rules in failing.items():

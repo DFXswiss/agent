@@ -6,14 +6,16 @@ The limit tests run with the settings depth 2, 3 running, 10 per task (`settings
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from agent_hub.config import SubagentLimits
-from agent_hub.operations import limits
+from agent_hub.operations import limits, placement
 from agent_hub.operations.placement import CHILD_MIB
+from agent_hub.scheduler import occupancy
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.device.support import CAPACITY
@@ -38,6 +40,29 @@ def settings(ops: Ops) -> Iterator[Settings]:
     change()
     yield change
     state.hub = original
+
+
+def test_a_child_bound_to_its_parents_device_never_waits_for_the_placement_lock(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A work start judged meanwhile holds the placement lock alone (`occupancy`, "Lock order"). The registration holds
+    the audit lock and the task's row, and nobody chooses this child's device, so it is answered and booked there at
+    once; the next placement counts it."""
+    _, session = ops.session()
+    monkeypatch.setattr(placement, "_bound", lambda _connection, _task: True)
+    with (
+        ThreadPoolExecutor(max_workers=1) as asks,
+        ops.hub.pool.connection() as judged,
+        judged.transaction(),
+    ):
+        occupancy.lock_alone(judged)
+        before = occupancy.counts(judged, [ops.device.id], locked=False)[ops.device.id]
+        _operation, answer = asks.submit(ops.decide, session, SUBAGENT, dedupe="sub").result(timeout=3)
+        assert ops.desk.rows(
+            "SELECT device_id::text, state FROM hub.session WHERE id = %s", answer["child_session_id"]
+        ) == [(ops.device.id, "requested")]
+    with ops.hub.pool.connection() as later, later.transaction():
+        assert occupancy.counts(later, [ops.device.id])[ops.device.id] == before + 1
 
 
 def _children(ops: Ops, task: str, session: str, states: list[str], depth: int = 1) -> list[str]:
