@@ -134,12 +134,13 @@ _REVIEWED_ONCE = (
     "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
-    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f"
     " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated"
-    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at >= %(fresh)s"
-    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at){pulls}"
+    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated{pulls}"
     f" ORDER BY f.built_at DESC, p.repo_id, p.number LIMIT {ASKED_LIMIT}) p"
     f" WHERE {admins.CORE} OR (p.pulls = 'all' AND {_ORDERED})"
     " ORDER BY p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
@@ -149,7 +150,9 @@ and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough, but for
 decision holds it, so it takes no place of another one. Whose they are is asked as above (`BY_ADMIN`; under a rule for
 `admins` a merge order does not stand in for it), of the `ASKED_LIMIT` newest at most.
 Read only while the switch `hub_self_merge` is on, through the partial index
-`core_pull_review1_clean`."""
+`core_pull_review1_clean`. The facts are read by their key, one row per pull request of that index (`OFFSET 0` keeps the
+planner from joining the other way round): as a plain join it walked every kept fact from the newest build on, to stop
+at `ASKED_LIMIT` hits, and read all of them whenever fewer pull requests qualify (#3304)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
