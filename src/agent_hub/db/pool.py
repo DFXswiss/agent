@@ -25,9 +25,9 @@ from agent_hub.http.timing import CURRENT, TimedConnection, TimedCursor, attribu
 LOG = logging.getLogger("agent_hub.db")
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
-them. The pool resets a connection after its borrower (`reset`) unless that one left it unchanged (`left_unchanged`):
-beside every request of the hub they took more of the process, one at a time, than the routes of a page (owner rule
-2026-12-12: the pages load within 100 ms)."""
+them. The pool writes them again (`reset`) only after a borrower whose statements can have changed them: beside every
+request of the hub they took more of the process, one at a time, than the routes of a page (owner rule 2026-12-12: the
+pages load within 100 ms)."""
 
 
 POOL_OWNER = "pool"
@@ -147,9 +147,10 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
             super().check()
 
     def _putconn(self, conn: psycopg.Connection[Any], from_getconn: bool) -> None:
-        """psycopg_pool hands every returned connection to a worker thread for its reset; one whose borrower left the
-        session as it was (`left_unchanged`) needs none and is lent again at once, from the borrower's own thread."""
-        if getattr(conn, UNCHANGED, False):
+        """psycopg_pool hands every returned connection to a worker thread for its reset; one that comes back idle and
+        with the session as it was (`unchanged`) needs no statement and is lent again at once, from the borrower's own
+        thread."""
+        if conn.pgconn.transaction_status == pq.TransactionStatus.IDLE and unchanged(conn):
             self._return_connection(conn, from_getconn=from_getconn)
         else:
             super()._putconn(conn, from_getconn=from_getconn)
@@ -169,6 +170,8 @@ def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
             connection.execute(query, prepare=False)
     finally:
         connection.autocommit = False
+    if isinstance(connection, TimedConnection):
+        connection.session_changed = False
 
 
 def configure(connection: psycopg.Connection[Any]) -> None:
@@ -305,36 +308,33 @@ class Rehearsed:
             LOG.info("rehearsal of the reads before the hub serves: %.0f ms", (time.perf_counter() - begun) * 1000)
 
 
-UNCHANGED = "agent_hub_unchanged"
-"""The attribute of a connection whose borrower left the session as it was (`left_unchanged`)."""
-
-
-def left_unchanged(connection: psycopg.Connection[Any]) -> None:
-    """The borrower changes no setting and no role of the session, or only for its transaction (`SET LOCAL`,
-    `set_config` with `is_local`): the pool then lends the connection again without `reset`, which costs a round trip
-    and a thread of the pool beside every request (ADR-1191). It holds for this lending only."""
-    setattr(connection, UNCHANGED, True)
+def unchanged(connection: psycopg.Connection[Any]) -> bool:
+    """Whether every statement since the settings of `connection` were last written left them as they were, or changed
+    them only for its transaction (`SET LOCAL`, `set_config` with `is_local`): its cursors look at each statement
+    (`agent_hub.http.timing.changes_session`). A connection of another class shows nothing and counts as changed."""
+    return isinstance(connection, TimedConnection) and not connection.session_changed
 
 
 @contextmanager
 def single(pool: ConnectionPool[psycopg.Connection[Any]]) -> Iterator[psycopg.Connection[Any]]:
-    """A pooled connection in autocommit, for one statement that is its own transaction and changes no setting of the
-    session (`left_unchanged`); handed back as it was lent."""
+    """A pooled connection in autocommit, for one statement that is its own transaction; handed back as it was lent."""
     with pool.connection() as connection:
         connection.autocommit = True
         try:
             yield connection
-            left_unchanged(connection)
         finally:
             if not connection.closed:  # a broken connection is closed, and the pool discards it
                 connection.autocommit = False
 
 
 def reset(connection: psycopg.Connection[Any]) -> None:
-    """Undo what a borrower changed in the session (settings, role) before the connection is lent again; nothing for
-    one that said it changed none (`left_unchanged`)."""
-    if getattr(connection, UNCHANGED, False):
-        setattr(connection, UNCHANGED, False)
+    """Undo what a borrower changed in the session (settings, role) before the connection is lent again; no statement
+    for one whose statements can have changed none (`unchanged`): after nearly every lending the reset wrote what was
+    set already, one round trip and a thread of the pool beside the requests each time, and in production such resets
+    took over 100 ms, up to 148 ms (2026-12-27, ADR-1191). The connection leaves autocommit in either case."""
+    if unchanged(connection):
+        if connection.autocommit:
+            connection.autocommit = False
         return
     _session(connection, "RESET ALL; " + SESSION)
 

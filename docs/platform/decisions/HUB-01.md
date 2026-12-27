@@ -91,6 +91,8 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
     Scheduling stays with HUB-16.
 12. **Pool sessions** run `SET ROLE NONE`, `search_path = pg_catalog, hub, pg_temp` and `TIME ZONE 'UTC'`; a returned
     connection is reset (`RESET ALL` + the same statements) and checked before it is lent again.
+    Since 2026-12-27 it is reset only after a statement that can change its session beyond its transaction
+    (`agent_hub.http.timing.changes_session`): the reset after every borrower took over 100 ms at times (ADR-1191).
 13. **CLI registration convention** (until HUB-02 adds the discovery): `register(subparsers)` adds a subparser and sets
     `handler`, a callable `(argparse.Namespace) -> int` exit code.
     `python -m agent_hub.db migrate` is the interim entry.

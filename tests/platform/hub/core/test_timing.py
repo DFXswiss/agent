@@ -1657,12 +1657,14 @@ def test_no_statement_of_a_running_hub_is_unattributed(
     hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock, figures: timing.Timings
 ) -> None:
     """A hub from its start to its stop, with a request: the start and the shutdown count under `task lifespan`, the
-    pool's own work - the settings of the connections it opens and the reset after every borrower, both in its own
-    threads - under `thread pool`, and no statement is left without an owner."""
+    pool's own work - the settings of the connections it opens and the reset after a borrower that changed them, both in
+    its own threads - under `thread pool`, and no statement is left without an owner."""
     for hub in start_hub(hub_config, hub_pool, clock, routers=[("test", router)]):
         assert hub.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
         with timing.attributed("probe", "task"), hub_pool.connection(), hub_pool.connection(), hub_pool.connection():
             pass  # the pool opens further connections in its own threads
+        with timing.attributed("probe", "task"), hub_pool.connection() as changed:
+            changed.execute("SET lock_timeout = 5000")  # only such a borrower's connection is reset
     expected = {timing.shape_of(SESSION).text, timing.shape_of("RESET ALL; " + SESSION).text}
     deadline = time.monotonic() + 10  # the returned connections are reset in the pool's threads, after the return
     while time.monotonic() < deadline:

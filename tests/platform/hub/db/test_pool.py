@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, LiteralString
 
 import psycopg
 import pytest
+from psycopg import sql
 from psycopg_pool import PoolTimeout
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
 from agent_hub.db.opener import Opener
-from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, left_unchanged, open_pool, single, transaction
+from agent_hub.db.pool import GENERAL_POOL_MAX, HubPool, open_pool, single, transaction
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 
@@ -125,35 +127,133 @@ def test_a_connection_left_unchanged_is_lent_again_at_once_without_a_reset(
         pool.close()
 
 
-def test_left_unchanged_holds_for_one_lending_only(migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
+SETTINGS = (
+    "SELECT current_user, current_setting('search_path'), current_setting('TimeZone'), current_setting('lock_timeout'),"
+    " current_setting('jit')"
+)
+LENDINGS = 2000
+
+
+def test_transactions_that_change_no_session_setting_cost_no_reset(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191: the transactions of the hub change settings for themselves alone, so none of `LENDINGS` of them is
+    followed by a `RESET ALL` in a thread of the pool, and each connection is back before its borrower goes on. Before,
+    every one of them was."""
     pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
     try:
+        with pool.connection() as connection:
+            before = connection.execute(SETTINGS).fetchone()
+        sent = _count_resets(monkeypatch)
+        for number in range(LENDINGS):
+            with transaction(pool) as connection:
+                if number % 2:
+                    connection.execute("SET LOCAL jit = off; SET LOCAL lock_timeout = '10ms'")
+                else:
+                    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", ("10ms",))
+                connection.execute("SELECT 1")
+            assert pool.get_stats()["pool_available"] == 1
+        with pytest.raises(psycopg.errors.DivisionByZero), transaction(pool) as connection:
+            connection.execute("SELECT 1 / 0")
+        assert sent == []
+        with pool.connection() as connection:
+            assert connection.execute(SETTINGS).fetchone() == before
+    finally:
+        pool.close()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "SET search_path = public",
+        "set lock_timeout = 5",
+        "SELECT 1; SET jit = off",
+        "SELECT set_config('lock_timeout', '5', false)",
+        "SELECT set_config('jit', 'off', true), set_config('lock_timeout', '5', false)",
+        "RESET search_path",
+        "DO $$ BEGIN PERFORM set_config('lock_timeout', '5', false); END $$",
+        "/* why */ SET lock_timeout = 5",
+    ],
+)
+def test_a_changed_setting_never_reaches_the_next_borrower(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, change: LiteralString
+) -> None:
+    """The reset runs once, after the borrower that changed the session, and not after the next one."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        with pool.connection() as connection:
+            before = connection.execute(SETTINGS).fetchone()
         sent = _count_resets(monkeypatch)
         with pool.connection() as connection:
-            connection.execute("SELECT 1")
-            left_unchanged(connection)
-        with pool.connection() as connection:
-            connection.execute("SET search_path = public")
-        with pool.connection() as connection:
-            assert connection.execute("SELECT current_setting('search_path')").fetchone() == (
-                "pg_catalog, hub, pg_temp",
-            )
+            connection.execute(change, prepare=False)
+        for _ in range(2):
+            with pool.connection() as connection:
+                assert connection.execute(SETTINGS).fetchone() == before
         assert len(sent) == 1
     finally:
         pool.close()
 
 
-def test_a_failed_single_statement_is_reset_and_a_broken_connection_replaced(
-    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+def test_a_borrower_that_leaves_autocommit_on_hands_back_a_usual_connection(migrated_db: HubDatabase) -> None:
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
+    try:
+        with pool.connection() as connection:
+            connection.autocommit = True
+            connection.execute("SELECT 1")
+        with pool.connection() as connection:
+            assert not connection.autocommit
+    finally:
+        pool.close()
+
+
+@pytest.mark.parametrize(
+    ("statement", "changes"),
+    [
+        ("SELECT 1", False),
+        ("UPDATE hub.task SET state = 'idle'", False),
+        ("SET LOCAL jit = off; SET LOCAL enable_sort TO DEFAULT", False),
+        ("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", False),
+        ("SET CONSTRAINTS hub.task_rank_unique DEFERRED", False),
+        ("SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0", False),
+        ("SELECT 'a; SET jit = off'", False),
+        ("SET SESSION jit = off", True),
+        ("SET ROLE other", True),
+        ("SELECT set_config('jit', 'off', %s)", True),
+        ("DISCARD ALL", True),
+        ("CALL hub.something()", True),
+        (sql.SQL("SET LOCAL lock_timeout = {}").format(sql.Literal("1s")), False),
+        (sql.SQL("SET lock_timeout = {}").format(sql.Literal("1s")), True),
+    ],
+)
+def test_which_statements_can_change_the_session(statement: Any, changes: bool) -> None:
+    assert timing.changes_session(statement) is changes
+
+
+def test_no_function_of_the_schema_changes_the_session(owner: psycopg.Connection[Any]) -> None:
+    """The pool does not look into a function a statement calls (`timing.changes_session`): none of the schema `hub`
+    changes a setting beyond its transaction. A function that must needs a reset of its own."""
+    found = owner.execute(
+        "SELECT p.proname, p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+        " WHERE n.nspname = 'hub' AND p.prokind IN ('f', 'p')"
+    ).fetchall()
+    assert found
+    calls = [(name, args) for name, body in found for args in re.findall(r"set_config\s*\(([^;]*)\)", body, re.I)]
+    assert calls
+    assert [name for name, args in calls if not re.search(r",\s*true\s*$", args, re.I)] == []
+    plain = re.compile(r"(?:^|;|\bBEGIN|\bTHEN|\bELSE|\bLOOP)\s*(?:SET\s+(?!LOCAL\b)\w+[\w.]*\s*(?:=|TO)|RESET\s)", re.I)
+    assert [name for name, body in found if plain.search(re.sub(r"--[^\n]*", "", body))] == []
+
+
+def test_a_failed_single_statement_leaves_a_usual_connection_and_a_broken_one_is_replaced(
+    migrated_db: HubDatabase,
 ) -> None:
     pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1)
     try:
-        sent = _count_resets(monkeypatch)
         with pytest.raises(psycopg.errors.DivisionByZero), single(pool) as connection:
             connection.execute("SELECT 1 / 0")
         with pool.connection() as connection:
             assert not connection.autocommit
-        assert sent  # the failed borrower said nothing of the session, so it is set up again
+            assert connection.execute("SHOW search_path").fetchone() == ("pg_catalog, hub, pg_temp",)
         with pytest.raises(psycopg.OperationalError), single(pool) as connection:
             connection.execute("SELECT pg_terminate_backend(pg_backend_pid())")
         with single(pool) as connection:

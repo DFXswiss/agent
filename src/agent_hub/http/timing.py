@@ -127,6 +127,8 @@ class Shape:
 
     digest: str
     text: str
+    session: bool = False
+    """Whether the statement can change a setting or the role of its session beyond its transaction (`_session`)."""
 
 
 OVERFLOW = Shape("overflow", "(more statement shapes than the hub keeps)")
@@ -813,7 +815,40 @@ def _shape(text: str) -> Shape:
     folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip() or EMPTY_STATEMENT
     digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
     # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
-    return Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
+    unusual = _LEFTOVER.search(folded) is not None
+    return Shape(digest, f"(statement {digest})" if unusual else folded[:SQL_SHOWN], unusual or _session(folded))
+
+
+_SESSION = re.compile(
+    r"(?:^|;)\s*(?:SET\b(?!\s+(?:LOCAL|TRANSACTION|CONSTRAINTS)\b)"
+    r"|(?:RESET|DISCARD|DO|CALL|LOAD|PREPARE|EXECUTE)\b)"
+    r"|--|/\*",  # a comment could stand before any of them
+    re.IGNORECASE,
+)
+_SET_CONFIG = re.compile(r"\bset_config\s*\(", re.IGNORECASE)
+_SET_CONFIG_LOCAL = re.compile(r"\bset_config\s*\([^()]*,\s*true\s*\)", re.IGNORECASE)
+
+
+def _session(folded: str) -> bool:
+    """Whether the statement of this text without its constants can change its session beyond its transaction: a `SET`
+    that is not `SET LOCAL`, `SET TRANSACTION` or `SET CONSTRAINTS`, a `RESET` or `DISCARD`, a `set_config` whose last
+    argument is not written as `true`, and a statement that runs code this text does not show (`DO`, `CALL`, `LOAD`, a
+    prepared one). In doubt it is True: the pool then resets the connection (`agent_hub.db.pool.reset`). A function a
+    query calls is not looked into: every `set_config` in a function of the hub's schema is local
+    (`test_pool.test_no_function_of_the_schema_changes_the_session`)."""
+    if _SESSION.search(folded):
+        return True
+    return len(_SET_CONFIG.findall(folded)) != len(_SET_CONFIG_LOCAL.findall(folded))
+
+
+def changes_session(query: object) -> bool:
+    """Whether `query` can change the settings or the role of its session (`_session`); looked up with its shape. Never
+    raises: a query without a shape counts as one that can."""
+    try:
+        return shape_of(query).session
+    except Exception:
+        TIMINGS.failed()
+        return True
 
 
 def shape_of(query: object) -> Shape:
@@ -932,6 +967,7 @@ class TimedCursor(psycopg.Cursor[Any]):
         begun = time.perf_counter()
         if timed is not None:  # the `BEGIN` psycopg sends before the statement is part of it (`inside_statement`)
             timed.inside_statement += 1
+            timed.session_changed = timed.session_changed or changes_session(query)
         try:
             super().execute(query, params, prepare=prepare, binary=binary)
         finally:
@@ -945,6 +981,7 @@ class TimedCursor(psycopg.Cursor[Any]):
         begun = time.perf_counter()
         if timed is not None:
             timed.inside_statement += 1
+            timed.session_changed = timed.session_changed or changes_session(query)
         try:
             super().executemany(query, params_seq, returning=returning)
         finally:
@@ -972,6 +1009,9 @@ class TimedConnection(psycopg.Connection[Any]):
     statement then notifies itself (`agent_hub.events.notify.carried`)."""
     held: tuple[str, ...] = ()
     """The notifications that wait for the commit of the running transaction (`hold`)."""
+    session_changed = False
+    """Whether a statement since the session's settings were last written can have changed them (`changes_session`): the
+    pool then writes them again when the connection comes back (`agent_hub.db.pool.reset`)."""
 
     def hold(self, texts: Sequence[str]) -> None:
         """Hand `texts` to the `carrier` once the running transaction is committed; a rollback, also one of the
