@@ -308,7 +308,7 @@
 - where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601)
 - names: `agent_runner.workvm.service:Boundary`, `agent_runner.workvm.service:BOUNDARY_TTL`, `agent_runner.workvm.service:WATCHER_GRACE`, `agent_runner.workvm.service:WATCHER_RECHECK`, `agent_runner.workvm.manager:WorkVms.guard_pass`, `agent_runner.workvm.firewall:check`, `agent_runner.workvm.firewall:LISTING_READS`, `agent_runner.workvm.firewall:STATE_FRESH_SECONDS`
 - kind: measure-decide, threshold
-- decides: deletes every VM and pool entry when the host filter does not hold, and bears a missing watcher alone for 180 s.
+- decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
 - inputs: `pfctl` reads, the watcher's state file.
 - hub knows today: the audit alarm only.
 - two devices differ: versions with another grace keep VMs for a different time behind a filter without a watcher.
@@ -386,10 +386,10 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms._boot` (1838), `WorkVms._start_stopped` (2615), `WorkVms._keep_stopped` (2653), `WorkVms._wait_ready` (2022), `WorkVms.stop` (2531-2535), `WorkVms._settle_slot` (2850)
 - names: `agent_runner.workvm.manager:WorkVms._boot`, `agent_runner.workvm.manager:WorkVms._start_stopped`, `agent_runner.workvm.manager:WorkVms._keep_stopped`, `agent_runner.workvm.manager:RESUME_KEEPS`, `agent_runner.workvm.manager:READY_TIMEOUT`, `agent_runner.workvm.manager:START_REASON_TEXT`, `agent_runner.workvm.manager:WorkVms.resume_failures`
 - kind: fallback, retry-policy, threshold, local-state
-- decides: a stopped VM that fails to start is kept three times for a transient reason and then deleted with its disk; any other failure deletes it at once and the caller silently gets a new empty VM; a failed `limactl stop` deletes the VM; ready within 60 s or failed.
+- decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure; a failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
 - inputs: Lima's failure reason, the in-memory failure counter.
 - hub knows today: the outcome only.
-- two devices differ: a restart resets the counter; a busy device destroys a session's installed VM that an idle device would have started.
+- two devices differ: a restart resets the counter; a busy device refuses a session's stopped VM that an idle device would have started.
 - verdict: moves
 - why: the device reports the failed start with its closed reason; the hub decides retry here, retry elsewhere or delete.
 - adr538: none

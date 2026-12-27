@@ -251,6 +251,7 @@ The review does not change files.
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
+  The commit status `agent/light-checks` shows their state on the page of every such pull request: why they wait, the run while it goes and how it ended; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
@@ -562,7 +563,7 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
   - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
-  - The exception to the rule's sentence that in a conflict the newer run of each row stays: the list documents production, so a value measured there goes before one of a test VM.
+  - The exception to the rule's sentence that in a conflict of the list of test runs the side that changed a row stays, and the newer run when both did: the list documents production, so a value measured there goes before one of a test VM.
     A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.

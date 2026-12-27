@@ -7,6 +7,7 @@ endpoints are the kit's (`SubscriptionHub`). Every token is a test double."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +24,7 @@ from agent_runner.model import access, gateways, ordered, orders
 from agent_runner.relay.resolver import ExecutorResolver
 from agent_runner.sessions.records import time_text
 
+from ..held import no_frame_kept
 from .identity_kit import ORG_A
 from .kit import ALICE, WALL, Env, Stored, kit_env
 from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
@@ -135,6 +137,57 @@ def test_a_wrong_record_id_opens_nothing(store_dsn: str, case: str) -> None:
                 await ordered._org_opened(env.context, ORG_A, PROGRAM_KIND, wrong)
             assert refused.value.reason == (orders.ABSENT if case == "no_primary" else orders.UNREADABLE)
             assert len(gets(env)) - before <= 3
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("case", ["unknown", "no_primary", "elsewhere", "found_later"])
+def test_a_record_that_does_not_open_at_once_leaves_no_failure_behind(store_dsn: str, case: str) -> None:
+    """The frame of `_open` names the opened record: a failure it kept would hold both until a garbage collection."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        wrong = uuid7()
+        if case == "unknown":
+            three(hub)
+        elif case == "elsewhere":
+            wrong = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+            assert await cache.fetch(env.context, ALICE, PROGRAM_KIND) is not None
+        elif case == "found_later":  # no primary record opens, the further one does
+            wrong = hub.add(login("two"), owner=ORG_A, kind=PROGRAM_KIND)
+        opened = 0
+        with no_frame_kept(program_records._open), contextlib.suppress(CredentialUnavailable):
+            assert await token_of(env, wrong) == "two"
+            opened += 1
+        assert opened == (case == "found_later")
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("read", ["the_new_one", "still_the_former"])
+def test_a_record_the_hub_names_the_primary_one_is_read_as_such(store_dsn: str, read: str) -> None:
+    """This device caches the former primary record of the organization, the order names its new one. The primary record
+    is read again and opens; when that read still gives the former one, nothing opens - never another record."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        former = hub.add(login("former"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+        assert await token_of(env, former) == "former"
+        wanted = hub.add(login("new"), owner=ORG_A, kind=PROGRAM_KIND, primary=True)
+        if read == "still_the_former":
+            env.hub.records[(ORG_A, PROGRAM_KIND)] = hub.served[former].record
+        before = len(gets(env))
+        if read == "the_new_one":
+            assert await token_of(env, wanted) == "new"
+        else:
+            with pytest.raises(CredentialUnavailable) as refused:
+                await token_of(env, wanted)
+            assert refused.value.reason == "invalid"
+        assert gets(env)[before:] == [
+            f"/v1/device/subscriptions/{wanted}",
+            f"/v1/device/credentials/{ORG_A}/{PROGRAM_KIND}",
+        ]
+        [(_owner, _kind, _version, record)] = await env.cache_rows()
+        assert record["header"]["id"] == (wanted if read == "the_new_one" else former)
+        assert await by_id(env) == []
 
     run(store_dsn, body)
 
