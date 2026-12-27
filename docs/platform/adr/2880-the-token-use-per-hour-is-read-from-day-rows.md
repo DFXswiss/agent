@@ -30,6 +30,7 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    `usage_day_fill` names per source the hours that are summed, and moves in the same transaction.
    The past, back to the oldest stored slot, is summed by the job's first pass before the hub serves a request (`at_start`), as `subscriptions.fill_usage_hours` does ([ADR-103](103-subscription-usage-per-person.md) §6): six hours per transaction, without a pause.
    Every later start does the same with what is not summed then: the hours that ended while the hub stood still, or what a start that was cut off left.
+   Neither a new mark nor a step waits for the disk at its commit (`usagedays.NO_DISK_WAIT`): a crash of the database forgets it as a whole, and the job does it again.
    That pass takes no new step after 30 seconds (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests or at the next start.
    Beside requests a step takes one hour of the past, not six (`usagedays.BESIDE_HOURS`), so a request waits less for the processor; the rest takes longer to sum that way.
    Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.

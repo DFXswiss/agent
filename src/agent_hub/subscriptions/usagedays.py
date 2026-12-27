@@ -131,8 +131,8 @@ one."""
 SOURCES = (TOKEN_USAGE, SUBSCRIPTION_USAGE)
 
 NO_DISK_WAIT = "SELECT set_config('synchronous_commit', 'off', true)"
-"""A step's commit does not wait for the disk: rows, late rows and mark change together, so a crash of the database
-forgets the step as a whole and the job does it again."""
+"""The commit of a step and of a new mark does not wait for the disk: rows, late rows and mark change together, so a
+crash of the database forgets the step as a whole and the job does it again."""
 STATE = "SELECT folded_from, folded_to, fill_to FROM hub.usage_day_fill WHERE source = %(source)s"
 ENTER = (
     "INSERT INTO hub.usage_day_fill (source, folded_from, folded_to, fill_to)"
@@ -197,6 +197,7 @@ def enter(connection: Connection, source: Source, now: datetime) -> None:
     row = connection.execute(source.first).fetchone()
     first = None if row is None else row[0]
     goal = start if first is None else min(start, hour_of(first))
+    connection.execute(NO_DISK_WAIT)
     connection.execute(ENTER, {"source": source.name, "start": start, "goal": goal})
 
 

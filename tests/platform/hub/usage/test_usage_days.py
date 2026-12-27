@@ -551,6 +551,21 @@ def test_a_span_without_use(meter: Meter, use: Use) -> None:
     assert _all(meter) == 0
 
 
+def test_neither_a_new_mark_nor_a_step_waits_for_the_disk(meter: Meter, use: Use) -> None:
+    """`synchronous_commit` is off for the transaction that enters a mark and for each step (ADR-1191), and on again for
+    what the connection does next."""
+    show = "SHOW synchronous_commit"
+    for source in usagedays.SOURCES:
+        with meter.hub.pool.connection() as connection:
+            with connection.transaction():
+                usagedays.enter(connection, source, NOW)
+                assert connection.execute(show).fetchone() == ("off",)
+            with connection.transaction():
+                usagedays.step(connection, source, NOW + HOUR)
+                assert connection.execute(show).fetchone() == ("off",)
+            assert connection.execute(show).fetchone() == ("on",)
+
+
 def test_the_hours_of_a_span() -> None:
     since = datetime(2026, 10, 24, 22, 45, tzinfo=UTC)
     span = usagedays.span_of(since, since + timedelta(hours=26, minutes=10), 45)
