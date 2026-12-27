@@ -545,7 +545,7 @@ def test_a_push_waits_for_no_other_push(meter: Meter, use: Use) -> None:
     pool = meter.hub.pool
     with pool.connection() as one, one.transaction(), pool.connection() as two, two.transaction():
         for connection, order in ((one, slots), (two, slots[::-1])):
-            connection.execute("SET LOCAL lock_timeout = '200ms'")
+            connection.execute("SET LOCAL lock_timeout = '40ms'")
             for slot in order:
                 connection.execute(TOKEN_WRITE, use.token_row(slot))
                 connection.execute(USAGE_WRITE, use.usage_row(slot))
@@ -898,7 +898,7 @@ def test_a_withdrawn_registration_without_use_waits_for_no_step(meter: Meter, us
     with transaction(meter.hub.pool) as job:
         assert usagedays.step(job, usagedays.SUBSCRIPTION_USAGE, NOW + HOUR) is True
         with transaction(meter.hub.pool) as connection:
-            connection.execute("SET LOCAL lock_timeout = '200ms'")
+            connection.execute("SET LOCAL lock_timeout = '40ms'")
             for statement in statements:
                 connection.execute(statement, {"user": UUID(new_id())})
             with pytest.raises(psycopg.errors.LockNotAvailable), connection.transaction():

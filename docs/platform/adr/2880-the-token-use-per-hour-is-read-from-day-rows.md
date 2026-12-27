@@ -31,9 +31,10 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, a reques
    The past, back to the oldest stored slot, is summed by the job's first pass before the hub serves a request (`at_start`), as `subscriptions.fill_usage_hours` does ([ADR-103](103-subscription-usage-per-person.md) §6): six hours per transaction, without a pause.
    Every later start does the same with what is not summed then: the hours that ended while the hub stood still, or what a start that was cut off left.
    That pass takes no new step after 30 seconds (`DAY_START_SECONDS`); what is left then follows in the passes beside the requests or at the next start.
+   Beside requests a step takes one hour of the past, not six (`usagedays.BESIDE_HOURS`), so a request waits less for the processor; the rest takes longer to sum that way.
    Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.
    A mark, an hour or a subscription somebody holds costs a source only its turn: the pass goes on with the other source and tries the held one again, after a pause of 50 ms when nothing else is left.
-   The 30 seconds are more than twice what the larger measured volume took (Measured).
+   The larger measured volume took 12.1 to 13.1 seconds on one kind of machine and 20.5 to 25.6 seconds on a slower one (Measured).
    They are no figure of the deploy: how long its health check waits for a new hub is set in the stack of the environment, outside this repository ([platform-release](../runbooks/platform-release.md), step 6), so whoever raises the limit reads that first.
 3. **Late rows.**
    A write of an hour that is summed already is appended as its difference to `token_usage_late` or `subscription_usage_late` by a trigger, for every writer; the job moves these rows into the day rows.
@@ -63,7 +64,7 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, a reques
 - **Summing the past beside the requests**, as this decision first had it: at 259,200 rows it took 144 s on the measured machine, and until 140 s of it had passed a request over 90 days took up to 826 ms.
 - **No end of the first pass**: a hub with far more rows than measured would not serve for an unknown time, and the deploy would take it for a failed one.
 - **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
-- **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still take about as long as without this change.
+- **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still be far over 100 ms (Measured).
 - **A shorter span, a timeout, an error or a raised limit**: the owner's order rules them out.
 - **Reading all that is not summed**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
 
@@ -79,7 +80,7 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, a reques
 - A rollback of the release restores the database of before its migration first ([platform-release](../runbooks/platform-release.md), step 6): triggers, marks and day rows are gone with it, the previous code never runs on them, and the next release sums the past again at its first start.
 - A slot before 1970 is summed into its own day and hour.
   The first version of the sum rounded towards 1970, so it put such a slot into a wrong day or lost it; it was corrected before any release, so no stored day row holds that mistake.
-- The deletion of a subscription also removes its day rows, which makes it longer (Measured).
+- The deletion of a subscription also removes its day rows, which makes it longer, up to about twice as long once the job has rewritten them many times (Measured).
   It is over 100 ms without this change too, because the history of its five-minute rows is written row by row (E-66); moving the day rows alone out of the request would not bring it under 100 ms.
   A repair moves the whole deletion out of the request ([V-PR2880](../hub-call-inventory/V-PR2880.md)); it is not part of this decision.
 
@@ -123,4 +124,18 @@ A second measurement holds for the first pass as it is now: runs tr-cca713177abb
 - **How that state ends**: with requests over 90 days running beside it, the job had summed the rest after 12.9 s and 29.4 s, and the last request over 100 ms came after 0.6 s and 24.5 s.
   A new start instead summed the rest in 2.6 s and 9.2 s before it served.
 - **Same figures there too**: all 24 questions per volume were answered alike in every one of these states.
-- **Not measured**: the start of the production hub itself, and a first pass that runs into its 30 seconds; at the rate of the larger volume that takes about 2.9 million rows per source.
+- **Not measured**: the start of the production hub itself, and a first pass that runs into its 30 seconds; at the rate of the larger volume that takes about 2.9 million rows per source, on the slower machine below about 1.5 million.
+
+A third measurement holds for the bounded reads and the steps of one hour of #3097: on 2026-12-27 with the hub code of commits 27d84820 and 5ac23b79, on a work VM of the same size that needed about 1.8 times as long for the same first pass.
+
+- **A first pass that is cut off** after 2 seconds, with 80 of 90 days unsummed at 1,270,080 rows: over every span up to 90 days at most 9.8 / 5.3 ms with one reader and 53.8 / 26.2 ms with six at once; two runs before had at most 67.8 / 27.3 ms.
+  At 259,200 rows it was at most 11.4 / 4.1 and 73.9 / 22.7 ms; a run disturbed by other commands on the same machine had up to 137.8 / 33.0 ms with six readers.
+- **Beside the job that sums the rest**, 90 days with one reader at 1,270,080 rows: one of 2,068 requests was over 100 ms (102.1 ms), the next took 69.0 ms, and the rest was summed after 124.2 s.
+  As many requests with nothing beside them took at most 51.7 / 22.7 ms; with steps of six hours the slowest took 230.8 ms, and the rest was summed after 50.7 s.
+  At 259,200 rows one of 1,268 was over 100 ms beside the job (113.3 ms) and two of 1,268 at rest (125.6 ms).
+- **The past is summed**, 90 days with six readers at once: up to 102.5 / 36.2 ms at 1,270,080 rows and 126.4 / 43.2 ms at 259,200, so on this slower machine that cell of the table above is over the bound; with one reader every request took at most 68.1 ms.
+- **The most hours a request can read** from the five-minute rows, set by hand at 1,270,080 rows: 90 days with six readers up to 161.3 / 61.5 ms.
+- **The first pass again**: 7.3 to 9.1 s at 259,200 rows and 20.5 to 25.6 s at 1,270,080.
+- **Deletion of a subscription** with 31,752 five-minute rows: 2,945.6 to 3,482.7 ms with its day rows and 1,339.7 to 1,704.1 ms without them.
+- **Withdrawal of a registration**: [V-PR3097-b](../hub-call-inventory/V-PR3097-b.md).
+- The cells still over 100 ms stand as open in [V-PR3097](../hub-call-inventory/V-PR3097.md).
