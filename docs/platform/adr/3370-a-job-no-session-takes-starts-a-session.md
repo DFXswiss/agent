@@ -37,12 +37,14 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 3. **It stays** while one of these holds:
    - A subagent of the task runs, or an operation of it is pending.
    - The session holds its prompts on purpose: a credit or budget stop, or a wait for the model quota.
-     Each of them ends by an event of its own.
+     A stop holds only while the credit or the day's budget is really used up, not by the reason that stays on the session.
    - Its device is below the minimum runner version for less than two hours (`outdated.GRACE`, [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) section 3).
      The hub lists such a device no job until its runner is updated, and then the session takes the job in place.
-   - Its device went offline or connected less than 15 minutes ago (`DELIVERY_BOUND`).
+   - It could not yet take the job for 15 minutes without a break (`DELIVERY_BOUND`, kept on the job as `able_since`).
+     These minutes start again after each of the cases above and after an outage of the device of 15 minutes or longer, however old the order is.
+   - Its device is offline or connected less than 15 minutes ago.
      A runner that restarts, also for its update, fetches the job by itself soon after it connected.
-     A connection that keeps breaking holds the session at most two hours and 15 minutes longer.
+     A connection that keeps breaking holds the session at most two hours and 15 minutes after `able_since`.
    - No device can take a new session.
      The placement is decided before anything ends, and the next pass decides anew.
 4. **Never two sessions.**
@@ -66,7 +68,7 @@ There is no feature switch of its own: the rule holds for every task in the mode
 - Without any free device a job stays ordered, and its device is told every two hours.
   The first pass after a device is free starts the session.
 - A session whose start always fails costs one start every two hours.
-- The state of a job has two counters more (`told`, `starts` in the JSON of `hub.task_mode.driver_state`), written only when they are not 0.
+- The state of a job has two counters and a time more (`told`, `starts`, `able_since` in the JSON of `hub.task_mode.driver_state`), written only when they are set.
 - No table, column, route or audit field changes.
 
 ## Alternatives considered

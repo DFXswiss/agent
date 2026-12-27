@@ -776,6 +776,9 @@ class Order:
     it was, as `starts`."""
     starts: int = 0
     """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
+    able_since: datetime | None = None
+    """Since when the resting session could have taken the undelivered job without a break, in the last minutes before
+    it is replaced (`untaken.able_since`, ADR-3370); kept only while it is known."""
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
@@ -803,6 +806,7 @@ class Order:
             **({"reoffered": self.reoffered} if self.reoffered else {}),
             **({"told": self.told} if self.told else {}),
             **({"starts": self.starts} if self.starts else {}),
+            **({"able_since": format_time(self.able_since)} if self.able_since is not None else {}),
             **({"rested": self.rested} if self.rested else {}),
             **_records_json(self.carried_records),
             **({"hub": True} if self.hub else {}),
@@ -861,6 +865,7 @@ class Order:
             reoffered=int(value.get("reoffered") or 0),  # none in a job written before an interrupted job came again
             told=int(value.get("told") or 0),  # neither in a job written before ADR-3370
             starts=int(value.get("starts") or 0),
+            able_since=None if value.get("able_since") is None else parse_time(value["able_since"]),
             rested=int(value.get("rested") or 0),  # nor before ADR-3364
             leads=value.get("leads") is True,  # none in a job written before the hub leads
             carried_records=_records_of(value),
@@ -1552,6 +1557,7 @@ def _offered(facts: Facts, state: State, order: Order, now: datetime, make_id: M
         overdue=False,
         told=0,
         starts=0,
+        able_since=None,
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())

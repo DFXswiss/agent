@@ -1509,7 +1509,8 @@ def wake(
     the sweep never takes). The start is ADR-1517's
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
     this driver (its rule 2); the task's prompt lock and row are only tried, never waited for (ADR-1191 section 3), and
-    the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else unchanged."""
+    the next pass tries again. Returns the state with the started session on the job (`Order.woken`), else with the time
+    since when the resting one could take it (`Order.able_since`)."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as above
 
@@ -1530,13 +1531,17 @@ def wake(
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:
         bound = max(machine.TAKE_WAIT, wait)
+        able = untaken.able_since(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
+        if able != order.able_since:
+            order = replace(order, able_since=able)
+            state = replace(state, order=order)
         session = untaken.replaced(
-            connection, locked, main, order.at, now, bound=bound, online_seconds=online_seconds, effects=effects
+            connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, effects=effects
         )
     if session is None:
         return state
     starts = order.starts + (order.woken is not None)
-    return replace(state, order=replace(order, woken=session, starts=starts))
+    return replace(state, order=replace(order, woken=session, starts=starts, able_since=None))
 
 
 Kept = dict[str, dict[str, Any]]
@@ -1819,6 +1824,11 @@ class Decision:
     follows: str | None = None
 
 
+def _started(before: machine.State, after: machine.State) -> bool:
+    """`wake` started a session for the job, not only noted since when the resting one could take it."""
+    return before.order is not None and after.order is not None and after.order.woken != before.order.woken
+
+
 def _one_wake(
     connection: Connection,
     task: TaskRow,
@@ -1833,7 +1843,7 @@ def _one_wake(
     started = False
     for item in decisions:
         woken = item.after if started else _woken(connection, task, item.after, now, wakes)
-        started = started or woken is not item.after
+        started = started or _started(item.after, woken)
         found.append(item if woken is item.after else replace(item, after=woken))
     return found
 
