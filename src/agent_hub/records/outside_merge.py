@@ -48,8 +48,11 @@ the one merge executor carries it out.
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
    release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
-   `held:<reason>`, `named`) until its next build. While a build of its head waits without a hold, the read counts
-   the row busy (`outside_read._BUSY`), so a retarget is read within a minute.
+   `held:<reason>`, `named`) until its next build. The first page of the pull request's records shows that hold and who
+   can merge it (`store.Outside.api`), and it is audited `pr.merge_held` with the same: once while a rebuild finds the
+   same hold again (`_judge`), and at most once per build for one the job itself meets (`_ask`). While a build of its
+   head waits without a hold, the read counts the row busy (`outside_read._BUSY`), so a retarget is read within a
+   minute.
 4. **The executor** claims, revalidates and writes the request as any other: its pull request's facts are the row
    (`requests.OUTSIDE_PULL`, whose base is the build's only while the hub's newest read names the same base, so a
    retarget after the request is refused `base_mismatch` on revalidation), its assessment is `assessed` (the executor's
@@ -85,6 +88,8 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub import github_access, personwaits
+from agent_hub.attention.pulls import merged_by
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.automerge import admins, holds, hubfacts
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
@@ -115,6 +120,7 @@ NO_CHECKS = outside_ready.NO_CHECKS
 SELF_MERGE = "agent_hub.automerge.selfmerge"
 """The module of #2550 that keeps the switch `hub_self_merge` (`conditions`)."""
 HELD_PREFIX = "held:"
+AUDIT = "pr.merge_held"
 LEFT_TO_A_PERSON = ("fork", "base_not_allowed", "protected_path")
 """The failing rules that keep the hub from merging the head, and no person (`named`)."""
 RELEASE_BASES = ("main", "master", "staging")
@@ -160,7 +166,8 @@ LIVE: LiteralString = (
 """The newest merge request of the row's head waits, runs or merged it; false once it ended without the merge (one probe
 of `merge_request_newest`)."""
 BUILD_DUE: LiteralString = (
-    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p"
+    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id,"
+    " CASE WHEN p.merge_head = p.head_sha THEN p.merge_failure END FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
     " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
@@ -225,7 +232,7 @@ CANDIDATES: LiteralString = (
 """The rows with a build of their head not asked yet (module docstring, step 3), the oldest build first: one range of
 `pull_record_pull_merge_ready`."""
 HELD: LiteralString = (
-    "SELECT id, org_id, wg_id, repo, number, head_sha, merge_base, merge_head, merge_asked, merge_failure"
+    "SELECT id, org_id, wg_id, repo, number, head_sha, merge_base, merge_head, merge_asked, merge_failure, task_id"
     " FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED"
 )
 """One row by its primary key, held to the end of the job's claim; none while another process holds it."""
@@ -470,14 +477,15 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
         with transaction(context.pool) as connection:
             connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
             if built is not None:
-                _judge(connection, row[0], context.clock(), scope)
+                _judge(connection, row[0], context.clock(), scope, row[5])
     return len(rows)
 
 
-def _judge(connection: Any, row_id: Any, now: datetime, scope: Any) -> None:
+def _judge(connection: Any, row_id: Any, now: datetime, scope: Any, before: str | None) -> None:
     """Hold the build just kept in the same transaction when the hub will not ask for its merge (module docstring, step
-    1), so the row never names less than before the build. While a request of its head lives, nothing is held: the
-    executor judges that build itself (`assessed`). A failure is logged and leaves the build to the job."""
+    1), so the row never names less than before the build; `before` the hold of the head the build replaced. While a
+    request of its head lives, nothing is held: the executor judges that build itself (`assessed`). A failure is logged
+    and leaves the build to the job."""
     try:
         with connection.transaction():
             row = connection.execute(HELD, (row_id,)).fetchone()
@@ -488,14 +496,33 @@ def _judge(connection: Any, row_id: Any, now: datetime, scope: Any) -> None:
                 return
             reason = _refusal(connection, row, now, scope) or (ASKED_BEFORE if asked else None)
             if reason is not None:
-                _hold(connection, row, reason)
+                _hold(connection, row, reason, now, before)
     except Exception:  # the build stays kept, the job judges it
         LOG.exception("records.outside_merge judge row=%s failed", row_id)
 
 
-def _hold(connection: Any, row: Any, reason: str) -> None:
-    """Keep on the held `row` why the hub asks nothing for its build (`HOLD`)."""
-    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": _code(HELD_PREFIX + reason)})
+def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | None = None) -> None:
+    """Keep on the held `row` why the hub asks nothing for its build (`HOLD`), audited `pr.merge_held` with who can
+    merge it (`merged_by`) unless the hold is the one `before` the build."""
+    held = _code(HELD_PREFIX + reason)
+    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held})
+    if held == before:
+        return
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="hub",
+            action=AUDIT,
+            result="ok",
+            org_id=row[1],
+            wg_id=row[2],
+            task_id=row[10],
+            target_kind="pull_record_pull",
+            target_id=str(row[0]),
+            detail={"number": int(row[4]), "reason": held.removeprefix(HELD_PREFIX), "merged_by": merged_by(held)},
+        ),
+    )
 
 
 def base_refusal(read: object, base: str) -> str | None:
@@ -572,7 +599,7 @@ def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
         return "gone"
     reason = _refusal(connection, row, now, scope) or _enqueued(connection, row, now)
     if reason is not None:
-        _hold(connection, row, reason)
+        _hold(connection, row, reason, now)
         return reason
     connection.execute(ASKED, {"id": row[0], "head": head})
     return "asked"

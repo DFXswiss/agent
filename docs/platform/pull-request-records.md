@@ -1032,6 +1032,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
+  The page of the pull request shows that reason and who can merge it: a person, or the hub once what the reason names no longer holds (`hold` of the first page of its records).
+  Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
   A release base is likewise named only once no condition is open that a person's merge waits for as well: a wait for a person the hub keeps, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).

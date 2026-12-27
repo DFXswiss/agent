@@ -10,6 +10,7 @@ truth, so a code the hub adds is never shown without words.
 - The page's two lists: `AUTO_MERGE_BLOCKERS`, said in the words of auto-merge, may hold only codes of auto-merge's own
   conditions (`conditions.CHECKS`, the predicates the assessment uses), and never one `decide` also gives another
   meaning; `DECISION_BLOCKERS` holds the others, with words of their own.
+- The holds outside the core repositories that are no rule of the assessment (`OUTSIDE_HOLDS`) have words too.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from agent_hub import features
 from agent_hub.automerge import conditions
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, contract, engine
+from agent_hub.records import outside_merge, outside_read
 
 ROOT = Path(__file__).resolve().parents[4]
 WEB = ROOT / "web" / "src" / "core"
@@ -104,6 +106,18 @@ def test_every_blocker_of_the_hub_is_known_to_the_page() -> None:
 def test_auto_merge_words_are_used_exactly_for_its_own_conditions() -> None:
     shared = {code for code, _test in conditions.CHECKS} & set(assess.SOURCES)
     assert set(_listed("AUTO_MERGE_BLOCKERS")) == shared - (_decide_words() - NO_BLOCKERS)
+
+
+def test_every_hold_outside_the_core_repositories_with_words_of_its_own_has_them_in_every_language() -> None:
+    """`OUTSIDE_HOLDS` (`agent_hub.records.outside_merge`): none of them is a word of the stored decision but by its
+    own text here, and a hold of a rule of the assessment is said in the words of the lists above."""
+    prefix, holds = "hold.reason.", _listed("OUTSIDE_HOLDS")
+    assert set(holds) >= {"not_admin", "person", outside_merge.ASKED_BEFORE, outside_merge.NO_CHECKS}
+    assert outside_read.OUT_OF_SCOPE in holds
+    assert not set(holds) & {*_listed("AUTO_MERGE_BLOCKERS"), *_listed("DECISION_BLOCKERS")}
+    for language in LANGUAGES:
+        own = _texts("records", language)
+        assert {key.removeprefix(prefix) for key, text in own.items() if key.startswith(prefix) and text} == set(holds)
 
 
 def test_every_blocker_has_words_in_every_language() -> None:

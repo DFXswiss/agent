@@ -343,6 +343,42 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
 
 
+@pytest.mark.parametrize("pushed", [False, True], ids=["alone", "beside-a-push"])
+@pytest.mark.parametrize("records", [False, True], ids=["no-profile", "records"])
+def test_a_stored_review_2_job_without_a_profile_makes_its_subagent_a_review(
+    ops: Ops, pushed: bool, records: bool
+) -> None:
+    """The stored job of a Review 2 whose text names no profile (`texts.answers`: the policy names no model for the
+    base) is read from the driver state, so the subagent it was started with is its review, whatever its profile. Red on
+    the old state with a push of another subagent in between. A job with a record names the profile `review`, so a
+    subagent without it is no review."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    given = _driver(ops, task)
+    assert (given["number"], given["order"]["id"]) == (NUMBER + 1, job["id"])
+    order = {key: value for key, value in given["order"].items() if key not in ("base", "records")}
+    order |= {"kind": machine.REVIEW_2, "run": 2, **({"records": True} if records else {})}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
+        *(Jsonb({**given, "order": order}), task),
+    )
+    began = datetime.fromisoformat(order["delivered_at"])
+    if pushed:
+        writer = _helper(ops, session, began - timedelta(minutes=1), profile="development")
+        [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+        _wrote(ops, task, writer, repo, number=NUMBER, at=began + timedelta(seconds=1))
+    reviewer = began + timedelta(seconds=2)
+    _helper(ops, session, reviewer, profile="development")
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), reviewer + timedelta(minutes=1))
+    works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER + 1, NUMBER)]
+    assert [work.busy_since for work in works] == [None if records else reviewer, None]
+    assert [work.helping for work in works] == [not records, pushed]
+
+
 @pytest.mark.parametrize(("newer", "other"), [(997, False), (999, True)])
 def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: Ops, newer: int, other: bool) -> None:
     """A review without a job read its pull request, then another one that is not the task's. With 997 newer links of
@@ -538,6 +574,11 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     asked = store.Touches([*touches, plain], subagents)
     assert (asked.on(fresh, None), asked.reviews(fresh)) == ("o/r#1", True)
     assert not asked.reviews(writer)
+    # another subagent's push between the job and the review's start hides the job no longer; the main session's does
+    pushed = store.Touches([*touches, plain, store.Touch(writer, "o/r#2", at(8))], subagents)
+    assert (pushed.on(fresh, None), pushed.reviews(fresh)) == ("o/r#1", True)
+    turned = store.Touches([*touches, plain, store.Touch(main, "o/r#3", at(8))], subagents)
+    assert (turned.on(fresh, None), turned.reviews(fresh)) == (store.ELSEWHERE, False)
     # what a review read counts only without a job, and then all of it; a main session's reads count for nothing
     read = {reviewer: {"o/r#5", "o/r#4"}, main: {"o/r#4"}}
     assert store.Touches([*touches, *jobs], subagents, read).every(reviewer, None) == ["o/r#1"]
