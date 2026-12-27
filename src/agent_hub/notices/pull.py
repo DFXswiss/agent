@@ -81,19 +81,23 @@ _HANDED_LOCKED = _HANDED + " FOR UPDATE OF o"
 same order waits for the first and then finds it delivered."""
 
 
-CLOSE = "close it on GitHub with a comment that says why"
+CLOSE = "say why in a note on it (`pull.note`, class `hint`) and close it with `github.update_issue` (`state` closed)"
 CLOSE_RECORDED = (
     "close it with `github.update_issue` (`state` closed) and the parameter `notice` with `text` saying why, and post"
     " no comment: the platform keeps that notice as the pull request's record"
 )
-"""How a session closes a pull request that is no longer wanted: with a comment, or, while the switch `records_decide`
-is on, with its notice record (`agent_hub.records.hub_records`, `agent_hub.operations.notice_records`)."""
-WAIT = "say in a comment on it what it waits for, and end your turn: the platform then leaves it alone.\n"
+"""How a session closes a pull request that is no longer wanted: with a note (ADR-2925), or, while the switch
+`records_decide` is on, with its notice record (`agent_hub.records.hub_records`,
+`agent_hub.operations.notice_records`)."""
+WAIT = (
+    "say in a note on it (`pull.note`, class `hint`) what it waits for, and end your turn: the platform then leaves it"
+    " alone.\n"
+)
 WAIT_RECORDED = (
     "name in that same request the parameter `notice` with `text` saying what it waits for, and post no comment: the"
     " platform keeps that notice as the pull request's record and then leaves it alone; end your turn.\n"
 )
-"""How a session records a person-wait beside the label: a comment, or its notice record (`CLOSE_RECORDED`)."""
+"""How a session records a person-wait beside the label: a note, or its notice record (`CLOSE_RECORDED`)."""
 
 
 def _work(review2_model: str | None, close: str = CLOSE, *, records: bool = False) -> str:
@@ -134,7 +138,7 @@ def text(
     """The prompt of an order (module docstring): what is open, what the session does (`_work`; with `records` the
     review is a record), and how a person-wait is recorded so the platform leaves the pull request alone; with
     `recorded` (the switches `pull_records_notice` and `records_decide`) the session gives its notice record instead of
-    each comment."""
+    each note."""
     waits = "no session works on it" if review2_model is None else "it needs a new Review 2"
     opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and {waits}."
     restarted = (

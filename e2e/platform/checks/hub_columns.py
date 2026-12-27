@@ -181,6 +181,8 @@ central_credential: credentials | id:uuid owner_id:uuid kind:code version:number
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
 entry_repair: operations | org_id:uuid repo_id:uuid list:code entry:entry task_id:uuid number:number
   asking_task_id:uuid operation_id:uuid assigned_at:time
+pull_note: operations | id:uuid org_id:uuid wg_id:uuid repo_id:uuid pull_id:uuid number:number class:code head_sha:code
+  session_id:uuid task_id:uuid at:time told_task_id:uuid delivered_at:time delivered_by:uuid delivered_session:uuid
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
@@ -257,6 +259,7 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   load1:number cpu_probe:code
 job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
   ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
+  disk:json
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid

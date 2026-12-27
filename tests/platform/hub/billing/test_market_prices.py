@@ -14,7 +14,6 @@ import pytest
 
 from agent_hub.consumption import prices, routes
 from agent_hub.crypto.encoding import b64u_encode, canonical
-from agent_hub.events import paging
 from tests.platform.hub import statement_budget
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import HubDatabase
@@ -67,6 +66,67 @@ def test_the_price_in_force_is_the_newest_that_has_begun(priced: Bill) -> None:
     assert _get(priced, limit="1")["in_force"] == {"memory": None, "egress": None, "mac": None, **started}
 
 
+def _starting(bill: Bill, *entries: tuple[str, datetime]) -> list[int]:
+    """Prices of these resources valid from these times; their IDs."""
+    source = {"provider": "Example", "product": "VM", "region": "Test", "url": "https://cloud.example/pricing"}
+    now = bill.hub.clock()
+    with bill.hub.pool.connection() as connection, connection.transaction():
+        return [
+            prices.add(connection, prices.checked(resource, "0.5", source, "2026-11-20", at), now)
+            for resource, at in entries
+        ]
+
+
+@pytest.mark.parametrize("params", [{}, {"limit": "1"}])
+def test_two_prices_within_one_millisecond(bill: Bill, params: dict[str, str]) -> None:
+    """The answers with and without a page name the same price in force: the newest that has begun to the microsecond,
+    also when the answer's times, cut to milliseconds, are equal."""
+    begin = bill.hub.clock().replace(microsecond=0) + timedelta(seconds=60)
+    first, second, third = _starting(
+        bill,
+        ("vcpu", begin + timedelta(microseconds=100)),
+        ("vcpu", begin + timedelta(microseconds=200)),
+        ("vcpu", begin + timedelta(microseconds=900)),
+    )
+    for micros, expected in ((100, first), (199, first), (200, second), (500, second), (900, third)):
+        with bill.hub.pool.connection() as connection:
+            now = begin + timedelta(microseconds=micros)
+            window = routes._window(None, params.get("limit"))
+            found = routes.market_prices(connection, now) if window is None else prices.page(connection, now, window)
+        assert found["in_force"]["vcpu"] == expected, micros
+
+
+def test_the_pages_go_past_a_price_of_a_late_year(bill: Bill) -> None:
+    """A valid-from after the year 2255 is more microseconds than canonical JSON has integers for."""
+    late = datetime(2300, 1, 1, tzinfo=UTC) + timedelta(microseconds=1)
+    last = datetime(9999, 6, 1, tzinfo=UTC)
+    _starting(bill, ("vcpu", late), ("disk", late), ("mac", last))
+    whole = _get(bill)["prices"]
+    assert [(row["resource"], row["valid_from"][:4]) for row in whole[:3]] == [
+        ("mac", "9999"),
+        ("disk", "2300"),
+        ("vcpu", "2300"),
+    ]
+    rows: list[dict[str, Any]] = []
+    before: dict[str, str] = {}
+    while True:
+        page = _get(bill, limit="1", **before)
+        rows += page["prices"]
+        if page["next_before"] is None:
+            break
+        before = {"before": page["next_before"]}
+    assert rows == whole
+
+
+def test_a_page_reads_its_rows_in_the_order_of_the_index(many: Bill) -> None:
+    """The rows of a page come from the unique index, not from a read of the whole table that is sorted after it."""
+    values = {"at": None, "resource": None, "resources": list(prices.UNITS), "limit": 11, "bound": 1}
+    with many.hub.pool.connection() as connection:
+        lines = [row[0] for row in connection.execute(f"EXPLAIN (COSTS OFF) {prices._PAGE}", values).fetchall()]
+    assert not [line for line in lines if "Seq Scan" in line], lines
+    assert [line for line in lines if "Index Scan Backward using market_price_resource_valid_from_key" in line], lines
+
+
 def test_the_total_stops_at_the_bound(priced: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
     whole = len(_get(priced)["prices"])
     monkeypatch.setattr(prices, "TOTAL_MAX", whole)
@@ -85,6 +145,8 @@ def test_the_total_stops_at_the_bound(priced: Bill, monkeypatch: pytest.MonkeyPa
         ({"before": "x"}, "/before"),
         ({"before": b64u_encode(b'{"at":' + b"9" * 400 + b',"id":"vcpu"}')}, "/before"),
         ({"before": b64u_encode(canonical({"at": 1, "id": "other"}))}, "/before"),
+        ({"before": b64u_encode(canonical({"at": "1", "id": "vcpu"}))}, "/before"),
+        ({"before": b64u_encode(canonical({"at": str(10**20), "id": "vcpu"}))}, "/before"),
         ({"before": "A" * (routes.CURSOR_MAX + 1)}, "/before"),
         ({"before": b64u_encode(b"[" * 12_000)}, "/before"),
     ],
@@ -126,7 +188,7 @@ def test_every_page_of_many_prices_stays_within_100_ms(many: Bill) -> None:
     its statements. The client's contract checks run after the time."""
     first = _get(many, limit="10")
     assert (len(first["prices"]), first["total"]) == (10, prices.TOTAL_MAX + 1)
-    last = paging.encode_cursor(datetime(2026, 1, 1, 1, tzinfo=UTC), "vcpu")
+    last = prices.encode_cursor(datetime(2026, 1, 1, 1, tzinfo=UTC), "vcpu")
     pages: list[tuple[dict[str, str], int]] = [
         ({"limit": "10"}, 10),
         ({"limit": "10", "before": first["next_before"]}, 10),

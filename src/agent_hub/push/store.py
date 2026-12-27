@@ -94,6 +94,16 @@ def rows_for(connection: Any, user: UUID) -> list[dict[str, Any]]:
     ]
 
 
+def short_for(connection: Any, user: UUID, limit: int, endpoint_sha256: str | None) -> dict[str, Any]:
+    """`GET /v1/me/push-subscriptions` with `limit`: the first `limit` rows of `rows_for`, the total of the user's
+    subscriptions and `own`, the row of the browser whose endpoint has the digest `endpoint_sha256` (null without it or
+    without such a row): the caller's own row may lie behind the shown ones. A user holds at most `PER_USER` rows, so
+    they are read once and the digest is compared here, as `rows_for` makes it."""
+    rows = rows_for(connection, user)
+    own = next((row for row in rows if row["endpoint_sha256"] == endpoint_sha256), None)
+    return {"subscriptions": rows[:limit], "total": len(rows), "own": own}
+
+
 def remove(connection: Any, user: UUID, subscription_id: UUID) -> str | None:
     """Delete one subscription of `user`; its service, None when there was none (a foreign or unknown ID)."""
     deleted = connection.execute(

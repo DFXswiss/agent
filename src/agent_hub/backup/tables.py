@@ -478,6 +478,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("measuring_job", ORG_ROWS),
     TableRule("measuring_row", ORG_ROWS),
     TableRule("measuring_setting", ORG_ROWS),
+    # the notes of tasks about a pull request (ADR-2925); it names rows of `core_repo` and `pull_record_pull` above
+    TableRule("pull_note", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -878,7 +880,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "token_usage_person_day": (
         "the sums of token_usage per organization, person and day (migration 20261226115432_usage_day), derived: the"
-        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows"
+        " job subscriptions.sum_usage_days sums the restored rows again, and until then a request reads these rows or,"
+        " when it takes a partial answer, the newest unsummed hours alone (usagedays.RAW_HOURS)"
     ),
     "token_usage_access_day": (
         "the sums of token_usage per organization, access kind and day (migration 20261226115432_usage_day), derived as"

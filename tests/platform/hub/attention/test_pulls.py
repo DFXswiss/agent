@@ -15,9 +15,10 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.attention import jobs, pulls
-from agent_hub.attention.derive import MERGE, PULL_LACKS
+from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE
 from agent_hub.attention.pulls import GAVE_UP, LINK_HOLDS, Outside, Pull, furthest, lack, lack_outside
 from agent_hub.automerge import conditions, selfmerge
+from agent_hub.coordinator import machine
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES, Switches
 from agent_hub.records import outside
@@ -41,6 +42,9 @@ def _codes(*codes: str) -> dict[str, Any]:
     ("fields", "expected"),
     [
         ({"kept": False}, "pull_unread"),
+        # a review or light checks the hub did not start: its own error before everything else
+        ({"late": "light_missing", "draft": True, "conflict": True}, "pull_late_light_missing"),
+        ({"late": "a_newer_cause"}, "pull_late_silent"),
         # a draft first, then a conflict, then a failed check, whatever else holds
         ({"draft": True, "conflict": True, "ci": "failure", **CLEAN}, "pull_draft"),
         ({"conflict": True, "ci": "failure", **CLEAN}, "pull_conflict"),
@@ -71,6 +75,9 @@ def _codes(*codes: str) -> dict[str, Any]:
         ({"ci": "success", "release": True}, "pull_undecided"),
         ({"ci": "success", "review1": "no_defect", "review2_after": True}, "pull_undecided"),
         ({"ci": "success", "review2_after": True}, "pull_review_missing"),
+        # ... but the merge blockers of one that is there
+        ({"ci": "success", "review1": "no_defect", "review2": "defects", "review2_after": True}, "pull_review_defects"),
+        ({"ci": "success", "review1": "no_defect", "blockers": 1, "review2_after": True}, "pull_review_defects"),
         # with a decision the reviews it names
         ({"ci": "success", **_codes("review1")}, "pull_review_missing"),
         ({"ci": "success", "review1": "no_defect", **_codes("review2")}, "pull_review_missing"),
@@ -176,7 +183,12 @@ def test_the_task_names_the_pull_request_furthest_from_its_merge() -> None:
     for code in PULL_LACKS:
         assert furthest(["merge", code]) == code
     assert furthest(["pull_checks_running", "pull_review_missing", "pull_hub_merge"]) == "pull_review_missing"
-    assert furthest(reversed(PULL_LACKS)) == "pull_draft"
+    assert furthest(reversed(PULL_LACKS)) == "pull_late_silent"
+
+
+def test_every_cause_of_a_late_start_has_its_reason() -> None:
+    assert {lack(Pull(late=cause)) for cause in machine.LATE_CAUSES} == set(PULL_LATE)
+    assert {f"pull_late_{cause}" for cause in machine.LATE_CAUSES} == set(PULL_LATE)
 
 
 class Pulls:
@@ -435,6 +447,28 @@ def test_only_a_finished_pull_request_waits_for_the_merge(kept: Pulls) -> None:
     assert kept.kind() == ("done", "pull_undecided")
     kept.decide(1, "person")
     assert kept.kind() == WAITS
+
+
+def test_a_review_the_hub_did_not_start_is_named(kept: Pulls) -> None:
+    """The coordinator's state of the pull request at exactly the head, as the task's own one or one of its others."""
+    kept.pull(1, draft=True)
+    late = {"repo": REPO, "number": 1, "head": HEAD, "late": "merge_unknown"}
+    kept.desk.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        " VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, %s)",
+        kept.task,
+        kept.situation.scene.writer.id,
+        kept.situation.hub.clock(),
+        Jsonb(late),
+    )
+    assert kept.kind() == ("done", "pull_late_merge_unknown")
+    for state, named in (
+        ({**late, "late": None}, "pull_draft"),
+        ({**late, "head": OLD_HEAD}, "pull_draft"),
+        ({"repo": REPO, "number": 2, "head": HEAD, "others": {f"{REPO}#1": late}}, "pull_late_merge_unknown"),
+    ):
+        kept.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), kept.task)
+        assert kept.kind() == ("done", named)
 
 
 def test_a_decision_counts_only_for_exactly_the_current_head(kept: Pulls) -> None:

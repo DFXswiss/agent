@@ -1,0 +1,15 @@
+{
+  "notices": [
+    {
+      "id": "0193000c-0000-7000-8000-0000000000e1",
+      "kind": "note",
+      "session_id": "0193000c-0000-7000-8000-0000000000a1",
+      "prompt_id": "0193000c-0000-7000-8000-0000000000e2",
+      "text": "Another task wrote a note about pull request #42. Read it with pull.note_list.",
+      "line": "another task wrote a note about a pull request of this task.",
+      "covers": [
+        "0193000c-0000-7000-8000-0000000000e1"
+      ]
+    }
+  ]
+}
