@@ -30,9 +30,9 @@ standard library, so the script runs without an installed hub.
   script of the list makes of the conflict (`--resolve` of `scripts/last_test_results.py` and
   `scripts/response_times.py`): the newer run, and `ignored_until` follows the row (`_until`). Where the list
   alone does not say it, in every other CSV file as well, the row of either side stands there. A row of neither side is
-  another change, and so is another first row, the header (`_first`). No list is named here: the kinds the platform
-  merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone, and a test holds this module to what it
-  writes.
+  another change, and so is any change of the first row, whichever side made it: it may be a header or a row, and only
+  a list of results may get or lose its column `ignored_until`. No list is named here: the kinds the platform merges by
+  itself stand in `agent_runner.github.merge_lists.FORMS` alone, and a test holds this module to what it writes.
 - **An entry of a list** (`is_entry`, ADR-3245) that the reviewed change removed and the later one does not name: it is
   absent at the new merge base and at the new head, or stands at both. The first is no change, because the base branch
   removed it as well; the second one brought it back and is another change. The caller reads which (`removed`).
@@ -55,8 +55,9 @@ ENTRY = re.compile(r"(?:.*/)?(?:test-results|response-times)/\d{8}T\d{6}Z-[0-9a-
 """The path of an entry of a list: its folder is named after the list (ADR-3245)."""
 TIME_COLUMNS = ("last_run", "measured_at")
 """The column of a list that names the time of a row's run or measurement."""
-LISTS = (("last_run", "duration_seconds", "cpu_cores", "result"), ("duration_ms", "measured_at"))
-"""The columns between the name of a row and `ignored_until` in the lists of results the scripts write."""
+RUNS = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
+TIMES = ("endpoint", "duration_ms", "measured_at")
+"""The headers of the two lists of results the scripts write, each without `ignored_until`."""
 UNTIL = "ignored_until"
 """The last column of the lists that have one; a row may leave it out."""
 FAST = 100.0
@@ -502,7 +503,7 @@ def _full(rows: Sequence[Row], header: Row) -> dict[Row, Row] | None:
     width = len(header) - 1
     widths = (width, len(header)) if _dated(header) else (width,)
     whole = [(*row[:width], row[width] if len(row) > width else "") for row in rows if len(row) in widths]
-    found = {row[:1]: _written(row) if header[1:-1] == LISTS[1] else row for row in whole}
+    found = {row[:1]: _written(row) if header[:-1] == TIMES else row for row in whole}
     return found if len(found) == len(rows) else None
 
 
@@ -518,7 +519,7 @@ def _written(row: Row) -> Row:
 def _dated(header: Row) -> bool:
     """Whether a list of results may have the column `ignored_until`: a list of runs or of measurements as the scripts
     write it. In every other file a value more is another row."""
-    return header[1:-1] in LISTS
+    return header[:-1] in (RUNS, TIMES)
 
 
 def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
@@ -541,18 +542,17 @@ def _breaks(text: str) -> set[str]:
 
 def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bool:
     """`rows_kept` over the rows. The three sides alone say what names a row: a name the new head has twice is a row
-    neither side has, never a longer name. The header is no row with a name and is judged for itself (`_first`)."""
+    neither side has, never a longer name. The first row is the same everywhere, because nobody can tell a header from
+    a row; in a list of results it is the longer one of both sides, because the scripts keep the column `ignored_until`
+    while one side has it."""
     header = _results(old, own, new)
-    headed = header is not None or _headed(old, own, new)
-    sides = [table[1:] if headed else table for table in (old, own, new)]
-    width = 1 if header is not None else _name(sides)
-    first = now[0] if now else None
-    leads = first in _first(old, own, new, header) if headed else width == 1 and _leads(old, own, new, first)
-    if not leads:
+    firsts = [table[:1] for table in (old, own, new)] if header is None else [max(own[:1], new[:1], key=_width)]
+    if any(first != now[:1] for first in firsts):
         return False
+    sides, rows = [table[1:] for table in (old, own, new)], now[1:]
+    width = 1 if header is not None else _name(sides)
     if header is None and _replaced(sides, width):
         return False
-    rows = now[1:] if headed else now
     if width is None:
         return _counted(sides[0], sides[1], sides[2], rows)
     if _name((rows,), width) is None:
@@ -565,14 +565,8 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     return len(full) == len(tables) and _each(full, header)
 
 
-def _leads(old: list[Row], own: list[Row], new: list[Row], first: Row | None) -> bool:
-    """Whether a row may stand first in a file without a header. One a side put first has to stay there, because it may
-    be a header; else the first row is one like every other, judged by its name."""
-    names = {row[:1] for row in old}
-    put = [table[0] for table in (own, new) if table and table[0][:1] not in names]
-    if put:
-        return first in put
-    return bool(own and new) or first in _first(old, own, new, None)
+def _width(rows: list[Row]) -> int:
+    return max(map(len, rows), default=0)
 
 
 def _replaced(sides: list[list[Row]], width: int | None) -> bool:
@@ -608,24 +602,6 @@ def _results(*tables: list[Row]) -> Row | None:
     if any(table[0] not in forms or _full(table[1:], header) is None for table in tables):
         return None
     return header
-
-
-def _headed(*tables: list[Row]) -> bool:
-    """Whether the first row is a header: the same one in the three sides, or a changed one whose name no other row has.
-    A file without a header is judged row by row from its first one, and only while one column names its rows."""
-    if tables[0][:1] == tables[1][:1] == tables[2][:1]:
-        return True
-    names = {row[:1] for table in tables for row in table[1:]}
-    return all(table and table[0][:1] not in names for table in tables)
-
-
-def _first(old: list[Row], own: list[Row], new: list[Row], header: Row | None) -> tuple[Row | None, ...]:
-    """The rows that may stand first: the one of the side that changed it, else of either; in a list of results the
-    longer one, because the scripts keep the column `ignored_until` while one side has it."""
-    if header is not None:
-        return (max(own[0], new[0], key=len),)
-    before, mine, theirs = (table[0] if table else None for table in (old, own, new))
-    return _one_side(before, mine, theirs) or (mine, theirs)
 
 
 def _one_side(old: Row | None, own: Row | None, new: Row | None) -> tuple[Row | None, ...]:

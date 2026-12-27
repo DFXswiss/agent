@@ -480,6 +480,15 @@ def test_only_a_list_the_scripts_write_may_leave_the_last_value_out_or_have_it_m
     assert not own_change.rows_kept(old, own, new, own.replace("mine", "mine,"))
 
 
+def test_a_list_the_scripts_do_not_write_has_neither_its_shorter_rows_nor_its_times() -> None:
+    """Only the whole header tells such a list: the name of the first column is a part of it."""
+    row = "a,{},2026-12-01T10:00:00.00{}Z\n"
+    old, own, new = ("id,duration_ms,measured_at\n" + row.format(at, at) for at in (1, 2, 3))
+    assert own_change.rows_kept(old, own, new, new)
+    for head in (new.replace(".003Z", ".003Z,"), new.replace(".003Z", ".003999Z")):
+        assert not own_change.rows_kept(old, own, new, head), head
+
+
 def test_a_run_one_side_renamed_and_the_other_renewed_is_never_there_twice() -> None:
     old, own = rows(run("a", 1), run("b", 1)), rows(run("c", 1), run("b", 1))
     new = rows(run("a", 12, "fail"), run("b", 1))
@@ -561,8 +570,8 @@ COUNTED = "kind,limit\na,1\na,1\nb,2\n"
         (VALUES, VALUES.replace("a,1", "a,2"), VALUES.replace("a,1", "a,3"), "path,limit\n/a,2\n/a,3\n/b,1\n", False),
         (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", "/c,1\n/d,1\n" + VALUES, False),  # the header not first
         (VALUES, VALUES + "/c,1\n", VALUES + "/d,1\n", "", False),
-        # a header both sides renamed is the one of either side, never both, and no row
-        (VALUES, VALUES.replace("path", "own"), VALUES.replace("path", "base"), VALUES.replace("path", "own"), True),
+        # a first row one side or both changed: nobody can tell a header from a row
+        (VALUES, VALUES.replace("path", "own"), VALUES.replace("path", "base"), VALUES.replace("path", "own"), False),
         (
             VALUES,
             VALUES.replace("path", "own"),
@@ -570,17 +579,17 @@ COUNTED = "kind,limit\na,1\na,1\nb,2\n"
             "own,limit\nbase,limit\n/a,1\n/b,1\n",
             False,
         ),
-        # without a header the first row is a row, and both rows of its conflict are not
-        ("/b,1\n", "/a,1\n/b,2\n", "/b,3\n", "/a,1\n/b,2\n", True),
-        ("/b,1\n", "/a,1\n/b,2\n", "/b,3\n", "/b,3\n", False),
+        ("/b,1\n", "/a,1\n/b,2\n", "/b,3\n", "/a,1\n/b,2\n", False),
+        ("/a,1\n/b,1\n", "/c,1\n/b,1\n", "/a,2\n/b,1\n", "/a,2\n/b,1\n", False),
         ("a,1,5\na,2,5\n", "a,1,6\na,2,5\n", "a,1,7\na,2,5\n", "a,1,6\na,2,5\n", False),
         ("path,1\npath,2\n", "path,1\npath,3\n", "path,1\npath,4\n", "path,1\npath,3\npath,4\n", False),
-        # its first row is judged by its name as well, but one a side put first stays there: it may be a header
-        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "b,2\nc,1\n", True),
-        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "a,1\nb,2\nc,1\n", False),
-        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "b,1\nc,1\n", False),
-        ("a,1\nb,1\n", "id,v\na,1\nb,1\n", "a,2\nb,1\n", "id,v\na,2\nb,1\n", True),
-        ("a,1\nb,1\n", "id,v\na,1\nb,1\n", "a,2\nb,1\n", "a,2\nid,v\nb,1\n", False),
+        ("a,1\nb,1\nc,1\n", "b,1\na,1\nc,1\n", "a,2\nb,1\nc,1\n", "c,1\nb,1\na,2\n", False),
+        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "b,2\nc,1\n", False),
+        ("a,1\nb,1\n", "id,v\na,1\nb,1\n", "a,2\nb,1\n", "id,v\na,2\nb,1\n", False),
+        # one nobody changed stays first, in a file without a header as well
+        ("a,1\nb,1\n", "a,1\nb,1\nc,1\n", "a,1\nb,2\n", "a,1\nb,2\nc,1\n", True),
+        ("a,1\nb,1\n", "a,1\nb,1\nc,1\n", "a,1\nb,2\n", "b,2\na,1\nc,1\n", False),
+        ("a,1\nb,1\n", "a,1\nb,1\nc,1\n", "a,1\nb,2\n", "a,2\nb,2\nc,1\n", False),
         # a row one side renamed and the other one changed: never both
         (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("a,1", "a,3"), "path,limit\n/a,3\n/b,1\n/c,1\n", False),
         (VALUES, VALUES.replace("a,1", "a,3"), VALUES.replace("/a", "/c"), "path,limit\n/a,3\n/b,1\n/c,1\n", False),
@@ -596,10 +605,10 @@ COUNTED = "kind,limit\na,1\na,1\nb,2\n"
             False,
         ),
         ("k,v\na,1\na,2\n", "k,v\na,1\na,3\n", "k,v\na,1\na,4\n", "k,v\na,1\na,3\na,4\n", False),
-        # a header one side renamed comes first as well, also in a file with a row twice
-        (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "path,max\n/a,1\n/b,1\n/c,1\n", True),
+        # also in a file with a row twice
+        (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "path,max\n/a,1\n/b,1\n/c,1\n", False),
         (VALUES, VALUES.replace("limit", "max"), VALUES + "/c,1\n", "/a,1\npath,max\n/b,1\n/c,1\n", False),
-        (COUNTED, COUNTED.replace("limit", "max"), COUNTED + "c,1\n", "kind,max\na,1\na,1\nb,2\nc,1\n", True),
+        (COUNTED, COUNTED.replace("limit", "max"), COUNTED + "c,1\n", "kind,max\na,1\na,1\nb,2\nc,1\n", False),
         (COUNTED, COUNTED.replace("limit", "max"), COUNTED + "c,1\n", "a,1\nkind,max\na,1\nb,2\nc,1\n", False),
         # the lines of a value that merge by themselves are no row of either side
         (SPREAD, SPREAD.replace("one", "own"), SPREAD.replace("three", "base"), SPREAD.replace("one", "own"), True),
