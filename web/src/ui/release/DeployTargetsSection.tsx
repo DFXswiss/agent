@@ -42,6 +42,7 @@ import { useI18n } from '../i18n';
 import { Picker } from '../lists/Picker';
 import type { RowProps } from '../lists/WindowedList';
 import { ConfirmDanger } from '../merges/ConfirmDanger';
+import { useNewestRead } from '../merges/pages';
 import { PersonName } from '../merges/parts';
 import { knownPersonName } from '../names/names';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
@@ -628,30 +629,34 @@ function Section({ org, wg, writer, members }: SectionProps) {
   const { t } = useI18n();
   const id = useId();
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
-  const [attempt, setAttempt] = useState(0);
   const [created, setCreated] = useState<DeployTarget | null>(null);
-  useEffect(() => {
-    let live = true;
+  const begin = useNewestRead();
+  const read = useCallback(() => {
+    const isNewest = begin();
     targetsPage(app.tasks, org, wg, { limit: OVERVIEW_LIMIT, total: true }).then(
-      (page) => live && setLoad({ kind: 'ready', ...page }),
-      (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
+      (page) => isNewest() && setLoad({ kind: 'ready', ...page }),
+      (caught: unknown) => isNewest() && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
     );
-    return () => {
-      live = false;
-    };
-  }, [app, org, wg, attempt]);
-  const replace = useCallback((target: DeployTarget) => {
-    setLoad((value) =>
-      value.kind !== 'ready'
-        ? value
-        : {
-            ...value,
-            targets: value.targets.some((item) => item.id === target.id)
-              ? value.targets.map((item) => (item.id === target.id ? target : item))
-              : [target, ...value.targets],
-          },
-    );
-  }, []);
+  }, [app, org, wg, begin]);
+  useEffect(read, [read]);
+  // a created or changed target stands in its place at once; the read after it brings the hub's rows and total, and
+  // drops a read that began before the change
+  const replace = useCallback(
+    (target: DeployTarget) => {
+      setLoad((value) =>
+        value.kind !== 'ready'
+          ? value
+          : {
+              ...value,
+              targets: value.targets.some((item) => item.id === target.id)
+                ? value.targets.map((item) => (item.id === target.id ? target : item))
+                : [target, ...value.targets],
+            },
+      );
+      read();
+    },
+    [read],
+  );
   // the newest ten targets of the workgroup: one row each of the shared list
   const entries = useMemo(
     () =>
@@ -686,7 +691,7 @@ function Section({ org, wg, writer, members }: SectionProps) {
             className={BUTTON}
             onClick={() => {
               setLoad({ kind: 'loading' });
-              setAttempt((value) => value + 1);
+              read();
             }}
             data-testid="release.targets.retry"
           >
@@ -728,9 +733,7 @@ function Section({ org, wg, writer, members }: SectionProps) {
           members={members}
           onCreated={(target) => {
             setCreated(target);
-            // the new target stands first at once; the read after it brings the hub's total
             replace(target);
-            setAttempt((value) => value + 1);
           }}
         />
       ) : (

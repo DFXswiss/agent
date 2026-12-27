@@ -4,6 +4,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 
+/** Numbers the reads of one list: the returned function begins a read and answers whether it is still the newest one. An
+ *  older answer that arrives after a change would show the list as it was before it, so only the newest read counts. */
+export function useNewestRead(): () => () => boolean {
+  const newest = useRef(0);
+  return useCallback(() => {
+    newest.current += 1;
+    const mine = newest.current;
+    return () => newest.current === mine;
+  }, []);
+}
+
 /** The rows of one page of a list page. */
 export const PAGE_ROWS = 50;
 

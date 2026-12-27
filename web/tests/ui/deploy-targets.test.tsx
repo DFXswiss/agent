@@ -3,7 +3,7 @@
 // fingerprints before anything is stored, stores the target and sees the reader line to install; every target with its
 // fingerprints, reader line and people to ask; the people to ask in the shared searchable picker; a retirement behind
 // the confirmation; every failure in words; a reader of the workgroup gets no control.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { b64uEncode } from '../../src/core/encoding/b64u';
@@ -118,6 +118,38 @@ describe('the deploy targets section', () => {
     );
     expect(screen.getAllByTestId('release.targets.state')[0]).toHaveTextContent('Retired');
     expect(screen.getAllByTestId('release.targets.retire.actions.more')).toHaveLength(1);
+  });
+
+  it('keeps a retirement when an older read of the list answers after it', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    const route = `GET /v1/workgroups/${t.wg}/deploy-targets`;
+    const list = t.client.routes.get(route)!;
+    let answer: (value: unknown) => void = () => undefined;
+    const late = new Promise((resolve) => {
+      answer = resolve;
+    });
+    // the read after the creation hangs
+    t.client.on(route, () => late);
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(2));
+    const before = structuredClone(hub.rows);
+    t.client.on(route, list);
+    fireEvent.click(screen.getByTestId('release.targets.retire.actions.more'));
+    fireEvent.click(screen.getByTestId('release.targets.retire'));
+    fireEvent.click(screen.getByTestId('release.targets.retire.confirm.confirm'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.state')).toHaveTextContent('Retired'));
+    await waitFor(() => expect(t.client.of(route)).toHaveLength(3));
+    await act(async () => {
+      answer({ targets: before, more: false, total: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.getByTestId('release.targets.state')).toHaveTextContent('Retired');
   });
 
   it('shows the newest ten targets and ten people to ask, each with one link to all of them', async () => {

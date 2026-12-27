@@ -27,6 +27,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { ConfirmDanger } from './ConfirmDanger';
 import { MergeManagersSection } from './MergeManagersSection';
+import { useNewestRead } from './pages';
 import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker, useChange } from './parts';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
@@ -366,12 +367,14 @@ export function MergeGrantsSection({
   const { busy, failed, act } = useChange();
   // the hub's answer whether the reader is a merge manager; never a role of the browser's own
   const manage = grants.kind === 'ready' && grants.value.canManage;
+  const begin = useNewestRead();
   const read = useCallback(() => {
+    const isNewest = begin();
     listGrants(app.tasks, wg, { state: 'open', limit: OVERVIEW_LIMIT }).then(
-      (value) => setGrants({ kind: 'ready', value }),
-      (caught: unknown) => setGrants({ kind: 'failed', code: requestErrorCode(caught) }),
+      (value) => isNewest() && setGrants({ kind: 'ready', value }),
+      (caught: unknown) => isNewest() && setGrants({ kind: 'failed', code: requestErrorCode(caught) }),
     );
-  }, [app, wg]);
+  }, [app, wg, begin]);
   useEffect(read, [read]);
   const total = grants.kind === 'ready' ? grants.value.total : null;
   const all = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings/merge-grants`;

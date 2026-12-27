@@ -29,6 +29,7 @@ import { PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
+import { useNewestRead } from './pages';
 import { ChangeFailed, PersonName, PersonPicker, useChange } from './parts';
 import '../../core/i18n/lazy/merge';
 
@@ -206,12 +207,14 @@ export function MergeManagersSection({
   const headingId = useId();
   const [managers, setManagers] = useState<Load<ManagerList>>({ kind: 'loading' });
   const { busy, failed, act } = useChange();
+  const begin = useNewestRead();
   const read = useCallback(() => {
+    const isNewest = begin();
     listManagers(app.tasks, org, { state: 'live', limit: OVERVIEW_LIMIT }).then(
-      (value) => setManagers({ kind: 'ready', value }),
-      (caught: unknown) => setManagers({ kind: 'failed', code: requestErrorCode(caught) }),
+      (value) => isNewest() && setManagers({ kind: 'ready', value }),
+      (caught: unknown) => isNewest() && setManagers({ kind: 'failed', code: requestErrorCode(caught) }),
     );
-  }, [app, org]);
+  }, [app, org, begin]);
   useEffect(read, [read]);
   // the persons who are no live merge manager as far as the read ones say (module comment), known only once the list is
   // read: while it loads or after its read failed, the form offers nobody
