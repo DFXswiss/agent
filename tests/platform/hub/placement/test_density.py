@@ -216,7 +216,10 @@ def device(cpu_use_pct: int | None = 20, reserved: Reserved = NONE, **figures: i
         (device(cpu_use_pct=75), True),
         (device(cpu_use_pct=None), True),  # no fresh measurement: not judged by it, as in a placement
         (device(disk_container_free_mib=110000), False),  # disk alone: 10000 MiB above the reserve
-        (device(**NO_RAM, pool_ready=1), True),  # a ready pool VM is there already
+        (device(**NO_RAM, pool_ready=1, vm_pool_cpus=4), True),  # a ready pool VM of these cores is there already
+        (device(**NO_RAM, pool_ready=1, vm_pool_cpus=16), False),  # a pool VM of other cores is not taken for it
+        (device(**NO_RAM, pool_ready=1), False),  # nor one whose cores are not named
+        (device(pool_ready=1, vm_pool_cpus=16), True),  # the free resources hold the VM whatever the pool has
         (device(memory_free_mib=-1, memory_measured_free_mib=-1), False),  # no report: no room is known
         # the counts of an older runner's stored capacity decide nothing, in either direction
         (device(**NO_RAM, vm_slots_free=9, vm_slots_total=9), False),
@@ -318,7 +321,9 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     for figures in scarce:
         report(desk, **figures, vm_slots_free=9)
         assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == last, figures
-    report(desk, **NO_RAM, pool_ready=1)
+    report(desk, **NO_RAM, pool_ready=1, vm_pool_cpus=16)
+    assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == last
+    report(desk, **NO_RAM, pool_ready=1, vm_pool_cpus=4)
     assert state(fleet, desk.scene.device)["session_vm_order"][desk.wg] == withheld
 
 

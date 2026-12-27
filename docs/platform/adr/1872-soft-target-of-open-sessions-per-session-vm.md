@@ -47,7 +47,7 @@ Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)
    The `mem_reserve_bytes` of a sample is the monitoring light's `VM_FREE_FRACTION` of 10 % (about 793 MiB of a 4-core guest's 7923 MiB), not the placement's reserve.
 4. **Order**: the VMs that are not crowded, below the target the fullest first (one VM is filled toward 12 before another one is opened), then at or above it the least full first; ties by VM ID.
 5. **Last or withheld**: a VM crowded only by the target (`dense`, `load`) follows the others in the order, so a running VM with room is taken before a cold start.
-   A VM under real pressure or full of heavy work (`pressure`, `full`, `heavy`, `unmeasured`) is withheld while the device's free RAM, CPU and disk hold one more VM of the package or a pool VM is ready, so a stopped or new VM is started earlier; without one it follows the others.
+   A VM under real pressure or full of heavy work (`pressure`, `full`, `heavy`, `unmeasured`) is withheld while the device's free RAM, CPU and disk hold one more VM of the package or a pool VM of its cores is ready, so a stopped or new VM is started earlier; without one it follows the others.
    Within each group the VM with the most room above the reserve comes first.
 6. **The runner carries it out** (`lifecycle.hub_vm_order`, 05-runner.md §3.3.3): the VMs of `order` first, then every other running VM of the workgroup by ID; `withheld` passed over in step 2.
    A VM of another size or of an older golden is passed over for that first, withheld or not, and keeps the last resort it has without the hub's order.

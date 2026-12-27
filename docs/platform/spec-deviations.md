@@ -1144,7 +1144,7 @@ ACC-FINAL checked every bullet against the code (`docs/platform/acceptance/FINAL
   ACC-FINAL: no deviation.
 - The hub does not check the platform budget on `POST /v1/tasks` or follow-ups; the runner fails the session with `budget_exceeded`; not checked whether 05 §6.1/§10 describe this (agent-core: decisions/HUB-14.md #10).
   ACC-FINAL: no deviation (the session fails with `budget_exceeded`).
-- `vm_state` columns `memory_mib`, `disk_gib`, `free_vm_slots` are `integer` (2^31−1) while the contract allows 2^53−1; contract vs. code (agent-core: decisions/HUB-10.md #10).
+- `vm_state` columns `memory_mib`, `disk_gib` are `integer` (2^31−1) while the contract allows 2^53−1; contract vs. code (agent-core: decisions/HUB-10.md #10).
   ACC-FINAL: deviation, harmless (larger values are refused by validation).
 - 04 §4.3 `ref`: the specification says "object id", the contract has `uuid_or_empty`, the Python reference accepts `[A-Za-z0-9._:/-]{1,200}`; open whether the reference narrows or the specification widens (agent-core: decisions/CRY-01.md #6; agent-core: decisions/SCN-04.md #13).
   ACC-FINAL: deviation, harmless (the references accept more than the contract).

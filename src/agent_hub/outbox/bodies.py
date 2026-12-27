@@ -197,7 +197,6 @@ StateText = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Count = Annotated[int, Field(ge=0, le=MAX_SAFE_INTEGER)]
 Positive = Annotated[int, Field(ge=1, le=MAX_SAFE_INTEGER)]
 Int4Positive = Annotated[int, Field(ge=1, le=MAX_INT4)]
-Int4Count = Annotated[int, Field(ge=0, le=MAX_INT4)]
 Ratio = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 Psi = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 """Pressure (PSI) in percent of wall time, as the kernel reports it: the memory's and the CPU's (CPU-HEALTH)."""

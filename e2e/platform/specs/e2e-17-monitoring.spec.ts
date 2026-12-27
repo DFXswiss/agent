@@ -377,16 +377,10 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
       ]),
     );
 
-    // Lower the capacity: no RAM for another VM is left. Badge in the web, capacity_low in Prometheus, the Grafana rule
-    // pending or firing, and promtool's test of the alert rule with the live value fires.
-    const [held] = await orchestrator.hubQuery<{ running: number; ready: number }>(
-      `SELECT (SELECT count(*)::int FROM hub.vm v WHERE v.device_id = d.id AND v.state = 'running') AS running,
-              coalesce((d.capacity->>'pool_ready')::int, 0) AS ready
-         FROM hub.device d WHERE d.id = '${uuid(device)}'`,
-    );
-    const occupied = held!.running + held!.ready;
-    expect(occupied).toBeGreaterThan(0);
-    await orchestrator.call('POST', '/runners/capacity', { slots: occupied });
+    // Lower the capacity: the reserve takes all RAM, so none is left for a VM whatever runs. Badge in the web,
+    // capacity_low in Prometheus, the Grafana rule pending or firing, and promtool's test of the alert rule with the
+    // live value fires.
+    await orchestrator.call('POST', '/runners/capacity', { slots: 0 });
     await expect.poll(async () => (await deviceOf()).capacity_low, { timeout: 120_000, intervals: [2000] }).toBe(true);
     await navTo(page, 'home');
     await navTo(page, 'devices');
