@@ -113,7 +113,7 @@ hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
 hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
-hub/github mirror,2026-12-26T19:07:23Z,256.141,4,pass,
+hub/github mirror,2026-12-26T23:52:42Z,325.619,4,pass,
 
 hub/guest link and host bridge,2026-12-27T00:49:53Z,150.188,4,pass,
 
@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T02:42:40Z,92.680,4,pass,
 
-hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
+hub/merging,2026-12-26T19:56:23Z,410.790,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-27T03:08:26Z,121.792,4,pass,
 
 hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
-hub/pull request flow,2026-12-26T22:34:10Z,130.488,2,pass,
+hub/pull request flow,2026-12-27T04:14:03Z,186.859,4,pass,
 
 hub/pulls,2026-12-27T03:48:10Z,201.622,2,pass,
 
@@ -243,13 +243,13 @@ legacy/a38,2026-12-24T15:57:26Z,99.591,4,pass,
 
 legacy/basics,2026-12-26T14:05:06Z,379.223,4,pass,
 
-legacy/coordinator,2026-12-24T15:57:26Z,347.632,4,pass,
+legacy/coordinator,2026-12-26T16:28:06Z,179.639,4,pass,
 
 legacy/orders and lanes,2026-12-24T15:57:26Z,129.811,4,pass,
 
 legacy/passkeys and pairing,2026-12-24T15:57:32Z,74.260,4,pass,
 
-legacy/pull requests,2026-12-24T15:57:32Z,214.187,4,pass,
+legacy/pull requests,2026-12-26T17:07:46Z,161.139,4,pass,
 
 legacy/record,2026-12-24T15:57:32Z,673.907,4,pass,
 
@@ -311,7 +311,7 @@ runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
 
 runner/github,2026-12-27T00:01:58Z,494.687,4,pass,
 
-runner/github: a38 and approvals,2026-12-27T01:23:46Z,60.920,2,fail,2027-01-03T00:00:00Z
+runner/github: a38 and approvals,2026-12-27T02:16:35Z,55.503,4,fail,2027-01-03T00:00:00Z
 
 runner/github: app and connection,2026-12-26T23:52:18Z,118.661,2,pass,
 
