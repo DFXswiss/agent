@@ -1,5 +1,5 @@
-"""`scripts/list_checks.py`: the two list checks of the release gate on a pull request and on develop (ADR-2559, amendment
-of 2026-12-27), and the step of platform-pr-check that runs it and posts the two commit statuses."""
+"""`scripts/list_checks.py`: the two list checks of the release gate on a pull request and on develop (ADR-2559,
+amendment of 2026-12-27), and the step of platform-pr-check that runs it and posts the two commit statuses."""
 
 from __future__ import annotations
 

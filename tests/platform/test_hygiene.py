@@ -305,7 +305,7 @@ def scanned_files(root: Path) -> Iterator[Path]:
             folders[:] = sorted(name for name in folders if name not in SKIPPED_DIRS)
             workflows = entry == ".github/workflows"
             for name in sorted(names):
-                if os.path.splitext(name)[1] in SKIPPED_SUFFIXES:  # noqa: PTH122 - no `Path` for a skipped file
+                if os.path.splitext(name)[1] in SKIPPED_SUFFIXES:
                     continue
                 if workflows and not name.startswith(WORKFLOW_PREFIX):
                     continue

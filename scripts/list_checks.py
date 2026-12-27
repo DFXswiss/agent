@@ -215,7 +215,8 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
             found, report = result(read(root, now), root, base, before)
         except (OSError, ValueError, TypeError, csv.Error, subprocess.SubprocessError) as error:
             why = f"{error} {getattr(error, 'stderr', None) or ''}".replace("\n", " ").strip()
-            found, report = entry(context, "error", f"Not judged: {why}", "error"), f"# {context}: not judged\n\n{why}\n"
+            found = entry(context, "error", f"Not judged: {why}", "error")
+            report = f"# {context}: not judged\n\n{why}\n"
         entries.append(found)
         print(report)
     if args.json:
