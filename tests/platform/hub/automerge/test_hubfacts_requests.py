@@ -34,6 +34,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.ghmirror import test_checks as mirror
 from tests.platform.hub.ghmirror.support import Sent
+from tests.platform.hub.seeding import storing
 
 REPO, HEAD, BASE = parity.REPO, parity.HEAD, parity.BASE
 STORED = REPO.lower()
@@ -158,7 +159,8 @@ class Desk:
         )
 
     def deliver(self, *payloads: tuple[str, dict[str, Any]]) -> None:
-        with self.desk.hub.pool.connection() as connection, connection.transaction():
+        """The mirror's rows of these deliveries, stored as a test's own data (`storing`, F-PR2306)."""
+        with storing(self.desk.hub.pool) as connection:
             mirror.deliver(
                 connection, [Sent(event, {**payload, **OWNER}) for event, payload in payloads], self.context.clock()
             )
