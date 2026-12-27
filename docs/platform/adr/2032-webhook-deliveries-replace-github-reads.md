@@ -337,7 +337,7 @@ Counted requests per hour, before and after.
 | `ci` | 381 | comments 1 → 0 per poll, missing file 1 → 0 | not derivable | `test_absent.py` |
 | `github.list_pull_requests` | not measured | 1 → 0 | 0 | `test_mirror.py` |
 | the hub, rebuild of a draft | not measured | 6 → 0 | not derivable | `test_hubfacts_requests.py` |
-| the hub, first build of any pull request (#3107) | not measured | 25 → 23 | not derivable | `test_mirrored.py` |
+| the hub, first build of any pull request (#3107) | not measured | 25 → 23 | not derivable | `test_hubfacts_unchanged.py` |
 
 The 586 of `github.get_pull_request` are its 128 file reads and 38 others of the 17 minutes, and the 558 of `keeper` everything but its 173 pull request reads.
 The six measured callers are 1405 of the 4277 counted requests, so this change alone can never save more than a third; the rest is Git data (#3055), writes, and reads this section does not name.

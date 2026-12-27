@@ -161,6 +161,24 @@ def test_an_old_row_changed_to_another_old_one_is_not_of_the_change(repository: 
     assert (heavy["level"], times["level"]) == ("warning", "warning")
 
 
+@pytest.mark.parametrize("until", ["soon", "2027-03-01T00:00:00Z"])
+def test_a_fresh_row_of_the_base_with_an_invalid_ignored_until_does_not_pass(
+    repository: Repository, until: str
+) -> None:
+    """The release was held by that row already, so an older row in its place is no reason of the change."""
+    repository.rows[ONE] = f"{FRESH},{RUN},{until}"
+    measured(repository, a=MEASURED, b=MEASURED)
+    text = (repository.root / TIMES).read_text(encoding="utf-8")
+    repository.write(TIMES, text.replace(f"GET /a,3.0,{MEASURED},", f"GET /a,3.0,{MEASURED},{until}"))
+    develop(repository)
+    heavy, times = judged(repository, "all", 1)
+    assert (heavy["state"], times["state"]) == ("failure", "failure")
+    repository.rows[ONE] = OLD
+    measured(repository, a=AGED, b=MEASURED)
+    heavy, times = judged(repository, "own", 0)
+    assert (heavy["level"], times["level"]) == ("warning", "warning")
+
+
 def test_a_row_of_the_base_that_cannot_be_read_never_passes() -> None:
     assert not lists.holds_nothing(None, "unreadable", NOW)
 
