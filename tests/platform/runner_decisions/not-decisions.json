@@ -55,6 +55,10 @@
       "READY_SLOW_POLL": "transport",
       "WORKING_POLL_SECONDS": "transport"
     },
+    "agent_guest.fetch": {
+      "DEADLINE_S": "transport",
+      "READ_TIMEOUT_S": "transport"
+    },
     "agent_guest.fscrypt": {
       "policy_identifier": "crypto",
       "set_policy": "crypto"

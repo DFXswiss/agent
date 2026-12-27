@@ -122,10 +122,11 @@ def test_the_guest_fetches_the_checkout_and_the_runner_records_what_its_own_way_
         assert (fetched_sid, directory, fmt) == (sid, DIR, "sha1")
         assert url.split("?")[0] == f"{PUBLIC}/codeload/{REPO}/legacy.tar.gz/{sha}"
         assert guest.imports == [(own, DIR, True)]  # the runner streamed nothing into the second session
-        # the runner asked for the redirect only (the repository itself it knows from the first checkout); the archive
-        # was downloaded by the guest (its request to codeload)
+        # the runner resolved the ref over the Git protocol (`objects.commit_sha`; the repository itself it knows from
+        # the first checkout) and asked for the redirect only; the archive was downloaded by the guest (its request to
+        # codeload)
         assert [path for path in r.journal()[start:] if path != "GET /user"] == [
-            f"GET /repos/{REPO}/commits/main",
+            f"POST /{REPO}.git/git-upload-pack",
             f"GET /repos/{REPO}/tarball/{sha}",
             f"GET /codeload/{REPO}/legacy.tar.gz/{sha}",
         ]

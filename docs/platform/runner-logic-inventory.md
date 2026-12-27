@@ -4896,6 +4896,8 @@ covers that.
   - Items: none - hand-off slot only
 - Module: `src/agent_guest/control_routes/draft_pr.py`
   - Items: GU-22
+- Module: `src/agent_guest/control_routes/fetch.py`
+  - Items: none - routes the runner's `files/fetch` to `agent_guest.fetch` and answers its result; nothing is chosen
 - Module: `src/agent_guest/control_routes/files.py`
   - Items: none - carries out import/export
 - Module: `src/agent_guest/control_routes/handover.py`
@@ -4949,6 +4951,8 @@ covers that.
     It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29
+- Module: `src/agent_guest/fetch.py`
+  - Items: none - carries out the runner's hand-over of a checkout's codeload link (ADR-2020 ML-06): downloads, repacks and imports it under the runner's rules and bounds and answers the listing; its deadline and read timeout are transport (`not-decisions.json`)
 - Module: `src/agent_guest/files.py`
   - Items: GU-04, GU-26
 - Module: `src/agent_guest/fscrypt.py`
