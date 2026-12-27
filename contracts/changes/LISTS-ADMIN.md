@@ -19,7 +19,8 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/org-subscriptions.request.json`: optional `limit`, `part` (`subscriptions`, `program_records`), `before`, `need`, `state` and `sort` (`attention`, `waiting`); the response: `subscriptions_total` and `program_records_total`, or the page of the part, with `records=sealed` the `records` and `addresses` of its rows.
 - `api/subscriptions-list.request.json`: optional `limit`, `part` (`subscriptions`, `shared`), `before`, `provider`, `need`, `state`, `sort` (`attention`, `created`) and `via`; the response: `subscriptions_total`, `shared_total` and `groups`, or the page of the part, with the `own_addresses` of its rows or with `groups`.
 - `api/subscriptions-usage.request.json`: optional `limit`, `part` (`subscriptions`, `people`) and `before`; the response: `subscriptions_total`, `people_count` of a subscription, `by_session_count` of a person in it and `subscriptions_count` of a person, or the page of the part.
-- `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant and `orgs_total` of the urgency holds.
+- `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant, `subscriptions_total` of each total of `sections` and `orgs_total` of the urgency holds.
+  With `part` (`owner_requests`, `urgency_holds`, `parts`, `subscriptions`), `section` and `provider` the answer is one page of that list: `part`, `entries`, `next_before` and `total`, both variants null; it is ordered and fetched as every summary is (`order`).
 - `api/subscription-limits.request.json`: optional `limit`; the response: with it `total`.
 - `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`), `before` and `device`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
 - `api/monitoring-overview.response.json`: `vms_total` and `sessions_total` of a device, `sessions_total` of a VM and `workvms_total` of a session.
@@ -33,6 +34,7 @@ A request without the new parameters gets the answer of before; only the monitor
 - `total` of the audit rows is absent when the newest rows do not settle it within the bound: a client then shows no number, never a zero.
 - A page and its number come from one snapshot of the database.
 - A name the clients seal is unknown to the hub, so no list is ordered or searched by it; only the names of the support people are the hub's own.
+- With `limit` the owner requests come with the longest waiting first and the parts of a total with the least free first, as on their pages; without it both keep the order of before.
 - `least_free` and `usable_again` read the limits of now: a subscription can change its place between two pages.
 - The lists inside a row of the usage end at `limit`, and their numbers say how many there are; they have no pages of their own.
 

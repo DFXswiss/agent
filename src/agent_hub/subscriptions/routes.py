@@ -245,7 +245,7 @@ LISTS = ("subscriptions", "shared")
 def _usable(wanted: ordered.Wanted | None, provider: str | None, via: str | None) -> usage.Usable:
     """`provider` and `via` (`usage.Usable`); `400 request_invalid` for another value, without `limit` or `part`, and
     for `via` beside the other list."""
-    if provider is not None and (wanted is None or provider not in usage.FAMILIES):
+    if provider is not None and (wanted is None or provider not in summary.FAMILIES):
         raise HubError("request_invalid", detail={"pointers": ["/provider"]})
     known = via is None or via == usage.POOL or parse_id(via) is not None
     if not known or (via is not None and (wanted is None or wanted.part == "subscriptions")):
@@ -431,6 +431,9 @@ async def get_subscriptions_summary(
     limit: str | None = None,
     sort: str | None = None,
     before: str | None = None,
+    part: str | None = None,
+    section: str | None = None,
+    provider: str | None = None,
 ) -> Response:
     # `skip`, `unloaded` and `cursor` of older clients stay declared - the pipeline refuses an undeclared parameter -
     # but are never read (owner rule 2026-12-10: no client verdict changes a figure; an answer holds the whole course)
@@ -440,6 +443,7 @@ async def get_subscriptions_summary(
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
         params |= {"limit": limit, "sort": sort, "before": before}
+        params |= {"part": part, "section": section, "provider": provider}
         found = _ordered(context, user, summary.checked(params, now), tuple(params.values()))
     elif found.answer.done():
         return Response(found.answer.result(), media_type="application/json")
@@ -456,8 +460,11 @@ def _ordered(context: HubContext, user: UUID, query: summary.Query, asked: tuple
     programs = context.config.features.enabled(MULTI_AGENT)
 
     def work(connection: Any, begun: summary.Query, now: datetime) -> tuple[summary.Inputs, dict[str, Any] | None]:
+        listed = None if begun.part is None else begun.part.name
+        holds = urgency.summary_holds(connection, user, now) if held and listed in (None, "urgency_holds") else None
+        if listed == "urgency_holds":
+            return summary.Inputs([]), holds
         platform = platform_state(connection, context.config.platform_root_key)
-        holds = urgency.summary_holds(connection, user, now) if held else None
         return summary.read(connection, user, begun, platform, now, programs=programs), holds
 
     def answer() -> bytes:
@@ -467,6 +474,8 @@ def _ordered(context: HubContext, user: UUID, query: summary.Query, asked: tuple
         # the connection is given back
         with context.pool.connection() as connection, connection.transaction():
             inputs, holds = work(connection, begun, now)
+        if begun.part is not None:
+            return _json(summary.part_page(begun.part, inputs.rows, holds, now))
         body = summary.compute(inputs, begun, now)
         if holds is not None:
             if query.page is not None:

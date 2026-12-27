@@ -610,6 +610,16 @@ def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly
     assert set(named["subscriptions"]) == {refused, primary, checked}
     assert named["subscriptions"] == [key for key in rows if key in named["subscriptions"]]
     assert named["count"] == len(named["subscriptions"]) == tile == 3
+    # the page of the list: every one of them once, the longest waiting first
+    listed, totals = walk(writer.browser, "/v1/me/subscriptions/summary", "entries", limit=1, part="owner_requests")
+    own = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
+    since = {row["id"]: row["need"]["since"] for row in own if row["need"] is not None}
+    assert listed == sorted(named["subscriptions"], key=lambda key: (since[key], key))
+    assert totals == {3}
+    first = writer.browser.get("/v1/me/subscriptions/summary", params={"limit": "1"}).json()["owner_requests"]
+    assert first == {"count": 3, "subscriptions": listed[:1]}
+    nothing = meter.scene.stranger.browser.get("/v1/me/subscriptions/summary", params={"part": "owner_requests"}).json()
+    assert (nothing["entries"], nothing["total"]) == ([], 0)
     # every other row is listed and asks nothing: the renewing, the fine, the forged and the shared refused one
     assert {renewing, fine, forged, shared} <= set(rows) - set(named["subscriptions"])
     # the shared one asks only its owner, in the owner's own figure and tile

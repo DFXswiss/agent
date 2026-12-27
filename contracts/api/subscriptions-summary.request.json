@@ -34,7 +34,10 @@
     "variant": {
       "description": "SUB-VARIANT: the one variant of the switch \"Fable\" the answer computes (`general` or `fable`); the other one is null. Without it the answer holds both.",
       "type": "string",
-      "enum": ["general", "fable"]
+      "enum": [
+        "general",
+        "fable"
+      ]
     },
     "cursor": {
       "description": "sent by older clients, accepted and ignored: every answer holds the whole course (SUB-SUMMARY-ORDER). An earlier hub sent the course in pages and read by it the next one (SUB-COURSE-PAGED, ADR-2469).",
@@ -58,6 +61,28 @@
         "least_free",
         "usable_again"
       ]
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "owner_requests",
+        "urgency_holds",
+        "parts",
+        "subscriptions"
+      ],
+      "description": "one page of this list alone: `owner_requests` the longest waiting first, `urgency_holds` the organization with the most held tasks first, `parts` the subscriptions of one total (`section`, optionally `provider`; needs `variant`) the least free first and what is left out last, `subscriptions` in the order `sort` (needs `variant`, optionally `provider`); with `before` and `limit`, never with a span"
+    },
+    "section": {
+      "type": "string",
+      "enum": [
+        "workspace",
+        "view"
+      ],
+      "description": "only with `part=parts`, which needs it: the category of the total"
+    },
+    "provider": {
+      "$ref": "objects.json#/$defs/provider_family",
+      "description": "only with `part=parts` (the total of this provider in the category) or `part=subscriptions`"
     }
   },
   "additionalProperties": false

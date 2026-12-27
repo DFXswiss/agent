@@ -785,8 +785,6 @@ def shared_rows(
     return {"shared": _shared_rows(connection, caller, now, usable_by(connection, caller, platform), brief=brief)}
 
 
-FAMILIES = ("claude", "openrouter", "openai", "google")
-"""The values of `provider`: every provider family of the contract (ADR-1027)."""
 POOL = "pool"
 """The value of `via` for the operator's pool."""
 
