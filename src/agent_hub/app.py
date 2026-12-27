@@ -236,6 +236,13 @@ def _merging_stopped(*, installed: bool) -> None:
     ready_writer.unregister()
 
 
+async def _answers_stopped(app: FastAPI, context: HubContext) -> None:
+    """The answers made outside the requests end before the pool closes: a running build of the fleet's answer, and the
+    summary of the subscriptions being made."""
+    await fleet_store.stop(app.state)
+    await asyncio.to_thread(summary_orders.stop, context)
+
+
 def _context_started(app: FastAPI, context: HubContext) -> None:
     """The app's context is in place; placed runs (ADR-1776): this app has served nothing yet, so a lease counts only
     one whole lease after its first request of placed runs, and the hub's own downtime never ends a target's attempt
@@ -341,8 +348,7 @@ def create_app(
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()
-            await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
-            await asyncio.to_thread(summary_orders.stop, context)  # the summary being made ends before it, too
+            await _answers_stopped(app, context)
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 
