@@ -322,11 +322,11 @@ describe('a repository', () => {
     mount(t, `/o/${t.org}/repos/dfxswiss/backend?counted=review&release=1`);
     await screen.findAllByTestId('repos.pull');
     expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review');
-    const filter = screen.getByLabelText('Counts on the GitHub overview as');
-    expect(filter).toHaveDisplayValue('in review');
+    const filter = screen.getByTestId('calm.filter.chip');
+    expect(filter).toHaveTextContent('Counts on the GitHub overview as: in review');
     for (const id of ['release', 'ignored']) expect(screen.queryByTestId(`repos.repo.${id}`)).toBeNull();
     // without the count, the switches are back
-    fireEvent.change(filter, { target: { value: '' } });
+    fireEvent.click(filter);
     await waitFor(() => expect(queries.at(-1)!.get('counted_as')).toBeNull());
     expect(screen.getByTestId('repos.repo.ignored')).toBeInTheDocument();
   });

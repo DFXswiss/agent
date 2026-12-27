@@ -223,7 +223,7 @@ describe('the overview', () => {
     const branch = (name: string) => ci.querySelector<HTMLElement>(`[data-branch="${name}"]`)!;
     expect(branch('develop')).toHaveTextContent(/^developgreen$/);
     expect(branch('staging')).toHaveTextContent('red');
-    expect(within(branch('staging')).getByTestId('github-owner.branch.age')).toHaveTextContent('3 hr. ago');
+    expect(within(branch('staging')).getByTestId('github-owner.branch.age')).toHaveTextContent('3 h ago');
     // never read is not "no checks"
     expect(branch('main')).toHaveTextContent(/^mainnever read yet$/);
   });
@@ -462,13 +462,14 @@ describe('the overview', () => {
 
   it('says which organization could not be read, directly above its own figures or above all', async () => {
     const { t, mine, other } = await reads(2, (world) => [world.org, 'other']);
+    const ORG = { role: 'member', private: false, default_wg: t.wg };
     act(() =>
       t.store.update('me', (me) => ({
         ...me,
         profile: {
           orgs: [
-            { org_id: t.org, role: 'member', unique_name: 'first-org' },
-            { org_id: 'other', role: 'member', unique_name: 'second-org' },
+            { ...ORG, org_id: t.org, unique_name: 'first-org' },
+            { ...ORG, org_id: 'other', unique_name: 'second-org' },
           ],
         },
       })),
