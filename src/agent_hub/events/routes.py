@@ -26,6 +26,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from agent_hub.agents.identity import actor
+from agent_hub.db import snapshot
 from agent_hub.errors import HubError
 from agent_hub.events import notify, read
 from agent_hub.events import removed as removed_events
@@ -140,8 +141,8 @@ def scope_page(
     """The body of `GET /v1/scopes/{scope_id}/events` after the right check: events and head from one snapshot (an
     event committed between the two reads would otherwise raise the head beyond the page, and the browser would move
     its cursor past an event it never received)."""
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
+    def work(connection: Any) -> dict[str, Any]:
         scope = read.scope_of(connection, scope_id)
         if scope is None:
             raise HubError("not_found")
@@ -161,7 +162,9 @@ def scope_page(
             ref=None if ref is None else str(ref),
             before=before,
         )
-    return page.to_json()
+        return page.to_json()
+
+    return snapshot.read(context.pool, work)
 
 
 def removed_page(

@@ -23,6 +23,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -97,10 +98,11 @@ def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:
 
 def _list(context: HubContext, user: UUID, task: UUID, before: str | None, limit: int) -> dict[str, Any]:
     # one snapshot for the page and its total
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    def work(connection: Any) -> dict[str, Any]:
         _task_wg(connection, user, "SELECT wg_id FROM hub.task WHERE id = %s", task)
         return read.list_operations(connection, task, before=before, limit=limit)
+
+    return snapshot.read(context.pool, work)
 
 
 @router.get("/v1/tasks/{task}/operations", auth="browser", right="task:read", read_resource="task.operations")

@@ -38,9 +38,11 @@ CURSOR_MAX = 256
 
 
 def _read(context: HubContext, user: UUID, task: UUID, read: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
-    """`read(connection)` of a task the user reads: the consumption of the task from one snapshot: its statements (the sessions' counters, the split per model, the
-    measurements, the reservations) see the same commits, so a `usage` item committed meanwhile is in all or none of
-    them and the split per model always adds up to the total."""
+    """`read(connection)` of a task the user reads: the consumption of the task from one snapshot.
+
+    Its statements (the sessions' counters, the split per model, the measurements, the reservations) see the same
+    commits, so a `usage` item committed meanwhile is in all or none of them and the split per model always adds up to
+    the total."""
 
     def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()

@@ -2,7 +2,7 @@
 
 | Route | Right |
 |---|---|
-| `GET /v1/whiteboards?org&wg&task&level&before&limit&events` | `org:member` (org level) / `wg:read` (wg and task level) |
+| `GET /v1/whiteboards?org&wg&task&level&before&limit&events` | `org:member` (org level) / `wg:read` (wg, task level) |
 | `GET /v1/whiteboards/{entry}/history?before&limit` | the same right on the entry's level |
 
 The list shows only entries the caller may read (`agent_hub.whiteboards.read`); a named `org` needs `org:member`, a

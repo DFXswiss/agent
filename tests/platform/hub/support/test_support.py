@@ -320,6 +320,53 @@ def test_the_workgroups_of_a_list_are_read_together(desk: Desk, roots: Roots, wo
     assert read(person.id) == ([], 1)
 
 
+SNAPSHOT_READS = (
+    "/v1/scopes/{wg}/events",
+    "/v1/tasks/{task}/operations",
+    "/v1/tasks/{task}/sessions",
+    "/v1/tasks/{task}/glance",
+    "/v1/tasks/{task}/history",
+    "/v1/tasks/{task}/people",
+    "/v1/tasks/{task}/charges",
+    "/v1/tasks/{task}/charges/people",
+    "/v1/tasks/{task}/consumption",
+    "/v1/tasks/{task}/consumption/sessions",
+    "/v1/tasks/{task}/consumption/workvms",
+    "/v1/tasks/{task}/ci-runs",
+    "/v1/whiteboards?level=workgroup&wg={wg}&limit=10",
+)
+"""The routes that check a right a support release gives inside one snapshot (`agent_hub.db.snapshot.read`)."""
+
+
+@pytest.mark.parametrize("route", SNAPSHOT_READS)
+def test_two_first_accesses_at_once_are_both_answered(
+    desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    """Another request of the same support person commits the first access after this request's snapshot and before its
+    own record: the snapshot cannot see that row, so the record is refused as not serializable and the request reads
+    once more (`agent_hub.db.snapshot`). It answers, and the first access is recorded and noticed once."""
+    person, scene = world.user(), desk.scene
+    roots.support(person, "Sam")
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    task, _session = scene.start_session()
+    original, calls = store.note_access, []
+
+    def overtaken(connection: Any, wgs: Any, user: Any) -> None:
+        calls.append(connection.execute("SHOW transaction_isolation").fetchall()[0][0])
+        if len(calls) == 1:
+            with desk.hub.pool.connection() as other, other.transaction():
+                original(other, wgs, user)
+        original(connection, wgs, user)
+
+    monkeypatch.setattr(store, "note_access", overtaken)
+    answer = person.browser.get(route.format(wg=desk.wg, task=task))
+    assert answer.status_code == 200, answer.text
+    assert calls[0] == "repeatable read"
+    noted = desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id)
+    assert noted == [(uuid.UUID(desk.wg),)]
+    assert told(desk, scene.admin) == [(person.id, uuid.UUID(desk.wg))]
+
+
 def test_an_own_access_under_a_release_is_no_first_access(desk: Desk, roots: Roots) -> None:
     writer = desk.scene.writer
     roots.support(writer, "Sam")

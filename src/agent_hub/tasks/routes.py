@@ -1023,7 +1023,9 @@ async def get_task(
     return await asyncio.to_thread(_task, context, user, path_id(task), tz)
 
 
-def _part(context: HubContext, user: UUID, task: UUID, read_part: Callable[[Any, UUID], dict[str, Any]]) -> dict[str, Any]:
+def _part(
+    context: HubContext, user: UUID, task: UUID, read_part: Callable[[Any, UUID], dict[str, Any]]
+) -> dict[str, Any]:
     """`read_part(connection, wg)` of a task the user reads, from one snapshot with its total."""
 
     def work(connection: Any) -> dict[str, Any]:

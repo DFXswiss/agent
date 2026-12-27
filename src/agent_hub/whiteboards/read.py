@@ -11,8 +11,8 @@ means "that many or more"). Deleted entries are listed with `deleted: true`. `la
 entry's newest projected event. With `events` each entry also carries `events`, the one to three stored events that say
 what it is now, ascending: the creating `whiteboard.entry`, its newest `whiteboard.edit` and its `whiteboard.delete`
 (contracts/changes/LISTS-HUB-PARTS.md); such a page holds at most `PAGE_BYTES` stored bytes beyond its first entry, so
-it may end before `limit`, and `next_before` goes on behind it. The routes check the named filters first (`404 not_found` for an org the caller is not a
-member of, a workgroup it does not read or a task of such a workgroup).
+it may end before `limit`, and `next_before` goes on behind it. The routes check the named filters first
+(`404 not_found` for an org the caller is not a member of, a workgroup it does not read or a task of such a workgroup).
 
 **History** (`history`): exactly the events the projection applied, ascending: the creating `whiteboard.entry` and the
 `whiteboard.edit`/`whiteboard.delete` events of the entry in its scope and task up to the latest projected event
@@ -74,8 +74,8 @@ _SHOWN = (
     " AND e.scope_seq > c.scope_seq AND e.scope_seq < l.scope_seq ORDER BY e.scope_seq DESC LIMIT 1)) v"
     " WHERE w.id = ANY(%s)"
 )
-"""The events that say what an entry is now, with their bytes: the latest one is the newest edit or the delete, so only a
-deleted entry needs its newest edit looked up."""
+"""The events that say what an entry is now, with their bytes: the latest one is the newest edit or the delete, so only
+a deleted entry needs its newest edit looked up."""
 _STORED = "SELECT id, scope_seq, received_at, header_text, ct, sig FROM hub.event WHERE id = ANY(%s)"
 
 
@@ -145,7 +145,7 @@ def _events(connection: Connection, entries: list[UUID]) -> list[list[dict[str, 
         kept.append(entry_id)
     wanted = [event for entry_id in kept for event in of_entry[entry_id]]
     found = {row[0]: stored_json(row[1:]) for row in connection.execute(_STORED, (wanted,)).fetchall()}
-    return [sorted((found[event] for event in of_entry[kept_id]), key=lambda item: item["scope_seq"]) for kept_id in kept]
+    return [sorted((found[event] for event in of_entry[key]), key=lambda item: item["scope_seq"]) for key in kept]
 
 
 def list_entries(
