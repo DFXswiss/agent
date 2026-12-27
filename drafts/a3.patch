@@ -84,9 +84,18 @@ index 5fad34e45..b1f6ab434 100644
      "/o/{org}/pulls/repos/{owner}/{name}",
      "/o/{org}/pulls/all",
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index b73ecaec6..76be407c5 100644
+index b73ecaec6..73064fa6f 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
+@@ -315,7 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+-    assert len(SPA_ROUTES) == 140
++    assert len(SPA_ROUTES) == 141
+     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
+     assert {
+         "/o/{org}/topics/{topic}/board",
 @@ -347,6 +347,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
          "/o/{org}/settings/resolutions/all",
      } <= set(SPA_ROUTES)

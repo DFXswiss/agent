@@ -1,0 +1,3579 @@
+diff --git a/contracts/enums/ui-views.json b/contracts/enums/ui-views.json
+index 5c498fe0e..0b652425f 100644
+--- a/contracts/enums/ui-views.json
++++ b/contracts/enums/ui-views.json
+@@ -104,7 +104,11 @@
+       "/o/:org/w/:wg/pulls/obligations"
+     ],
+     "starts": ["/o/:org/starts"],
+-    "wg-settings": ["/o/:org/w/:wg/settings"],
++    "wg-settings": [
++      "/o/:org/w/:wg/settings",
++      "/o/:org/w/:wg/settings/merge-grants",
++      "/o/:org/w/:wg/settings/merge-managers"
++    ],
+     "monitoring": ["/o/:org/monitoring"],
+     "monitoring.unassigned": ["/o/:org/monitoring/unassigned"],
+     "monitoring.runners": ["/o/:org/monitoring/runner-usage"],
+@@ -210,6 +214,7 @@
+       "/github/:owner/:repo/pull/:number",
+       "/github/:owner/:repo/pull/:number/all",
+       "/github/:owner/:repo/pull/:number/ci-starts/:wg",
++      "/github/:owner/:repo/pull/:number/merge-history/:org/:wg",
+       "/github/:owner",
+       "/github/:owner/tests",
+       "/github/:owner/endpoints",
+diff --git a/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_merge-history_org_wg.md b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_merge-history_org_wg.md
+new file mode 100644
+index 000000000..63a50e627
+--- /dev/null
++++ b/docs/platform/hub-call-inventory/routes/GET_github_owner_repo_pull_number_merge-history_org_wg.md
+@@ -0,0 +1,3 @@
++| Method | Path | Auth | Kind | State |
++|---|---|---|---|---|
++| GET | `/github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg}` | anon | plain | not measured |
+diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-grants.md b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-grants.md
+new file mode 100644
+index 000000000..dffbce20c
+--- /dev/null
++++ b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-grants.md
+@@ -0,0 +1,3 @@
++| Method | Path | Auth | Kind | State |
++|---|---|---|---|---|
++| GET | `/o/{org}/w/{wg}/settings/merge-grants` | anon | plain | not measured |
+diff --git a/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-managers.md b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-managers.md
+new file mode 100644
+index 000000000..c9e3f147d
+--- /dev/null
++++ b/docs/platform/hub-call-inventory/routes/GET_o_org_w_wg_settings_merge-managers.md
+@@ -0,0 +1,3 @@
++| Method | Path | Auth | Kind | State |
++|---|---|---|---|---|
++| GET | `/o/{org}/w/{wg}/settings/merge-managers` | anon | plain | not measured |
+diff --git a/docs/platform/measurements/response-times.csv b/docs/platform/measurements/response-times.csv
+index c5a80ea43..0707cc94d 100644
+--- a/docs/platform/measurements/response-times.csv
++++ b/docs/platform/measurements/response-times.csv
+@@ -33,6 +33,8 @@ GET /github/{owner}/{repo}/pull/{number}/all,0.5,2026-12-26T09:30:36.613Z,
+ 
+ GET /github/{owner}/{repo}/pull/{number}/ci-starts/{wg},0.7,2026-12-26T09:30:36.614Z,
+ 
++GET /github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg},0,0,
++
+ GET /icons/{name},0.4,2026-12-26T10:15:19.631Z,
+ 
+ GET /invite,0.6,2026-12-26T09:30:36.487Z,
+@@ -231,6 +233,10 @@ GET /o/{org}/w/{wg}/pulls/people,0.6,2026-12-26T09:30:36.543Z,
+ 
+ GET /o/{org}/w/{wg}/settings,0.5,2026-12-26T09:30:36.552Z,
+ 
++GET /o/{org}/w/{wg}/settings/merge-grants,0,0,
++
++GET /o/{org}/w/{wg}/settings/merge-managers,0,0,
++
+ GET /o/{org}/w/{wg}/whiteboard,0.6,2026-12-26T09:30:36.529Z,
+ 
+ GET /o/{org}/whiteboard,0.5,2026-12-26T09:30:36.528Z,
+diff --git a/docs/platform/spec/06-web.md b/docs/platform/spec/06-web.md
+index 6b5078fd8..2829f4a7d 100644
+--- a/docs/platform/spec/06-web.md
++++ b/docs/platform/spec/06-web.md
+@@ -327,6 +327,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+ - Route: `/o/:org/w/:wg/settings`
+   - Screen: workgroup settings: repositories, protected branches, PR draft default (§8.1)
+   - Right: wg:read (edit: wg:write)
++- Route: `/o/:org/w/:wg/settings/merge-grants`
++  - Screen: the full list of the merge grants of the workgroup, newest first, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
++  - Right: wg:read (revoke: merge manager)
++- Route: `/o/:org/w/:wg/settings/merge-managers`
++  - Screen: the full list of the merge managers of the organization, newest first, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
++  - Right: org:member (end a right: admin)
+ - Route: `/o/:org/devices`
+   - Screen: devices (§7.3)
+   - Right: org:member (edit: admin / private-org writer)
+@@ -371,6 +377,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
+ - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
+   - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
+   - Right: user (the starts: wg:read)
++- Route: `/github/:owner/:repo/pull/:number/merge-history/:org/:wg`
++  - Screen: the full list of the transitions of the newest merge of that pull request in one workgroup, newest first, 50 a page from the hub's audit while scrolling (§5.6b, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
++  - Right: user (the merge: wg:read; its transitions: the right of the audit)
+ - Route: `/github/:owner`
+   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
+   - Right: user (every repository: org:member)
+@@ -3761,6 +3770,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
+ - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
+   What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
+   A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
++- The card reads the newest merge of the pull request alone (`GET /v1/workgroups/{wg}/merge-requests?repo=&number=&limit=1`) and its newest ten transitions (`GET /v1/orgs/{org}/audit?limit=10`), newest first.
++  While the hub has more, one link leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`); the audit names no number of its rows, so the link names none.
++  That page reads on while scrolling and stays with the merge it began with, also when a new one starts meanwhile.
+ - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
+ - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
+ - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
+@@ -4515,6 +4527,9 @@ The data behind these three pages, as the hub delivers it (where each value stan
+ - Workgroup settings (`/o/:org/w/:wg/settings`, `wg:write`): optional repository allow-list (`owner/name`, validated
+   with the regex of `03-api.md` §9; empty = every repository of the GitHub connection, ADR-054), protected branch patterns (defaults prefilled), PR draft default; saved as
+   `settings.workgroup` event (latest wins; concurrent edit warning when a newer event arrived meanwhile).
++- While the hub has `merge_requests` on, the card "Merge grants" of the same page shows the newest ten open grants of the workgroup and the newest ten merge managers of the organization, each with the hub's total.
++  "Show all {n}" leads to the list page of the open or present ones, a second link to the revoked grants or the former managers (`/o/:org/w/:wg/settings/merge-grants`, `/o/:org/w/:wg/settings/merge-managers`; lists `merge.grants` and `merge.managers`, filter `?state=`).
++  A revoked grant and an ended right leave the card; on the list page the row says so in its place.
+ 
+ **Several accounts, company accounts, defaults (KOR-47, ADR-078).**
+ Below the primary connection the section lists the
+diff --git a/scripts/hub_test_volume.py b/scripts/hub_test_volume.py
+index a2f1591ae..85d01364b 100644
+--- a/scripts/hub_test_volume.py
++++ b/scripts/hub_test_volume.py
+@@ -162,6 +162,7 @@ COUNTS: dict[str, int] = {
+     "core_pulls": 120,
+     "core_list_rows": 700,
+     "ci_starts": 120,
++    "merges": 120,
+     "pull_overview": 50,
+     "children": 500,
+     "deploy_signatures": 20,
+@@ -653,6 +654,8 @@ class Seeder:
+         lap("core pulls")
+         self.pull_overview(org, founder, counts["pull_overview"])
+         lap("pull overview")
++        self.merges(org, founder, [member.id for member in members], counts["merges"])
++        lap("merges")
+         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
+         rule = self.rules_and_todos(founder, org, topic, tasks, counts)
+         lap("children, watchers, work logs, topics, automation rules and to-dos")
+@@ -2020,6 +2023,45 @@ class Seeder:
+                 rows,
+             )
+ 
++    def merges(self, org: Org, founder: Actor, people: Sequence[str], count: int) -> None:
++        """`count` merge grants of the volume workgroup and as many merge managers of its organization (ADR-1660; the
++        lists `merge.grants` and `merge.managers`, more than one page of the hub), every fourth grant open and every
++        tenth manager live, and one ended merge of the first pull request of `core_pulls` - rows without content,
++        inserted directly like the core pull requests themselves. Its audit has no transition of that merge."""
++        if count <= 0:
++            return
++        start = now() - timedelta(days=1)
++        names = [founder.id, *people]
++        grants: list[tuple[Any, ...]] = []
++        managers: list[tuple[Any, ...]] = []
++        for index in range(count):
++            at = start + timedelta(minutes=index)
++            person = names[index % len(names)]
++            ended = (None, None) if index % 4 == 0 else (founder.id, at)
++            grants.append(
++                (str(uuid7()), org.id, org.wg, person, f"volume-org/volume-repo-{index}", founder.id, at, *ended)
++            )
++            # a person holds the right at most once at a time
++            ended = (None, None) if index % 10 == 0 and index < len(names) else (founder.id, at)
++            managers.append((str(uuid7()), org.id, person, founder.id, at, *ended))
++        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
++            cursor.executemany(
++                "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at,"
++                " revoked_by, revoked_at) VALUES (%s, %s, %s, %s, %s, 'develop', false, %s, %s, %s, %s)",
++                grants,
++            )
++            cursor.executemany(
++                "INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)"
++                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
++                managers,
++            )
++            cursor.execute(
++                "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
++                " idempotency_key, state, created_at, updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 1,"
++                " 'develop', %s, 'hub', 'coordinator', 'volume-merge-1', 'cancelled', %s, %s, %s)",
++                (str(uuid7()), org.id, org.wg, "a" * 40, start, start, start),
++            )
++
+     def pull_overview(self, org: Org, founder: Actor, count: int) -> None:
+         """The org's setting of the open pull request overview with `count` repositories (ADR-1516 section 1), the core
+         repository of `core_pulls` first, as an admin's `PUT` stores it - one row, inserted directly like the core pull
+diff --git a/src/agent_hub/static_routes.py b/src/agent_hub/static_routes.py
+index 5fad34e45..8ca4fb945 100644
+--- a/src/agent_hub/static_routes.py
++++ b/src/agent_hub/static_routes.py
+@@ -137,6 +137,8 @@ SPA_ROUTES = (
+     "/o/{org}/open-pulls/all",
+     "/o/{org}/starts",
+     "/o/{org}/w/{wg}/settings",
++    "/o/{org}/w/{wg}/settings/merge-grants",
++    "/o/{org}/w/{wg}/settings/merge-managers",
+     "/o/{org}/devices",
+     "/o/{org}/monitoring",
+     "/o/{org}/monitoring/unassigned",
+@@ -213,6 +215,8 @@ SPA_ROUTES = (
+     # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
+     # (docs/platform/pull-request-records.md, "The comments end")
+     "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
++    # every transition of its newest merge by the hub in one workgroup, the sub-page of "Merge by the hub" (ADR-1660)
++    "/github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg}",
+     # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
+     "/deploy/{target}/{request}",
+     # its sub-page of every approval key of the person (calm pages C3 and C4)
+diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
+index b73ecaec6..0519187ed 100644
+--- a/tests/platform/hub/core/test_static_headers.py
++++ b/tests/platform/hub/core/test_static_headers.py
+@@ -36,6 +36,10 @@ EXPECTED_HEADERS = {
+     "cross-origin-opener-policy": "same-origin",
+     "permissions-policy": "publickey-credentials-get=(self), publickey-credentials-create=(self)",
+ }
++MERGE_HISTORY = (
++    "/github/DFXswiss/agent/pull/1526/merge-history/0193002d-0000-7000-8000-000000000001"
++    "/0193002d-0000-7000-8000-000000000002"
++)
+ INDEX_HTML = b'<!doctype html><html><head><script type="module" src="/assets/app-1a2b.js"></script></head></html>'
+ 
+ router = HubRouter()
+@@ -315,7 +319,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+-    assert len(SPA_ROUTES) == 140
++    assert len(SPA_ROUTES) == 143
+     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
+     assert {
+         "/o/{org}/topics/{topic}/board",
+@@ -351,6 +355,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
+     assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
+     assert "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}" in SPA_ROUTES
++    # the full lists of the merge section of a workgroup's settings and of a pull request's merge (ADR-1660)
++    settings = "/o/{org}/w/{wg}/settings"
++    assert {settings, f"{settings}/merge-grants", f"{settings}/merge-managers"} <= set(SPA_ROUTES)
++    assert "/github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg}" in SPA_ROUTES
+     owner = "/github/{owner}"
+     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
+     assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
+@@ -478,6 +486,8 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
+         "/GITHUB/DFXswiss/agent/pull/1526/ALL/",
+         # the sub-page of every start of checks in one workgroup (its route of `SPA_ROUTES`)
+         "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
++        # the sub-page of every transition of its newest merge in one workgroup (its route of `SPA_ROUTES`)
++        MERGE_HISTORY,
+     ],
+ )
+ def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
+@@ -537,6 +547,7 @@ DEEP_LINK_PATHS = (
+     "/github/DFXswiss/agent/pull/1526",
+     "/github/DFXswiss/agent/pull/1526/all",
+     "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
++    MERGE_HISTORY,
+     "/GitHub/DFXswiss/agent/PULL/1526/",
+     "/github/DFXswiss/agent/issues/1526",
+ )
+diff --git a/web/e2e/volume/github-pull.spec.ts b/web/e2e/volume/github-pull.spec.ts
+index 82c62c036..4a5bcca94 100644
+--- a/web/e2e/volume/github-pull.spec.ts
++++ b/web/e2e/volume/github-pull.spec.ts
+@@ -3,7 +3,9 @@
+ // volume data set links in the volume workgroup (`pr_links` of `scripts/hub_test_volume.py`: the first link is
+ // `volume-org/repository-00#1`), found by the one read over every workgroup the founder reads; and the sub-page of
+ // every start of checks of one pull request in the volume workgroup (`.../ci-starts/:wg`), the starts of
+-// `dfxswiss/agent#1` the data set holds (`ci_starts` of `scripts/hub_test_volume.py`, more than one page of the hub).
++// `dfxswiss/agent#1` the data set holds (`ci_starts` of `scripts/hub_test_volume.py`, more than one page of the hub);
++// and the sub-page of every transition of its newest merge there (`.../merge-history/:org/:wg`), an ended one of the
++// data set (`merges`), whose audit holds no transition.
+ import { test } from './fixtures.ts';
+ import { openView } from './views.ts';
+ 
+@@ -13,6 +15,8 @@ export const COVERS = [
+   'list:pulls.deeplink',
+   'route:/github/:owner/:repo/pull/:number/ci-starts/:wg',
+   'list:ci.starts',
++  'route:/github/:owner/:repo/pull/:number/merge-history/:org/:wg',
++  'list:merge.history',
+ ];
+ 
+ const PULL = '/github/volume-org/repository-00/pull/1';
+@@ -47,3 +51,14 @@ test('route:/github/:owner/:repo/pull/:number/ci-starts/:wg', async ({ volume },
+     also: ['list:ci.starts'],
+   });
+ });
++
++test('route:/github/:owner/:repo/pull/:number/merge-history/:org/:wg', async ({ volume }, info) => {
++  await openView(volume, info, {
++    id: 'route:/github/:owner/:repo/pull/:number/merge-history/:org/:wg',
++    path: `/github/dfxswiss/agent/pull/1/merge-history/${volume.data.org}/${volume.data.wg}`,
++    ready: (page) => page.getByTestId('merge.history.all.request'),
++    primary: (page) => page.getByTestId('merge.history.all.back'),
++    // every transition is a row of the shared windowed list, 50 a page from the hub
++    also: ['list:merge.history'],
++  });
++});
+diff --git a/web/e2e/volume/wg-settings.spec.ts b/web/e2e/volume/wg-settings.spec.ts
+index 21f03749a..20cc2dd0b 100644
+--- a/web/e2e/volume/wg-settings.spec.ts
++++ b/web/e2e/volume/wg-settings.spec.ts
+@@ -1,11 +1,19 @@
+ // Volume gate (ADR-086 §4): the settings of the big workgroup (its scope holds over 100 000 events), with the record
+ // of its production log queries (ADR-775 section 3; the data set holds 500 of them, `log_queries` of
+-// scripts/hub_test_volume.py).
++// scripts/hub_test_volume.py), and the list pages of its merge grants and of the merge managers of the organization
++// (`merges` there, each more than one page of the hub).
+ import { staysBelow } from './below.ts';
+ import { orgPath, test } from './fixtures.ts';
+ import { openView } from './views.ts';
+ 
+-export const COVERS = ['route:/o/:org/w/:wg/settings', 'list:wg-settings.logs'];
++export const COVERS = [
++  'route:/o/:org/w/:wg/settings',
++  'list:wg-settings.logs',
++  'route:/o/:org/w/:wg/settings/merge-grants',
++  'list:merge.grants',
++  'route:/o/:org/w/:wg/settings/merge-managers',
++  'list:merge.managers',
++];
+ 
+ test('route:/o/:org/w/:wg/settings', async ({ volume }, info) => {
+   await openView(volume, info, {
+@@ -22,3 +30,23 @@ test('route:/o/:org/w/:wg/settings keeps what stands below its list', async ({ v
+   await volume.open(orgPath(volume.data, `/w/${volume.data.wg}/settings`));
+   await staysBelow(volume.page.getByTestId('wg-settings.logs.queries'), volume.page.getByTestId('release.targets'));
+ });
++
++test('route:/o/:org/w/:wg/settings/merge-grants', async ({ volume }, info) => {
++  await openView(volume, info, {
++    id: 'route:/o/:org/w/:wg/settings/merge-grants',
++    path: orgPath(volume.data, `/w/${volume.data.wg}/settings/merge-grants`),
++    ready: (page) => page.getByTestId('merge.grants.row').first(),
++    primary: (page) => page.getByTestId('merge.grants.all.back'),
++    also: ['list:merge.grants'],
++  });
++});
++
++test('route:/o/:org/w/:wg/settings/merge-managers', async ({ volume }, info) => {
++  await openView(volume, info, {
++    id: 'route:/o/:org/w/:wg/settings/merge-managers',
++    path: orgPath(volume.data, `/w/${volume.data.wg}/settings/merge-managers`),
++    ready: (page) => page.getByTestId('merge.managers.row').first(),
++    primary: (page) => page.getByTestId('merge.managers.all.back'),
++    also: ['list:merge.managers'],
++  });
++});
+diff --git a/web/src/core/i18n/lazy/merge.de.json b/web/src/core/i18n/lazy/merge.de.json
+index 480c81cc7..da1c526fd 100644
+--- a/web/src/core/i18n/lazy/merge.de.json
++++ b/web/src/core/i18n/lazy/merge.de.json
+@@ -458,7 +458,6 @@
+   "grants.until": "bis",
+   "grants.revoked": "Widerrufen",
+   "grants.revoke": "Widerrufen",
+-  "grants.cut": "Ältere widerrufene Berechtigungen sind nicht gezeigt.",
+   "grants.add": "Merges erlauben",
+   "grants.person": "Person",
+   "grants.person.search": "Personen suchen",
+@@ -476,10 +475,7 @@
+   "freeze.failed": "Der Merge-Stopp konnte nicht gelesen werden.",
+   "freeze.retry": "Erneut lesen",
+   "history.failed": "Der Entscheidungsverlauf konnte nicht gelesen werden.",
+-  "history.refused": "Du darfst den Entscheidungsverlauf dieses Merges nicht lesen; Stand und Grund oben sind die aktuellen des Hubs.",
+-  "history.cut": "Ältere Schritte dieses Merges sind nicht gezeigt.",
+-  "grants.all": "Alle {count} Berechtigungen zeigen",
+-  "history.all": "Alle {count} Schritte zeigen",
++  "history.refused": "Du darfst den Entscheidungsverlauf dieses Merges nicht lesen; Stand und Grund sind die aktuellen des Hubs.",
+   "request.read_failed": "Der Stand des Merges konnte nicht gelesen werden; der letzte bekannte Stand bleibt gezeigt, und er wird erneut gelesen.",
+   "grants.revoke.question": "Die Berechtigung von {person} für Merges von {repo} nach {base} widerrufen? Wartende Merges, die sie abdeckt, werden abgelehnt.",
+   "cancel.question": "Den Merge von {pull} nach {base} stoppen? Ein wartender Merge endet sofort; ein laufender hält an, bevor er geschrieben wird, ausser er wird schon geschrieben.",
+@@ -499,12 +495,25 @@
+   "managers.ended": "Beendet",
+   "managers.end": "Beenden",
+   "managers.end.question": "Das Recht von {person} beenden, Merge-Berechtigungen und den Merge-Stopp zu setzen? Bereits erteilte Merge-Berechtigungen bleiben.",
+-  "managers.cut": "Ältere beendete Merge-Verwalter werden nicht gezeigt.",
+-  "managers.all": "Alle {count} Merge-Verwalter zeigen",
+   "managers.add": "Merge-Verwalter ernennen",
+   "managers.person": "Person",
+   "managers.save": "Zum Merge-Verwalter machen",
+   "managers.read_only": "Nur ein Admin der Organisation gibt und beendet dieses Recht.",
+   "managers.you": "Du bist Merge-Verwalter dieser Organisation.",
+-  "managers.person.search": "Personen suchen"
++  "managers.person.search": "Personen suchen",
++  "off": "Der Hub mergt zurzeit keine Pull Requests.",
++  "grants.ended": "Widerrufene Berechtigungen",
++  "grants.search": "Personen und Repositories suchen",
++  "grants.filter.open": "Aktiv",
++  "grants.filter.revoked": "Widerrufen",
++  "grants.all.none": "Hier gibt es keine Merge-Berechtigung.",
++  "managers.former": "Frühere Merge-Verwalter",
++  "managers.filter.live": "Aktiv",
++  "managers.filter.ended": "Beendet",
++  "managers.all.none": "Hier gibt es keinen Merge-Verwalter.",
++  "history.title": "Entscheidungsverlauf von {name}",
++  "history.back": "Zurück zu {name}",
++  "history.back.app": "Zur App",
++  "history.loading": "Der Entscheidungsverlauf wird geladen …",
++  "history.invalid": "Diese Adresse nennt keinen Merge eines Pull Requests."
+ }
+diff --git a/web/src/core/i18n/lazy/merge.en.json b/web/src/core/i18n/lazy/merge.en.json
+index fd1a85e6b..a281c419c 100644
+--- a/web/src/core/i18n/lazy/merge.en.json
++++ b/web/src/core/i18n/lazy/merge.en.json
+@@ -458,7 +458,6 @@
+   "grants.until": "until",
+   "grants.revoked": "Revoked",
+   "grants.revoke": "Revoke",
+-  "grants.cut": "Older revoked grants are not shown.",
+   "grants.add": "Grant merges",
+   "grants.person": "Person",
+   "grants.person.search": "Search persons",
+@@ -476,10 +475,7 @@
+   "freeze.failed": "The merge freeze could not be read.",
+   "freeze.retry": "Read again",
+   "history.failed": "The decision history could not be read.",
+-  "history.refused": "You may not read the decision history of this merge; its state and reason above are the hub's current ones.",
+-  "history.cut": "Older transitions of this merge are not shown.",
+-  "grants.all": "Show all {count} grants",
+-  "history.all": "Show all {count} transitions",
++  "history.refused": "You may not read the decision history of this merge; its state and reason are the hub's current ones.",
+   "request.read_failed": "The state of the merge could not be read; the last known state stays shown, and it is read again.",
+   "grants.revoke.question": "Revoke the grant of {person} for merges of {repo} into {base}? Queued merges it covers are refused.",
+   "cancel.question": "Stop the merge of {pull} into {base}? A queued merge ends at once; a running one stops before it is written, unless the merge is already being written.",
+@@ -499,12 +495,25 @@
+   "managers.ended": "Ended",
+   "managers.end": "End",
+   "managers.end.question": "End the right of {person} to set merge grants and the merge freeze? Grants already set stay.",
+-  "managers.cut": "Older ended merge managers are not shown.",
+-  "managers.all": "Show all {count} merge managers",
+   "managers.add": "Make a merge manager",
+   "managers.person": "Person",
+   "managers.save": "Make merge manager",
+   "managers.read_only": "Only an admin of the organization gives and ends this right.",
+   "managers.you": "You are a merge manager of this organization.",
+-  "managers.person.search": "Search persons"
++  "managers.person.search": "Search persons",
++  "off": "The hub merges no pull requests at the moment.",
++  "grants.ended": "Revoked grants",
++  "grants.search": "Search persons and repositories",
++  "grants.filter.open": "Active",
++  "grants.filter.revoked": "Revoked",
++  "grants.all.none": "No merge grant here.",
++  "managers.former": "Former merge managers",
++  "managers.filter.live": "Active",
++  "managers.filter.ended": "Ended",
++  "managers.all.none": "No merge manager here.",
++  "history.title": "Decision history of {name}",
++  "history.back": "Back to {name}",
++  "history.back.app": "To the app",
++  "history.loading": "Loading the decision history …",
++  "history.invalid": "This address names no merge of a pull request."
+ }
+diff --git a/web/src/core/lists/ids.ts b/web/src/core/lists/ids.ts
+index 52a868c2a..46d6c5858 100644
+--- a/web/src/core/lists/ids.ts
++++ b/web/src/core/lists/ids.ts
+@@ -95,6 +95,9 @@ export const LIST_IDS = [
+   // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
+   // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
+   'ci.starts',
++  // every transition of the newest merge of one pull request by the hub in one workgroup, newest first, 50 a page from
++  // the hub (ADR-1660; the sub-page of the card "Merge by the hub")
++  'merge.history',
+   // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
+   'deploy.keys',
+   // the history of a task (ADR-455 section 1)
+@@ -122,6 +125,10 @@ export const LIST_IDS = [
+   'subscriptions.limits',
+   // the record of the production log queries of a workgroup (ADR-775 section 3)
+   'wg-settings.logs',
++  // the merge grants of a workgroup and the merge managers of its organization (ADR-1660), 50 a page from the hub: the
++  // sub-pages of the merge section of the workgroup's settings
++  'merge.grants',
++  'merge.managers',
+   // who started whom (ADR-715): the start tree of the sessions of an organization
+   'starts.tree',
+   // the subscriptions of other owners the sessions of the user may use, one list per group of "My subscriptions":
+diff --git a/web/src/core/merges/api.ts b/web/src/core/merges/api.ts
+index fec1eb54c..9403538c5 100644
+--- a/web/src/core/merges/api.ts
++++ b/web/src/core/merges/api.ts
+@@ -9,21 +9,21 @@
+ // - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
+ //   target the person confirmed, never another one; the hub checks it again and pins the request. The page sends it
+ //   only as a person's approval of a release into `main`.
+-// - `listRequests`, `findRequest` (one request from the list: ADR-1660 has no route of one request), `cancelRequest`.
+-// - `loadHistory`: the decision history of a request from the audit the hub writes for every transition
+-//   (`GET /v1/orgs/{org}/audit?action=pr.merge_request&wg=`), or why the reader may not see it.
++// - `newestRequest`: the newest request of one pull request, the only one a view of it shows; `cancelRequest`. The
++//   decision history of a request is `history.ts`.
+ // - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`: set by a merge manager, a dedicated right (the
+-//   owner's decision of 2026-12-18); the hub says with `can_manage` whether the reader is one.
++//   owner's decision of 2026-12-18); the hub says with `can_manage` whether the reader is one. `holdsGrant`: whether
++//   one person holds an open grant the caller looks for.
+ // - `listManagers`, `setManager`, `endManager`: the merge managers of the organization, appointed and ended by an
+ //   admin.
++// - The grants and the managers come as pages, newest first, with the hub's total on the first one
++//   (contracts/changes/LISTS-MERGES.md).
+ // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
+ import { uuid7 } from '../encoding/ids';
+ import { HubError } from '../net/signedFetch';
+ import { isRecord } from '../registry';
+ import type { TasksContext } from '../tasks/pull';
+ import {
+-  AUDIT_ACTION,
+-  eventOfAuditRow,
+   isBranch,
+   isCanManage,
+   isMergeFreeze,
+@@ -33,7 +33,6 @@ import {
+   isReleaseBase,
+   isSha,
+   KEY,
+-  type MergeEvent,
+   type MergeFreeze,
+   type MergeGrant,
+   type MergeManager,
+@@ -173,78 +172,58 @@ export async function requestMerge(context: Client, target: MergeTarget, key?: s
+   return requestOf(found);
+ }
+ 
+-export interface RequestList {
+-  readonly requests: readonly MergeRequest[];
+-  readonly cut: boolean;
++/** What a page of a merge list asks for: its state, the most rows and the place behind which it begins. */
++export interface Paged<S extends string> {
++  /** Only the rows of this state; null for every row. */
++  readonly state: S | null;
++  readonly limit: number;
++  readonly before?: string | null;
+ }
+ 
+-export async function listRequests(context: Client, wg: string): Promise<RequestList> {
+-  const answer = await context.client.request('GET', requests(wg));
+-  if (!isRecord(answer) || !Array.isArray(answer.requests) || typeof answer.cut !== 'boolean') return invalid();
+-  if (!answer.requests.every(isMergeRequest)) return invalid();
+-  return { requests: answer.requests.map(requestOf), cut: answer.cut };
++/** The end of a page: the hub's place of the next one, null at the end of the list, and on the first page its number of
++ *  all rows of the filter (at most 10,001, which says more than 10,000), else null. */
++export interface PageEnd {
++  readonly next: string | null;
++  readonly total: number | null;
+ }
+ 
+-/** One request from the workgroup's list (ADR-1660 has no route of one request); `not_found` when the list has none. */
+-export async function findRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
+-  const found = (await listRequests(context, wg)).requests.find((item) => item.id === id);
+-  if (found === undefined) throw new HubError('not_found', 404);
+-  return found;
++/** The parameters of a page (`Paged`). */
++const pageQuery = (page: Paged<string>): string =>
++  new URLSearchParams({
++    ...(page.state !== null && { state: page.state }),
++    limit: String(page.limit),
++    ...(page.before !== undefined && page.before !== null && { before: page.before }),
++  }).toString();
++
++/** The hub's place of the next page of `answer`, null at the end; `unavailable` for another form. */
++export function nextOf(answer: Readonly<Record<string, unknown>>): string | null {
++  const next = answer.next_before ?? null;
++  return next === null || (typeof next === 'string' && next.length > 0 && next.length <= 256) ? next : invalid();
++}
++
++/** The end of the page `answer`; `unavailable` for another form. */
++function endOf(answer: Readonly<Record<string, unknown>>): PageEnd {
++  const total = answer.total ?? null;
++  if (!(total === null || (Number.isSafeInteger(total) && (total as number) >= 0))) return invalid();
++  return { next: nextOf(answer), total: total as number | null };
+ }
+ 
+-/** The audit rows of one page of a history: the hub's most (`q_limit_list`). */
+-export const HISTORY_ROWS = 200;
+-/** The pages a history reads at most; beyond them it says that older transitions are left out (`cut`). */
+-export const HISTORY_PAGES = 5;
+-
+-/** A request's decision history, or why it is not shown. */
+-export type History =
+-  /** `cut`: the window since the request was created held more rows than `HISTORY_PAGES` pages. */
+-  | { readonly kind: 'events'; readonly events: readonly MergeEvent[]; readonly cut: boolean }
+-  /** The audit refused the reader (`forbidden`) or is not there (`not_found`): the request stays shown. */
+-  | { readonly kind: 'refused'; readonly code: string };
+-
+-/** The decision history of a request, oldest first: the audit rows `pr.merge_request` of the workgroup since the
+- *  request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&target=&from=`, the audit the hub writes
+- *  for every transition, filtered by the hub to the request), page by page along `next_before`, at most
+- *  `HISTORY_PAGES` pages; a row of another request is left out here as well. */
+-export async function loadHistory(
++/** The newest request of one pull request in the workgroup, null when it has none. At most one request of a pull
++ *  request waits or runs and a new one is refused meanwhile (ADR-1660 section 2), so a live one is the newest. */
++export async function newestRequest(
+   context: Client,
+-  org: string,
+   wg: string,
+-  request: Pick<MergeRequest, 'id' | 'created_at'>,
+-): Promise<History> {
+-  const rows: unknown[] = [];
+-  let before: string | null = null;
+-  for (let page = 0; page < HISTORY_PAGES; page += 1) {
+-    const query = new URLSearchParams({
+-      action: AUDIT_ACTION,
+-      wg,
+-      target: request.id,
+-      from: request.created_at,
+-      limit: String(HISTORY_ROWS),
+-      ...(before !== null && { before }),
+-    });
+-    let answer: unknown;
+-    try {
+-      answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/audit?${query.toString()}`);
+-    } catch (caught) {
+-      if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
+-        return { kind: 'refused', code: caught.code };
+-      }
+-      throw caught;
+-    }
+-    if (!isRecord(answer) || !Array.isArray(answer.rows)) return invalid();
+-    const after = answer.next_before ?? null;
+-    if (!(after === null || (typeof after === 'string' && after.length > 0 && after.length <= 256))) return invalid();
+-    rows.push(...answer.rows);
+-    before = after;
+-    if (before === null) break;
+-  }
+-  const mine = rows.filter((row) => isRecord(row) && row.target_id === request.id).map(eventOfAuditRow);
+-  if (mine.some((event) => event === null)) return invalid();
+-  const events = (mine as MergeEvent[]).sort((a, b) => a.at.localeCompare(b.at));
+-  return { kind: 'events', events, cut: before !== null };
++  repo: string,
++  number: number,
++): Promise<MergeRequest | null> {
++  const query = new URLSearchParams({ repo: repo.toLowerCase(), number: String(number), limit: '1' });
++  const answer = await context.client.request('GET', `${requests(wg)}?${query.toString()}`);
++  if (!isRecord(answer) || !Array.isArray(answer.requests) || !answer.requests.every(isMergeRequest)) return invalid();
++  const [found] = answer.requests;
++  if (found === undefined) return null;
++  // the hub answered another pull request than the one asked for: never taken as this one's
++  if (found.repo.toLowerCase() !== repo.toLowerCase() || found.number !== number) return invalid();
++  return requestOf(found);
+ }
+ 
+ export async function cancelRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {
+@@ -254,18 +233,42 @@ export async function cancelRequest(context: Client, wg: string, id: string): Pr
+   return requestOf(found);
+ }
+ 
+-export interface GrantList {
++/** The states of the grants the hub filters by: a grant whose end passed is open until somebody revokes it. */
++export type GrantState = 'open' | 'revoked';
++
++export interface GrantList extends PageEnd {
+   readonly grants: readonly MergeGrant[];
+-  readonly cut: boolean;
+   /** Whether the reader is a merge manager who sets and revokes grants: the hub's `can_manage`, false without it. */
+   readonly canManage: boolean;
+ }
+ 
+-export async function listGrants(context: Client, wg: string): Promise<GrantList> {
+-  const answer = await context.client.request('GET', grants(wg));
+-  if (!isRecord(answer) || !Array.isArray(answer.grants) || typeof answer.cut !== 'boolean') return invalid();
+-  if (!answer.grants.every(isMergeGrant) || !isCanManage(answer.can_manage)) return invalid();
+-  return { grants: answer.grants.map(grantOf), cut: answer.cut, canManage: answer.can_manage === true };
++async function readGrants(context: Client, wg: string, query: string): Promise<GrantList> {
++  const answer = await context.client.request('GET', `${grants(wg)}?${query}`);
++  if (!isRecord(answer) || !Array.isArray(answer.grants) || !answer.grants.every(isMergeGrant)) return invalid();
++  if (!isCanManage(answer.can_manage)) return invalid();
++  return { grants: answer.grants.map(grantOf), canManage: answer.can_manage === true, ...endOf(answer) };
++}
++
++/** One page of the grants of a workgroup, newest first. */
++export const listGrants = (context: Client, wg: string, page: Paged<GrantState>): Promise<GrantList> =>
++  readGrants(context, wg, pageQuery(page));
++
++/** Whether `person` holds an open grant in the workgroup that `fits`: the hub's pages of the person's own open grants
++ *  until one does. */
++export async function holdsGrant(
++  context: Client,
++  wg: string,
++  person: string,
++  fits: (grant: MergeGrant) => boolean,
++): Promise<boolean> {
++  let before: string | null = null;
++  do {
++    const query = new URLSearchParams({ state: 'open', person, ...(before !== null && { before }) });
++    const page: GrantList = await readGrants(context, wg, query.toString());
++    if (page.grants.some(fits)) return true;
++    before = page.next;
++  } while (before !== null);
++  return false;
+ }
+ 
+ export interface GrantDraft {
+@@ -306,9 +309,11 @@ export async function setFreeze(context: Client, org: string, frozen: boolean):
+   return isMergeFreeze(answer) ? freezeOf(answer) : invalid();
+ }
+ 
+-export interface ManagerList {
++/** The states of the merge managers the hub filters by. */
++export type ManagerState = 'live' | 'ended';
++
++export interface ManagerList extends PageEnd {
+   readonly managers: readonly MergeManager[];
+-  readonly cut: boolean;
+   /** Whether the reader is a live merge manager (the hub's `can_manage`). */
+   readonly canManage: boolean;
+ }
+@@ -322,12 +327,12 @@ const managerOf = (value: MergeManager): MergeManager => ({
+   ended_at: value.ended_at ?? null,
+ });
+ 
+-/** The merge managers of an organization: every live one and the newest ended ones. */
+-export async function listManagers(context: Client, org: string): Promise<ManagerList> {
+-  const answer = await context.client.request('GET', managers(org));
+-  if (!isRecord(answer) || !Array.isArray(answer.managers) || typeof answer.cut !== 'boolean') return invalid();
+-  if (!answer.managers.every(isMergeManager) || !isCanManage(answer.can_manage)) return invalid();
+-  return { managers: answer.managers.map(managerOf), cut: answer.cut, canManage: answer.can_manage === true };
++/** One page of the merge managers of an organization, newest first. */
++export async function listManagers(context: Client, org: string, page: Paged<ManagerState>): Promise<ManagerList> {
++  const answer = await context.client.request('GET', `${managers(org)}?${pageQuery(page)}`);
++  if (!isRecord(answer) || !Array.isArray(answer.managers) || !answer.managers.every(isMergeManager)) return invalid();
++  if (!isCanManage(answer.can_manage)) return invalid();
++  return { managers: answer.managers.map(managerOf), canManage: answer.can_manage === true, ...endOf(answer) };
+ }
+ 
+ /** Makes one person a merge manager (an admin of the organization, as the hub allows). */
+diff --git a/web/src/core/merges/history.ts b/web/src/core/merges/history.ts
+new file mode 100644
+index 000000000..5e9e3551a
+--- /dev/null
++++ b/web/src/core/merges/history.ts
+@@ -0,0 +1,55 @@
++// The decision history of a merge request (ADR-1660; contracts/changes/HUB-MERGE-REQUESTS.md): the audit rows
++// `pr.merge_request` the hub writes for every transition, filtered by the hub to the request
++// (`GET /v1/orgs/{org}/audit?action=&wg=&target=&from=`), one page at a time, newest first. The card of the pull
++// request reads the newest ones, the list page (`ui/merges/MergeHistoryAll.tsx`) reads on. The audit names no number
++// of its rows, so nobody says how many transitions there are.
++import { HubError } from '../net/signedFetch';
++import { isRecord } from '../registry';
++import type { TasksContext } from '../tasks/pull';
++import { nextOf } from './api';
++import { AUDIT_ACTION, eventOfAuditRow, type MergeEvent, type MergeRequest } from './model';
++
++/** One page of a request's decision history, or why it is not shown. */
++export type History =
++  /** `next`: the hub's place of the next page, null at the end. */
++  | { readonly kind: 'events'; readonly events: readonly MergeEvent[]; readonly next: string | null }
++  /** The audit refused the reader (`forbidden`) or is not there (`not_found`): the request stays shown. */
++  | { readonly kind: 'refused'; readonly code: string };
++
++/** One page of the decision history of a request, newest first: at most `limit` transitions since the request was
++ *  created, from `before` on; a row of another request is left out here as well. */
++export async function loadHistory(
++  context: Pick<TasksContext, 'client'>,
++  org: string,
++  wg: string,
++  request: Pick<MergeRequest, 'id' | 'created_at'>,
++  limit: number,
++  before: string | null = null,
++): Promise<History> {
++  const query = new URLSearchParams({
++    action: AUDIT_ACTION,
++    wg,
++    target: request.id,
++    from: request.created_at,
++    limit: String(limit),
++    ...(before !== null && { before }),
++  });
++  let answer: unknown;
++  try {
++    answer = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`);
++  } catch (caught) {
++    if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
++      return { kind: 'refused', code: caught.code };
++    }
++    throw caught;
++  }
++  if (!isRecord(answer) || !Array.isArray(answer.rows)) throw new HubError('unavailable', 200);
++  const events = answer.rows
++    .filter((row) => isRecord(row) && row.target_id === request.id)
++    .map((row) => {
++      const event = eventOfAuditRow(row);
++      if (event === null) throw new HubError('unavailable', 200);
++      return event;
++    });
++  return { kind: 'events', events, next: nextOf(answer) };
++}
+diff --git a/web/src/core/merges/live.ts b/web/src/core/merges/live.ts
+index 9e244a9a5..9e300bfdd 100644
+--- a/web/src/core/merges/live.ts
++++ b/web/src/core/merges/live.ts
+@@ -15,12 +15,3 @@ export function nextReadIn(request: Pick<MergeRequest, 'state'> | null, visible:
+   if (request === null || !visible || !isLive(request)) return null;
+   return FOLLOW_MS;
+ }
+-
+-/** The request of one pull request the view follows among the workgroup's requests: a live one first (there is at most
+- *  one, ADR-1660 section 2), else the newest ended one; null when none names it. */
+-export function requestOf(requests: readonly MergeRequest[], repo: string, number: number): MergeRequest | null {
+-  const mine = requests.filter((item) => item.repo.toLowerCase() === repo.toLowerCase() && item.number === number);
+-  const live = mine.find(isLive);
+-  if (live !== undefined) return live;
+-  return [...mine].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? null;
+-}
+diff --git a/web/src/core/monitoring/views.ts b/web/src/core/monitoring/views.ts
+index d45c9e55a..4fa6a9ddf 100644
+--- a/web/src/core/monitoring/views.ts
++++ b/web/src/core/monitoring/views.ts
+@@ -46,7 +46,11 @@ export const VIEW_PATTERNS = {
+     '/o/:org/w/:wg/pulls/obligations',
+   ],
+   starts: ['/o/:org/starts'],
+-  'wg-settings': ['/o/:org/w/:wg/settings'],
++  'wg-settings': [
++    '/o/:org/w/:wg/settings',
++    '/o/:org/w/:wg/settings/merge-grants',
++    '/o/:org/w/:wg/settings/merge-managers',
++  ],
+   monitoring: ['/o/:org/monitoring'],
+   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
+   'monitoring.runners': ['/o/:org/monitoring/runner-usage'],
+@@ -172,6 +176,8 @@ export const VIEW_PATTERNS = {
+     '/github/:owner/:repo/pull/:number/all',
+     // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
+     '/github/:owner/:repo/pull/:number/ci-starts/:wg',
++    // every transition of its newest merge by the hub in one workgroup (ADR-1660)
++    '/github/:owner/:repo/pull/:number/merge-history/:org/:wg',
+     // the overview page of a GitHub owner and the lists behind its figures (ADR-2895)
+     '/github/:owner',
+     '/github/:owner/tests',
+diff --git a/web/src/ui/merges/MergeGrantsAll.tsx b/web/src/ui/merges/MergeGrantsAll.tsx
+new file mode 100644
+index 000000000..120729fb2
+--- /dev/null
++++ b/web/src/ui/merges/MergeGrantsAll.tsx
+@@ -0,0 +1,114 @@
++// The list page of the merge grants of a workgroup (ADR-1660 section 1; right `wg:read`), below the workgroup's
++// settings, whose card (`MergeGrantsSection.tsx`) shows the newest ten open ones: every grant or, with `?state=`, only
++// the open or only the revoked ones, newest first, the hub's pages one after the other while scrolling. The search is
++// over the rows read so far. A merge manager (the hub's `can_manage`) revokes a grant here as on the card; the row then
++// says so in its place. While the hub has the switch `merge_requests` off the page says so and reads nothing.
++import { useCallback, useMemo, useState } from 'react';
++import { useParams } from 'react-router-dom';
++import { type GrantList, type GrantState, listGrants, revokeGrant } from '../../core/merges/api';
++import type { MergeGrant } from '../../core/merges/model';
++import { mergeRequestsOn } from '../../core/work/features';
++import type { FilterDef } from '../calm/FilterBar';
++import { FullListPage } from '../calm/FullListPage';
++import { useQueryParam } from '../calm/useQuery';
++import { useStore } from '../hooks/useStore';
++import { useI18n } from '../i18n';
++import type { RowProps } from '../lists/WindowedList';
++import { knownPersonName } from '../names/names';
++import { useDirectory } from '../screens/tasks/hooks';
++import { useAppEnv } from '../shell/context';
++import { type GrantItem, grantKey, grantRow, useGrantColumns } from './MergeGrantsSection';
++import { PAGE_ROWS, useHubPages } from './pages';
++import { ChangeFailed, ColumnsLine, ListState, useChange } from './parts';
++import '../../core/i18n/lazy/merge';
++import '../../core/i18n/lazy/wg-settings';
++
++const STATE = 'state';
++const STATES: readonly GrantState[] = ['open', 'revoked'];
++
++function GrantRow({ item }: RowProps<GrantItem>) {
++  return <ColumnsLine columns={useGrantColumns(true)} item={item} />;
++}
++
++export function MergeGrantsAllScreen() {
++  const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
++  const { app } = useAppEnv();
++  const { t } = useI18n();
++  const on = useStore(mergeRequestsOn, app.store);
++  const directory = useDirectory(org, on);
++  const [asked] = useQueryParam(STATE);
++  const state = STATES.find((known) => known === asked) ?? null;
++  const read = useHubPages<GrantList>(
++    `${wg} ${state ?? ''}`,
++    on ? (before) => listGrants(app.tasks, wg, { state, limit: PAGE_ROWS, before }) : null,
++  );
++  const { busy, failed, act } = useChange();
++  // the grants revoked here: their rows say it in their place
++  const [revoked, setRevoked] = useState<Readonly<Record<string, MergeGrant>>>({});
++  const manage = read.pages[0]?.canManage === true;
++  const items = read.pages
++    .flatMap((page) => page.grants)
++    .map((grant) => ({
++      org,
++      grant: revoked[grant.id] ?? grant,
++      manage,
++      busy,
++      onRevoke: (id: string) =>
++        void act(
++          () => revokeGrant(app.tasks, wg, id),
++          (answer) => setRevoked((known) => ({ ...known, [answer.id]: answer })),
++        ),
++    }));
++  const filters = useMemo<readonly FilterDef[]>(
++    () => [
++      {
++        key: STATE,
++        label: t('merge.grants.col.state'),
++        options: STATES.map((value) => ({ value, label: t(`merge.grants.filter.${value}`) })),
++      },
++    ],
++    [t],
++  );
++  const text = useCallback(
++    ({ grant }: GrantItem) =>
++      [
++        knownPersonName(t, directory, grant.person_id) ?? grant.person_id,
++        t('merge.grants.target', { repo: grant.repo, base: grant.base }),
++      ].join(' '),
++    [t, directory],
++  );
++  return (
++    <FullListPage<GrantItem>
++      title={t('merge.grants.title')}
++      back={{
++        to: `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings`,
++        label: t('wg-settings.title'),
++      }}
++      listId="merge.grants"
++      items={items}
++      getKey={grantKey}
++      Row={GrantRow}
++      rowAttributes={grantRow}
++      text={text}
++      searchLabel={t('merge.grants.search')}
++      searchPlaceholder={t('merge.grants.search')}
++      filters={filters}
++      filteredByHub
++      {...(failed !== null && { intro: <ChangeFailed failure={failed} testId="merge.grants.all.action_failed" /> })}
++      ready={read.status === 'ready'}
++      hasMore={read.hasMore}
++      loading={read.loading}
++      failed={read.failed}
++      onLoadMore={read.loadMore}
++      testId="merge.grants.all"
++      empty={
++        <ListState
++          on={on}
++          read={read}
++          words={{ loading: 'merge.grants.loading', failed: 'merge.grants.failed', none: 'merge.grants.all.none' }}
++          testId="merge.grants.all"
++        />
++      }
++    />
++  );
++}
+diff --git a/web/src/ui/merges/MergeGrantsSection.tsx b/web/src/ui/merges/MergeGrantsSection.tsx
+index efd5ce01a..c7bcf73c3 100644
+--- a/web/src/ui/merges/MergeGrantsSection.tsx
++++ b/web/src/ui/merges/MergeGrantsSection.tsx
+@@ -11,22 +11,23 @@
+ //
+ // The look is the DFX Work design's, as the other cards of the settings page: one card (`CARD_SECTION`), the grants as
+ // the kit's card table (person, repository and base, until, the state as ring and word, Revoke in the row's menu behind
+-// its confirmation), the design's form below it (fields one under the other, at most 560 px, the primary button left
+-// below them), the freeze as one row with its state as ring and word and its action, and the merge managers last.
++// its confirmation) - the newest ten open ones with the links to every open and to the revoked ones on their list page
++// (`MergeGrantsAll.tsx`) -, the design's form below it (fields one under the other, at most 560 px, the primary button
++// left below them), the freeze as one row with its state as ring and word and its action, and the merge managers last.
+ import { useCallback, useEffect, useId, useState } from 'react';
++import { formatNumber } from '../../core/i18n';
+ import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
+ import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
+ import { requestErrorCode } from '../../core/requests/client';
+ import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
+ import { Info } from '../calm/Info';
+-import { Disclosure } from '../calm/Disclosure';
+-import { OVERVIEW_LIMIT } from '../calm/Overview';
++import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
+ import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
+ import { StateLabel } from '../calm/StateLabel';
+ import { TimeLabel } from '../calm/TimeLabel';
+ import { ConfirmDanger } from './ConfirmDanger';
+ import { MergeManagersSection } from './MergeManagersSection';
+-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
++import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker, useChange } from './parts';
+ import { useI18n } from '../i18n';
+ import { knownPersonName } from '../names/names';
+ import { BUTTON as KIT_BUTTON, PRIMARY } from '../screens/members/ActionDialog';
+@@ -42,8 +43,8 @@ type Load<T> =
+   | { readonly kind: 'ready'; readonly value: T }
+   | { readonly kind: 'failed'; readonly code: string };
+ 
+-/** A grant of the table with what its row needs from the section. */
+-interface GrantItem {
++/** A grant with what its row needs from the section or the list page. */
++export interface GrantItem {
+   readonly org: string;
+   readonly grant: MergeGrant;
+   readonly manage: boolean;
+@@ -51,7 +52,7 @@ interface GrantItem {
+   readonly onRevoke: (id: string) => void;
+ }
+ 
+-const grantKey = (item: GrantItem): string => item.grant.id;
++export const grantKey = (item: GrantItem): string => item.grant.id;
+ 
+ /** Revoke in the row's menu, named with the person, the repository and the base, behind the confirmation that says
+  *  exactly what is revoked. */
+@@ -77,8 +78,9 @@ function GrantMenu({ item }: { readonly item: GrantItem }) {
+   );
+ }
+ 
+-/** The columns of the grants table (the kit's card table). */
+-function useGrantColumns(): readonly Column<GrantItem>[] {
++/** The columns of the grants table (the kit's card table); `headless`: no header names them (a row of the list
++ *  page). */
++export function useGrantColumns(headless = false): readonly Column<GrantItem>[] {
+   const { t } = useI18n();
+   return [
+     {
+@@ -106,7 +108,7 @@ function useGrantColumns(): readonly Column<GrantItem>[] {
+         grant.until !== null && grant.revoked_at === null ? (
+           <span className="inline-flex items-center gap-1" data-testid="merge.grants.until.line">
+             {/* the header names the column from `md`; on a phone the word stands before the time */}
+-            <span className="md:sr-only">{t('merge.grants.until')}</span>
++            <span className={headless ? '' : 'md:sr-only'}>{t('merge.grants.until')}</span>
+             <TimeLabel at={Date.parse(grant.until)} testId="merge.grants.until" />
+           </span>
+         ) : null,
+@@ -136,46 +138,28 @@ function useGrantColumns(): readonly Column<GrantItem>[] {
+   ];
+ }
+ 
+-const grantRow = (item: GrantItem) => ({
++export const grantRow = (item: GrantItem) => ({
+   'data-testid': 'merge.grants.row',
+   'data-grant': item.grant.id,
+   'data-revoked': String(item.grant.revoked_at !== null),
+ });
+ 
+-/** The first ten grants in the card table, the rest in place on request (calm pages C3). */
++/** The newest open grants in the card table. */
+ function GrantTable({ items }: { readonly items: readonly GrantItem[] }) {
+   const { t } = useI18n();
+   const columns = useGrantColumns();
+-  const rest = items.slice(OVERVIEW_LIMIT);
+   return (
+-    <>
+-      {/* the table reaches the card's edges, as the profiles table of the same page */}
+-      <div className="-mx-4 border-y border-gray-200">
+-        <ResponsiveTable<GrantItem>
+-          label={t('merge.grants.title')}
+-          columns={columns}
+-          rows={items}
+-          getKey={grantKey}
+-          rowAttributes={grantRow}
+-          testId="merge.grants.list"
+-        />
+-      </div>
+-      {rest.length > 0 && (
+-        <Disclosure summary={t('merge.grants.all', { count: String(items.length) })} testId="merge.grants.all">
+-          <div className="-mx-4 border-y border-gray-200">
+-            <ResponsiveTable<GrantItem>
+-              label={t('merge.grants.title')}
+-              columns={columns}
+-              rows={rest}
+-              limit={rest.length}
+-              getKey={grantKey}
+-              rowAttributes={grantRow}
+-              testId="merge.grants.rest"
+-            />
+-          </div>
+-        </Disclosure>
+-      )}
+-    </>
++    // the table reaches the card's edges, as the profiles table of the same page
++    <div className="-mx-4 border-y border-gray-200">
++      <ResponsiveTable<GrantItem>
++        label={t('merge.grants.title')}
++        columns={columns}
++        rows={items}
++        getKey={grantKey}
++        rowAttributes={grantRow}
++        testId="merge.grants.list"
++      />
++    </div>
+   );
+ }
+ 
+@@ -376,33 +360,21 @@ export function MergeGrantsSection({
+   readonly members: readonly string[];
+ }) {
+   const { app } = useAppEnv();
+-  const { t } = useI18n();
++  const { t, locale } = useI18n();
+   const headingId = useId();
+   const [grants, setGrants] = useState<Load<GrantList>>({ kind: 'loading' });
+-  const [busy, setBusy] = useState(false);
+-  const [failed, setFailed] = useState<ChangeFailure | null>(null);
++  const { busy, failed, act } = useChange();
+   // the hub's answer whether the reader is a merge manager; never a role of the browser's own
+   const manage = grants.kind === 'ready' && grants.value.canManage;
+   const read = useCallback(() => {
+-    listGrants(app.tasks, wg).then(
++    listGrants(app.tasks, wg, { state: 'open', limit: OVERVIEW_LIMIT }).then(
+       (value) => setGrants({ kind: 'ready', value }),
+       (caught: unknown) => setGrants({ kind: 'failed', code: requestErrorCode(caught) }),
+     );
+   }, [app, wg]);
+   useEffect(read, [read]);
+-  const act = async (work: () => Promise<unknown>) => {
+-    setBusy(true);
+-    setFailed(null);
+-    try {
+-      await work();
+-      read();
+-    } catch (caught) {
+-      setFailed(changeFailure(caught));
+-    } finally {
+-      setBusy(false);
+-    }
+-  };
+-  const count = grants.kind === 'ready' && grants.value.grants.length > 0 ? grants.value.grants.length : null;
++  const total = grants.kind === 'ready' ? grants.value.total : null;
++  const all = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings/merge-grants`;
+   return (
+     <section className={CARD_SECTION} aria-labelledby={headingId} data-testid="merge.grants">
+       <div className="flex min-w-0 flex-wrap items-center gap-2">
+@@ -412,9 +384,9 @@ export function MergeGrantsSection({
+         <Info topic={t('merge.grants.title')} testId="merge.grants.info">
+           {t('merge.grants.intro')}
+         </Info>
+-        {count !== null && (
++        {total !== null && total > 0 && (
+           <span className="font-mono text-xs text-gray-500" data-testid="merge.grants.count">
+-            {count}
++            {formatNumber(total, locale)}
+           </span>
+         )}
+       </div>
+@@ -428,23 +400,31 @@ export function MergeGrantsSection({
+           {t('merge.grants.failed')}
+         </p>
+       )}
+-      {grants.kind === 'ready' &&
+-        (grants.value.grants.length === 0 ? (
+-          <p className="text-sm text-gray-600" data-testid="merge.grants.none">
+-            {t('merge.grants.none')}
+-          </p>
+-        ) : (
+-          <GrantTable
+-            items={grants.value.grants.map((grant) => ({
+-              org,
+-              grant,
+-              manage,
+-              busy,
+-              onRevoke: (id: string) => void act(() => revokeGrant(app.tasks, wg, id)),
+-            }))}
+-          />
+-        ))}
+-      {grants.kind === 'ready' && grants.value.cut && <p className="text-xs text-gray-500">{t('merge.grants.cut')}</p>}
++      {grants.kind === 'ready' && (
++        <Overview
++          total={grants.value.total}
++          more={grants.value.next !== null}
++          allTo={`${all}?state=open`}
++          remainder={{ label: t('merge.grants.ended'), to: `${all}?state=revoked` }}
++          testId="merge.grants.overview"
++        >
++          {grants.value.grants.length === 0 ? (
++            <p className="text-sm text-gray-600" data-testid="merge.grants.none">
++              {t('merge.grants.none')}
++            </p>
++          ) : (
++            <GrantTable
++              items={grants.value.grants.map((grant) => ({
++                org,
++                grant,
++                manage,
++                busy,
++                onRevoke: (id: string) => void act(() => revokeGrant(app.tasks, wg, id), read),
++              }))}
++            />
++          )}
++        </Overview>
++      )}
+       {failed !== null && <ChangeFailed failure={failed} testId="merge.grants.action_failed" />}
+       {manage ? (
+         <GrantForm
+@@ -452,7 +432,7 @@ export function MergeGrantsSection({
+           org={org}
+           busy={busy}
+           onGrant={(personId, repo, base, until) =>
+-            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until }))
++            void act(() => setGrant(app.tasks, wg, { personId, repo, base, until }), read)
+           }
+         />
+       ) : (
+@@ -464,7 +444,7 @@ export function MergeGrantsSection({
+         )
+       )}
+       <Freeze org={org} />
+-      <MergeManagersSection org={org} admin={admin} candidates={members} />
++      <MergeManagersSection org={org} wg={wg} admin={admin} candidates={members} />
+     </section>
+   );
+ }
+diff --git a/web/src/ui/merges/MergeHistory.tsx b/web/src/ui/merges/MergeHistory.tsx
+new file mode 100644
+index 000000000..274d413d7
+--- /dev/null
++++ b/web/src/ui/merges/MergeHistory.tsx
+@@ -0,0 +1,152 @@
++// The decision history of a merge (ADR-1660, `core/merges/history.ts`): its newest transitions on the card of the pull
++// request as the kit's card table, newest first, with the link to the list page of all of them
++// (`MergeHistoryAll.tsx`) while the hub has more. The audit names no number, so the link names none.
++import type { History } from '../../core/merges/history';
++import type { MergeEvent } from '../../core/merges/model';
++import { deepLinkPath } from '../../core/pulls/deeplink';
++import { Overview } from '../calm/Overview';
++import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
++import { StateLabel } from '../calm/StateLabel';
++import { TimeLabel } from '../calm/TimeLabel';
++import { useI18n } from '../i18n';
++import { BUTTON } from '../screens/members/ActionDialog';
++import { PersonName, Reason, ringOf } from './parts';
++import '../../core/i18n/lazy/merge';
++
++/** The read of the history as the card keeps it. */
++export type HistoryLoad =
++  | { readonly kind: 'loading' }
++  | { readonly kind: 'ready'; readonly value: History }
++  | { readonly kind: 'failed'; readonly code: string };
++
++/** A transition of the history with what its row needs. */
++export interface HistoryItem {
++  readonly org: string;
++  readonly event: MergeEvent;
++  /** The place in the list, for the key: two transitions may have the same time. */
++  readonly index: number;
++}
++
++export const historyItemKey = (item: HistoryItem): string => `${item.event.at} ${item.index}`;
++
++/** The columns of the decision history (the kit's card table): the state it led to as ring and word, who (a person by
++ *  name, never the bare ID, or the hub), the reason, the attempt and when. */
++export function useHistoryColumns(): readonly Column<HistoryItem>[] {
++  const { t } = useI18n();
++  return [
++    {
++      id: 'state',
++      header: t('merge.history.col.state'),
++      kind: 'title',
++      cell: ({ event }) => (
++        <StateLabel
++          label={t(`merge.state.${event.state}`)}
++          ring={ringOf(event.state)}
++          wrap
++          testId="merge.history.state"
++        />
++      ),
++    },
++    {
++      id: 'by',
++      header: t('merge.history.col.by'),
++      cell: ({ org, event }) =>
++        event.actorKind === 'user' && event.actorId !== null ? (
++          <PersonName org={org} id={event.actorId} testId="merge.history.person" />
++        ) : (
++          <span>{t('merge.history.by.hub')}</span>
++        ),
++    },
++    {
++      id: 'reason',
++      header: t('merge.reason'),
++      cell: ({ event }) =>
++        event.reason !== null ? <Reason code={event.reason} testId="merge.history.reason" /> : null,
++    },
++    {
++      id: 'attempt',
++      header: t('merge.history.col.attempt'),
++      kind: 'num',
++      cell: ({ event }) =>
++        event.attempts > 0 ? (
++          <span data-testid="merge.history.attempt">
++            {t('merge.history.attempt', { attempt: String(event.attempts) })}
++          </span>
++        ) : null,
++    },
++    {
++      id: 'at',
++      header: t('merge.history.col.at'),
++      kind: 'time',
++      cell: ({ event }) => <TimeLabel at={Date.parse(event.at)} testId="merge.history.at" />,
++    },
++  ];
++}
++
++export const historyRow = (item: HistoryItem) => ({
++  'data-testid': 'merge.history.row',
++  'data-state': item.event.state,
++});
++
++/** The newest transitions of the merge of a pull request in a workgroup (module comment). */
++export function MergeHistory({
++  place,
++  history,
++  onRetry,
++}: {
++  readonly place: { readonly org: string; readonly wg: string; readonly repo: string; readonly number: number };
++  readonly history: HistoryLoad;
++  readonly onRetry: () => void;
++}) {
++  const { t } = useI18n();
++  const columns = useHistoryColumns();
++  if (history.kind === 'loading') return null;
++  if (history.kind === 'failed')
++    return (
++      <div role="alert" className="flex flex-col gap-2" data-testid="merge.history.failed" data-code={history.code}>
++        <p className="text-sm text-red-800">{t('merge.history.failed')}</p>
++        <button
++          type="button"
++          className={`${BUTTON} self-start disabled:opacity-50`}
++          onClick={onRetry}
++          data-testid="merge.history.retry"
++        >
++          {t('merge.target.retry')}
++        </button>
++      </div>
++    );
++  if (history.value.kind === 'refused')
++    return (
++      <p className="text-sm text-gray-600" data-testid="merge.history.refused" data-code={history.value.code}>
++        {t('merge.history.refused')}
++      </p>
++    );
++  const { events, next } = history.value;
++  if (events.length === 0)
++    return (
++      <p className="text-sm text-gray-600" data-testid="merge.history.empty">
++        {t('merge.history.empty')}
++      </p>
++    );
++  const { org, wg, repo, number } = place;
++  return (
++    <Overview
++      total={null}
++      more={next !== null}
++      allTo={`${deepLinkPath({ repo, number })}/merge-history/${encodeURIComponent(org)}/${encodeURIComponent(wg)}`}
++      testId="merge.history.overview"
++    >
++      {/* the table reaches the card's edges */}
++      <div className="-mx-4 border-y border-gray-200">
++        <ResponsiveTable<HistoryItem>
++          label={t('merge.history')}
++          columns={columns}
++          rows={events.map((event, index) => ({ org, event, index }))}
++          getKey={historyItemKey}
++          rowAttributes={historyRow}
++          testId="merge.history"
++        />
++      </div>
++    </Overview>
++  );
++}
+diff --git a/web/src/ui/merges/MergeHistoryAll.tsx b/web/src/ui/merges/MergeHistoryAll.tsx
+new file mode 100644
+index 000000000..6658b4543
+--- /dev/null
++++ b/web/src/ui/merges/MergeHistoryAll.tsx
+@@ -0,0 +1,132 @@
++// The list page of the decision history of a pull request's merge in one workgroup (ADR-1660;
++// `/github/:owner/:repo/pull/:number/merge-history/:org/:wg`), below the card "Merge by the hub" of the pull request's
++// page (`MergeRequestSection.tsx`), which shows the newest ten transitions of the same merge: the newest one of the
++// pull request there. Every transition, newest first, the hub's pages of its audit one after the other while
++// scrolling; the introduction names the state of the merge and what started it. An audit the reader may not see says
++// so in words, a malformed address that it names none, and while the hub has the switch `merge_requests` off the page
++// says so and reads nothing.
++import { useMemo } from 'react';
++import { useParams } from 'react-router-dom';
++import { newestRequest } from '../../core/merges/api';
++import { type History, loadHistory } from '../../core/merges/history';
++import type { MergeRequest } from '../../core/merges/model';
++import { pullLabel, type PullRef } from '../../core/pulls/address';
++import { deepLinkPath, deepLinkRef } from '../../core/pulls/deeplink';
++import { mergeRequestsOn } from '../../core/work/features';
++import { FullListPage } from '../calm/FullListPage';
++import { StateLabel } from '../calm/StateLabel';
++import { useStore } from '../hooks/useStore';
++import { useI18n } from '../i18n';
++import type { RowProps } from '../lists/WindowedList';
++import { useAppEnv } from '../shell/context';
++import { type HistoryItem, historyItemKey, historyRow, useHistoryColumns } from './MergeHistory';
++import { PAGE_ROWS, useHubPages } from './pages';
++import { ColumnsLine, ListState, ringOf } from './parts';
++import '../../core/i18n/lazy/merge';
++
++const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
++
++/** A page of the history with the merge it belongs to; `request` null: the pull request has none here. */
++interface HistoryPage {
++  readonly request: MergeRequest | null;
++  readonly history: History | null;
++  readonly next: string | null;
++}
++
++function HistoryRow({ item }: RowProps<HistoryItem>) {
++  return <ColumnsLine columns={useHistoryColumns()} item={item} />;
++}
++
++export function MergeHistoryAllScreen() {
++  const { owner, repo, number, org, wg } = useParams();
++  const pull = useMemo(() => deepLinkRef({ owner, repo, number }), [owner, repo, number]);
++  const known = org !== undefined && UUID.test(org) && wg !== undefined && UUID.test(wg);
++  const place = pull !== null && known ? { pull, org, wg } : null;
++  return (
++    <Transitions key={place === null ? '' : `${pull!.repo} ${pull!.number} ${place.org} ${place.wg}`} place={place} />
++  );
++}
++
++/** The page of one merge; `place` null: the address names none. */
++function Transitions({
++  place,
++}: {
++  readonly place: { readonly pull: PullRef; readonly org: string; readonly wg: string } | null;
++}) {
++  const { app } = useAppEnv();
++  const { t } = useI18n();
++  const on = useStore(mergeRequestsOn, app.store);
++  const read = useHubPages<HistoryPage>(
++    'history',
++    on && place !== null
++      ? async (before, first) => {
++          const { pull, org, wg } = place;
++          // every later page belongs to the merge of the first one, also when a new merge began meanwhile
++          const request =
++            first === null ? await newestRequest(app.tasks, wg, pull.repo, pull.number) : first.request;
++          if (request === null) return { request, history: null, next: null };
++          const history = await loadHistory(app.tasks, org, wg, request, PAGE_ROWS, before);
++          return { request, history, next: history.kind === 'events' ? history.next : null };
++        }
++      : null,
++  );
++  const request = read.pages[0]?.request ?? null;
++  const refused = read.pages[0]?.history?.kind === 'refused';
++  const items =
++    place === null
++      ? []
++      : read.pages
++          .flatMap((page) => (page.history?.kind === 'events' ? page.history.events : []))
++          .map((event, index) => ({ org: place.org, event, index }));
++  const name = place === null ? '' : pullLabel(place.pull);
++  return (
++    <FullListPage<HistoryItem>
++      title={t('merge.history.title', { name })}
++      back={{
++        to: place === null ? '/app' : deepLinkPath(place.pull),
++        label: t(place === null ? 'merge.history.back.app' : 'merge.history.back', { name }),
++      }}
++      listId="merge.history"
++      items={items}
++      getKey={historyItemKey}
++      Row={HistoryRow}
++      rowAttributes={historyRow}
++      {...(request !== null && {
++        intro: (
++          <p
++            className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm"
++            data-testid="merge.history.all.request"
++            data-state={request.state}
++          >
++            <StateLabel label={t(`merge.state.${request.state}`)} ring={ringOf(request.state)} wrap />
++            <span className="text-gray-600">{t(`merge.origin.${request.origin}`)}</span>
++          </p>
++        ),
++      })}
++      ready={read.status === 'ready' && !refused}
++      hasMore={read.hasMore}
++      loading={read.loading}
++      failed={read.failed}
++      onLoadMore={read.loadMore}
++      testId="merge.history.all"
++      empty={
++        place === null ? (
++          <p className="text-sm text-gray-700" data-testid="merge.history.all.invalid">
++            {t('merge.history.invalid')}
++          </p>
++        ) : refused ? (
++          <p className="text-sm text-gray-700" data-testid="merge.history.all.refused">
++            {t('merge.history.refused')}
++          </p>
++        ) : (
++          <ListState
++            on={on}
++            read={read}
++            words={{ loading: 'merge.history.loading', failed: 'merge.history.failed', none: 'merge.history.empty' }}
++            testId="merge.history.all"
++          />
++        )
++      }
++    />
++  );
++}
+diff --git a/web/src/ui/merges/MergeManagersAll.tsx b/web/src/ui/merges/MergeManagersAll.tsx
+new file mode 100644
+index 000000000..da3c9f159
+--- /dev/null
++++ b/web/src/ui/merges/MergeManagersAll.tsx
+@@ -0,0 +1,116 @@
++// The list page of the merge managers of an organization (the owner's decision of 2026-12-18; right `org:member`),
++// below the settings of the workgroup it was opened from, whose card (`MergeManagersSection.tsx`) shows the newest ten
++// who manage merges now: everyone or, with `?state=`, only the present or only the former ones, newest first, the
++// hub's pages one after the other while scrolling. The search is over the rows read so far. An admin of the
++// organization ends a right here as on the card; the row then says so in its place. While the hub has the switch
++// `merge_requests` off the page says so and reads nothing.
++import { useCallback, useMemo, useState } from 'react';
++import { useParams } from 'react-router-dom';
++import { endManager, listManagers, type ManagerList, type ManagerState } from '../../core/merges/api';
++import type { MergeManager } from '../../core/merges/model';
++import { mergeRequestsOn } from '../../core/work/features';
++import type { FilterDef } from '../calm/FilterBar';
++import { FullListPage } from '../calm/FullListPage';
++import { useQueryParam } from '../calm/useQuery';
++import { useStore } from '../hooks/useStore';
++import { useI18n } from '../i18n';
++import type { RowProps } from '../lists/WindowedList';
++import { knownPersonName } from '../names/names';
++import { useDirectory, useOrgView } from '../screens/tasks/hooks';
++import { useAppEnv } from '../shell/context';
++import { type ManagerItem, managerKey, managerRow, useManagerColumns } from './MergeManagersSection';
++import { PAGE_ROWS, useHubPages } from './pages';
++import { ChangeFailed, ColumnsLine, ListState, useChange } from './parts';
++import '../../core/i18n/lazy/merge';
++import '../../core/i18n/lazy/wg-settings';
++
++const STATE = 'state';
++const STATES: readonly ManagerState[] = ['live', 'ended'];
++
++function ManagerRow({ item }: RowProps<ManagerItem>) {
++  return <ColumnsLine columns={useManagerColumns(true)} item={item} />;
++}
++
++export function MergeManagersAllScreen() {
++  const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
++  const { app } = useAppEnv();
++  const { t } = useI18n();
++  const on = useStore(mergeRequestsOn, app.store);
++  const { state: log, userId } = useOrgView(org);
++  const admin = log !== null && userId !== null && log.isAdmin(userId);
++  const directory = useDirectory(org, on);
++  const [asked] = useQueryParam(STATE);
++  const state = STATES.find((known) => known === asked) ?? null;
++  const read = useHubPages<ManagerList>(
++    `${org} ${state ?? ''}`,
++    on ? (before) => listManagers(app.tasks, org, { state, limit: PAGE_ROWS, before }) : null,
++  );
++  const { busy, failed, act } = useChange();
++  // the rights ended here: their rows say it in their place
++  const [ended, setEnded] = useState<Readonly<Record<string, MergeManager>>>({});
++  const items = read.pages
++    .flatMap((page) => page.managers)
++    .map((manager) => ({
++      org,
++      manager: ended[manager.id] ?? manager,
++      admin,
++      busy,
++      onEnd: (id: string) =>
++        void act(
++          () => endManager(app.tasks, org, id),
++          (answer) => setEnded((known) => ({ ...known, [answer.id]: answer })),
++        ),
++    }));
++  const filters = useMemo<readonly FilterDef[]>(
++    () => [
++      {
++        key: STATE,
++        label: t('merge.managers.col.state'),
++        options: STATES.map((value) => ({ value, label: t(`merge.managers.filter.${value}`) })),
++      },
++    ],
++    [t],
++  );
++  const text = useCallback(
++    ({ manager }: ManagerItem) => knownPersonName(t, directory, manager.person_id) ?? manager.person_id,
++    [t, directory],
++  );
++  return (
++    <FullListPage<ManagerItem>
++      title={t('merge.managers.title')}
++      back={{
++        to: `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings`,
++        label: t('wg-settings.title'),
++      }}
++      listId="merge.managers"
++      items={items}
++      getKey={managerKey}
++      Row={ManagerRow}
++      rowAttributes={managerRow}
++      text={text}
++      searchLabel={t('merge.managers.person.search')}
++      searchPlaceholder={t('merge.managers.person.search')}
++      filters={filters}
++      filteredByHub
++      {...(failed !== null && { intro: <ChangeFailed failure={failed} testId="merge.managers.all.action_failed" /> })}
++      ready={read.status === 'ready'}
++      hasMore={read.hasMore}
++      loading={read.loading}
++      failed={read.failed}
++      onLoadMore={read.loadMore}
++      testId="merge.managers.all"
++      empty={
++        <ListState
++          on={on}
++          read={read}
++          words={{
++            loading: 'merge.managers.loading',
++            failed: 'merge.managers.failed',
++            none: 'merge.managers.all.none',
++          }}
++          testId="merge.managers.all"
++        />
++      }
++    />
++  );
++}
+diff --git a/web/src/ui/merges/MergeManagersSection.tsx b/web/src/ui/merges/MergeManagersSection.tsx
+index 1ff9900b3..3d0c0d3a8 100644
+--- a/web/src/ui/merges/MergeManagersSection.tsx
++++ b/web/src/ui/merges/MergeManagersSection.tsx
+@@ -4,19 +4,22 @@
+ //
+ // Every reader sees who manages merges and whether the reader does (the hub's `can_manage`); the form and the end of
+ // a manager are shown to an admin of the organization (the signed organization log), and the hub decides again and
+-// refuses everyone else. A right is ended, never deleted (rule E-66), so ended managers stay listed with their end.
++// refuses everyone else. A right is ended, never deleted (rule E-66), so ended managers stay listed with their end on
++// the list page (`MergeManagersAll.tsx`), which the card links; the card shows the newest ten who manage merges now.
++// The form leaves out the managers the card knows: with more than ten it may offer one of the others, and the hub then
++// answers the right that person holds already and changes nothing.
+ //
+ // The look is the DFX Work design's, as the grants of the same card: a row under a line with its name and the number
+ // of managers, the managers as the kit's card table (person, since, the state as ring and word, End in the row's menu
+ // behind its confirmation) and the design's form below it.
+ import { useCallback, useEffect, useId, useState } from 'react';
++import { formatNumber } from '../../core/i18n';
+ import { endManager, listManagers, type ManagerList, setManager } from '../../core/merges/api';
+ import type { MergeManager } from '../../core/merges/model';
+ import { requestErrorCode } from '../../core/requests/client';
+ import { CARD_FORM } from '../calm/Card';
+-import { Disclosure } from '../calm/Disclosure';
+ import { Info } from '../calm/Info';
+-import { OVERVIEW_LIMIT } from '../calm/Overview';
++import { Overview, OVERVIEW_LIMIT } from '../calm/Overview';
+ import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
+ import { StateLabel } from '../calm/StateLabel';
+ import { TimeLabel } from '../calm/TimeLabel';
+@@ -26,7 +29,7 @@ import { PRIMARY } from '../screens/members/ActionDialog';
+ import { useDirectory } from '../screens/tasks/hooks';
+ import { useAppEnv } from '../shell/context';
+ import { ConfirmDanger } from './ConfirmDanger';
+-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
++import { ChangeFailed, PersonName, PersonPicker, useChange } from './parts';
+ import '../../core/i18n/lazy/merge';
+ 
+ type Load<T> =
+@@ -34,7 +37,8 @@ type Load<T> =
+   | { readonly kind: 'ready'; readonly value: T }
+   | { readonly kind: 'failed'; readonly code: string };
+ 
+-interface ManagerItem {
++/** A merge manager with what its row needs from the section or the list page. */
++export interface ManagerItem {
+   readonly org: string;
+   readonly manager: MergeManager;
+   readonly admin: boolean;
+@@ -42,7 +46,7 @@ interface ManagerItem {
+   readonly onEnd: (id: string) => void;
+ }
+ 
+-const managerKey = (item: ManagerItem): string => item.manager.id;
++export const managerKey = (item: ManagerItem): string => item.manager.id;
+ 
+ /** End in the row's menu, named with the person, behind the confirmation that says what ends. */
+ function ManagerMenu({ item }: { readonly item: ManagerItem }) {
+@@ -67,8 +71,9 @@ function ManagerMenu({ item }: { readonly item: ManagerItem }) {
+   );
+ }
+ 
+-/** The columns of the managers table (the kit's card table). */
+-function useManagerColumns(): readonly Column<ManagerItem>[] {
++/** The columns of the managers table (the kit's card table); `headless`: no header names them (a row of the list
++ *  page). */
++export function useManagerColumns(headless = false): readonly Column<ManagerItem>[] {
+   const { t } = useI18n();
+   return [
+     {
+@@ -89,7 +94,7 @@ function useManagerColumns(): readonly Column<ManagerItem>[] {
+         manager.ended_at === null ? (
+           <span className="inline-flex items-center gap-1">
+             {/* the header names the column from `md`; on a phone the word stands before the time */}
+-            <span className="md:sr-only">{t('merge.managers.since')}</span>
++            <span className={headless ? '' : 'md:sr-only'}>{t('merge.managers.since')}</span>
+             <TimeLabel at={Date.parse(manager.set_at)} testId="merge.managers.since" />
+           </span>
+         ) : null,
+@@ -117,46 +122,28 @@ function useManagerColumns(): readonly Column<ManagerItem>[] {
+   ];
+ }
+ 
+-const managerRow = (item: ManagerItem) => ({
++export const managerRow = (item: ManagerItem) => ({
+   'data-testid': 'merge.managers.row',
+   'data-manager': item.manager.id,
+   'data-ended': String(item.manager.ended_at !== null),
+ });
+ 
+-/** The first ten managers in the card table, the rest in place on request (calm pages C3). */
++/** The newest live managers in the card table. */
+ function ManagerTable({ items }: { readonly items: readonly ManagerItem[] }) {
+   const { t } = useI18n();
+   const columns = useManagerColumns();
+-  const rest = items.slice(OVERVIEW_LIMIT);
+   return (
+-    <>
+-      {/* the table reaches the card's edges, as the grants above it */}
+-      <div className="-mx-4 border-y border-gray-200">
+-        <ResponsiveTable<ManagerItem>
+-          label={t('merge.managers.title')}
+-          columns={columns}
+-          rows={items}
+-          getKey={managerKey}
+-          rowAttributes={managerRow}
+-          testId="merge.managers.list"
+-        />
+-      </div>
+-      {rest.length > 0 && (
+-        <Disclosure summary={t('merge.managers.all', { count: String(items.length) })} testId="merge.managers.all">
+-          <div className="-mx-4 border-y border-gray-200">
+-            <ResponsiveTable<ManagerItem>
+-              label={t('merge.managers.title')}
+-              columns={columns}
+-              rows={rest}
+-              limit={rest.length}
+-              getKey={managerKey}
+-              rowAttributes={managerRow}
+-              testId="merge.managers.rest"
+-            />
+-          </div>
+-        </Disclosure>
+-      )}
+-    </>
++    // the table reaches the card's edges, as the grants above it
++    <div className="-mx-4 border-y border-gray-200">
++      <ResponsiveTable<ManagerItem>
++        label={t('merge.managers.title')}
++        columns={columns}
++        rows={items}
++        getKey={managerKey}
++        rowAttributes={managerRow}
++        testId="merge.managers.list"
++      />
++    </div>
+   );
+ }
+ 
+@@ -202,42 +189,32 @@ function ManagerForm({
+ 
+ export function MergeManagersSection({
+   org,
++  wg,
+   admin,
+   candidates,
+ }: {
+   readonly org: string;
++  /** The workgroup whose settings show the section: the way back of the list page. */
++  readonly wg: string;
+   /** Whether the reader is an admin of the organization, who gives and ends the right; the hub decides again. */
+   readonly admin: boolean;
+   /** The members of the organization a right may name. */
+   readonly candidates: readonly string[];
+ }) {
+   const { app } = useAppEnv();
+-  const { t } = useI18n();
++  const { t, locale } = useI18n();
+   const headingId = useId();
+   const [managers, setManagers] = useState<Load<ManagerList>>({ kind: 'loading' });
+-  const [busy, setBusy] = useState(false);
+-  const [failed, setFailed] = useState<ChangeFailure | null>(null);
++  const { busy, failed, act } = useChange();
+   const read = useCallback(() => {
+-    listManagers(app.tasks, org).then(
++    listManagers(app.tasks, org, { state: 'live', limit: OVERVIEW_LIMIT }).then(
+       (value) => setManagers({ kind: 'ready', value }),
+       (caught: unknown) => setManagers({ kind: 'failed', code: requestErrorCode(caught) }),
+     );
+   }, [app, org]);
+   useEffect(read, [read]);
+-  const act = async (work: () => Promise<unknown>) => {
+-    setBusy(true);
+-    setFailed(null);
+-    try {
+-      await work();
+-      read();
+-    } catch (caught) {
+-      setFailed(changeFailure(caught));
+-    } finally {
+-      setBusy(false);
+-    }
+-  };
+-  // the persons who are no live merge manager yet, known only once the list is read: while it loads or after its
+-  // read failed, the form offers nobody
++  // the persons who are no live merge manager as far as the read ones say (module comment), known only once the list is
++  // read: while it loads or after its read failed, the form offers nobody
+   const free =
+     managers.kind === 'ready'
+       ? candidates.filter(
+@@ -245,7 +222,8 @@ export function MergeManagersSection({
+             !managers.value.managers.some((item) => item.ended_at === null && item.person_id === candidate),
+         )
+       : [];
+-  const count = managers.kind === 'ready' && managers.value.managers.length > 0 ? managers.value.managers.length : null;
++  const total = managers.kind === 'ready' ? managers.value.total : null;
++  const all = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings/merge-managers`;
+   return (
+     <section
+       className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4"
+@@ -260,9 +238,9 @@ export function MergeManagersSection({
+         <Info topic={t('merge.managers.title')} testId="merge.managers.info">
+           {t('merge.managers.intro')}
+         </Info>
+-        {count !== null && (
++        {total !== null && total > 0 && (
+           <span className="font-mono text-xs text-gray-500" data-testid="merge.managers.count">
+-            {count}
++            {formatNumber(total, locale)}
+           </span>
+         )}
+         {managers.kind === 'ready' && managers.value.canManage && (
+@@ -279,24 +257,30 @@ export function MergeManagersSection({
+           {t('merge.managers.failed')}
+         </p>
+       )}
+-      {managers.kind === 'ready' &&
+-        (managers.value.managers.length === 0 ? (
+-          <p className="text-sm text-gray-600" data-testid="merge.managers.none">
+-            {t('merge.managers.none')}
+-          </p>
+-        ) : (
+-          <ManagerTable
+-            items={managers.value.managers.map((manager) => ({
+-              org,
+-              manager,
+-              admin,
+-              busy,
+-              onEnd: (id: string) => void act(() => endManager(app.tasks, org, id)),
+-            }))}
+-          />
+-        ))}
+-      {managers.kind === 'ready' && managers.value.cut && (
+-        <p className="text-xs text-gray-500">{t('merge.managers.cut')}</p>
++      {managers.kind === 'ready' && (
++        <Overview
++          total={managers.value.total}
++          more={managers.value.next !== null}
++          allTo={`${all}?state=live`}
++          remainder={{ label: t('merge.managers.former'), to: `${all}?state=ended` }}
++          testId="merge.managers.overview"
++        >
++          {managers.value.managers.length === 0 ? (
++            <p className="text-sm text-gray-600" data-testid="merge.managers.none">
++              {t('merge.managers.none')}
++            </p>
++          ) : (
++            <ManagerTable
++              items={managers.value.managers.map((manager) => ({
++                org,
++                manager,
++                admin,
++                busy,
++                onEnd: (id: string) => void act(() => endManager(app.tasks, org, id), read),
++              }))}
++            />
++          )}
++        </Overview>
+       )}
+       {failed !== null && <ChangeFailed failure={failed} testId="merge.managers.action_failed" />}
+       {admin ? (
+@@ -306,7 +290,7 @@ export function MergeManagersSection({
+             candidates={free}
+             org={org}
+             busy={busy}
+-            onSet={(person) => void act(() => setManager(app.tasks, org, person))}
++            onSet={(person) => void act(() => setManager(app.tasks, org, person), read)}
+           />
+         )
+       ) : (
+diff --git a/web/src/ui/merges/MergeRequestSection.tsx b/web/src/ui/merges/MergeRequestSection.tsx
+index 15bbaa70a..e4fd2d531 100644
+--- a/web/src/ui/merges/MergeRequestSection.tsx
++++ b/web/src/ui/merges/MergeRequestSection.tsx
+@@ -16,9 +16,9 @@
+ // - It never offers a GitHub merge or names a GitHub command: GitHub's merge button is not used, whatever the person's
+ //   role there.
+ // - The merge of this pull request the hub queued: who or what started it, its reason, and its decision history from the
+-//   audit the hub writes (`core/merges/api.ts` `loadHistory`); read again every few seconds while it waits or runs and
+-//   the page is visible (`core/merges/live.ts`), the history again when its state changed. The person who started it or
+-//   an admin stops it.
++//   audit the hub writes, the newest ten transitions (`MergeHistory.tsx`); read again every few seconds while it
++//   waits or runs and the page is visible (`core/merges/live.ts`), the history again when its state changed. The
++//   person who started it or an admin stops it.
+ //
+ // The look is the DFX Work design's, as the other cards of the page: one card (`CARD_SECTION`) whose title names the
+ // workgroup, the state as ring and words, the target as a quiet list of labels and values, and the history as the kit's
+@@ -28,35 +28,24 @@ import { exactTime } from '../../core/calm/time';
+ import { uuid7 } from '../../core/encoding/ids';
+ import {
+   cancelRequest,
+-  findRequest,
+-  type History,
+-  listRequests,
+   loadConditions,
+-  loadHistory,
+   loadTarget,
+   mergeErrorReason,
+   type MergeTarget,
++  newestRequest,
+   requestMerge,
+ } from '../../core/merges/api';
+ import { type Line, lineOf, needsApproval } from '../../core/merges/conditions';
+-import { nextReadIn, requestOf, WATCH_MS } from '../../core/merges/live';
+-import {
+-  isLive,
+-  type MergeEvent,
+-  type MergeRequest,
+-  type RequestState,
+-  reasonKey,
+-  reasonValues,
+-} from '../../core/merges/model';
++import { loadHistory } from '../../core/merges/history';
++import { nextReadIn, WATCH_MS } from '../../core/merges/live';
++import { isLive, type MergeRequest } from '../../core/merges/model';
+ import type { ConditionTree as Tree } from '../../core/merges/tree';
+ import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
+ import { requestErrorCode } from '../../core/requests/client';
+ import { localTimeZone } from '../../core/i18n';
+ import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
+ import { Info, InfoRow } from '../calm/Info';
+-import { Disclosure } from '../calm/Disclosure';
+ import { OVERVIEW_LIMIT } from '../calm/Overview';
+-import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
+ import type { RingKind } from '../calm/ring';
+ import { StateLabel } from '../calm/StateLabel';
+ import { TimeLabel } from '../calm/TimeLabel';
+@@ -66,23 +55,14 @@ import { useDirectory, useOrgView } from '../screens/tasks/hooks';
+ import { useAppEnv } from '../shell/context';
+ import { ConditionTree } from './ConditionTree';
+ import { ConfirmDanger } from './ConfirmDanger';
+-import { PersonName } from './parts';
++import { type HistoryLoad, MergeHistory } from './MergeHistory';
++import { Reason, ringOf, STATE_RING } from './parts';
+ import '../../core/i18n/lazy/merge';
+ 
+ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
+ const PRIMARY = `${KIT_PRIMARY} self-start`;
+ const SHORT = 12;
+ 
+-/** The ring of each state of a request (`StateLabel`): waiting, working, done, failed, cancelled. */
+-const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
+-  queued: 'wait',
+-  running: 'work',
+-  merged: 'done',
+-  refused: 'bad',
+-  failed: 'bad',
+-  cancelled: 'cancel',
+-};
+-const ringOf = (state: string): RingKind => STATE_RING[state as RequestState] ?? 'idle';
+ /** The ring of the line of state. */
+ const LINE_RING: Readonly<Record<Line, RingKind>> = { ...STATE_RING, closed: 'cancel', waits: 'wait' };
+ /** The ended states at the shown head: the line says the reason and what happens next. */
+@@ -106,20 +86,6 @@ type Load<T> =
+   | { readonly kind: 'ready'; readonly value: T }
+   | { readonly kind: 'failed'; readonly code: string };
+ 
+-/** A reason in words, its code on request (calm pages C8). */
+-function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
+-  const { t } = useI18n();
+-  return (
+-    <span className="flex min-w-0 flex-col" data-testid={testId} data-reason={code}>
+-      <span>{t(reasonKey(code), reasonValues(code))}</span>
+-      <details className="text-xs text-gray-500">
+-        <summary className="min-h-11 cursor-pointer py-3">{t('merge.reason')}</summary>
+-        {t('merge.reason.code', { code })}
+-      </details>
+-    </span>
+-  );
+-}
+-
+ function Head({ sha }: { readonly sha: string }) {
+   const { t } = useI18n();
+   return (
+@@ -193,151 +159,9 @@ function StateLine({ target, request }: { readonly target: MergeTarget; readonly
+   );
+ }
+ 
+-/** A transition of the history with what its row needs. */
+-interface HistoryItem {
+-  readonly org: string;
+-  readonly event: MergeEvent;
+-  readonly index: number;
+-}
+-
+-const historyItemKey = (item: HistoryItem): string => `${item.event.at} ${item.index}`;
+-
+-/** The columns of the decision history (the kit's card table): the state it led to as ring and word, who (a person by
+- *  name, never the bare ID, or the hub), the reason, the attempt and when. */
+-function useHistoryColumns(): readonly Column<HistoryItem>[] {
+-  const { t } = useI18n();
+-  return [
+-    {
+-      id: 'state',
+-      header: t('merge.history.col.state'),
+-      kind: 'title',
+-      cell: ({ event }) => (
+-        <StateLabel
+-          label={t(`merge.state.${event.state}`)}
+-          ring={ringOf(event.state)}
+-          wrap
+-          testId="merge.history.state"
+-        />
+-      ),
+-    },
+-    {
+-      id: 'by',
+-      header: t('merge.history.col.by'),
+-      cell: ({ org, event }) =>
+-        event.actorKind === 'user' && event.actorId !== null ? (
+-          <PersonName org={org} id={event.actorId} testId="merge.history.person" />
+-        ) : (
+-          <span>{t('merge.history.by.hub')}</span>
+-        ),
+-    },
+-    {
+-      id: 'reason',
+-      header: t('merge.reason'),
+-      cell: ({ event }) =>
+-        event.reason !== null ? <Reason code={event.reason} testId="merge.history.reason" /> : null,
+-    },
+-    {
+-      id: 'attempt',
+-      header: t('merge.history.col.attempt'),
+-      kind: 'num',
+-      cell: ({ event }) =>
+-        event.attempts > 0 ? (
+-          <span data-testid="merge.history.attempt">
+-            {t('merge.history.attempt', { attempt: String(event.attempts) })}
+-          </span>
+-        ) : null,
+-    },
+-    {
+-      id: 'at',
+-      header: t('merge.history.col.at'),
+-      kind: 'time',
+-      cell: ({ event }) => <TimeLabel at={Date.parse(event.at)} testId="merge.history.at" />,
+-    },
+-  ];
+-}
+-
+-const historyRow = (item: HistoryItem) => ({ 'data-testid': 'merge.history.row', 'data-state': item.event.state });
+-
+-function HistoryView({
+-  org,
+-  history,
+-  onRetry,
+-}: {
+-  readonly org: string;
+-  readonly history: Load<History>;
+-  readonly onRetry: () => void;
+-}) {
+-  const { t } = useI18n();
+-  const columns = useHistoryColumns();
+-  if (history.kind === 'loading') return null;
+-  if (history.kind === 'failed')
+-    return (
+-      <div role="alert" className="flex flex-col gap-2" data-testid="merge.history.failed" data-code={history.code}>
+-        <p className="text-sm text-red-800">{t('merge.history.failed')}</p>
+-        <button type="button" className={BUTTON} onClick={onRetry} data-testid="merge.history.retry">
+-          {t('merge.target.retry')}
+-        </button>
+-      </div>
+-    );
+-  if (history.value.kind === 'refused')
+-    return (
+-      <p className="text-sm text-gray-600" data-testid="merge.history.refused" data-code={history.value.code}>
+-        {t('merge.history.refused')}
+-      </p>
+-    );
+-  const { events, cut } = history.value;
+-  // the newest ten transitions on the page, the older ones in place on request (calm pages C3); oldest first in each
+-  const items = events.map((event, index) => ({ org, event, index }));
+-  const older = items.slice(0, Math.max(0, items.length - OVERVIEW_LIMIT));
+-  const newest = items.slice(older.length);
+-  return (
+-    <>
+-      {events.length === 0 ? (
+-        <p className="text-sm text-gray-600" data-testid="merge.history.empty">
+-          {t('merge.history.empty')}
+-        </p>
+-      ) : (
+-        <>
+-          {older.length > 0 && (
+-            <Disclosure summary={t('merge.history.all', { count: String(items.length) })} testId="merge.history.all">
+-              <div className="-mx-4 border-y border-gray-200">
+-                <ResponsiveTable<HistoryItem>
+-                  label={t('merge.history')}
+-                  columns={columns}
+-                  rows={older}
+-                  limit={older.length}
+-                  getKey={historyItemKey}
+-                  rowAttributes={historyRow}
+-                  testId="merge.history.older"
+-                />
+-              </div>
+-            </Disclosure>
+-          )}
+-          {/* the table reaches the card's edges */}
+-          <div className="-mx-4 border-y border-gray-200">
+-            <ResponsiveTable<HistoryItem>
+-              label={t('merge.history')}
+-              columns={columns}
+-              rows={newest}
+-              getKey={historyItemKey}
+-              rowAttributes={historyRow}
+-              testId="merge.history"
+-            />
+-          </div>
+-        </>
+-      )}
+-      {cut && (
+-        <p className="text-xs text-gray-500" data-testid="merge.history.cut">
+-          {t('merge.history.cut')}
+-        </p>
+-      )}
+-    </>
+-  );
+-}
+-
+ /** The merge of this pull request the hub queued, its decision history and its stop. */
+ function Current({
+-  org,
++  place,
+   request,
+   said,
+   history,
+@@ -346,11 +170,11 @@ function Current({
+   onCancel,
+   busy,
+ }: {
+-  readonly org: string;
++  readonly place: { readonly org: string; readonly wg: string; readonly repo: string; readonly number: number };
+   readonly request: MergeRequest;
+   /** Whether the line of state above says this merge: its state is then not said twice. */
+   readonly said: boolean;
+-  readonly history: Load<History>;
++  readonly history: HistoryLoad;
+   readonly onRetryHistory: () => void;
+   readonly mayCancel: boolean;
+   readonly onCancel: () => void;
+@@ -419,7 +243,7 @@ function Current({
+           {t('merge.merge_commit', { sha: request.merge_sha.slice(0, SHORT) })}
+         </p>
+       )}
+-      <HistoryView org={org} history={history} onRetry={onRetryHistory} />
++      <MergeHistory place={place} history={history} onRetry={onRetryHistory} />
+     </section>
+   );
+ }
+@@ -454,7 +278,7 @@ export function MergeRequestSection({
+   const [historyRead, setHistoryRead] = useState<{
+     readonly key: string;
+     readonly id: string;
+-    readonly load: Load<History>;
++    readonly load: HistoryLoad;
+   } | null>(null);
+   const [historyAttempt, setHistoryAttempt] = useState(0);
+   const [readFailed, setReadFailed] = useState<string | null>(null);
+@@ -502,34 +326,28 @@ export function MergeRequestSection({
+     void fetchTarget();
+   }, [fetchTarget]);
+ 
+-  const readRequest = useCallback(
+-    (known: MergeRequest | null): Promise<void> => {
+-      const begun = changes.current;
+-      return (
+-        known !== null
+-          ? findRequest(app.tasks, wg, known.id)
+-          : listRequests(app.tasks, wg).then((list) => requestOf(list.requests, repo, number))
+-      ).then(
+-        (found) => {
+-          setReads((value) => value + 1);
+-          if (begun !== changes.current) return;
+-          setCurrent(found);
+-          if (found !== null && isLive(found)) setFollowed(found.id);
+-          setReadFailed(null);
+-        },
+-        // the last answer stays; the next tick reads again
+-        (caught: unknown) => {
+-          setReadFailed(requestErrorCode(caught));
+-          setReads((value) => value + 1);
+-        },
+-      );
+-    },
+-    [app, wg, repo, number],
+-  );
++  // the pull request's newest merge: the one that waits or runs, else the one that ended last
++  const readRequest = useCallback((): Promise<void> => {
++    const begun = changes.current;
++    return newestRequest(app.tasks, wg, repo, number).then(
++      (found) => {
++        setReads((value) => value + 1);
++        if (begun !== changes.current) return;
++        setCurrent(found);
++        if (found !== null && isLive(found)) setFollowed(found.id);
++        setReadFailed(null);
++      },
++      // the last answer stays; the next tick reads again
++      (caught: unknown) => {
++        setReadFailed(requestErrorCode(caught));
++        setReads((value) => value + 1);
++      },
++    );
++  }, [app, wg, repo, number]);
+ 
+   useEffect(() => {
+     void fetchTarget();
+-    void readRequest(null);
++    void readRequest();
+   }, [fetchTarget, readRequest]);
+ 
+   // the history of the request, read again when its state changed or on "Read again"; a history read for another
+@@ -541,7 +359,7 @@ export function MergeRequestSection({
+   useEffect(() => {
+     if (currentId === null || createdAt === null || historyKey === null || historyKey === readKey) return undefined;
+     let live = true;
+-    loadHistory(app.tasks, org, wg, { id: currentId, created_at: createdAt }).then(
++    loadHistory(app.tasks, org, wg, { id: currentId, created_at: createdAt }, OVERVIEW_LIMIT).then(
+       (value) => live && setHistoryRead({ key: historyKey, id: currentId, load: { kind: 'ready', value } }),
+       (caught: unknown) =>
+         live &&
+@@ -551,7 +369,7 @@ export function MergeRequestSection({
+       live = false;
+     };
+   }, [app, org, wg, currentId, createdAt, historyKey, readKey]);
+-  const history: Load<History> =
++  const history: HistoryLoad =
+     historyRead !== null && historyRead.id === currentId ? historyRead.load : { kind: 'loading' };
+ 
+   // the target with the conditions of an open pull request, and the merge with its history
+@@ -568,7 +386,7 @@ export function MergeRequestSection({
+   const wait = nextReadIn(current, visible);
+   useEffect(() => {
+     if (wait === null || current === null) return undefined;
+-    const timer = window.setTimeout(() => void readRequest(current), wait);
++    const timer = window.setTimeout(() => void readRequest(), wait);
+     return () => window.clearTimeout(timer);
+   }, [wait, current, readRequest, reads]);
+ 
+@@ -578,7 +396,7 @@ export function MergeRequestSection({
+     if (!watching) return undefined;
+     const timer = window.setTimeout(() => {
+       void fetchTarget();
+-      void readRequest(null);
++      void readRequest();
+     }, WATCH_MS);
+     return () => window.clearTimeout(timer);
+   }, [watching, fetchTarget, readRequest, reads]);
+@@ -618,7 +436,7 @@ export function MergeRequestSection({
+       // a moved head or base: read the target again, and the next approval is of what is shown then
+       if (reason === 'stale_head' || reason === 'base_mismatch' || reason === 'not_open') readTarget();
+       // the merge is queued already: show it
+-      if (reason === 'duplicate') await readRequest(null);
++      if (reason === 'duplicate') await readRequest();
+     } finally {
+       setBusy(false);
+     }
+@@ -787,7 +605,7 @@ export function MergeRequestSection({
+       )}
+       {current !== null && (
+         <Current
+-          org={org}
++          place={{ org, wg, repo, number }}
+           request={current}
+           said={said}
+           history={history}
+diff --git a/web/src/ui/merges/pages.ts b/web/src/ui/merges/pages.ts
+new file mode 100644
+index 000000000..78834003b
+--- /dev/null
++++ b/web/src/ui/merges/pages.ts
+@@ -0,0 +1,86 @@
++// The reads of the list pages of the merge views (the grants, the managers and the decision history): the hub's pages
++// in their order, one after the other while the reader scrolls. A page that could not be read leaves the rows read
++// before it, with "Try again" at the end of the list (`FullListPage`).
++import { useCallback, useEffect, useRef, useState } from 'react';
++import { requestErrorCode } from '../../core/requests/client';
++
++/** The rows of one page of a list page. */
++export const PAGE_ROWS = 50;
++
++/** One page of the hub. */
++interface HubPage {
++  readonly next: string | null;
++}
++
++/** What a list page knows of its pages. */
++export interface HubPages<P> {
++  /** The pages read so far, in the hub's order. */
++  readonly pages: readonly P[];
++  /** Whether the first page is read or its read failed (`code`). */
++  readonly status: 'loading' | 'ready' | 'failed';
++  readonly code: string | null;
++  readonly hasMore: boolean;
++  /** The next page is being read, or its last read failed. */
++  readonly loading: boolean;
++  readonly failed: boolean;
++  readonly loadMore: () => void;
++}
++
++interface State<P> {
++  /** What the pages were read for; the state of another list is never shown. */
++  readonly key: string;
++  readonly pages: readonly P[];
++  readonly code: string | null;
++  readonly loading: boolean;
++  readonly failed: boolean;
++}
++
++/** The pages of the list `key` names (its scope and its filters), read by `load` from the hub's place `before`, with
++ *  the first page for every later one; null for `load` reads nothing. `load` belongs to the key: a new one alone reads
++ *  nothing again. */
++export function useHubPages<P extends HubPage>(
++  key: string,
++  load: ((before: string | null, first: P | null) => Promise<P>) | null,
++): HubPages<P> {
++  const [state, setState] = useState<State<P> | null>(null);
++  const reads = useRef({ key, load });
++  useEffect(() => {
++    reads.current = { key, load };
++  });
++  const on = load !== null;
++  useEffect(() => {
++    const read = reads.current.load;
++    if (!on || read === null) return undefined;
++    let live = true;
++    read(null, null).then(
++      (page) => live && setState({ key, pages: [page], code: null, loading: false, failed: false }),
++      (caught: unknown) =>
++        live && setState({ key, pages: [], code: requestErrorCode(caught), loading: false, failed: false }),
++    );
++    return () => {
++      live = false;
++    };
++  }, [key, on]);
++  const own = state !== null && state.key === key ? state : null;
++  const next = own?.pages.at(-1)?.next ?? null;
++  const loadMore = useCallback(() => {
++    const read = reads.current.load;
++    if (own === null || own.loading || next === null || read === null) return;
++    setState({ ...own, loading: true, failed: false });
++    // the reader chose another filter meanwhile: its pages stay
++    const put = (value: State<P>) => setState((shown) => (shown?.key === own.key ? value : shown));
++    read(next, own.pages[0]!).then(
++      (page) => put({ ...own, pages: [...own.pages, page], loading: false, failed: false }),
++      () => put({ ...own, loading: false, failed: true }),
++    );
++  }, [own, next]);
++  return {
++    pages: own?.pages ?? [],
++    status: own === null ? 'loading' : own.code === null ? 'ready' : 'failed',
++    code: own?.code ?? null,
++    hasMore: next !== null,
++    loading: own?.loading === true,
++    failed: own?.failed === true,
++    loadMore,
++  };
++}
+diff --git a/web/src/ui/merges/parts.tsx b/web/src/ui/merges/parts.tsx
+index 1dac9ab84..9e5d2b7c4 100644
+--- a/web/src/ui/merges/parts.tsx
++++ b/web/src/ui/merges/parts.tsx
+@@ -1,10 +1,13 @@
+-// Shared pieces of the merge views: the name of a person (calm pages C9), the choice of a person in a form, and the
+-// line of a failed change with the words of the reason the hub named.
+-import { useId, useMemo } from 'react';
++// Shared pieces of the merge views: the name of a person (calm pages C9), the choice of a person in a form, a change
++// with the line of its failure in the words of the reason the hub named, the state and the reason of a merge, and a
++// row of a list page made of the cells of the card table that shows its first ones.
++import { useId, useMemo, useState } from 'react';
+ import { mergeErrorReason } from '../../core/merges/api';
+-import { reasonKey, reasonValues } from '../../core/merges/model';
++import { reasonKey, reasonValues, type RequestState } from '../../core/merges/model';
+ import { requestErrorCode } from '../../core/requests/client';
+ import { NameWithId } from '../calm/NameWithId';
++import type { Column } from '../calm/ResponsiveTable';
++import type { RingKind } from '../calm/ring';
+ import { useI18n } from '../i18n';
+ import { Picker } from '../lists/Picker';
+ import type { RowProps } from '../lists/WindowedList';
+@@ -39,6 +42,98 @@ export function ChangeFailed({ failure, testId }: { readonly failure: ChangeFail
+   );
+ }
+ 
++/** One change at a time of the settings of the merges: `act` runs it and hands its answer to `done`, or keeps why it
++ *  failed. */
++export function useChange() {
++  const [busy, setBusy] = useState(false);
++  const [failed, setFailed] = useState<ChangeFailure | null>(null);
++  const act = async <T,>(work: () => Promise<T>, done: (answer: T) => void) => {
++    setBusy(true);
++    setFailed(null);
++    try {
++      done(await work());
++    } catch (caught) {
++      setFailed(changeFailure(caught));
++    } finally {
++      setBusy(false);
++    }
++  };
++  return { busy, failed, act };
++}
++
++/** The ring of each state of a request (`StateLabel`): waiting, working, done, failed, cancelled. */
++export const STATE_RING: Readonly<Record<RequestState, RingKind>> = {
++  queued: 'wait',
++  running: 'work',
++  merged: 'done',
++  refused: 'bad',
++  failed: 'bad',
++  cancelled: 'cancel',
++};
++/** The ring of a state the hub names; an unknown one stands idle. */
++export const ringOf = (state: string): RingKind => STATE_RING[state as RequestState] ?? 'idle';
++
++/** A reason in words, its code on request (calm pages C8). */
++export function Reason({ code, testId }: { readonly code: string; readonly testId: string }) {
++  const { t } = useI18n();
++  return (
++    <span className="flex min-w-0 flex-col" data-testid={testId} data-reason={code}>
++      <span>{t(reasonKey(code), reasonValues(code))}</span>
++      <details className="text-xs text-gray-500">
++        <summary className="min-h-11 cursor-pointer py-3">{t('merge.reason')}</summary>
++        {t('merge.reason.code', { code })}
++      </details>
++    </span>
++  );
++}
++
++/** What a list page shows in place of its rows: the switch `merge_requests` is off, the list is being read, its first
++ *  page could not be read, or it has no row. */
++export function ListState({
++  on,
++  read,
++  words,
++  testId,
++}: {
++  readonly on: boolean;
++  readonly read: { readonly status: 'loading' | 'ready' | 'failed'; readonly code: string | null };
++  /** The keys of the texts of the three states of the read. */
++  readonly words: { readonly loading: string; readonly failed: string; readonly none: string };
++  readonly testId: string;
++}) {
++  const { t } = useI18n();
++  if (!on)
++    return (
++      <p className="text-sm text-gray-700" data-testid={`${testId}.off`}>
++        {t('merge.off')}
++      </p>
++    );
++  if (read.status === 'failed')
++    return (
++      <p role="alert" className="text-sm text-red-800" data-testid={`${testId}.failed`} data-code={read.code}>
++        {t(words.failed)}
++      </p>
++    );
++  return (
++    <p role="status" className="text-sm text-gray-700" data-testid={`${testId}.empty`} data-status={read.status}>
++      {t(read.status === 'loading' ? words.loading : words.none)}
++    </p>
++  );
++}
++
++/** One row of a list page: the cells of the card table's columns in one wrapping line, the menu at its end. */
++export function ColumnsLine<T>({ columns, item }: { readonly columns: readonly Column<T>[]; readonly item: T }) {
++  return (
++    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
++      {columns.map((column) => (
++        <div key={column.id} className={`min-w-0 empty:hidden ${column.kind === 'menu' ? 'ml-auto' : ''}`}>
++          {column.cell(item)}
++        </div>
++      ))}
++    </div>
++  );
++}
++
+ /** One person of a form's searchable picker (ADR-086: the members grow with the organization). */
+ interface PersonChoice {
+   readonly id: string;
+diff --git a/web/src/ui/release/ReleaseCard.tsx b/web/src/ui/release/ReleaseCard.tsx
+index be2a0cb18..949ac4b6c 100644
+--- a/web/src/ui/release/ReleaseCard.tsx
++++ b/web/src/ui/release/ReleaseCard.tsx
+@@ -5,7 +5,7 @@
+ // only then. Every read goes through the Agent API.
+ import { useEffect, useState } from 'react';
+ import { createPortal } from 'react-dom';
+-import { listGrants } from '../../core/merges/api';
++import { holdsGrant } from '../../core/merges/api';
+ import { opensReleaseFlow, REQUIRED_KEYS } from '../../core/release/approvalKeys';
+ import { mergeRequestsOn } from '../../core/work/features';
+ import { Card } from '../calm/Card';
+@@ -25,11 +25,9 @@ export function useReleaseGrant(wg: string, on: boolean): boolean {
+   useEffect(() => {
+     if (!on || app.userId === null) return undefined;
+     let live = true;
+-    listGrants(app.tasks, wg).then(
+-      (list) => {
+-        const now = app.tasks.now();
+-        if (live) setHeld({ wg, held: list.grants.some((grant) => opensReleaseFlow(grant, app.userId!, now)) });
+-      },
++    const person = app.userId;
++    holdsGrant(app.tasks, wg, person, (grant) => opensReleaseFlow(grant, person, app.tasks.now())).then(
++      (found) => live && setHeld({ wg, held: found }),
+       () => live && setHeld({ wg, held: false }),
+     );
+     return () => {
+diff --git a/web/src/ui/screens/github-pull/routes.tsx b/web/src/ui/screens/github-pull/routes.tsx
+index 348a0084d..8433680e0 100644
+--- a/web/src/ui/screens/github-pull/routes.tsx
++++ b/web/src/ui/screens/github-pull/routes.tsx
+@@ -1,19 +1,22 @@
+ // The GitHub-shaped deep link of one pull request (PR-DEEP-LINK, 06-web.md sections 2.4 and 5.6b): `/github/:owner/
+ // :repo/pull/:number` opens the overview of exactly that pull request inside the app, its sub-page `.../all` every
+-// link of it, and its sub-page `.../ci-starts/:wg` every start of checks of it in one workgroup
+-// (docs/platform/pull-request-records.md, "The comments end") (right `user`; a locked or anonymous browser signs in
+-// first and comes back, `ui/shell/guard.ts`); loaded lazily like the other screens.
+-// The paths stay literals: the registries and the hub's route test read them from this file, and the screens' first
+-// load must not import the lookup (`DEEP_LINK_ROUTE` of `core/pulls/deeplink.ts` names the same path).
++// link of it, its sub-page `.../ci-starts/:wg` every start of checks of it in one workgroup
++// (docs/platform/pull-request-records.md, "The comments end") and its sub-page `.../merge-history/:org/:wg` every
++// transition of its newest merge by the hub in one workgroup (ADR-1660) (right `user`; a locked or anonymous browser
++// signs in first and comes back, `ui/shell/guard.ts`); loaded lazily like the other screens. The paths stay literals:
++// the registries and the hub's route test read them from this file, and the screens' first load must not import the
++// lookup (`DEEP_LINK_ROUTE` of `core/pulls/deeplink.ts` names the same path).
+ import type { RouteObject } from 'react-router-dom';
+ import { lazyScreen } from '../../lazy/screen';
+ 
+ const PullDeepLinkScreen = lazyScreen(() => import('./PullDeepLinkScreen'), 'PullDeepLinkScreen');
+ const PullDeepLinkAllScreen = lazyScreen(() => import('./PullDeepLinkScreen'), 'PullDeepLinkAllScreen');
+ const CiStartsAllScreen = lazyScreen(() => import('../../cistart/CiStartsAll'), 'CiStartsAllScreen');
++const MergeHistoryAllScreen = lazyScreen(() => import('../../merges/MergeHistoryAll'), 'MergeHistoryAllScreen');
+ 
+ export const routes: RouteObject[] = [
+   { path: '/github/:owner/:repo/pull/:number', element: <PullDeepLinkScreen /> },
+   { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> },
+   { path: '/github/:owner/:repo/pull/:number/ci-starts/:wg', element: <CiStartsAllScreen /> },
++  { path: '/github/:owner/:repo/pull/:number/merge-history/:org/:wg', element: <MergeHistoryAllScreen /> },
+ ];
+diff --git a/web/src/ui/screens/wg-settings/routes.tsx b/web/src/ui/screens/wg-settings/routes.tsx
+index fd94b6f85..cc49d8b48 100644
+--- a/web/src/ui/screens/wg-settings/routes.tsx
++++ b/web/src/ui/screens/wg-settings/routes.tsx
+@@ -1,7 +1,14 @@
+-// Workgroup settings (06-web.md sections 2.4 and 8.1), route `/o/:org/w/:wg/settings`.
++// Workgroup settings (06-web.md sections 2.4 and 8.1), route `/o/:org/w/:wg/settings`, and below them the list pages of
++// the merge grants of the workgroup and of the merge managers of its organization (ADR-1660).
+ import type { RouteObject } from 'react-router-dom';
+ import { lazyScreen } from '../../lazy/screen';
+ 
+ const WgSettingsScreen = lazyScreen(() => import('./WgSettingsScreen'), 'WgSettingsScreen');
++const MergeGrantsAllScreen = lazyScreen(() => import('../../merges/MergeGrantsAll'), 'MergeGrantsAllScreen');
++const MergeManagersAllScreen = lazyScreen(() => import('../../merges/MergeManagersAll'), 'MergeManagersAllScreen');
+ 
+-export const routes: RouteObject[] = [{ path: '/o/:org/w/:wg/settings', element: <WgSettingsScreen /> }];
++export const routes: RouteObject[] = [
++  { path: '/o/:org/w/:wg/settings', element: <WgSettingsScreen /> },
++  { path: '/o/:org/w/:wg/settings/merge-grants', element: <MergeGrantsAllScreen /> },
++  { path: '/o/:org/w/:wg/settings/merge-managers', element: <MergeManagersAllScreen /> },
++];
+diff --git a/web/src/ui/screens/workgroups/nav.ts b/web/src/ui/screens/workgroups/nav.ts
+index c2f07a7ec..e8103d04f 100644
+--- a/web/src/ui/screens/workgroups/nav.ts
++++ b/web/src/ui/screens/workgroups/nav.ts
+@@ -1,5 +1,5 @@
+ // Navigation entry of the workgroup screen (06-web.md section 7.2): a page of the category "Organization" (ADR-642);
+-// the settings of one workgroup (`/o/:org/w/:wg/settings`) are below it.
++// the settings of one workgroup (`/o/:org/w/:wg/settings`) and their list pages are below it.
+ import type { NavEntry } from '../../nav';
+ 
+ export const nav: NavEntry[] = [
+@@ -9,6 +9,10 @@ export const nav: NavEntry[] = [
+     to: '/o/:org/workgroups',
+     labelKey: 'workgroupnav.nav',
+     category: 'org',
+-    also: ['/o/:org/w/:wg/settings'],
++    also: [
++      '/o/:org/w/:wg/settings',
++      '/o/:org/w/:wg/settings/merge-grants',
++      '/o/:org/w/:wg/settings/merge-managers',
++    ],
+   },
+ ];
+diff --git a/web/tests/core/explanations/execution.json b/web/tests/core/explanations/execution.json
+index 24d3cffe2..0f983ed01 100644
+--- a/web/tests/core/explanations/execution.json
++++ b/web/tests/core/explanations/execution.json
+@@ -224,14 +224,13 @@
+     "merge.freeze.on": "state",
+     "merge.freeze.read_only": "state",
+     "merge.github_note": "open",
+-    "merge.grants.cut": "state",
+     "merge.grants.failed": "error",
+     "merge.grants.none": "empty",
+     "merge.grants.read_only": "state",
+     "merge.grants.release": "state",
+     "merge.grants.revoke.question": "warning",
+-    "merge.history.cut": "state",
+     "merge.history.failed": "error",
++    "merge.history.invalid": "error",
+     "merge.history.refused": "error",
+     "merge.line.cancelled": "state",
+     "merge.line.closed": "state",
+@@ -240,12 +239,12 @@
+     "merge.line.queued": "state",
+     "merge.line.refused": "error",
+     "merge.line.waits": "state",
+-    "merge.managers.cut": "state",
+     "merge.managers.end.question": "warning",
+     "merge.managers.failed": "error",
+     "merge.managers.none": "empty",
+     "merge.managers.read_only": "state",
+     "merge.managers.you": "state",
++    "merge.off": "state",
+     "merge.reason.approvals": "error",
+     "merge.reason.approvals_missing": "error",
+     "merge.reason.assessment_failed": "error",
+diff --git a/web/tests/core/merges/merges.test.ts b/web/tests/core/merges/merges.test.ts
+index bb2badb24..758053147 100644
+--- a/web/tests/core/merges/merges.test.ts
++++ b/web/tests/core/merges/merges.test.ts
+@@ -5,10 +5,11 @@ import { describe, expect, it } from 'vitest';
+ import {
+   cancelRequest,
+   endManager,
++  holdsGrant,
+   listGrants,
+   listManagers,
+   setManager,
+-  listRequests,
++  newestRequest,
+   loadConditions,
+   loadFreeze,
+   loadTarget,
+@@ -17,13 +18,11 @@ import {
+   revokeGrant,
+   setFreeze,
+   setGrant,
+-  findRequest,
+-  HISTORY_PAGES,
+-  loadHistory,
+   type MergeTarget,
+ } from '../../../src/core/merges/api';
+ import { lineOf, needsApproval } from '../../../src/core/merges/conditions';
+-import { FOLLOW_MS, nextReadIn, requestOf } from '../../../src/core/merges/live';
++import { loadHistory } from '../../../src/core/merges/history';
++import { FOLLOW_MS, nextReadIn } from '../../../src/core/merges/live';
+ import {
+   eventOfAuditRow,
+   isMergeFreeze,
+@@ -115,7 +114,11 @@ const auditRow = (target: string, detail: Record<string, unknown> = {}, changes:
+   ...changes,
+ });
+ 
++/** A page of every row. */
++const ALL = { state: null, limit: 50 } as const;
+ const context = (client: FakeClient) => ({ client, now: () => Date.parse(TIME) });
++const queryOf = (call: { readonly target: string } | undefined) =>
++  Object.fromEntries(new URLSearchParams(call!.target.split('?')[1]));
+ const onlyHub = (client: FakeClient) => client.calls.every((call) => call.target.startsWith('/v1/'));
+ 
+ describe('forms', () => {
+@@ -384,83 +387,103 @@ describe('calls', () => {
+     await expect(read({ merged_at: 7 })).rejects.toThrow('unavailable');
+   });
+ 
+-  it('lists, finds and cancels requests', async () => {
++  it('reads the newest request of one pull request alone, and cancels it', async () => {
+     const client = new FakeClient();
+-    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request()], cut: false }));
++    const path = `GET /v1/workgroups/${WG}/merge-requests`;
++    client.on(path, () => ({ requests: [request()], cut: true, next_before: 'older', total: 3 }));
+     // the answer of ADR-1660 is the request itself
+     client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => request({ state: 'cancelled' }));
+-    expect((await listRequests(context(client), WG)).requests).toHaveLength(1);
+-    expect(await findRequest(context(client), WG, ID)).toEqual(request());
+-    await expect(findRequest(context(client), WG, PERSON)).rejects.toThrow('not_found');
++    expect(await newestRequest(context(client), WG, 'DFXswiss/agent', 42)).toEqual(request());
++    expect(queryOf(client.of(path)[0])).toEqual({ repo: 'dfxswiss/agent', number: '42', limit: '1' });
+     expect((await cancelRequest(context(client), WG, ID)).state).toBe('cancelled');
+-    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request({ state: 'x' })], cut: false }));
+-    await expect(listRequests(context(client), WG)).rejects.toThrow('unavailable');
++    client.on(path, () => ({ requests: [], total: 0 }));
++    expect(await newestRequest(context(client), WG, 'DFXswiss/agent', 42)).toBeNull();
++    // a request of another pull request is never taken as this one's
++    for (const bad of [request({ state: 'x' }), request({ number: 7 }), request({ repo: 'dfxswiss/api' })]) {
++      client.on(path, () => ({ requests: [bad] }));
++      await expect(newestRequest(context(client), WG, 'DFXswiss/agent', 42)).rejects.toThrow('unavailable');
++    }
+   });
+ 
+-  it('reads the decision history from the audit of the workgroup, oldest first', async () => {
++  it('reads one page of the decision history from the audit of the workgroup, newest first', async () => {
+     const client = new FakeClient();
++    const path = `GET /v1/orgs/${ORG}/audit`;
++    const asked = { id: ID, created_at: TIME };
+     const rows = [
+       auditRow(ID, { event: 'merged', state: 'merged', attempts: 1 }, { at: '2026-12-18T17:00:02.000Z' }),
+       auditRow(PERSON, { event: 'claimed', state: 'running' }),
+       auditRow(ID, {}, { actor_kind: 'user', actor_id: PERSON, at: '2026-12-18T17:00:01.000Z' }),
+     ];
+-    client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows }));
+-    const history = await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME });
+-    expect(history.kind === 'events' && history.events.map((event) => event.state)).toEqual(['queued', 'merged']);
+-    const [call] = client.of(`GET /v1/orgs/${ORG}/audit`);
+-    expect(Object.fromEntries(new URLSearchParams(call!.target.split('?')[1]))).toEqual({
+-      action: 'pr.merge_request',
+-      wg: WG,
+-      target: ID,
+-      from: TIME,
+-      limit: '200',
++    client.on(path, () => ({ rows, next_before: 'p2' }));
++    const history = await loadHistory(context(client), ORG, WG, asked, 10);
++    expect(history.kind === 'events' && history.events.map((event) => event.state)).toEqual(['merged', 'queued']);
++    expect(history.kind === 'events' && history.next).toBe('p2');
++    // one page is one request, however many there are
++    expect(client.of(path)).toHaveLength(1);
++    const first = { action: 'pr.merge_request', wg: WG, target: ID, from: TIME, limit: '10' };
++    expect(queryOf(client.of(path)[0])).toEqual(first);
++    client.on(path, () => ({ rows: [], next_before: null }));
++    expect(await loadHistory(context(client), ORG, WG, asked, 10, 'p2')).toEqual({
++      kind: 'events',
++      events: [],
++      next: null,
+     });
+-    expect(history.kind === 'events' && history.cut).toBe(false);
++    expect(queryOf(client.of(path)[1])).toEqual({ ...first, before: 'p2' });
+     for (const code of ['forbidden', 'not_found']) {
+-      client.on(`GET /v1/orgs/${ORG}/audit`, () => {
++      client.on(path, () => {
+         throw new HubError(code, code === 'forbidden' ? 403 : 404);
+       });
+-      expect(await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).toEqual({
+-        kind: 'refused',
+-        code,
+-      });
++      expect(await loadHistory(context(client), ORG, WG, asked, 10)).toEqual({ kind: 'refused', code });
+     }
+-    client.on(`GET /v1/orgs/${ORG}/audit`, () => {
++    client.on(path, () => {
+       throw new HubError('unavailable', 503);
+     });
+-    await expect(loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).rejects.toThrow('unavailable');
+-    for (const bad of [{ rows: 'x' }, { rows: [auditRow(ID, { state: 'x' })] }]) {
+-      client.on(`GET /v1/orgs/${ORG}/audit`, () => bad);
+-      await expect(loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).rejects.toThrow('unavailable');
++    await expect(loadHistory(context(client), ORG, WG, asked, 10)).rejects.toThrow('unavailable');
++    for (const bad of [{ rows: 'x' }, { rows: [auditRow(ID, { state: 'x' })] }, { rows: [], next_before: 7 }]) {
++      client.on(path, () => bad);
++      await expect(loadHistory(context(client), ORG, WG, asked, 10)).rejects.toThrow('unavailable');
+     }
+     expect(onlyHub(client)).toBe(true);
+   });
+ 
+-  it('follows the pages of the audit and says when the history is cut', async () => {
++  it('reads a page of the grants of a state, and whether a person holds one that fits', async () => {
+     const client = new FakeClient();
+-    const pages: Record<string, unknown> = {
+-      first: { rows: [auditRow(ID, { event: 'merged', state: 'merged' })], next_before: 'p2' },
+-      p2: { rows: [auditRow(PERSON)], next_before: 'p3' },
+-      p3: { rows: [auditRow(ID, {}, { at: '2026-12-18T16:59:00.000Z' })], next_before: null },
+-    };
+-    client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) => {
+-      const before = new URLSearchParams(target.split('?')[1]).get('before');
+-      return pages[before ?? 'first'];
++    const path = `GET /v1/workgroups/${WG}/merge-grants`;
++    client.on(path, () => ({ grants: [grant()], next_before: 'p2', total: 12, can_manage: true }));
++    expect(await listGrants(context(client), WG, { state: 'open', limit: 10 })).toEqual({
++      grants: [grant()],
++      canManage: true,
++      next: 'p2',
++      total: 12,
+     });
+-    const read = await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME });
+-    expect(read.kind === 'events' && read.events.map((event) => event.state)).toEqual(['queued', 'merged']);
+-    expect(read.kind === 'events' && read.cut).toBe(false);
+-    client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows: [], next_before: 'more' }));
+-    const cut = await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME });
+-    expect(cut).toEqual({ kind: 'events', events: [], cut: true });
+-    expect(client.of(`GET /v1/orgs/${ORG}/audit`)).toHaveLength(3 + HISTORY_PAGES);
+-    client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows: [], next_before: 7 }));
+-    await expect(loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).rejects.toThrow('unavailable');
++    expect(queryOf(client.of(path)[0])).toEqual({ state: 'open', limit: '10' });
++    await listGrants(context(client), WG, { state: null, limit: 50, before: 'p2' });
++    expect(queryOf(client.of(path)[1])).toEqual({ limit: '50', before: 'p2' });
++    for (const bad of [{ total: -1 }, { total: 'x' }, { next_before: '' }, { next_before: 7 }]) {
++      client.on(path, () => ({ grants: [], ...bad }));
++      await expect(listGrants(context(client), WG, { state: null, limit: 50 })).rejects.toThrow('unavailable');
++    }
++    // the grant that fits is on the second page of the person's own ones
++    const held = new FakeClient();
++    held.on(path, (_body, target) =>
++      target.includes('before=')
++        ? { grants: [grant({ base: 'main', release: true })], next_before: null }
++        : { grants: [grant()], next_before: 'p2' },
++    );
++    expect(await holdsGrant(context(held), WG, PERSON, (one) => one.base === 'main')).toBe(true);
++    expect(held.of(path).map(queryOf)).toEqual([
++      { state: 'open', person: PERSON },
++      { state: 'open', person: PERSON, before: 'p2' },
++    ]);
++    expect(await holdsGrant(context(held), WG, PERSON, (one) => one.base === 'staging')).toBe(false);
++    // none is asked for behind the one that fits
++    expect(await holdsGrant(context(held), WG, PERSON, (one) => one.base === 'develop')).toBe(true);
++    expect(held.of(path)).toHaveLength(5);
+   });
+ 
+   it('lists, sets and revokes grants and sets the freeze', async () => {
+     const client = new FakeClient();
+-    client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [grant()], cut: true }));
++    client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [grant()], total: 1 }));
+     client.on(`POST /v1/workgroups/${WG}/merge-grants`, () => grant({ base: 'main', release: true }));
+     // a wrapped answer is read as well
+     client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => ({
+@@ -469,9 +492,14 @@ describe('calls', () => {
+     client.on(`GET /v1/orgs/${ORG}/merge-freeze`, () => ({ frozen: false, set_by: null, set_at: null }));
+     client.on(`PUT /v1/orgs/${ORG}/merge-freeze`, (body) => ({ ...(body as object), set_by: PERSON, set_at: TIME }));
+     // a hub without `can_manage` gives no right
+-    expect(await listGrants(context(client), WG)).toEqual({ grants: [grant()], cut: true, canManage: false });
++    expect(await listGrants(context(client), WG, ALL)).toEqual({
++      grants: [grant()],
++      canManage: false,
++      next: null,
++      total: 1,
++    });
+     client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [], cut: false, can_manage: true }));
+-    expect((await listGrants(context(client), WG)).canManage).toBe(true);
++    expect((await listGrants(context(client), WG, ALL)).canManage).toBe(true);
+     await setGrant(context(client), WG, { personId: PERSON, repo: 'DFXswiss/agent', base: 'main', until: null });
+     expect(client.of(`POST /v1/workgroups/${WG}/merge-grants`)[0]!.body).toEqual({
+       person_id: PERSON,
+@@ -490,7 +518,7 @@ describe('calls', () => {
+       await expect(loadFreeze(context(client), ORG)).rejects.toThrow('unavailable');
+     }
+     client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: [], cut: false, can_manage: 1 }));
+-    await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
++    await expect(listGrants(context(client), WG, ALL)).rejects.toThrow('unavailable');
+     expect(onlyHub(client)).toBe(true);
+   });
+ 
+@@ -503,15 +531,22 @@ describe('calls', () => {
+       set_at: TIME,
+       ...changes,
+     });
+-    client.on(`GET /v1/orgs/${ORG}/merge-managers`, () => ({ managers: [manager()], cut: false, can_manage: true }));
++    client.on(`GET /v1/orgs/${ORG}/merge-managers`, () => ({
++      managers: [manager()],
++      next_before: 'p2',
++      total: 11,
++      can_manage: true,
++    }));
+     client.on(`POST /v1/orgs/${ORG}/merge-managers`, () => ({ manager: manager() }));
+     client.on(`POST /v1/orgs/${ORG}/merge-managers/${ID}/end`, () => manager({ ended_by: PERSON, ended_at: TIME }));
+     // the optional fields the hub leaves out read as null
+-    expect(await listManagers(context(client), ORG)).toEqual({
++    expect(await listManagers(context(client), ORG, { state: 'live', limit: 10 })).toEqual({
+       managers: [{ ...manager(), ended_by: null, ended_at: null }],
+-      cut: false,
+       canManage: true,
++      next: 'p2',
++      total: 11,
+     });
++    expect(queryOf(client.of(`GET /v1/orgs/${ORG}/merge-managers`)[0])).toEqual({ state: 'live', limit: '10' });
+     expect((await setManager(context(client), ORG, PERSON)).person_id).toBe(PERSON);
+     expect(client.of(`POST /v1/orgs/${ORG}/merge-managers`)[0]!.body).toEqual({ person_id: PERSON });
+     expect((await endManager(context(client), ORG, ID)).ended_at).toBe(TIME);
+@@ -525,10 +560,11 @@ describe('calls', () => {
+       { managers: [manager({ set_by: 'x' })], cut: false },
+       { managers: [], cut: false, can_manage: 'x' },
+       { managers: ['x'], cut: false },
+-      { managers: [] },
++      { managers: [], total: 1.5 },
++      {},
+     ]) {
+       client.on(`GET /v1/orgs/${ORG}/merge-managers`, () => bad);
+-      await expect(listManagers(context(client), ORG)).rejects.toThrow('unavailable');
++      await expect(listManagers(context(client), ORG, ALL)).rejects.toThrow('unavailable');
+     }
+     expect(onlyHub(client)).toBe(true);
+   });
+@@ -561,19 +597,19 @@ describe('calls', () => {
+     client.on(`POST /v1/workgroups/${WG}/merge-grants/${ID}/revoke`, () => grant({ id: PERSON }));
+     await expect(revokeGrant(context(client), WG, ID)).rejects.toThrow('unavailable');
+     for (const answer of [
+-      { grants: [] },
++      {},
+       { grants: 'x', cut: false },
+       { grants: [grant({ release: true })], cut: false },
+     ]) {
+       client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => answer);
+-      await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
++      await expect(listGrants(context(client), WG, ALL)).rejects.toThrow('unavailable');
+     }
+-    for (const answer of [{ requests: [] }, { requests: 'x', cut: false }, { requests: ['x'], cut: false }]) {
++    for (const answer of [{}, { requests: 'x', cut: false }, { requests: ['x'], cut: false }]) {
+       client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => answer);
+-      await expect(listRequests(context(client), WG)).rejects.toThrow('unavailable');
++      await expect(newestRequest(context(client), WG, 'DFXswiss/agent', 42)).rejects.toThrow('unavailable');
+     }
+     client.on(`GET /v1/workgroups/${WG}/merge-grants`, () => ({ grants: ['x'], cut: false }));
+-    await expect(listGrants(context(client), WG)).rejects.toThrow('unavailable');
++    await expect(listGrants(context(client), WG, ALL)).rejects.toThrow('unavailable');
+     // every state of the hub's row is read, a missing read time is null, and any other state is refused
+     for (const state of ['merged', 'closed']) {
+       client.on(`GET /v1/orgs/${ORG}/pulls/DFXswiss/agent/42`, () => row({ state }));
+@@ -605,19 +641,4 @@ describe('live progress', () => {
+       expect(nextReadIn({ state }, true)).toBeNull();
+     expect(nextReadIn(null, true)).toBeNull();
+   });
+-
+-  it('follows the live request of the pull request, else its newest ended one', () => {
+-    const ended = request({ id: '0193002d-0000-7000-8000-000000000005', state: 'refused', updated_at: TIME });
+-    const newer = request({
+-      id: '0193002d-0000-7000-8000-000000000006',
+-      state: 'failed',
+-      updated_at: '2026-12-18T18:00:00.000Z',
+-    });
+-    const live = request({ id: '0193002d-0000-7000-8000-000000000007', state: 'running' });
+-    const other = request({ id: '0193002d-0000-7000-8000-000000000008', number: 7 });
+-    const all = [ended, newer, other] as MergeRequest[];
+-    expect(requestOf(all, 'DFXswiss/agent', 42)?.id).toBe(newer.id);
+-    expect(requestOf([...all, live] as MergeRequest[], 'DFXswiss/agent', 42)?.id).toBe(live.id);
+-    expect(requestOf(all, 'DFXswiss/agent', 99)).toBeNull();
+-  });
+ });
+diff --git a/web/tests/scripts/ten-entries/open-a.json b/web/tests/scripts/ten-entries/open-a.json
+index 86ae9da31..95d95e292 100644
+--- a/web/tests/scripts/ten-entries/open-a.json
++++ b/web/tests/scripts/ten-entries/open-a.json
+@@ -1,8 +1,4 @@
+ [
+-  { "file": "src/ui/cistart/CiStartSection.tsx", "kind": "request", "what": "src/core/merges/api.ts", "count": 1 },
+-  { "file": "src/ui/merges/MergeGrantsSection.tsx", "kind": "limit", "what": "rest.length", "count": 1 },
+-  { "file": "src/ui/merges/MergeManagersSection.tsx", "kind": "limit", "what": "rest.length", "count": 1 },
+-  { "file": "src/ui/merges/MergeRequestSection.tsx", "kind": "limit", "what": "older.length", "count": 1 },
+   { "file": "src/ui/pulls/Involved.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
+   { "file": "src/ui/pulls/LinkList.tsx", "kind": "list", "what": "WindowedList", "count": 1 },
+   { "file": "src/ui/records/PullRecords.tsx", "kind": "control", "what": "records.load_more", "count": 1 },
+@@ -25,7 +21,6 @@
+   { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "places.length", "count": 1 },
+   { "file": "src/ui/release/ReleaseSection.tsx", "kind": "limit", "what": "request.lines.length", "count": 1 },
+   { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/deploy/targets.ts", "count": 1 },
+-  { "file": "src/ui/release/ReleaseSection.tsx", "kind": "request", "what": "src/core/merges/api.ts", "count": 1 },
+   {
+     "file": "src/ui/screens/deploy/DeployApprovalScreen.tsx",
+     "kind": "control",
+diff --git a/web/tests/ui/github-pull.test.tsx b/web/tests/ui/github-pull.test.tsx
+index c5215b31d..793f71a23 100644
+--- a/web/tests/ui/github-pull.test.tsx
++++ b/web/tests/ui/github-pull.test.tsx
+@@ -181,6 +181,7 @@ describe('registration', () => {
+       '/github/:owner/:repo/pull/:number',
+       '/github/:owner/:repo/pull/:number/all',
+       '/github/:owner/:repo/pull/:number/ci-starts/:wg',
++      '/github/:owner/:repo/pull/:number/merge-history/:org/:wg',
+     ]);
+     expect(DEEP_LINK_ROUTE).toBe(routes[0]!.path);
+   });
+diff --git a/web/tests/ui/merge-lists.test.tsx b/web/tests/ui/merge-lists.test.tsx
+new file mode 100644
+index 000000000..6fc7fedcc
+--- /dev/null
++++ b/web/tests/ui/merge-lists.test.tsx
+@@ -0,0 +1,266 @@
++// The list pages of the merge views in jsdom (`src/ui/merges/Merge…All.tsx`): the merge grants of a workgroup, the
++// merge managers of its organization and the decision history of one merge. Each reads the hub's pages one after the
++// other while the reader scrolls, asks the hub for the filter of its address, keeps the rows read when a page fails,
++// changes a row in its place, and reads nothing while the switch `merge_requests` is off or the address names no list.
++import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
++import { describe, expect, it } from 'vitest';
++import type { PlatformConfig } from '../../src/core/config/check';
++import { HubError } from '../../src/core/net/signedFetch';
++import { setConfig } from '../../src/core/store/slices/config';
++import { routes as pullRoutes } from '../../src/ui/screens/github-pull/routes';
++import { routes as settingsRoutes } from '../../src/ui/screens/wg-settings/routes';
++import { taskWorld, type TaskWorld } from '../core/tasks/world';
++import { mount } from './chat-world';
++import { readOn, toEnd } from './reach';
++
++const TIME = '2026-12-18T17:00:00.000Z';
++const OTHER = '0193002d-0000-7000-8000-0000000000c1';
++const REQUEST_ID = '0193002d-0000-7000-8000-0000000000a1';
++const NEWER_ID = '0193002d-0000-7000-8000-0000000000a2';
++
++const idOf = (index: number) => `0193002d-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`;
++
++const open = (t: TaskWorld, path: string, on = true) => {
++  if (on) act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
++  return mount(t, [...settingsRoutes, ...pullRoutes] as never, path);
++};
++
++const queries = (t: TaskWorld, route: string) =>
++  t.client.of(route).map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1])));
++
++const rows = (id: string) => screen.getAllByTestId(id);
++
++/** Chooses a destructive action in the menu of the first row that has one, and confirms it. */
++function confirmDanger(prefix: string) {
++  fireEvent.click(screen.getAllByTestId(`${prefix}.actions.more`)[0]!);
++  fireEvent.click(screen.getByTestId(prefix));
++  fireEvent.click(screen.getByTestId(`${prefix}.confirm.confirm`));
++}
++
++describe('the list page of the merge grants', () => {
++  const page = (t: TaskWorld, query = '') => `/o/${t.org}/w/${t.wg}/settings/merge-grants${query}`;
++  const route = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}/merge-grants`;
++  const grant = (t: TaskWorld, index: number, changes: Record<string, unknown> = {}) => ({
++    id: idOf(index),
++    person_id: t.me.id,
++    repo: `dfxswiss/repo-${index}`,
++    base: 'develop',
++    release: false,
++    until: null,
++    set_by: t.me.id,
++    set_at: TIME,
++    revoked_by: null,
++    revoked_at: null,
++    ...changes,
++  });
++  const many = (t: TaskWorld, count: number, from = 0) =>
++    Array.from({ length: count }, (_, index) => grant(t, from + index));
++
++  it('reads the grants page by page, and keeps the rows when a page fails', async () => {
++    const t = await taskWorld();
++    let up = false;
++    t.client.on(route(t), (_body, target) => {
++      if (!target.includes('before=')) return { grants: many(t, 12), next_before: 'p2', total: 15, can_manage: false };
++      if (!up) throw new HubError('unavailable', 503);
++      return { grants: many(t, 3, 12), next_before: null };
++    });
++    open(t, page(t));
++    await waitFor(() => expect(rows('merge.grants.row').length).toBeGreaterThan(0));
++    expect(screen.getByTestId('merge.grants.all.title')).toHaveTextContent('Merge grants');
++    expect(screen.getByTestId('merge.grants.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings`);
++    // how many there are is said once the end is read
++    expect(screen.queryByTestId('merge.grants.all.count')).toBeNull();
++    toEnd('merge.grants.all.rows');
++    readOn('merge.grants.all.rows');
++    expect(await screen.findByTestId('merge.grants.all.rows.retry')).toBeVisible();
++    expect(rows('merge.grants.row').length).toBeGreaterThan(0);
++    up = true;
++    readOn('merge.grants.all.rows');
++    await waitFor(() => expect(screen.getByTestId('merge.grants.all.count')).toHaveAttribute('data-count', '15'));
++    expect(queries(t, route(t))).toEqual([
++      { limit: '50' },
++      { limit: '50', before: 'p2' },
++      { limit: '50', before: 'p2' },
++    ]);
++    // no control for a reader who is no merge manager
++    expect(screen.queryByTestId('merge.grants.revoke.actions.more')).toBeNull();
++  });
++
++  it('asks the hub for the state of the address, and shows every state for an unknown one', async () => {
++    const t = await taskWorld();
++    const revoked = grant(t, 1, { revoked_by: t.me.id, revoked_at: TIME });
++    t.client.on(route(t), (_body, target) => ({
++      grants: target.includes('state=revoked') ? [revoked] : [grant(t, 0), revoked],
++    }));
++    open(t, page(t, '?state=revoked'));
++    expect(await screen.findByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
++    expect(rows('merge.grants.row')).toHaveLength(1);
++    expect(queries(t, route(t))).toEqual([{ state: 'revoked', limit: '50' }]);
++    cleanup();
++    open(t, page(t, '?state=other'));
++    await waitFor(() => expect(rows('merge.grants.row')).toHaveLength(2));
++    expect(queries(t, route(t))[1]).toEqual({ limit: '50' });
++  });
++
++  it('lets a merge manager revoke a grant, which says so in its place, and says a refusal', async () => {
++    const t = await taskWorld();
++    let refused = true;
++    t.client.on(route(t), () => ({ grants: many(t, 2), can_manage: true }));
++    t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants/${idOf(0)}/revoke`, () => {
++      if (refused) throw new HubError('forbidden', 403, { reason: 'not_merge_manager' });
++      return grant(t, 0, { revoked_by: t.me.id, revoked_at: TIME });
++    });
++    open(t, page(t));
++    await screen.findAllByTestId('merge.grants.revoke.actions.more');
++    confirmDanger('merge.grants.revoke');
++    expect(await screen.findByTestId('merge.grants.all.action_failed')).toHaveAttribute('data-code', 'forbidden');
++    refused = false;
++    confirmDanger('merge.grants.revoke');
++    await waitFor(() => expect(rows('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
++    expect(rows('merge.grants.row')[1]).toHaveAttribute('data-revoked', 'false');
++    expect(screen.queryByTestId('merge.grants.all.action_failed')).toBeNull();
++    // the list is not read again
++    expect(t.client.of(route(t))).toHaveLength(1);
++  });
++
++  it('says that the hub merges nothing, a failed read and an empty list', async () => {
++    const t = await taskWorld();
++    t.client.on(route(t), () => {
++      throw new HubError('unavailable', 503);
++    });
++    open(t, page(t), false);
++    expect(await screen.findByTestId('merge.grants.all.off')).toHaveTextContent('merges no pull requests');
++    expect(t.client.of(route(t))).toHaveLength(0);
++    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
++    expect(await screen.findByTestId('merge.grants.all.failed')).toHaveAttribute('role', 'alert');
++    cleanup();
++    t.client.on(route(t), () => ({ grants: [] }));
++    open(t, page(t));
++    await waitFor(() => expect(screen.getByTestId('merge.grants.all.empty')).toHaveAttribute('data-status', 'ready'));
++  });
++});
++
++describe('the list page of the merge managers', () => {
++  const page = (t: TaskWorld, query = '') => `/o/${t.org}/w/${t.wg}/settings/merge-managers${query}`;
++  const route = (t: TaskWorld) => `GET /v1/orgs/${t.org}/merge-managers`;
++  const manager = (t: TaskWorld, index: number, changes: Record<string, unknown> = {}) => ({
++    id: idOf(index),
++    person_id: OTHER,
++    set_by: t.me.id,
++    set_at: TIME,
++    ended_by: null,
++    ended_at: null,
++    ...changes,
++  });
++
++  it('lets an admin end a right in its place, and reads on', async () => {
++    const t = await taskWorld();
++    t.client.on(route(t), (_body, target) =>
++      target.includes('before=')
++        ? { managers: [manager(t, 2, { ended_by: t.me.id, ended_at: TIME })], next_before: null }
++        : { managers: [manager(t, 0), manager(t, 1)], next_before: 'p2', total: 3 },
++    );
++    t.client.on(`POST /v1/orgs/${t.org}/merge-managers/${idOf(0)}/end`, () =>
++      manager(t, 0, { ended_by: t.me.id, ended_at: TIME }),
++    );
++    open(t, page(t));
++    await waitFor(() => expect(rows('merge.managers.row')).toHaveLength(2));
++    confirmDanger('merge.managers.end');
++    await waitFor(() => expect(rows('merge.managers.row')[0]).toHaveAttribute('data-ended', 'true'));
++    toEnd('merge.managers.all.rows');
++    readOn('merge.managers.all.rows');
++    await waitFor(() => expect(screen.getByTestId('merge.managers.all.count')).toHaveAttribute('data-count', '3'));
++    expect(rows('merge.managers.row').map((row) => row.dataset.ended)).toEqual(['true', 'false', 'true']);
++    expect(queries(t, route(t))).toEqual([{ limit: '50' }, { limit: '50', before: 'p2' }]);
++  });
++
++  it('shows a member the former ones the address asks for, without a control', async () => {
++    const t = await taskWorld({ member: true });
++    t.client.on(route(t), () => ({ managers: [manager(t, 0, { ended_by: OTHER, ended_at: TIME }), manager(t, 1)] }));
++    open(t, page(t, '?state=ended'));
++    expect(await screen.findByTestId('merge.managers.ended.line')).toHaveTextContent('Ended');
++    expect(queries(t, route(t))).toEqual([{ state: 'ended', limit: '50' }]);
++    expect(screen.queryByTestId('merge.managers.end.actions.more')).toBeNull();
++    // a person without a known name is named in words, never by the bare ID
++    expect(document.body.textContent).not.toContain(OTHER);
++  });
++});
++
++describe('the list page of the decision history', () => {
++  const page = (t: TaskWorld) => `/github/DFXswiss/agent/pull/42/merge-history/${t.org}/${t.wg}`;
++  const requests = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}/merge-requests`;
++  const audit = (t: TaskWorld) => `GET /v1/orgs/${t.org}/audit`;
++  const request = (t: TaskWorld, id = REQUEST_ID) => ({
++    id,
++    repo: 'dfxswiss/agent',
++    number: 42,
++    base: 'develop',
++    head_sha: 'a'.repeat(40),
++    actor_kind: 'user',
++    actor_id: t.me.id,
++    origin: 'api',
++    state: 'refused',
++    reason: null,
++    cancel_requested: false,
++    created_at: TIME,
++    updated_at: TIME,
++    merge_sha: null,
++  });
++  const auditRow = (state: string, second: number) => ({
++    seq: second,
++    at: `2026-12-18T17:00:${String(second).padStart(2, '0')}.000Z`,
++    actor_id: null,
++    actor_kind: 'hub',
++    action: 'pr.merge_request',
++    result: 'ok',
++    target_kind: 'merge_request',
++    target_id: REQUEST_ID,
++    detail: { event: state, origin: 'api', state, reason: null, attempts: 0 },
++  });
++
++  it('reads the transitions of the newest merge, newest first, and stays with it', async () => {
++    const t = await taskWorld();
++    let newest = REQUEST_ID;
++    t.client.on(requests(t), () => ({ requests: [request(t, newest)], total: 1 }));
++    t.client.on(audit(t), (_body, target) =>
++      target.includes('before=')
++        ? { rows: [auditRow('queued', 1)], next_before: null }
++        : { rows: [auditRow('refused', 3), auditRow('running', 2)], next_before: 'p2' },
++    );
++    open(t, page(t));
++    await waitFor(() => expect(rows('merge.history.row')).toHaveLength(2));
++    expect(screen.getByTestId('merge.history.all.title')).toHaveTextContent('agent#42');
++    expect(screen.getByTestId('merge.history.all.back')).toHaveAttribute('href', '/github/DFXswiss/agent/pull/42');
++    expect(screen.getByTestId('merge.history.all.request')).toHaveAttribute('data-state', 'refused');
++    // a new merge began meanwhile: the next page still belongs to the one shown
++    newest = NEWER_ID;
++    toEnd('merge.history.all.rows');
++    readOn('merge.history.all.rows');
++    await waitFor(() => expect(rows('merge.history.row')).toHaveLength(3));
++    expect(rows('merge.history.row').map((row) => row.dataset.state)).toEqual(['refused', 'running', 'queued']);
++    expect(t.client.of(requests(t))).toHaveLength(1);
++    expect(queries(t, audit(t)).map((query) => [query.target, query.limit, query.before])).toEqual([
++      [REQUEST_ID, '50', undefined],
++      [REQUEST_ID, '50', 'p2'],
++    ]);
++  });
++
++  it('says a history the reader may not see, a pull request without a merge, and a malformed address', async () => {
++    const t = await taskWorld();
++    t.client.on(requests(t), () => ({ requests: [request(t)] }));
++    t.client.on(audit(t), () => {
++      throw new HubError('forbidden', 403);
++    });
++    open(t, page(t));
++    expect(await screen.findByTestId('merge.history.all.refused')).toHaveTextContent('You may not read');
++    cleanup();
++    t.client.on(requests(t), () => ({ requests: [], total: 0 }));
++    open(t, page(t));
++    await waitFor(() => expect(screen.getByTestId('merge.history.all.empty')).toHaveAttribute('data-status', 'ready'));
++    expect(t.client.of(audit(t))).toHaveLength(1);
++    cleanup();
++    open(t, `/github/DFXswiss/agent/pull/42/merge-history/${t.org}/no-id`);
++    expect(await screen.findByTestId('merge.history.all.invalid')).toHaveTextContent('names no merge');
++    expect(t.client.of(requests(t))).toHaveLength(2);
++  });
++});
+diff --git a/web/tests/ui/merge-requests.test.tsx b/web/tests/ui/merge-requests.test.tsx
+index 10b378a2a..66c92e2ab 100644
+--- a/web/tests/ui/merge-requests.test.tsx
++++ b/web/tests/ui/merge-requests.test.tsx
+@@ -296,6 +296,8 @@ describe('merge by the hub', () => {
+     t.client.on(auditPath(t), () => ({ rows: [auditRow(REQUEST_ID, { origin: 'coordinator' })] }));
+     renderSection(t);
+     expect(await screen.findByTestId('merge.line')).toHaveAttribute('data-state', 'waits');
++    // the card reads the newest merge of this pull request alone
++    expect(t.client.of(`GET ${requestsPath(t)}`)[0]!.target).toMatch(/\?repo=dfxswiss%2Fagent&number=42&limit=1$/);
+     state = 'running';
+     await act(() => vi.advanceTimersByTimeAsync(30000));
+     await waitFor(() => expect(screen.getByTestId('merge.line')).toHaveTextContent('The hub is merging.'));
+@@ -551,19 +553,14 @@ describe('merge by the hub', () => {
+     expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'refused');
+   });
+ 
+-  it('says a failed read of the history, reads it again, and says when older transitions are left out', async () => {
++  it('says a failed read of the history, reads it again, and links to the older transitions', async () => {
+     const t = await taskWorld();
+     serveEmpty(t);
+     let up = false;
+     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
+-    t.client.on(auditPath(t), (_body, target) => {
++    t.client.on(auditPath(t), () => {
+       if (!up) throw new HubError('unavailable', 503);
+-      // the first page holds the row, every later page none, and there are always more pages than a history reads
+-      const first = !target.includes('before=');
+-      return {
+-        rows: first ? [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })] : [],
+-        next_before: 'more',
+-      };
++      return { rows: [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })], next_before: 'more' };
+     });
+     renderSection(t);
+     const failed = await screen.findByTestId('merge.history.failed');
+@@ -571,8 +568,16 @@ describe('merge by the hub', () => {
+     expect(failed).toHaveTextContent('The decision history could not be read.');
+     up = true;
+     fireEvent.click(screen.getByTestId('merge.history.retry'));
+-    expect(await screen.findByTestId('merge.history.cut')).toHaveTextContent('Older transitions');
++    // the audit names no number, so the link names none
++    const link = await screen.findByTestId('merge.history.overview.show-all');
++    expect(link).toHaveAttribute('href', `/github/DFXswiss/agent/pull/42/merge-history/${t.org}/${t.wg}`);
++    expect(link).not.toHaveAttribute('data-total');
+     expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1);
++    // the card asks for its ten alone, once
++    const reads = t.client.of(auditPath(t));
++    expect(reads).toHaveLength(2);
++    expect(reads[1]!.target).toContain('limit=10');
++    expect(reads[1]!.target).not.toContain('before=');
+   });
+ 
+   it('says when the hub cannot be read and reads again on request', async () => {
+@@ -636,16 +641,16 @@ describe('merge by the hub: states and lists', () => {
+     expect(screen.getByTestId('merge.history.reason')).toHaveAttribute('data-reason', 'attempts_exhausted');
+   });
+ 
+-  it('names a person by name or in words, never by the bare ID, and shows the newest ten transitions', async () => {
++  it('names a person by name or in words, never by the bare ID, and shows the newest transition first', async () => {
+     const t = await taskWorld();
+     const stranger = '0193002d-0000-7000-8000-0000000000c1';
+     serveEmpty(t);
+     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
+-    const rows = Array.from({ length: 12 }, (_, index) =>
++    const rows = Array.from({ length: 10 }, (_, index) =>
+       auditRow(
+         REQUEST_ID,
+-        {},
+-        { at: `2026-12-18T17:00:${String(index).padStart(2, '0')}.000Z`, actor_kind: 'user', actor_id: stranger },
++        index === 0 ? { event: 'refused', state: 'refused' } : {},
++        { at: `2026-12-18T17:00:${String(20 - index)}.000Z`, actor_kind: 'user', actor_id: stranger },
+       ),
+     );
+     t.client.on(auditPath(t), () => ({ rows }));
+@@ -653,7 +658,9 @@ describe('merge by the hub: states and lists', () => {
+     await waitFor(() =>
+       expect(within(screen.getByTestId('merge.history')).getAllByTestId('merge.history.row')).toHaveLength(10),
+     );
+-    expect(screen.getByTestId('merge.history.all')).toHaveTextContent('Show all 12 transitions');
++    expect(screen.getAllByTestId('merge.history.row')[0]).toHaveAttribute('data-state', 'refused');
++    // the hub has no more: no link
++    expect(screen.queryByTestId('merge.history.overview.show-all')).toBeNull();
+     const names = screen.getAllByTestId('merge.history.person');
+     expect(names[0]).toHaveTextContent('Name not known yet');
+     expect(screen.getByTestId('merge.section').textContent).not.toContain(stranger);
+@@ -1024,7 +1031,11 @@ describe('merge grants', () => {
+   it('lists the grants, grants a release with its end only as a release, and revokes', async () => {
+     const t = await taskWorld();
+     let grants = [grant(t)];
+-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: true, can_manage: true }));
++    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
++      grants: grants.filter((item) => item.revoked_at === null),
++      total: grants.filter((item) => item.revoked_at === null).length,
++      can_manage: true,
++    }));
+     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
+       const added = grant(t, {
+         id: '0193002d-0000-7000-8000-0000000000b2',
+@@ -1042,7 +1053,13 @@ describe('merge grants', () => {
+     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+     renderGrants(t);
+     expect(await screen.findAllByTestId('merge.grants.row')).toHaveLength(1);
+-    expect(screen.getByText('Older revoked grants are not shown.')).toBeVisible();
++    expect(t.client.of(`GET /v1/workgroups/${t.wg}/merge-grants`)[0]!.target).toMatch(/\?state=open&limit=10$/);
++    // the revoked grants are one link away; the open ones are all here
++    expect(screen.getByTestId('merge.grants.overview.remainder')).toHaveAttribute(
++      'href',
++      `/o/${t.org}/w/${t.wg}/settings/merge-grants?state=revoked`,
++    );
++    expect(screen.queryByTestId('merge.grants.overview.show-all')).toBeNull();
+     fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
+     fireEvent.change(screen.getByLabelText('Base'), { target: { value: 'main' } });
+     fireEvent.change(screen.getByLabelText('Until (optional)'), { target: { value: '2027-02-01T00:00' } });
+@@ -1052,7 +1069,7 @@ describe('merge grants', () => {
+     const body = t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)[0]!.body as Record<string, unknown>;
+     expect(body).toMatchObject({ person_id: t.me.id, repo: 'dfxswiss/agent', base: 'main', release: true });
+     expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
+-    // the end and the revocation are said in words
++    // the end is said in words
+     expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
+     expect(screen.getAllByTestId('merge.grants.state')[1]).toHaveAttribute('data-state', 'release');
+     // Revoke is in the row's menu, named with the person, the repository and the base, and asks first
+@@ -1061,8 +1078,10 @@ describe('merge grants', () => {
+     );
+     expect(screen.getAllByTestId('merge.grants.revoke.actions.more')[0]!).toHaveAttribute('data-look', 'row');
+     confirmDanger('merge.grants.revoke');
+-    await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
+-    expect(screen.getByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
++    // a revoked grant leaves the card for the list page
++    await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')).toHaveLength(1));
++    expect(screen.getByTestId('merge.grants.state')).toHaveAttribute('data-state', 'release');
++    expect(screen.getByTestId('merge.grants.count')).toHaveTextContent('1');
+   });
+ 
+   it('shows no control to whom the hub does not allow it, and the hub refusal to whom it does', async () => {
+@@ -1109,13 +1128,18 @@ describe('merge grants', () => {
+     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
+   });
+ 
+-  it('says a refused grant and revoke, shows the first ten grants and names unknown persons in words', async () => {
++  it('says a refused grant and revoke, links to every grant and names unknown persons in words', async () => {
+     const t = await taskWorld();
+     const stranger = '0193002d-0000-7000-8000-0000000000c2';
+-    const many = Array.from({ length: 12 }, (_, index) =>
++    const many = Array.from({ length: 10 }, (_, index) =>
+       grant(t, { id: `0193002d-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, person_id: stranger }),
+     );
+-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: many, cut: false, can_manage: true }));
++    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({
++      grants: many,
++      next_before: 'p2',
++      total: 12,
++      can_manage: true,
++    }));
+     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
+       throw new HubError('forbidden', 403);
+@@ -1127,7 +1151,10 @@ describe('merge grants', () => {
+     await waitFor(() =>
+       expect(within(screen.getByTestId('merge.grants.list')).getAllByTestId('merge.grants.row')).toHaveLength(10),
+     );
+-    expect(screen.getByTestId('merge.grants.all')).toHaveTextContent('Show all 12 grants');
++    const all = screen.getByTestId('merge.grants.overview.show-all');
++    expect(all).toHaveAttribute('data-total', '12');
++    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/merge-grants?state=open`);
++    expect(screen.getByTestId('merge.grants.count')).toHaveTextContent('12');
+     expect(screen.getAllByTestId('merge.grants.person.name')[0]).toHaveTextContent('Name not known yet');
+     expect(screen.getByTestId('merge.grants').textContent).not.toContain(stranger);
+     confirmDanger('merge.grants.revoke');
+@@ -1267,19 +1294,19 @@ describe('merge managers', () => {
+     ...changes,
+   });
+   const renderManagers = (t: TaskWorld, admin: boolean, candidates: readonly string[] = [t.me.id, OTHER]) =>
+-    inProviders(t, <MergeManagersSection org={t.org} admin={admin} candidates={candidates} />);
++    inProviders(t, <MergeManagersSection org={t.org} wg={t.wg} admin={admin} candidates={candidates} />);
+ 
+   it('shows every reader who manages merges and whether the reader does, without a control', async () => {
+     const t = await taskWorld();
+-    serveManagers(
+-      t,
+-      [manager(t), manager(t, { id: OTHER, person_id: OTHER, ended_by: t.me.id, ended_at: TIME })],
+-      true,
+-    );
++    serveManagers(t, [manager(t), manager(t, { id: OTHER, person_id: OTHER })], true);
+     renderManagers(t, false);
+-    const rows = await screen.findAllByTestId('merge.managers.row');
+-    expect(rows.map((row) => row.getAttribute('data-ended'))).toEqual(['false', 'true']);
+-    expect(screen.getByTestId('merge.managers.ended.line')).toHaveTextContent('Ended');
++    expect(await screen.findAllByTestId('merge.managers.row')).toHaveLength(2);
++    expect(t.client.of(`GET ${MANAGERS(t)}`)[0]!.target).toMatch(/\?state=live&limit=10$/);
++    // the former ones are one link away
++    expect(screen.getByTestId('merge.managers.overview.remainder')).toHaveAttribute(
++      'href',
++      `/o/${t.org}/w/${t.wg}/settings/merge-managers?state=ended`,
++    );
+     expect(screen.getByTestId('merge.managers.you')).toBeVisible();
+     expect(screen.getByTestId('merge.managers.read_only')).toHaveTextContent('Only an admin');
+     expect(screen.queryByTestId('merge.managers.form')).toBeNull();
+@@ -1301,7 +1328,10 @@ describe('merge managers', () => {
+   it('lets an admin appoint a person who is none yet, and end a right only after the confirmation', async () => {
+     const t = await taskWorld();
+     let managers = [manager(t)];
+-    t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => ({ managers, cut: false, can_manage: false }));
++    t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => ({
++      managers: managers.filter((item) => item.ended_at === null),
++      can_manage: false,
++    }));
+     t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, (body) => {
+       const added = manager(t, { id: OTHER, person_id: (body as { person_id: string }).person_id });
+       managers = [...managers, added];
+@@ -1334,23 +1364,26 @@ describe('merge managers', () => {
+     fireEvent.click(screen.getAllByTestId('merge.managers.end.actions.more')[0]!);
+     fireEvent.click(screen.getByTestId('merge.managers.end'));
+     fireEvent.click(screen.getByTestId('merge.managers.end.confirm.confirm'));
+-    await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')[0]).toHaveAttribute('data-ended', 'true'));
++    // an ended right leaves the card for the list page
++    await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')).toHaveLength(1));
++    expect(screen.getByTestId('merge.managers.row')).toHaveAttribute('data-manager', OTHER);
+     expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers/${MANAGER}/end`)[0]!.body).toEqual({});
+   });
+ 
+-  it('says a refused appointment, a failed read, an empty list and when older ones are left out', async () => {
++  it('says a refused appointment, a failed read and an empty list', async () => {
+     const t = await taskWorld();
+     let up = true;
+     t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => {
+       if (!up) throw new HubError('unavailable', 503);
+-      return { managers: [], cut: true };
++      return { managers: [], total: 0 };
+     });
+     t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, () => {
+       throw new HubError('forbidden', 403);
+     });
+     const { unmount } = renderManagers(t, true);
+     expect(await screen.findByTestId('merge.managers.none')).toBeVisible();
+-    expect(screen.getByText('Older ended merge managers are not shown.')).toBeVisible();
++    expect(screen.queryByTestId('merge.managers.count')).toBeNull();
++    expect(screen.queryByTestId('merge.managers.overview.show-all')).toBeNull();
+     // a hub without `can_manage` says nothing of the reader
+     expect(screen.queryByTestId('merge.managers.you')).toBeNull();
+     fireEvent.click(screen.getByTestId('merge.managers.save'));
+@@ -1402,23 +1435,26 @@ describe('merge managers', () => {
+     expect(screen.getByTestId('merge.managers.end.question')).not.toHaveTextContent(first);
+   });
+ 
+-  it('shows the first ten managers and the rest on request, and refuses an answer out of form', async () => {
++  it('links to every manager, and refuses an answer out of form', async () => {
+     const t = await taskWorld();
+-    const many = Array.from({ length: 11 }, (_, index) =>
++    const many = Array.from({ length: 10 }, (_, index) =>
+       manager(t, { id: `0193002d-0000-7000-8000-0000000002${String(index).padStart(2, '0')}` }),
+     );
+-    serveManagers(t, many);
++    t.client.on(`GET ${MANAGERS(t)}`, () => ({ managers: many, next_before: 'p2', total: 11 }));
+     const { unmount } = renderManagers(t, false);
+     await waitFor(() =>
+       expect(within(screen.getByTestId('merge.managers.list')).getAllByTestId('merge.managers.row')).toHaveLength(10),
+     );
+-    expect(screen.getByTestId('merge.managers.all')).toHaveTextContent('Show all 11 merge managers');
++    const all = screen.getByTestId('merge.managers.overview.show-all');
++    expect(all).toHaveAttribute('data-total', '11');
++    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/merge-managers?state=live`);
+     unmount();
+     for (const bad of [
+       { managers: [manager(t, { ended_by: t.me.id })], cut: false },
+       { managers: [manager(t, { set_at: 'now' })], cut: false },
+       { managers: [], cut: false, can_manage: 'yes' },
+-      { managers: [] },
++      { managers: [], total: 'x' },
++      {},
+     ]) {
+       t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => bad);
+       const view = renderManagers(t, false);
+diff --git a/web/tests/ui/one-place.test.tsx b/web/tests/ui/one-place.test.tsx
+index daf932795..97d499ce6 100644
+--- a/web/tests/ui/one-place.test.tsx
++++ b/web/tests/ui/one-place.test.tsx
+@@ -54,6 +54,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
+   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
+   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
+     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
++  '/github/:owner/:repo/pull/:number/merge-history/:org/:wg':
++    'every transition of its newest merge in one workgroup, below its card "Merge by the hub": "Show all"',
+   '/github/:owner':
+     'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
+   '/github/:owner/tests': 'the test runs behind the figures of that page',
+@@ -1046,6 +1048,22 @@ const SUB_PAGES: Readonly<
+     landing: '/github/:owner/:repo/pull/:number',
+     module: 'src/ui/cistart/CiStartsAll.tsx',
+   },
++  // every transition of its newest merge by the hub in one workgroup (ADR-1660): the card "Merge by the hub" on the
++  // overview shows the newest ten
++  '/github/:owner/:repo/pull/:number/merge-history/:org/:wg': {
++    landing: '/github/:owner/:repo/pull/:number',
++    module: 'src/ui/merges/MergeHistoryAll.tsx',
++  },
++  // the merge grants of a workgroup and the merge managers of its organization (ADR-1660): the merge section of the
++  // workgroup's settings shows the newest ten that hold now
++  '/o/:org/w/:wg/settings/merge-grants': {
++    landing: '/o/:org/w/:wg/settings',
++    module: 'src/ui/merges/MergeGrantsAll.tsx',
++  },
++  '/o/:org/w/:wg/settings/merge-managers': {
++    landing: '/o/:org/w/:wg/settings',
++    module: 'src/ui/merges/MergeManagersAll.tsx',
++  },
+   // the rows behind the figures of a GitHub owner's page (ADR-2895)
+   '/github/:owner/tests': {
+     landing: '/github/:owner',
+diff --git a/web/tests/ui/release-approval.test.tsx b/web/tests/ui/release-approval.test.tsx
+index 060f6661c..cf10820f9 100644
+--- a/web/tests/ui/release-approval.test.tsx
++++ b/web/tests/ui/release-approval.test.tsx
+@@ -1178,6 +1178,9 @@ describe('where the action shows', () => {
+     }));
+     inApp(made.t, made.auth.credentials, null);
+     await absent();
++    // only the reader's own open grants are asked for
++    const [read] = made.t.client.of(`GET /v1/workgroups/${made.t.wg}/merge-grants`).slice(-1);
++    expect(read!.target).toContain(`?state=open&person=${made.t.me.id}`);
+   });
+ 
+   it('shows one action per workgroup and drops a pull request read after the action was left', async () => {

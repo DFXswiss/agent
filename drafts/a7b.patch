@@ -431,9 +431,18 @@ index 5fad34e45..771528992 100644
      "/settings/connections",
      "/settings/connections/vault",
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index b73ecaec6..78ded292e 100644
+index b73ecaec6..aa8c1777b 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
+@@ -315,7 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+-    assert len(SPA_ROUTES) == 140
++    assert len(SPA_ROUTES) == 143
+     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
+     assert {
+         "/o/{org}/topics/{topic}/board",
 @@ -377,6 +377,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
      # start page by person, every task of every readable workgroup and of one workgroup

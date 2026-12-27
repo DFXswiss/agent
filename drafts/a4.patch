@@ -83,9 +83,18 @@ index 5fad34e45..577378367 100644
      "/o/{org}/repos/{former}",
      # the former addresses of the open pull request overview (ADR-1516), which the web client leads to `/pulls`
 diff --git a/tests/platform/hub/core/test_static_headers.py b/tests/platform/hub/core/test_static_headers.py
-index b73ecaec6..be157d36f 100644
+index b73ecaec6..2452d58a1 100644
 --- a/tests/platform/hub/core/test_static_headers.py
 +++ b/tests/platform/hub/core/test_static_headers.py
+@@ -315,7 +315,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
+     # organizations' KAS logins (ADR-418): a direct load of either was answered 404; and the backlog of a topic, a view
+     # of the topic shell, with the full lists of one sprint and of the backlog proper (WM-21), routes of work management
+     # too; and the overview page of a GitHub owner with the three lists behind its figures (ADR-2895)
+-    assert len(SPA_ROUTES) == 140
++    assert len(SPA_ROUTES) == 141
+     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
+     assert {
+         "/o/{org}/topics/{topic}/board",
 @@ -355,6 +355,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
      assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
      assert {"/o/{org}/open-pulls", "/o/{org}/open-pulls/all", "/o/{org}/settings/pull-overview"} <= set(SPA_ROUTES)
