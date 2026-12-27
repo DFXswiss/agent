@@ -11,7 +11,7 @@ workspace sees the whole use of the workspace's subscriptions by the sessions of
 every person; §7 added on 2026-12-11 (the owner's decision): the page lists the people across subscriptions, the
 subscription is a detail;
 section 6 added on 2026-12-25: sums per hour for the windows of a shared subscription;
-amended by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol) (2026-12-26): §7 - the sentence that explains the unit stands behind the i symbol
+amended by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol) (2026-12-26): §4 and §7 - the sentences that explain the usage through DFX access and the unit stand behind the i symbol
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
