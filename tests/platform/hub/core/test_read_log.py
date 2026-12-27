@@ -370,7 +370,7 @@ def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
         if (spec := route_spec(route)) is not None and spec.read_cursor
     }
     assert declared == {
-        "/v1/device/pull": ("cursor",),
+        "/v1/device/pull": ("cursor", "kinds", "limit", "ref", "heads"),
         "/v1/device/github-events": ("after",),
         "/v1/scopes/{scope_id}/events": ("after",),
     }
