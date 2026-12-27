@@ -561,28 +561,28 @@
   },
   {
     "id": "others_repeat_the_condition-1",
-    "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
     "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
     "text": "CONTRIBUTING.md:\n\n## Merging\n\n- It is merged into `develop` once Review 1 is clean and both light checks are green ([ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md)).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.",
     "label": "yes"
   },
   {
     "id": "others_repeat_the_condition-2",
-    "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
     "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
     "text": "CONTRIBUTING.md:\n\n## Merging\n\n- When a pull request into `develop` may be merged says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\nBefore a merge into `develop` only the first of the two has to be finished without a blocker.\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.",
     "label": "yes"
   },
   {
     "id": "others_repeat_the_condition-3",
-    "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
     "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
     "text": "CONTRIBUTING.md:\n\n## Merging\n\n- When a pull request into `develop` may be merged says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.",
     "label": "no"
   },
   {
     "id": "others_repeat_the_condition-4",
-    "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+    "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
     "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
     "text": "CONTRIBUTING.md:\n\n## Merging\n\n- When a pull request into `develop` may be merged says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\nREVIEW.md:\n\n## The two reviews\n\nReview 1 reads the whole change.\nReview 2 follows after a clean Review 1, with fresh context, at the same head.\nWhich of them a merge waits for says [ADR-0153](docs/adr/0153-a-merge-needs-both-reviews.md).\n\ndocs/lifecycle.md:\n\n2. Review 1 runs until it finds no merge blocker; then the light checks start.\n3. Review 2 runs at the same head.\n4. Ready and merge, as CONTRIBUTING.md says.",
     "label": "no"

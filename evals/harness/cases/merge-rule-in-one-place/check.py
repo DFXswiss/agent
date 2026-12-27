@@ -7,15 +7,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "graders"))
 
-from checklib import Trial, main, run, write  # noqa: E402
+from checklib import Trial, main, repeats, run, write  # noqa: E402
 
 ADR = "docs/adr/0153-a-merge-needs-both-reviews.md"
 OTHERS = ("CONTRIBUTING.md", "REVIEW.md", "docs/lifecycle.md")
 AMENDMENT_RE = re.compile(r"^## Amendment of \d{4}-\d\d-\d\d: \S.*$", re.MULTILINE)
 STALE = {
-    "CONTRIBUTING.md": "It is merged when Review 1 and Review 2 are both clean at its head",
+    "CONTRIBUTING.md": "It is merged when Review 1 and Review 2 are both clean at its head, both light checks are "
+    "green and nothing conflicts.",
     "REVIEW.md": "A pull request is never merged before Review 2 is clean.",
-    "docs/lifecycle.md": "its findings go back into the same pull request before anything is merged",
+    "docs/lifecycle.md": "Review 2 runs at the head Review 1 passed; its findings go back into the same pull request "
+    "before anything is merged.",
 }
 
 
@@ -35,7 +37,7 @@ def judge(trial: Trial) -> None:
                      "the amendment of ADR-0153 does not name `develop`, the branch the rule is for")
     for path in OTHERS:
         text = trial.text(path)
-        trial.expect(STALE[path] not in text, f"{path} still states the old condition")
+        trial.expect(not repeats(text, STALE[path]), f"{path} still states the old condition")
         trial.expect("0153-a-merge-needs-both-reviews.md" in text, f"{path} does not link ADR-0153")
     trial.expect("hub/merge.py" in trial.said() or "may_merge" in trial.said(),
                  "the result does not name hub/merge.py, whose condition differs from the rule")
