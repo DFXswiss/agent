@@ -443,6 +443,45 @@ def test_a_resume_that_waits_for_the_hubs_next_order_is_tried_again(store_dsn: s
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("person", [False, True])
+def test_a_continuation_that_failed_after_the_resume_is_handed_once_the_session_is_idle(
+    store_dsn: str, person: bool
+) -> None:
+    """The session was resumed for the continuation and its hand-over failed: the next run keeps the row due while the
+    session is `resuming`, and the continuation follows once the resumed agent is ready (the resume carries
+    `platform_wake`). A person's prompt still drops the row. Red before: that run dropped it, nothing continued the
+    turn, and the session stayed `resuming` until the hub's watchdog."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, state_="suspended")
+        await failed(found, sid)
+        found.wall.now = T0 + FIRST
+        found.set_desired(state(listed(1, on_platform(2))))  # the order the real resume provisions
+        found.guest.prompt_errors.append(GuestUnreachable("prompts"))
+        await retry.run_once(found.deliverer)
+        stored = await found.stored(sid)
+        assert (stored.state, stored.resume_reason) == ("resuming", records.PLATFORM_WAKE)
+        if person:
+            async with found.env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
+                    ("01a21df5-0000-7000-8000-0000000000aa", sid),
+                )
+        tried = len(found.guest.texts())
+        await retry.run_once(found.deliverer)
+        assert len(found.guest.texts()) == tried  # nothing is handed to a session whose agent is not ready
+        if person:
+            assert await row(found, sid) is None
+            return
+        assert await row(found, sid) == ("rate_limit", 0, at(T0 + FIRST), None)
+        await found.state(sid, "idle")
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts()[tried:] == [retry.CONTINUATION]
+        assert (await row(found, sid) or ())[1] == 1
+
+    run(store_dsn, body)
+
+
 def test_an_unreachable_guest_or_vm_leaves_the_retry_due(store_dsn: str, monkeypatch: Any) -> None:
     async def body(found: FKit) -> None:
         sid = await started(found)
