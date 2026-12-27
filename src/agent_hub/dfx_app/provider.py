@@ -76,8 +76,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   the same App on other GitHub accounts, through which every operation above reaches the repositories of those accounts
   (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
-  after the provider's own verification, and before each answer of `installed_repositories` until every one had a
-  definite result since the start or a refusal (`further_pending`): with the App JWT GitHub must name it as an
+  after the provider's own verification, and before each answer of `installed_repositories` while one is open
+  (`further_pending`): it had no definite result since the start, a refusal or its naming, or two checks at once
+  contradicted each other (`_take_further`). With the App JWT GitHub must name it as an
   installation of this App on exactly the named account (by its ID, of type Organization), not suspended, and the
   repositories its account's owners selected are read. A definite refusal, and a name the
   organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
@@ -1104,7 +1105,8 @@ class DfxAppProvider:
     def further_pending(self) -> bool:
         """Whether a further installation the organization named may be missing from `installed_repositories`: it has no
         definite answer yet (`TRANSIENT`), or two checks at once contradicted each other, from memory."""
-        return self._further_binding is not None and (self._further_open is None or bool(self._further_open))
+        still = self._further_open  # read once: another thread may replace it meanwhile
+        return self._further_binding is not None and (still is None or bool(still))
 
     def _current_further(self, installation_id: int) -> Further:
         """The verified further installation, while its verification is at most `VERIFY_SECONDS` old; an older one is
@@ -1205,6 +1207,11 @@ class DfxAppProvider:
         outcome: dict[int, Further | str] = {}
         for installation_id, account_id in wanted.items():
             with self._lock:
+                if self._further_named.get(installation_id) != account_id:
+                    # taken off the list while an installation before it was asked for: GitHub is not asked under a
+                    # name that no longer holds, so its answer never counts once the name is back
+                    outcome[installation_id] = "further_ended"
+                    continue
                 ask = self._further_asks[installation_id] = self._further_asks.get(installation_id, 0) + 1
             result: Further | str
             try:
