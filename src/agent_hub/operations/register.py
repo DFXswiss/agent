@@ -648,10 +648,10 @@ def _answer(
     order, null without a decision - also for a child on another device, whose access is decided right after this answer
     and which starts from its own device's state, `children.create_child`) and `child_model` (the model that order was
     decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
-    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
-    only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
-    read for the refusal of `request` before)."""
+    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
+    with `with_cpus`: for a device whose runner announced `vm.cpus`; the error code in the form the device reads
+    (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
+    `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
     if state in ("denied", "rejected"):
         op_type = None if request is None else request.type
