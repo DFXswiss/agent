@@ -762,6 +762,10 @@ describe('the second agent program’s login on a device', () => {
     expect(open).toHaveAttribute('target', '_blank');
     expect(open).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByTestId('openai-login.code')).toHaveTextContent('ABCD-1234');
+    // who stores the login is behind the (i) beside the step
+    fireEvent.click(screen.getByTestId('openai-login.info'));
+    expect(screen.getByTestId('openai-login.info.text')).toHaveTextContent('It never reaches this page.');
+    fireEvent.click(screen.getByTestId('openai-login.info.close'));
     // a read that fails says so and keeps the address
     await d.setState(0, 'unreadable');
     expect(await screen.findByTestId('openai-login.read-failed')).toHaveAttribute('data-code', 'unavailable');
