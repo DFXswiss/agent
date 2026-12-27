@@ -332,17 +332,23 @@ def test_a_ticket_that_became_due_after_the_unlocked_read_is_judged(
     assert _post(scene, request(session)).json() == {"state": "grant"}
 
 
-def test_a_poll_whose_ticket_another_transaction_holds_answers_what_the_ticket_says(scene: Moves) -> None:
-    """A judgement or a report of the ticket holds its row: a poll that judges nothing answers at once from its unlocked
-    read - the live grant with its order, the move, the wait - and changes nothing."""
+def test_a_poll_whose_ticket_another_transaction_holds_answers_only_a_wait_or_a_move(scene: Moves) -> None:
+    """A judgement or a report of the ticket holds its row: a poll that judges nothing answers at once and changes
+    nothing. A live grant it cannot renew is no answer: the ticket waits, the worker renews the grant once the row is
+    free, and the next poll answers it with its order."""
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
     assert _post(scene, request(session)).json() == {"state": "grant"}
     columns = "expires_at, retry_at, target, yield_pool FROM hub.work_start"
-    waiting = "target = NULL, granted_at = NULL, reason = 'busy'"
-    for change, state in (("yield_pool = false", "grant"), ("yield_pool = true", "grant_yield"), (waiting, "waiting")):
-        scene.desk.execute(f"UPDATE hub.work_start SET {change}")
-        assert _answer_of_a_held_ticket(scene, session, columns) == {"state": state}
+    for yields, state in ((False, "grant"), (True, "grant_yield")):
+        scene.desk.execute("UPDATE hub.work_start SET yield_pool = %s", yields)
+        assert _answer_of_a_held_ticket(scene, session, columns) == LEFT
+        later.wait()
+        renewed = scene.desk.rows("SELECT expires_at, target IS NOT NULL, yield_pool FROM hub.work_start")
+        assert renewed == [(scene.now() + starts.LEASE, True, yields)]
+        assert _post(scene, request(session)).json() == {"state": state}
+    scene.desk.execute("UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = 'busy'")
+    assert _answer_of_a_held_ticket(scene, session, columns) == {"state": "waiting"}
     _held(scene, session)
     assert _answer_of_a_held_ticket(scene, session, columns) == {"state": "moving"}
 
@@ -357,7 +363,7 @@ def _answer_of_a_held_ticket(scene: Moves, session: str, columns: str) -> dict[s
         writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
         scene.desk.hub.clock.advance(0.5)  # a write would move `expires_at`; the retry time never passes
         answer = worker.submit(_post, scene, request(session)).result(timeout=3)
-    assert scene.desk.rows(f"SELECT {columns}") == before
+        assert scene.desk.rows(f"SELECT {columns}") == before  # read while the row is held: the worker writes after it
     return dict(answer.json())
 
 

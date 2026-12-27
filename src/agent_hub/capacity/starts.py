@@ -26,13 +26,19 @@ start then; without a `close` the runner's next poll opens the ticket.
 A `close` takes neither the lock nor a row of the task or the session: it only ends the caller's own ticket,
 whose row it tries like every other (`_close`). While a judgement or a report of the ticket holds that row the close
 answers that the ticket still waits, and the worker ends the ticket, with the placement made meanwhile, as soon as the
-row is free.
+row is free. The limit of this: a `close` that overtakes the first poll of its own ticket finds no ticket and ends none,
+and that poll may open the ticket after it. No request asks for that ticket any more, so its lease ends it, with its
+grant or its unstarted placement (`LEASE`, `runplace.ATTEMPT_LEASE`).
 
 Without the placement lock (`_unjudged`, ADR-1191): only a judgement may give a grant, so only a judgement takes the
 placement lock. A `poll` that renews a live grant, waits out its retry time or waits for the release of its task never
 counts a device and never sets a target (it only voids one): it reads the task and the session without a lock and takes
-its own ticket's row (`SKIP LOCKED`); while another transaction holds that one it answers what the unlocked read of the
-ticket says and writes nothing. The release mark it reads is only ever set under the placement lock, so a mark set right
+its own ticket's row (`SKIP LOCKED`). While another transaction holds that one it writes nothing, and its unlocked read
+answers only what is still true and harmless when it reaches the runner: a wait, a move, a closed ticket, a placement
+whose lease holds. Never a grant, because it could not renew it: the lease might end during the runner's physical check
+and another start take the same room. Nor a placement that is over and only waits to be settled. Those requests answer
+that the ticket waits (`Ended`), and the worker or the next poll renews the grant or settles the placement under the
+row. The release mark it reads is only ever set under the placement lock, so a mark set right
 after that read is one set after this poll. A grant is only written under the placement lock, so the grants of a device
 (below, "Several grants per device") and the order of its tickets hold. A new ticket and a ticket the
 unlocked read finds due (no live grant, no release asked, its retry time passed) go to the judged path at once,
@@ -591,7 +597,7 @@ def _admit_run(
     the size."""
     caller = str(device)
     assert req.operation_id is not None
-    other = runplace.of_operation(db, req.operation_id, seq)
+    other = _carried(db, req.operation_id, seq, now)
     if other is not None:
         return ("placed", None), other
     if turn:
@@ -666,6 +672,26 @@ def _admit_run(
     # only a held device can ever take it: the run waits `refused` for the hold, not bounded by the backstop
     held_only = not fits_somewhere and ever <= set(held)
     return ("waiting", REFUSED if held_only else BUSY if fits_somewhere else DISK), None
+
+
+def _carried(db: room.Connection, operation: UUID, seq: int, now: datetime) -> dict[str, Any] | None:
+    """`runplace.of_operation` for the run ticket `seq`, never with an attempt that is over before its start
+    (`runplace.overdue`): the source ends its run for good on that answer, although nothing carries it. Such an attempt
+    is settled first under the row of its own ticket (`Held` while another transaction holds that one), which leaves the
+    operation free. One statement more for an attempt that has not started, five more to settle it."""
+    other = runplace.of_operation(db, operation, seq)
+    if other is None or other["placement_state"] not in ("placed", "accepted"):
+        return other
+    found = runplace.of_id(db, UUID(other["placement_id"]))
+    if found.state in runplace.LIVE and runplace.overdue(found, now) is None:
+        return other
+    held = db.execute("SELECT 1 FROM hub.work_start WHERE seq=%s FOR UPDATE SKIP LOCKED", (found.work_start,))
+    if held.fetchone() is None:
+        raise Held
+    current = runplace.live(db, found.work_start)
+    if current is not None:
+        runplace.settle(db, current, now)
+    return runplace.of_operation(db, operation, seq)
 
 
 def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
@@ -914,10 +940,11 @@ class Held(Exception):
 
 
 class Ended(Held):
-    """`Held` of a request without the placement lock whose session or task is over (`over`), or whose session is the
-    caller's no more, while its ticket's row is held: the unlocked read of the ticket is no answer then, since it may
-    name a grant or a placement. The request answers that its ticket waits and the worker ends it (`dispatch`). The
-    same for a closed ticket whose started placement is to be settled under that row (`_unjudged`)."""
+    """`Held` of a request without the placement lock whose unlocked read of the ticket is no answer while its row is
+    held: the session or its task is over (`over`) or the session is the caller's no more, so a grant or a placement it
+    names is void; a live grant, which only the row's holder may renew; or a placement to be settled under that row,
+    because its lease or its transfer window ran out or its ticket is closed (`_unjudged`). The request answers that its
+    ticket waits, and the worker ends, renews or settles it (`dispatch`)."""
 
 
 EXISTS_SQL = "SELECT 1 FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
@@ -1215,7 +1242,7 @@ PEEK_SQL = (
     f" {marks.OPEN_SQL}, w.seq, w.memory_mib, (w.target IS NOT NULL AND w.target <> w.caller)"
     f" OR EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq AND p.state {_LIVE_PLACEMENT}),"
     " w.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
-    " AND p.started_at IS NOT NULL), w.yield_pool, w.cpus"
+    " AND p.started_at IS NOT NULL), w.cpus"
     " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
     " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
 )
@@ -1295,8 +1322,9 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
     """The answer to a poll that grants nothing and judges nothing, without the placement lock (module docstring,
     "Without the placement lock"), or None when the ticket is to be judged: a new ticket, a refusal, or a ticket
     without a live grant whose retry time has passed. Only the ticket's row is taken, `SKIP LOCKED`; while another
-    transaction holds it the unlocked read answers, once the request names the ticket's size (`same`); `Ended` when the
-    session is over then, or the ticket closed with a placement to settle. The branches are those of `dispatch` after
+    transaction holds it the unlocked read answers a wait or a move, once the request names the ticket's size (`same`);
+    `Ended` for a live grant, which this poll cannot renew then, when the session is over, or for a closed ticket with a
+    placement to settle. The branches are those of `dispatch` after
     the lock, so the answer is the one the judged path would give - except for a closed ticket, which answers `closed`
     before the size and session checks (it is final either way). A ticket of kind `run` has its own form
     (`_unjudged_run`, ADR-1776): its size, grant and attempt follow its target."""
@@ -1306,7 +1334,7 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
     peek = db.execute(PEEK_SQL, (now, now, *key)).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    closed, live, due, held, seq, memory, placed, started, yielding, cpus = peek
+    closed, live, due, held, seq, memory, placed, started, cpus = peek
     if closed is not None:
         # a closed ticket never opens again; one whose VM started on a placement answers it, its live placement settled
         # under the ticket's row first (`work.closed_poll`: a running VM on a silent target ends `lost`)
@@ -1334,11 +1362,11 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
         return None
     except Ended:
         raise
-    except Held:
+    except Held as met:
         same(req, cpus=cpus, memory=memory, need=_need(req, vm_class))
-        # the ticket is judged or refused right now: its state before that is a true answer, and its next poll renews it
         if live and not held:
-            return {"state": GRANT_YIELD if yielding else "grant"}
+            raise Ended from met  # never a grant without its renewal: it could end during the runner's physical check
+        # the ticket is judged or refused right now: that it waited or moved before is harmless, its next poll reads on
         return {"state": "moving" if held else "waiting"}
 
 
@@ -1412,7 +1440,8 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     (`_dispatch_run` under the lock); one that became due after the unlocked read is handed over the same way, after the
     savepoint is rolled back, so the request takes the placement lock while it holds no row. While another transaction
     holds the ticket's row (a report, a judgement) its attempt is answered as an unlocked read finds it, only to a
-    request of the ticket's own operation and cores (`same`); `Ended` when the session is over then."""
+    request of the ticket's own operation and cores (`same`); `Ended` when the session is over then, or the attempt is
+    over and waits to be settled (`runplace.overdue`)."""
     if req.action != "poll":
         return None
     key = (req.session_id, req.ticket, device, req.kind)
@@ -1433,9 +1462,11 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
         return None
     except Ended:
         raise
-    except Held:
+    except Held as met:
         same(req, cpus=cpus, operation=operation)
         attempt = runplace.live(db, seq, locked=False)
+        if attempt is not None and runplace.overdue(attempt, now) is not None:
+            raise Ended from met
         found = runplace.ended_outcome(db, seq, now) if attempt is None else runplace.answer(attempt)
         return found or ({"state": "closed"} if closed else {"state": "unplaced", "reason": reason or PENDING})
 
@@ -1502,7 +1533,7 @@ def dispatch(
     except Ended:
         if not leave:
             raise
-        unjudged = later.waits(req)  # the worker ends or settles the ticket, as `close_or_leave` leaves it
+        unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
         return unjudged
     try:

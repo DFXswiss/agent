@@ -349,16 +349,29 @@ def answer(attempt: Attempt) -> dict[str, Any]:
     }
 
 
+def of_id(connection: Connection, attempt_id: UUID) -> Attempt:
+    """The attempt `attempt_id`, which the caller found already, read without a lock (one statement by primary key)."""
+    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s", (attempt_id,)).fetchone()
+    assert row is not None  # an attempt's row stays
+    return _attempt(row)
+
+
+def overdue(attempt: Attempt, now: datetime) -> str | None:
+    """Why the live attempt is over at `now` and only waits to be settled (`settle`): its workspace did not arrive in
+    `TRANSFER_WINDOW`, or its lease ran out. None while it stands. No statement."""
+    if attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW:
+        return REASON_TRANSFER
+    return REASON_LOST if lapsed(attempt.expires_at, now) else None
+
+
 def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt | None:
     """The ticket's live attempt as it stands at `now`: one whose lease ran out before its start ends `lost` and its
     grant goes back (None: place it again); one that ran out while running ends `lost` and the ticket closes (the
     command may have run: never again). Returns the attempt while it lives."""
-    stuck = (
-        attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW
-    )
-    if not lapsed(attempt.expires_at, now) and not stuck:
+    reason = overdue(attempt, now)
+    if reason is None:
         return attempt
-    _end(connection, attempt.id, "lost", REASON_TRANSFER if stuck else REASON_LOST, now=now)
+    _end(connection, attempt.id, "lost", reason, now=now)
     if attempt.state == "running":
         connection.execute(
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",

@@ -694,6 +694,7 @@ def test_a_start_closed_before_any_poll_could_open_its_ticket_is_never_started(s
     with ThreadPoolExecutor(max_workers=1) as asks, session_held(scene, found):
         assert asks.submit(found.post).result(timeout=3).json() == left(kind)
         assert tickets(scene) == []
+        later.wait()  # the worker's look holds the opening lock for a moment, which the `close` would meet
         assert asks.submit(found.post, "close").result(timeout=3).json() == {"state": "closed"}
     assert judged_late(scene, found) is None
     assert (tickets(scene), placements(scene)) == ([], [])
@@ -791,6 +792,21 @@ def test_a_final_answer_is_delivered_although_the_next_poll_meets_the_held_lock_
         assert found.row("room_elsewhere") == elsewhere
         assert found.post().json() == {"state": "closed"}
     later.wait()
+
+
+def test_a_final_judgement_whose_ticket_is_held_after_its_rollback_is_tried_again(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rollback gives the ticket's row back, and another transaction may take it before the reason is written
+    (`later.ENDS_SQL`): a held row like every other, not a failed judgement."""
+    found = never_fits(scene, "work")
+    context, device = scene.desk.hub.app.state.hub, uuid.UUID(scene.short.id)
+    entry = later.Entry(context, device, found.request(), time.monotonic() + 60)
+    with monkeypatch.context() as patched, row_held(scene, found):
+        patched.setattr(starts, "dispatch", lambda *_, **__: starts.impossible(None, GIB, 1))
+        assert later._judged(entry) == "row"
+    assert later._judged(entry) is None
+    assert found.post().json()["state"] == starts.IMPOSSIBLE
 
 
 def test_a_final_answer_older_than_a_judgement_stands_is_made_anew(scene: Moves) -> None:
@@ -1081,7 +1097,92 @@ def test_a_held_ticket_answers_no_request_of_another_size(scene: Moves, kind: st
     assert granted["state"] == GRANTED[kind]
     with row_held(scene, found):
         assert found.post(cpus=2).status_code == OTHER_SIZE[kind]
-        assert found.post().json() == granted
+        assert found.post().json() == (LEFT if kind == "work" else granted)  # a grant only with its renewal
+    later.wait()
+    assert found.post().json() == granted
+
+
+def test_a_grant_close_to_its_end_whose_ticket_is_held_is_not_answered(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The poll cannot renew it. Its lease ends while the row is held, and the device's one grant goes to another start:
+    a runner that got the first grant would start beside it in the same room."""
+    first = start(scene, "work")
+    assert first.post().json() == {"state": "grant"}
+    _, other = scene.task(state="working")
+    second = Start(scene, "work", other, 2)
+    scene.desk.offline(scene.room)
+    scene.desk.hub.clock.advance(int(starts.LEASE.total_seconds()) - 1)
+    with row_held(scene, first), monkeypatch.context() as patched:
+        patched.setattr(later, "queue", lambda *_: None)  # the worker's tries would hold the placement lock at times
+        assert first.post().json() == LEFT
+        scene.desk.hub.clock.advance(2)
+        assert second.post().json() == {"state": "grant"}
+    assert waits(first.post().json()) == ("waiting", "busy")
+    assert (first.row("target"), second.row("target IS NOT NULL")) == ((None,), (True,))
+
+
+PLACEMENT = {"run": "run_placement", "placed": "work_placement"}
+
+
+@pytest.mark.parametrize("runs", [False, True])
+@pytest.mark.parametrize("kind", ["run", "placed"])
+def test_an_expired_placement_whose_ticket_is_held_is_not_answered(scene: Moves, kind: str, runs: bool) -> None:
+    """Its target fell silent, before the start or after it: the poll neither names it nor settles it without the row,
+    and the worker does once the row is free."""
+    found = start(scene, kind)
+    placed = found.post().json()
+    assert placed["state"] == "placed"
+    if runs:
+        scene.desk.execute(f"UPDATE hub.{PLACEMENT[kind]} SET state = 'running', started_at = created_at")
+        scene.desk.execute("UPDATE hub.work_start SET target = NULL, closed_at = %s", scene.now())
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    states = f"SELECT state, reason FROM hub.{PLACEMENT[kind]} WHERE id = %s"
+    with row_held(scene, found):
+        assert found.post().json() == left(kind)
+        assert scene.desk.rows(states, placed["placement_id"]) == [("running" if runs else "placed", None)]
+    later.wait()
+    assert scene.desk.rows(states, placed["placement_id"]) == [("lost", "device_lost")]
+    again = found.post().json()
+    if runs:
+        assert again == {**placed, "placement_state": "lost", "reason": "device_lost"}
+    else:
+        assert (again["state"], again["placement_id"] != placed["placement_id"]) == ("placed", True)
+
+
+def test_an_attempt_past_its_transfer_window_whose_ticket_is_held_is_not_answered(scene: Moves) -> None:
+    """Its target still reports, but the workspace never arrived."""
+    found = start(scene, "run")
+    attempt = found.post().json()["placement_id"]
+    since = scene.now() - runplace.TRANSFER_WINDOW
+    scene.desk.execute("UPDATE hub.run_placement SET state = 'accepted', accepted_at = %s", since)
+    scene.desk.execute("UPDATE hub.work_start SET target = NULL")
+    with row_held(scene, found):
+        assert found.post().json() == left("run")
+    later.wait()
+    ended = scene.desk.rows("SELECT state, reason FROM hub.run_placement WHERE id = %s", attempt)
+    assert ended == [("lost", "transfer_timeout")]
+
+
+def test_an_expired_attempt_of_another_ticket_does_not_carry_the_operation(scene: Moves) -> None:
+    """The source ends its run for good on an answer `duplicate`: an attempt that is over before its start is settled
+    first, under the row of its own ticket, and the run is placed anew."""
+    first, second = rivals(scene)
+    old = first.post().json()["placement_id"]
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    with row_held(scene, first):
+        assert second.post().json() == left("run")
+        assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("placed",)]
+    later.wait()
+    answer = second.post().json()
+    assert (answer["state"], answer["duplicate"], answer["placement_id"] != old) == ("placed", False, True)
+    assert scene.desk.rows("SELECT state, reason FROM hub.run_placement WHERE id = %s", old) == [
+        ("lost", "device_lost")
+    ]
 
 
 def test_a_held_run_ticket_answers_no_other_operation(scene: Moves) -> None:
@@ -1108,7 +1209,9 @@ def test_a_held_ticket_of_a_ci_check_answers_no_request_of_another_size(scene: M
     assert ask(1).json() == {"state": "grant"}
     with row_held(scene, found):
         assert ask(2).status_code == 400
-        assert ask(1).json() == {"state": "grant"}
+        assert ask(1).json() == LEFT
+    later.wait()
+    assert ask(1).json() == {"state": "grant"}
     scene.desk.execute("UPDATE hub.work_start SET memory_mib = memory_mib + 1")
     with row_held(scene, found):
         assert ask(1).status_code == 400

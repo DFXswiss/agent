@@ -511,7 +511,9 @@ def _judged(  # noqa: PLR0911 - every end of a try answers apart
             found = judge(db, entry.device, entry.req, now, context=context, effects=effects)
     except occupancy.PlacementHeld:
         return "lock"
-    except starts.Held:
+    except (starts.Held, psycopg.errors.LockNotAvailable):
+        # the second: a row a later statement needs, as that of a ticket whose final judgement was just taken back
+        # (`ENDS_SQL`) and which another transaction took meanwhile
         return "row"
     except HubError:
         return None  # its next poll gets the same refusal and tells the runner

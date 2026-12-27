@@ -569,7 +569,8 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     retry time passed go to the judged path; one that became due after the unlocked read is handed over the same way,
     after the savepoint is rolled back, so the request takes the placement lock while it holds no row. While another
     transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
-    it, only to a request of the ticket's cores (`starts.same`); `starts.Ended` when the session is over then."""
+    it, only to a request of the ticket's cores (`starts.same`); `starts.Ended` when the session is over then, or the
+    placement's lease ran out and it waits to be settled."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -593,9 +594,11 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         return None
     except starts.Ended:
         raise
-    except starts.Held:
+    except starts.Held as met:
         starts.same(req, cpus=cpus)
         found = live(db, seq, locked=False)
+        if found is not None and lapsed(found.expires_at, now):
+            raise starts.Ended from met
         if found is not None:
             return answer(found)
         return closed_answer(db, seq) or {"state": "closed" if closed else "waiting"}
