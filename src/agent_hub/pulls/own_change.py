@@ -26,7 +26,7 @@ standard library, so the script runs without an installed hub.
   clean one.
 - **A CSV file** (`is_list`, any path in every repository): judged row by row over the four contents (`rows_kept`), so a
   conflict only in it keeps the review. A row the pull request did not change is the base's, and one only the pull
-  request changed is its own. Of one both changed a list of results (a header with one of `TIME_COLUMNS`) holds what the
+  request changed is its own. Of one both changed a list of results (its header is one of `LISTS`) holds what the
   script of the list makes of the conflict (`--resolve` of `scripts/last_test_results.py` and
   `scripts/response_times.py`): the newer run, and `ignored_until` follows the row (`_until`). Where the list
   alone does not say it, in every other CSV file as well, the row of either side stands there. A row of neither side is
@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -57,9 +58,13 @@ TIME_COLUMNS = ("last_run", "measured_at")
 """The column of a list that names the time of a row's run or measurement."""
 RUNS = ("test", "last_run", "duration_seconds", "cpu_cores", "result")
 TIMES = ("endpoint", "duration_ms", "measured_at")
-"""The headers of the two lists of results the scripts write, each without `ignored_until`."""
+LISTS = (RUNS, TIMES, ("endpoint", "requests", "over_100_ms", "measured_at"))
+"""The headers of the lists of results the scripts write, each without `ignored_until`, which the last one never has.
+Every other file is compared row by row alone."""
 UNTIL = "ignored_until"
 """The last column of the lists that have one; a row may leave it out."""
+MOMENT = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)", re.ASCII)
+"""A time both scripts read; Python reads more forms than they do."""
 FAST = 100.0
 """A measurement in ms up to this one is a good result (`BOUND_MS` of `scripts/response_times.py`)."""
 NEVER = datetime.min.replace(tzinfo=UTC)
@@ -406,9 +411,10 @@ def _time(row: Row, column: int) -> datetime | None:
     text = row[column] if column < len(row) else ""
     if text in ("", "0"):
         return NEVER
+    if not MOMENT.fullmatch(text):
+        return None
     try:
-        found = datetime.fromisoformat(text)
-        return None if found.tzinfo is None else found.astimezone(UTC)
+        return datetime.fromisoformat(text).astimezone(UTC)
     except (ValueError, OverflowError):
         return None
 
@@ -461,9 +467,12 @@ def _of_one_time(own: Row, new: Row, header: Row) -> Row | None:
         return None  # of two counts of requests the script asks the list of measurements beside it
     at = header.index("duration_ms")
     try:
-        return new if float(new[at]) > float(own[at]) else own
+        mine, theirs = float(own[at]), float(new[at])
     except ValueError:
         return None
+    if not (math.isfinite(mine) and math.isfinite(theirs)):
+        return None
+    return new if theirs > mine else own
 
 
 def _ahead(row: Row, header: Row) -> bool:
@@ -550,12 +559,12 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     if any(first != now[:1] for first in firsts):
         return False
     sides, rows = [table[1:] for table in (old, own, new)], now[1:]
-    width = 1 if header is not None else _name(sides)
+    width = 1 if header is not None else _name((old, own, new))  # the first row counts: it may be one like the others
     if header is None and _replaced(sides, width):
         return False
     if width is None:
         return _counted(sides[0], sides[1], sides[2], rows)
-    if _name((rows,), width) is None:
+    if _name((rows if header is not None else now,), width) is None:
         return False
     if header is None:
         tables: list[dict[Row, Row] | None] = [{row[:width]: row for row in table} for table in (*sides, rows)]
@@ -583,6 +592,8 @@ def _each(tables: list[dict[Row, Row]], header: Row | None) -> bool:
     added, added_now = own_rows.keys() - old_rows.keys(), new_rows.keys() - old_rows.keys()
     for name in old_rows.keys() | own_rows.keys() | new_rows.keys() | found.keys():
         before, mine, theirs = old_rows.get(name), own_rows.get(name), new_rows.get(name)
+        if header is None and before is None and None not in (mine, theirs) and mine != theirs:
+            return False  # one name both sides added with another content: these may be two rows
         rows = _merged_row(before, mine, theirs, header) if header is not None else _one_side(before, mine, theirs)
         # a row one side changed and the other took out while it put others in: one of those may be this row renamed
         renamed = not rows and ((mine is None and added) or (theirs is None and added_now))
@@ -593,10 +604,10 @@ def _each(tables: list[dict[Row, Row]], header: Row | None) -> bool:
 
 def _results(*tables: list[Row]) -> Row | None:
     """The header of a list of results with `ignored_until` last, None for another file: the three sides start with it,
-    with or without that column, it has one of `TIME_COLUMNS`, and their rows have its width and a name each."""
+    with or without that column, it is one of `LISTS`, and their rows have its width and a name each."""
     first = min((table[0] if table else () for table in tables), key=len)
     header = first if first[-1:] == (UNTIL,) else (*first, UNTIL)
-    if not any(name in header for name in TIME_COLUMNS):
+    if header[:-1] not in LISTS:
         return None
     forms = (header, header[:-1]) if _dated(header) else (header[:-1],)
     if any(table[0] not in forms or _full(table[1:], header) is None for table in tables):

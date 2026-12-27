@@ -119,6 +119,7 @@ What stays uncovered: a CSV file both sides added under the same path, one that 
 The same holds for some correct resolutions the hub cannot prove:
 - a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there;
 - a CSV file in which both sides took the same row out and put different ones in;
+- a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;
 - a CSV file whose first row one side changed, added or moved: nobody can tell a header from a row; only a list of runs or measurements may get or lose its column `ignored_until`;
 - a file both sides changed with only blank or repeated lines between the two changes.
 
@@ -127,6 +128,7 @@ So a file that holds both rows of a conflict gets a new review.
 That includes a row one side changed beside the rows the other side put in when it took that row out: one of them may be the same row renamed.
 A blank first line or a carriage return neither side has gets a new review as well.
 A list of runs or measurements keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
+A script judges only a file whose whole header is one its lists have, and a time counts only in the form the script reads.
 In every other CSV file a value more or less makes another row.
 Two measurements of the same millisecond are of one time, as the script writes and compares them.
 The order of the other rows is not compared.

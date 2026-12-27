@@ -489,6 +489,24 @@ def test_a_list_the_scripts_do_not_write_has_neither_its_shorter_rows_nor_its_ti
         assert not own_change.rows_kept(old, own, new, head), head
 
 
+def test_only_the_lists_the_scripts_write_are_judged_by_the_clock() -> None:
+    """In every other file a row only one side changed is its own, also one with a time ahead."""
+    old = "id,last_run,result\nid,2025-01-01T00:00:00Z,pass\nb,2025-01-01T00:00:00Z,pass\n"
+    own, new = old.replace("id,2025", "id,2099"), old.replace("b,2025", "b,2024")
+    assert own_change.rows_kept(old, own, new, own.replace("b,2025", "b,2024"))
+    for head in (own, new):
+        assert not own_change.rows_kept(old, own, new, head), head
+
+
+@pytest.mark.parametrize(
+    "time", ["2026-12-05Z10:00:00.000Z", "2026-12-05 10:00:00.000Z", "20261205T100000Z", "2026-W49-6"]
+)
+def test_a_time_the_script_does_not_write_is_a_row_of_neither_side(time: str) -> None:
+    old, own, new = measured("1", "2026-12-01"), measured("2", "2026-12-01"), measured("1", "2026-12-05")
+    assert own_change.rows_kept(old, own, new, new)
+    assert not own_change.rows_kept(old, own, new, new.replace("2026-12-05T10:00:00.000Z", time))
+
+
 def test_a_run_one_side_renamed_and_the_other_renewed_is_never_there_twice() -> None:
     old, own = rows(run("a", 1), run("b", 1)), rows(run("c", 1), run("b", 1))
     new = rows(run("a", 12, "fail"), run("b", 1))
@@ -509,8 +527,9 @@ def test_measurements_of_a_wrong_clock_or_without_a_number() -> None:
     ignored, unread = measured("5", "2026-12-04", "2027-01-02T00:00:00Z"), measured("x", "2026-12-05")
     assert own_change.rows_kept(old, ignored, unread, measured("x", "2026-12-05", "2027-01-02T00:00:00Z"))
     assert not own_change.rows_kept(old, ignored, unread, unread)
-    same = measured("7", "2026-12-04"), measured("x", "2026-12-04")  # of one time nobody can tell the slower one
-    assert all(own_change.rows_kept(old, *same, head) for head in same)
+    for unread in ("x", "nan"):  # of one time nobody can tell the slower one
+        same = measured("7", "2026-12-04"), measured(unread, "2026-12-04")
+        assert all(own_change.rows_kept(old, *same, head) for head in same)
 
 
 def test_a_run_named_like_the_header_is_a_row_like_every_other() -> None:
@@ -622,6 +641,24 @@ def test_any_other_csv_file_holds_a_row_of_either_side_and_none_by_hand(
     old: str, own: str, new: str, head: str, kept: bool
 ) -> None:
     assert own_change.rows_kept(old, own, new, head) is kept
+
+
+def test_a_first_row_like_the_others_counts_for_the_name_of_a_row() -> None:
+    """In a file without a header only its first row may show that one column does not name a row."""
+    old = "eu,2025,10\nus,2025,20\n"
+    own, new = old + "ch,2025,30\n", old + "eu,2026,11\nch,2026,31\n"
+    assert own_change.rows_kept(old, own, new, own + "eu,2026,11\nch,2026,31\n")
+    for head in (own + "eu,2026,11\n", new, own):
+        assert not own_change.rows_kept(old, own, new, head), head
+
+
+def test_two_rows_of_one_name_both_sides_added_get_a_new_review() -> None:
+    """Nobody can tell whether it is one row or two, so none of them may be lost."""
+    old = "variant,run,ms\nx,1,5\n"
+    own, new = old + "y,1,5\n", old + "y,2,6\n"
+    for head in (own, new, own + "y,2,6\n"):
+        assert not own_change.rows_kept(old, own, new, head), head
+    assert own_change.rows_kept(old, own, own, own)
 
 
 MADE = {
