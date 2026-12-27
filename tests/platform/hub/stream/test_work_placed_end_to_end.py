@@ -289,7 +289,9 @@ def test_a_session_works_in_a_vm_of_another_device_as_in_its_own(
     _in_the_time(recorded)
 
 
-def test_a_stopped_vm_goes_on_with_its_disk_and_a_running_one_ends_when_its_runner_restarts(placed: Scene) -> None:
+def test_a_stopped_vm_goes_on_with_its_disk_and_a_running_one_ends_when_its_runner_restarts(
+    placed: Scene, recorded: list[tuple[str, str, str, float]]
+) -> None:
     """A paused session's VM stops on `B` and keeps its disk, also over a restart of `B`'s runner: the next command
     runs in the same instance. A running VM whose runner restarts ends: the session hears it, no command runs a second
     time, and the next one gets a new VM."""
@@ -323,9 +325,12 @@ def test_a_stopped_vm_goes_on_with_its_disk_and_a_running_one_ends_when_its_runn
     assert (placed.b.look()["started"], placed.b.look()["clones"]) == (["make"], 1)
     assert a.do("release", session=session)["released"]
     placed.nothing_left()
+    _in_the_time(recorded)
 
 
-def test_the_vm_of_a_lost_device_ends_and_is_deleted_there_when_it_comes_back(placed: Scene) -> None:
+def test_the_vm_of_a_lost_device_ends_and_is_deleted_there_when_it_comes_back(
+    placed: Scene, recorded: list[tuple[str, str, str, float]]
+) -> None:
     """`B` falls silent with a job in the VM: once its lease ran out the hub ends the placement, and `A` its VM. When
     `B` comes back its orders list the placement no more, so it deletes the instance Lima still runs."""
     placed.start()
@@ -344,6 +349,7 @@ def test_the_vm_of_a_lost_device_ends_and_is_deleted_there_when_it_comes_back(pl
         a.output(session, serving["job_id"])
     placed.b_returns(before)
     placed.nothing_left()
+    _in_the_time(recorded)
 
 
 @contextmanager
@@ -359,7 +365,9 @@ def _switched_off(placed: Scene) -> Iterator[None]:
             state.hub = original
 
 
-def test_switching_off_ends_the_running_and_the_stopped_vms_on_both_devices(placed: Scene) -> None:
+def test_switching_off_ends_the_running_and_the_stopped_vms_on_both_devices(
+    placed: Scene, recorded: list[tuple[str, str, str, float]]
+) -> None:
     """One session's VM runs with a job, another's is stopped with its disk: the hub ends both, `B` deletes both
     instances and `A` both records."""
     placed.start(sessions=2)
@@ -377,3 +385,4 @@ def test_switching_off_ends_the_running_and_the_stopped_vms_on_both_devices(plac
         placed.nothing_left()
     for session in placed.sessions:
         assert placed.placements(session) == [(placed.b_actor.id, "cancelled", "switched_off")]
+    _in_the_time(recorded)

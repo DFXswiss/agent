@@ -3,9 +3,10 @@
 As in `runplace_side.py`, each device is a separate process with its own runner home, store of task keys, runner
 database, device keys and fakes of Lima, the job helper, the browser helper and the guest
 (`tests/platform/runner/workvm/kit.py`), and it reaches the hub only through the production `HubClient` and the
-production device socket. On these run the production sides of a placed work VM: `WorkVms` with `PlacedSource` for the
-sessions of this device, and `PlacedTarget` with its `Calls`, which follows the device's desired state as the runner's
-reconcile step does and joins a stream at the hub's hint `work.call`.
+production device socket, which announces `ws.FEATURES`. On these run the production sides of a placed work VM as the
+daemon's own factories build them: `WorkVms` with the `PlacedSource` of `service.workvms_for` for the sessions of this
+device, and the `PlacedTarget` of `placed_target_for`, which follows the device's desired state by the runner's
+reconcile step and joins a stream at the hub's hint `work.call`.
 
 `run_device(spec, pipe)` is the process's entry point. The parent sends one order at a time (`Orders`) and gets its
 answer; `kill` of the process is the loss of the runner. A runner that starts again gets the same home and database, and
@@ -25,30 +26,33 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 from agent_runner import taskkeys
+from agent_runner.central import operations
+from agent_runner.contexts import env as contexts_env
 from agent_runner.contexts import offload
 from agent_runner.crypto.keys import ed25519_private, x25519_private
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.stream import channel_for
+from agent_runner.sessions import service as sessions_service
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
+from agent_runner.sync import runtime, ws
 from agent_runner.sync.http import HubClient
 from agent_runner.vaultuse import ssh
 from agent_runner.vm import capacity as vm_capacity
-from agent_runner.workvm import hints, jobs, placed_target
+from agent_runner.workvm import hints, jobs, reconcile, service
 from agent_runner.workvm.browser import Browsers
 from agent_runner.workvm.browser_live import spawn_process
-from agent_runner.workvm.calls import Calls
 from agent_runner.workvm.manager import CallFailed, WorkVms
-from agent_runner.workvm.placed_source import Party, PlacedSource
-from agent_runner.workvm.placed_target import PlacedTarget
+from agent_runner.workvm.placed_source import PlacedSource
+from agent_runner.workvm.placed_target import placed_target_for
 from agent_runner.workvm.records import WorkVm
-from agent_runner.workvm.service import HubLink
 from tests.platform.hub.stream.runplace_side import Loopback, _device_socket
 from tests.platform.runner.workvm.kit import START, pack_tar
 from tests.platform.runner.workvm.kit import World as Machine
 from tests.platform.runner.workvm.kit import session as local_session
+from tests.platform.runner.workvm.test_service import config
 from tests.platform.runner.workvm.test_ssh_jobs import make_key
 
 STORAGE_KEY = bytes(range(32))
@@ -93,18 +97,6 @@ class _Shell:
     async def __call__(self, argv: Sequence[str], **options: Any) -> jobs.ShellResult:
         found: jobs.ShellResult = await self.shell(argv, **options)
         return found
-
-
-class _Link(HubLink):
-    """The production reading of the hub's answer to a work start, over this device's own hub client."""
-
-    def __init__(self, post: Callable[[str, Mapping[str, Any]], Any]) -> None:
-        super().__init__(None)
-        self._post = post
-
-    async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        answer: Mapping[str, Any] = await self._post(target, body)
-        return answer
 
 
 def _machine(spec: dict[str, Any], home: Path) -> Machine:
@@ -154,35 +146,18 @@ async def _main(spec: dict[str, Any], home: Path, pipe: Any) -> None:
             wall=lambda: wall[0],
         )
 
-        async def post(path: str, body: Mapping[str, Any]) -> Any:
-            return await hub.request("POST", path, dict(body))
-
-        socket, stopping, connection = _device_socket(spec, db, hub)
+        # the socket announces what every runner of this release does, whatever the scene's row of the device says
+        socket, stopping, connection = _device_socket({**spec, "features": ws.FEATURES}, db, hub)
         socket.handlers.update({"work.call": hints.HANDLERS["work.call"]})
-        channel = channel_for(socket.context)
-        peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
-        orders = Orders(machine, wall, socket.context, home / "relay.answer")
-        vms = _workvms(spec, orders, db, post, Party(spec["device"], channel, lambda d, _org: peers.get(d), signing))
+        context = _daemon(spec, home, machine, socket, hub, lambda: wall[0])
+        channel = channel_for(context)
+        orders = Orders(machine, wall, context, home / "relay.answer")
+        vms = _workvms(context, orders, db)
         await vms.reconcile()
-        target = PlacedTarget(
-            device=spec["device"],
-            workvms=vms,
-            calls=Calls(
-                channel,
-                kem=x25519_private(bytes.fromhex(spec["kem"])),
-                peer_keys=lambda device, _org: peers.get(device),
-                log=machine.logs.append,
-            ),
-            post=post,
-            log=machine.logs.append,
-            report_seconds=1.0,
-            pause=PAUSE,
-        )
-        setattr(socket.context, placed_target.ATTRIBUTE, target)  # where the hint's handler finds it
         deadline = time.monotonic() + 30
         while channel._send is None and time.monotonic() < deadline:  # the socket is open, the channel attached
             await asyncio.sleep(0.02)
-        follow = asyncio.ensure_future(_follow(hub, target, machine))
+        follow = asyncio.ensure_future(_follow(hub, context, machine))
         pipe.send(("ready", None))
         await orders.serve(pipe)
         follow.cancel()
@@ -197,26 +172,62 @@ async def _main(spec: dict[str, Any], home: Path, pipe: Any) -> None:
     pipe.send(("answer", None))
 
 
-def _workvms(spec: dict[str, Any], orders: Orders, db: Any, post: Any, party: Party) -> WorkVms:
-    """The device's work VMs wired as `agent_runner.workvm.service.workvms_for` wires the placed ones."""
-    machine = orders.machine
-    deps = machine.deps(db)
-    here, ask = deps.shell_for, _Link(post).start_request
-    placed = PlacedSource(
-        db=db,
-        storage_key=lambda: STORAGE_KEY,
-        post=post,
-        party=lambda: party,
-        log=machine.logs.append,
-        announced=lambda: "work.placed" in spec["features"],
-        ask=ask,
+class _Log:
+    """The daemon's log, kept with the machine's lines."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+
+    def write(self, text: str) -> None:
+        self.lines.append(text.rstrip("\n"))
+
+    def flush(self) -> None:
+        return None
+
+
+def _daemon(  # noqa: PLR0917 - what a daemon has of its own
+    spec: dict[str, Any], home: Path, machine: Machine, socket: Any, hub: HubClient, wall: Callable[[], float]
+) -> Any:
+    """The daemon's context as the production factories read it: this device's identity and keys, its hub client and
+    device socket, its store and configuration. The peers' keys stand for those of its verified logs."""
+    keys = SimpleNamespace(
+        kem_key=lambda: x25519_private(bytes.fromhex(spec["kem"])),
+        signing_key=lambda: ed25519_private(bytes.fromhex(spec["sig"])),
     )
+    peers = {device: Keys(kem=bytes.fromhex(k), sig=bytes.fromhex(s)) for device, (k, s) in spec["peers"].items()}
+    context = socket.context
+    env = SimpleNamespace(db=context.pool, wall=wall, storage_key=STORAGE_KEY, device_kind="user", desired=None)
+    context.identity = SimpleNamespace(keys=keys, device=SimpleNamespace(device_id=spec["device"]))
+    context.config = config(home, workvm_slots_self=True, test_mode=True, memory_reserve_mib=0)
+    context.host = SimpleNamespace(sleep=_short, env={})
+    context.log = _Log(machine.logs)
+    sync = runtime.SyncRuntime(client=hub, pusher=socket.pusher, ws=socket, storage_key=STORAGE_KEY, wall=wall)
+    setattr(context, runtime.ATTRIBUTE, sync)
+    # this process is this one device, so what a daemon builds from its home is set for the whole process
+    sessions_service.service_for = cast(Any, lambda _context: SimpleNamespace(env=env))
+    contexts_env.contexts_for = cast(Any, lambda _context: SimpleNamespace(hub=hub))
+    operations.device_keys = cast(Any, lambda _context: peers.get)
+    return context
+
+
+def _workvms(context: Any, orders: Orders, db: Any) -> WorkVms:
+    """The device's work VMs as `service.workvms_for` wires the placed ones: the start at the hub, the placed side, the
+    question whether the connection announced `work.placed`, and the shell and the processes of a VM on another device.
+    The rest - Lima, the VMs of this device, its clock and its measured figures - is the fake machine's."""
+    machine = orders.machine
+    built = service.workvms_for(context)
+    assert built is not None
+    wired, deps = built.deps, machine.deps(db)
+    here, placed = deps.shell_for, wired.placed
+    assert placed is not None
 
     def shell_for(vm: WorkVm) -> Any:
-        return _Shell(here(vm), orders.relayed) if vm.remote_placement is None else placed.shell(vm)
+        return _Shell(here(vm), orders.relayed) if vm.remote_placement is None else wired.shell_for(vm)
 
     async def spawn(vm: WorkVm, argv: Sequence[str]) -> Any:
-        return await spawn_process(shell_for(vm), argv)
+        if vm.remote_placement is None:
+            return await spawn_process(shell_for(vm), argv)
+        return await wired.spawn(vm, argv)
 
     async def audit(row: Mapping[str, Any]) -> None:
         orders.audited.append(dict(row))
@@ -226,20 +237,22 @@ def _workvms(spec: dict[str, Any], orders: Orders, db: Any, post: Any, party: Pa
         key.valid_seconds = 300
 
     deps.shell_for, deps.spawn, deps.audit, deps.sleep = shell_for, spawn, audit, _short
-    deps.start_request, deps.placed = ask, placed
-    deps.asks_elsewhere = lambda: "work.placed" in spec["features"]
-    vms = WorkVms(deps)
+    deps.start_request, deps.placed, deps.asks_elsewhere = wired.start_request, placed, wired.asks_elsewhere
+    vms = service.install(context, WorkVms(deps))  # where `placed_target_for` finds them
     vms.ssh_agents.link.allowed = allowed
     orders.vms, orders.placed, orders.browsers = vms, placed, Browsers(workvms=vms)
     return vms
 
 
-async def _follow(hub: HubClient, target: PlacedTarget, machine: Machine) -> None:
-    """The reconcile step `work_placements` of the runner, at the test's pace."""
+async def _follow(hub: HubClient, context: Any, machine: Machine) -> None:
+    """The reconcile step `work_placements` of the runner over the placed side `placed_target_for` built, both at the
+    test's pace."""
     while True:
         try:
             state = await hub.request("GET", "/v1/device/state")
-            target.follow(list(cast(Any, state).get(placed_target.SECTION) or []))
+            if (target := placed_target_for(context)) is not None:
+                target.report_seconds, target.pause = 1.0, PAUSE
+            await reconcile.placements_step(cast(Any, SimpleNamespace(context=context, desired=state)))
         except Exception as error:  # the next list follows, as after a failed pass of the runner
             machine.logs.append(f"follow_failed error={type(error).__name__}")
         await asyncio.sleep(PAUSE)
