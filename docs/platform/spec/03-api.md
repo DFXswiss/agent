@@ -5282,7 +5282,7 @@ The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the op
 
 A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
-A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop whose lists the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
@@ -5292,7 +5292,7 @@ The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
 - Method and path: `POST /v1/orgs/{org}/measuring-runs`
   - Auth, right: browser, `org:admin`
   - Answer: `{repo}` (`owner/name` in any case, the alias, or null for every measured repository) → `{runs:[{repo, alias, id, joined, reason}]}`; `joined` true: a run of the repository was under way and no second one began;
-    `id` null with the reason `not_read`: the hub does not know the head of develop or its lists yet, or `no_task`: the organization has no setting yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
+    `id` null with the reason `not_read`: the hub does not know the newest head of develop or its lists yet, or `no_task`: the organization has no setting yet; a repository that is not measured `404 not_found`; audit `measuring_run.start` per run that began
 - Method and path: `POST /v1/orgs/{org}/measuring-runs/{id}/stop`
   - Auth, right: browser, `org:admin`
   - Answer: `{}` → `{id, stopped:true}` (the results it has stay, E-66); an unknown or ended run `404 not_found`; audit `measuring_run.stop`
@@ -6042,7 +6042,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device
   - Request → Response: `{placement, outcome, reason?, rows?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
     `rows` are `{list, entry, line, verdict}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
-    `taken` false: the report does not fit the job any more; either way the device is done with it.
+    `taken` false: the report does not fit the job any more, or it says `done` or `lost` of a job the device never started; either way the device is done with it.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).

@@ -211,9 +211,6 @@
    "MAX_LOSSES": "retry",
    "MAX_ROWS": "size"
   },
-  "src/agent_hub/measuring/place.py": {
-   "MAX_WAITING": "page"
-  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
