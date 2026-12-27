@@ -695,7 +695,7 @@ def test_the_last_look_before_the_first_start_takes_the_start_back(
     still, order = su.still, bench.ask()
 
     def slow(*args: Any) -> bool:
-        counts = still(*args)
+        counts: bool = still(*args)
         if change == "approval":
             bench.now = ISSUED + timedelta(hours=24)
         else:

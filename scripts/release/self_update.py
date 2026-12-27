@@ -924,9 +924,9 @@ def attempts(
     release = parse_release(order.text)
 
     def go() -> None:
+        in_time(place, release)
         if not left(place):
             raise Refused("update_timeout")
-        in_time(place, release)
 
     env = {name: place.env[name] for name in ("PATH", "SUDO_USER") if name in place.env}
     argv = [sys.executable, "-I", str(place.script), "all", "--commit", order.commit, "--exact"]

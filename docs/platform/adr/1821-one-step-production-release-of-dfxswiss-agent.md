@@ -500,10 +500,13 @@ There is no feature switch.
   More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
   The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before, and runs it before the new runner starts, because it may change the number of slots.
+  It never ends a work VM for that either: it asks before the switch, and again once the old runner stopped, whether one runs in a slot the new release or the way back would take away, and changes nothing then (`workvm_slots_busy`).
+  The installation counts in the time the drain holds, and a new runner that would have less than two minutes for its health check is never started (`switch_out_of_time`), so no held operation runs twice.
 - **A device proves that it starts work VMs.**
   A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.
-  So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a real work VM starts and answers, and the boundary holds beside it (`agent-runner workvm prove`).
+  So every update, by the device itself or by the release command, ends with a proof of the running runner on a device with work VMs: its network boundary holds, a new work VM is cloned, starts and answers, the boundary holds beside it, and the VM is gone afterwards (`agent-runner workvm prove`).
   Without it the update fails with `workvm_proof_<cause>` and the rollout stops at that device, before the canary task and before any other device.
+  The proof stays owed on the device until its runner gave it, so no later run passes the device by.
   The new release stays on the device: a restart or a repair of the boundary is the remedy, and the previous release would meet the same boundary.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.

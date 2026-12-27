@@ -1921,9 +1921,10 @@ class WorkVms:
             raise OperationFailed("limit_exceeded", message=text)
         return await self._ready_image(wait=wait)
 
-    async def obtain_login(self, request_id: str) -> WorkVm:
+    async def obtain_login(self, request_id: str, *, cpus: int = LOGIN_CPUS) -> WorkVm:
         """A new running login VM for the login request (module docstring): only the device's availability is checked
-        (`workvm_unavailable`), then the warm pool or the capacity queue."""
+        (`workvm_unavailable`), then the warm pool or the capacity queue. The proof of an update asks for the cores of a
+        work VM, which the warm pool never has (`_from_pool`), so its VM is always cloned and started anew."""
         image = await self._ready_image()
         holder = LocalSession(
             id=request_id,
@@ -1942,7 +1943,7 @@ class WorkVms:
             ready_at=None,
             ended_at=None,
         )
-        return await self._obtain(holder, image, scope=LOGIN_SCOPE, cpus=LOGIN_CPUS)
+        return await self._obtain(holder, image, scope=LOGIN_SCOPE, cpus=cpus)
 
     async def obtain(
         self,

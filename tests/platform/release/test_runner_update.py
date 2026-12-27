@@ -30,7 +30,9 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | the caller's working directory | every command runs in `/` |
 | the update service of a Mac | installed once a release command names the approval keys, kept current without them |
 | the release changes the number of work VM slots | installed before the new runner starts, or it starts again |
-| the runner cannot prove its boundary or start a work VM | exit 4, `workvm_proof_<cause>` |
+| a work VM runs in a slot an installation would take away | nothing changed, exit 1, `workvm_slots_busy` |
+| no time is left for the health check of the new runner | it never starts, the way back, `switch_out_of_time` |
+| the runner cannot prove its boundary or start a work VM | exit 4, `workvm_proof_<cause>`, owed until proven |
 | usage | exit 64 |
 """
 
@@ -299,6 +301,19 @@ class FakeDevice:
         self.install_slots(6)
         self.counted = 6
         """The slots the running daemon counted at its start."""
+        self.vms: set[int] = set()
+        """The slots (by index) a work VM runs in."""
+        self.ended: set[int] = set()
+        """The work VMs an installation ended with their slot."""
+        self.slots_text: str | None = None
+        """What `workvm install --plan` prints instead of its document."""
+        self.install_takes = 0.0
+        self.beside: list[bool] = []
+        """Whether a runner ran at each `workvm install` of the release command."""
+        self.starts: list[str] = []
+        """The release of every start of the daemon."""
+        self.unknown_to: set[str] = set()
+        """The releases from before the proof: their commits have no `PROOF_MODULE`."""
         self.unproven: str | None = None
         """Why the running daemon cannot prove its work VMs, beside a boundary it does not know."""
         self.proof_text: str | None = None
@@ -323,7 +338,7 @@ class FakeDevice:
 
     @property
     def slots(self) -> int:
-        return self.wrapper.read_text(encoding="utf-8").count("user=")
+        return self.wrapper.read_text(encoding="utf-8").count("user=") if os.path.exists(self.wrapper) else 0
 
     def connect(self) -> None:
         """The running daemon connects to the hub: a new time in its store."""
@@ -373,6 +388,11 @@ class FakeDevice:
     def probe(self, argv: Sequence[str], timeout: float) -> Any:
         self.timeouts.append(timeout)
         self.now += self.probe_takes
+        if self.install_takes and argv[-3:-1] == ["install", "--runner-account"]:
+            self.now += min(self.install_takes, timeout)
+            if self.install_takes > timeout:
+                self.installs.append(list(argv[argv.index("agent_runner") + 1 :]))
+                return ru.Done(ru.TIMED_OUT)
         if self.hang is not None and "status" in argv and f"/releases/{self.hang}/" in " ".join(argv):
             return ru.Done(124)  # the probe's timeout ended it
         return self.run(argv)
@@ -423,6 +443,8 @@ class FakeDevice:
                     self.asked.append(argv[-1])
                 return self.as_user(["git", "-C", *argv[own:]])
             assert f"AGENT_RUNNER_HOME={self.home}" in argv
+            if argv[-2:] == ["--plan", "--json"] or argv[-3:-1] == ["idle", "--from"]:
+                return self.look_at_slots(argv)
             own = ru.INSTALL_BOOT in argv
             if argv[-1] in ("--check", "--check-running"):
                 assert own
@@ -431,12 +453,30 @@ class FakeDevice:
                     return ru.Done(0)
                 return ru.Done(self.check_rc, "", self.check_stderr)
             self.installs.append(argv[argv.index(sys.executable) if own else argv.index("agent_runner") + 1 :])
+            if not own:
+                self.beside.append(self.loaded)
             if self.workvm_rc == 0 and not own:
-                python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
-                self.install_slots(self.release_slots.get(Path(python).parents[2].name, 6))
+                count = self.planned(argv)
+                self.install_slots(count)
+                self.ended |= {slot for slot in self.vms if slot >= count}
             return ru.Done(self.workvm_rc, "", self.workvm_stderr)
         assert argv[0] == "launchctl"
         return self.launchctl(argv[1:])
+
+    def planned(self, argv: list[str]) -> int:
+        """How many slots the release whose Python this command starts sets up."""
+        python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
+        return self.release_slots.get(Path(python).parents[2].name, 6)
+
+    def look_at_slots(self, argv: list[str]) -> Any:
+        """`workvm install --plan` and `workvm idle`, which change nothing."""
+        if argv[-1] == "--json":
+            fact = {"fact": "runner.workvm.plan", "step": "accounts", "count": self.planned(argv), "create": 0}
+            return ru.Done(0, document(True, fact) if self.slots_text is None else self.slots_text)
+        busy = sorted(slot for slot in self.vms if slot >= int(argv[-1]))
+        if busy:
+            return ru.Done(1, "", f"runner.error code=workvm_slots_busy name=wvm{busy[0]:02d}\n")
+        return ru.Done(0)
 
     def launchctl(self, args: list[str]) -> Any:
         action = args[0]
@@ -461,6 +501,7 @@ class FakeDevice:
         self.loaded = True
         target = Path(os.readlink(self.base / "current")).name
         self.started = target
+        self.starts.append(target)
         self.counted = self.slots
         self.pid.write_text("1\n", encoding="utf-8")
         if self.healthy[target]:
@@ -521,6 +562,9 @@ class FakeDevice:
                 return ru.Done(0, self.source_sha + "\n")
             elif sub == "status":
                 return ru.Done(0, self.source_dirty)
+            elif sub == "ls-tree":
+                assert argv[-1] == ru.PROOF_MODULE
+                return ru.Done(0, "" if argv[-3] in self.unknown_to else f"{argv[-1]}\n")
             return ru.Done(0)
         if word == "mkdir":
             Path(argv[-1]).mkdir(parents=True, exist_ok=True)
@@ -985,6 +1029,8 @@ def with_workvms(device: FakeDevice, quota: str = "400") -> None:
     data = plistlib.loads(device.plist.read_bytes())
     data["EnvironmentVariables"][ru.WORKVM_QUOTA] = quota
     device.plist.write_bytes(plistlib.dumps(data))
+    if quota in ("", "0"):
+        device.wrapper.unlink(missing_ok=True)
 
 
 def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
@@ -1582,10 +1628,180 @@ def test_a_release_from_before_the_proof_and_a_device_without_work_vms_prove_not
     assert main(device, "all", "--commit", NEW) == 0
     assert device.proofs == []
     with_workvms(device)
-    (device.base / "releases" / NEW / ru.PROOF_MODULE).unlink()
+    device.unknown_to.add(NEW)
     assert main(device, "images", "--commit", NEW) == 0
     assert "release.proof workvm=unsupported" in stripped(device)
     assert device.proofs == []
+
+
+def test_a_damaged_release_is_no_older_one(device: FakeDevice) -> None:
+    """The commit has the proof and its directory lost it: the command cannot answer, and nothing passes for proven."""
+    with_workvms(device)
+    device.proof_text = ""
+    assert main(device, "prepare", "--commit", NEW) == 0
+    (device.base / "releases" / NEW / ru.PROOF_MODULE).unlink()
+    assert main(device, "switch", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=switch reason=workvm_proof_unanswered exit=4"
+    device.fail["ls-tree"] = 128
+    assert main(device, "switch", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=switch reason=release_unreadable exit=4"
+
+
+def test_a_proof_that_failed_stays_owed_in_every_later_run(device: FakeDevice) -> None:
+    """The switch was green, so nothing else is left to do: a plain run again would have passed the device by."""
+    with_workvms(device)
+    device.changes = {"runner": True}
+    device.unproven = "start"
+    assert main(device, "all", "--commit", NEW) == 4
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=do" in stripped(device)
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=workvm_proof_start exit=4"
+    device.unproven = None
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.proofs == [NEW] * 3
+    device.lines.clear()
+    assert main(device, "plan", "--commit", NEW) == 0
+    assert f"release.plan commit={NEW[:12]} runner=keep golden=keep workvm=keep host=keep" in stripped(device)
+
+
+def test_a_device_whose_slot_volume_is_away_does_not_pass_for_one_without_work_vms(device: FakeDevice) -> None:
+    with_workvms(device, "")
+    device.install_slots(6)
+    device.unproven = "volume"
+    assert main(device, "all", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=all reason=workvm_proof_volume exit=4"
+
+
+@pytest.mark.parametrize(
+    ("drain", "takes", "reason", "tried"),
+    [
+        (895.0, 285.0, "workvm_install", True),  # the installation gets only what the drain left
+        (895.0, 100.0, "unhealthy", True),  # in time: the new runner starts
+        (1025.0, 1.0, "switch_out_of_time", False),
+    ],
+)
+def test_no_new_runner_starts_without_time_to_prove_and_to_stop_it(
+    device: FakeDevice, drain: float, takes: float, reason: str, tried: bool
+) -> None:
+    """A slow drain and a slow installation: a runner started after them would have run the held operations when the
+    marker expired, and a way back could run them once more."""
+    with_workvms(device)
+    conf = device.base.parent / "release.conf"
+    text = conf.read_text(encoding="utf-8").replace("HEALTH_TIMEOUT_S=20", "HEALTH_TIMEOUT_S=60\nDRAIN_WAIT_S=900")
+    conf.write_text(text, encoding="utf-8")
+    device.drain_takes, device.install_takes, device.healthy[NEW] = drain, takes, False
+    began = device.now
+    assert main(device, "all", "--commit", NEW) == 2
+    assert device.lines[-1] == f"release.red phase=all reason={reason} exit=2"
+    assert device.starts == ([NEW, OLD] if reason == "unhealthy" else [OLD])
+    assert (len(device.installs) > 0) == tried
+    assert (current(device), device.started, device.slots, device.resumed) == (OLD, OLD, 6, [OLD])
+    if reason == "unhealthy":
+        assert device.bootouts[1] - began < ru.MAX_DRAIN_S  # stopped while the marker held
+
+
+def test_a_failed_link_reinstalls_no_slots(device: FakeDevice) -> None:
+    """No installation began, so there is none to take back."""
+    with_workvms(device)
+    device.vms = {5}
+    assert main(device, "prepare", "--commit", NEW) == 0
+    device.fail[str(device.base / "current")] = 1
+    assert main(device, "switch", "--commit", NEW) == 2
+    assert device.lines[-1] == "release.red phase=switch reason=link exit=2"
+    assert (current(device), device.installs, device.ended) == (OLD, [], set())
+
+
+@pytest.mark.parametrize("case", [(3, 6, False), (6, 3, False), (3, 6, True)])
+def test_an_installation_that_would_end_a_work_vm_does_not_begin(
+    device: FakeDevice, case: tuple[int, int, bool]
+) -> None:
+    """Each case: the slots of the new release and of the previous one, which the way back would install, and whether
+    the work VM started only during the drain."""
+    new, old, late = case
+    with_workvms(device)
+    device.release_slots = {NEW: new, OLD: old}
+    runner = device.runner
+
+    def drains(argv: list[str]) -> Any:
+        if argv[-4:-2] == ["drain", "--wait"]:
+            device.vms = {5}
+        return runner(argv)
+
+    if late:
+        device.runner = drains  # type: ignore[method-assign]
+    else:
+        device.vms = {5}
+    assert main(device, "all", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=all reason=workvm_slots_busy exit=1"
+    assert "release.host workvm_idle_output runner.error code=workvm_slots_busy name=wvm05" in device.lines
+    assert (current(device), device.started, device.loaded) == (OLD, OLD, True)
+    assert (device.installs, device.ended, len(device.bootouts)) == ([], set(), int(late))
+    device.vms = set()
+    device.runner = runner  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW) == 0
+    assert (device.slots, device.counted) == (new, new)
+
+
+def test_the_way_back_ends_no_work_vm_the_new_runner_started(device: FakeDevice) -> None:
+    with_workvms(device)
+    device.release_slots[NEW] = 25
+    device.healthy[NEW] = False
+    launchctl = device.launchctl
+
+    def starts(args: list[str]) -> Any:
+        if args[0] == "bootstrap":
+            device.vms = {20}
+        return launchctl(args)
+
+    device.launchctl = starts  # type: ignore[method-assign]
+    assert main(device, "all", "--commit", NEW) == 3
+    assert device.lines[-1] == "release.red phase=all reason=workvm_slots_busy exit=3"
+    assert (device.ended, device.loaded, device.starts) == (set(), False, [NEW])
+    assert (device.base / ru.SWITCH_PENDING).exists()  # a person looks first
+
+
+@pytest.mark.parametrize("text", ["", "{}\n", document(True), "not json\n"])
+def test_a_plan_without_a_number_of_slots_changes_nothing(device: FakeDevice, text: str) -> None:
+    with_workvms(device)
+    device.slots_text = text
+    assert main(device, "all", "--commit", NEW) == 1
+    assert device.lines[-1] == "release.red phase=all reason=workvm_slots_unknown exit=1"
+    assert (current(device), device.bootouts, device.installs) == (OLD, [], [])
+
+
+@pytest.mark.parametrize("trouble", [None, "installation", "work VM"])
+def test_no_runner_runs_while_its_slots_change(device: FakeDevice, trouble: str | None) -> None:
+    """A runner that saw other slots than it counted would end every work VM in its next look at the boundary."""
+    with_workvms(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).unlink()
+    device.beside.clear()
+    device.release_slots[NEW] = 3
+    device.workvm_rc = 1 if trouble == "installation" else 0
+    device.vms = {5} if trouble == "work VM" else set()
+    code = main(device, "images", "--commit", NEW)
+    assert device.ended == set()
+    assert (device.loaded, device.started, device.counted) == (True, NEW, device.slots)
+    if trouble is None:
+        assert (code, device.slots, device.beside) == (0, 3, [False])
+        return
+    reason = "workvm_install" if trouble == "installation" else "workvm_slots_busy"
+    assert (code, device.lines[-1]) == (4, f"release.red phase=images reason={reason} exit=4")
+    assert device.beside == ([False] if trouble == "installation" else [])
+    device.workvm_rc, device.vms = 0, set()
+    assert main(device, "images", "--commit", NEW) == 0  # the next run does what is left
+    assert (device.slots, device.counted, device.beside[-1]) == (3, 3, False)
+
+
+def test_an_update_of_the_device_itself_installs_before_the_long_builds(mac: FakeDevice) -> None:
+    with_workvms(mac)
+    mac.service.mkdir(exist_ok=True)
+    seen: list[int] = []
+    mac.image_side["image"] = lambda: seen.append(len(mac.installs))
+    assert main(mac, "all", "--commit", NEW, "--exact") == 0
+    assert (seen, len(mac.installs)) == ([1], 1)
 
 
 def test_what_the_script_reads_of_the_runner_is_what_the_runner_has() -> None:
@@ -1790,7 +2006,7 @@ def test_the_source_of_the_commit_runs_without_the_packages_of_the_release(tmp_p
         python="python3",
         exact=True,
     )
-    ru.workvm_install(device, sha)
+    ru.own_workvm(device, sha, [], "workvm_install", ru.EXIT_IMAGES)
     assert said.read_text(encoding="utf-8") == "approved --runner-account runner"
     assert [path.name for path in base.iterdir()] == ["repo.git"]
     boot = [sys.executable, "-I", "-S", "-c", ru.INSTALL_BOOT, str(ROOT / "src"), "--runner-account", "runner"]
@@ -2231,7 +2447,7 @@ def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_on
     assert main(device, "switch", "--commit", NEW) == 2
     assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
     assert device.timeouts
-    probes = [timeout for timeout in device.timeouts if timeout != ru.WORKVM_INSTALL_S]
+    probes = [timeout for timeout in device.timeouts if timeout not in (ru.WORKVM_INSTALL_S, ru.STEP_S)]
     assert all(1.0 <= timeout <= ru.PROBE_S for timeout in probes)  # every probe ends in time
 
 
@@ -2310,9 +2526,10 @@ def test_a_finished_switch_leaves_no_record(device: FakeDevice) -> None:
     assert main(device, "switch", "--commit", NEW) == 0
     assert not (device.base / ru.SWITCH_PENDING).exists()
     assert main(device, "prepare", "--commit", OTHER) == 0
-    device.fail["touch"] = 1  # the record cannot be written: nothing was switched
-    assert main(device, "switch", "--commit", OTHER) == 1
-    assert (current(device), device.lines[-1]) == (NEW, "release.red phase=switch reason=switch_record exit=1")
+    for record, reason in ((ru.UNPROVEN, "proof_record"), (ru.SWITCH_PENDING, "switch_record")):
+        device.fail[str(device.base / record)] = 1  # the record cannot be written: nothing was switched
+        assert main(device, "switch", "--commit", OTHER) == 1
+        assert (current(device), device.lines[-1]) == (NEW, f"release.red phase=switch reason={reason} exit=1")
 
 
 @pytest.mark.parametrize(("trouble", "reason"), [("cp", "store_clone"), ("pg", "store_running")])

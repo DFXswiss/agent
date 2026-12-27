@@ -7,6 +7,7 @@ r"""`agent-runner workvm install|status` and `workvm firewall render|check` (doc
 | `workvm unquota [--run \| --rollback]` | the homes from a volume with a quota to one without (`unquota`, root) |
 | `workvm firewall render [--egress utunN] [--bandwidth-mbit M]` | print the anchor text for the slot accounts |
 | `workvm firewall check` | compare the live filter with the rendered anchor; exit 1 on a problem |
+| `workvm idle --from N` | read-only: `workvm_slots_busy` while a slot account beyond the first N runs a VM (root) |
 | `workvm prove` | the running daemon proves its boundary and starts a real work VM (`proof`, runner account) |
 | `workvm status` | slots, self mode and the boundary as in `check` (read-only) |
 | `workvm image build [--name NAME]` | build and register the work image (`image.Builder`, runner account) |
@@ -58,7 +59,7 @@ device with work VMs), then `runner.workvm.image name=<name> state=<state> built
 `runner.workvm.images count=<n>`.
 
 A device that updates itself runs `install` through `main`, as root and from the approved commit's own source tree
-(`scripts/release/runner_update.py` `workvm_install`): this module and what `install` needs import only the standard
+(`scripts/release/runner_update.py` `own_workvm`): this module and what `install` needs import only the standard
 library and the runner's own modules, never a package of the runner account's environment.
 
 Commands and file writes go through `Machine` (`default_machine()`, replaced by tests; legacy injection style,
@@ -208,6 +209,9 @@ def register(subparsers: Any) -> None:
     status.set_defaults(handler=cmd_status)
     prove = actions.add_parser("prove", help="let the running daemon check the boundary and start a real work VM")
     prove.set_defaults(handler=cmd_prove)
+    idle = actions.add_parser("idle", help="whether the slot accounts beyond the first N run no VM (root, read-only)")
+    idle.add_argument("--from", dest="first", type=int, required=True, metavar="N", help="the slots that stay")
+    idle.set_defaults(handler=cmd_idle)
     fw = actions.add_parser("firewall", help="render or check the pf anchor com.apple/000.agent.workvm")
     fw_actions = fw.add_subparsers(dest="workvm_firewall_command", metavar="ACTION", required=True)
     render = fw_actions.add_parser("render", help="print the anchor text for the slot accounts")
@@ -691,6 +695,22 @@ def check_slots(ctx: Any, *, restarts: bool = True) -> int:
     if changed:
         _refuse_running(machine, [*(account for account, _ in slots), *leaving])
     ctx.out.fact("workvm.check", {"result": "ok", "slots": len(slots), "leaving": len(leaving)})
+    return EXIT_OK
+
+
+def cmd_idle(args: argparse.Namespace, ctx: Any) -> int:
+    """Read-only, before the release command installs with `--from` slots: `install` ends whatever runs in the slot
+    accounts beyond them (`_retired`), so `workvm_slots_busy` while one of them runs a VM, also when that cannot be
+    told (`_require_known`, `_refuse_running`)."""
+    if not _root(ctx):
+        raise RunnerError("workvm_root_required")
+    config: Config = ctx.config(require=frozenset())
+    _require_slots(config)
+    machine = default_machine()
+    kept = accounts.slot_accounts(config.vm_prefix, args.first, config.workvm_ssh_port_base)
+    _, retired = _there(machine, config, kept, {})
+    _refuse_running(machine, [account for account, _ in retired])
+    ctx.out.fact("workvm.idle", {"result": "ok", "slots": args.first, "beyond": len(retired)})
     return EXIT_OK
 
 

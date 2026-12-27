@@ -539,6 +539,12 @@ nothing changes; going back that far is the way back by hand (§2.3).
 The link `previous` names the release before `current`.
 Switch back: `ln -sfn <base>/releases/<previous> <base>/current`
 as the runner account, then `sudo launchctl kickstart -k system/swiss.dfx.agent-runner`.
+On a device with work VMs whose slots the release changed (§2.5), the previous release needs its own slots before it starts:
+
+1. As root with the daemon's settings, ask whether a work VM runs beyond the slots the previous release sets up: its `workvm install --runner-account <account> --plan` names them (`step=accounts count=<n>`), then `workvm idle --from <n>` of the new release answers.
+2. Stop the daemon (`sudo launchctl bootout system/swiss.dfx.agent-runner`), run `workvm install` of the previous release, link `current`, then start it (`sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.plist`).
+3. Prove it as the runner account with `agent-runner workvm prove`.
+
 Its store stays the new one: the
 runner store is forward-only ([ADR-504 §8](../adr/504-migration-ids-instead-of-numbers.md)).
 A release whose runner
@@ -557,13 +563,15 @@ For that it needs the LaunchDaemon `swiss.dfx.agent-runner.update` and the list 
 
 **Condition: nobody sets up the update service on any Mac until pull request #3053, the follow-up of #3016, and the proof of the work VMs (§2.5) are merged and live and the Review 2 of both is clean.**
 Live means that production runs a release that contains both.
+The Review 2 of the proof named two merge blockers after the merge; pull request #3120 repairs them, so the release must hold #3120 as well, with a clean Review 2.
 When Review 2 names a merge blocker after the merge, the step waits for the release that holds its repair as well.
 An earlier version of the service can start an update whose approval ran out while it waited, can start a stopped runner while a release command copies its store or leave it stopped after one, can end a process that is not its own, can end running work VMs when a lookup of their accounts fails, and can end green on a Mac that starts no work VM.
+The release command before #3120 can start a new runner after its drain ran out and can end running work VMs on its way back.
 Check it on the commit production runs, `<sha>`; without the line `ok`, leave `RELEASE_APPROVERS` empty and stop here:
 
 ```bash
 git show <sha>:scripts/release/self_update.py | grep -q '^def again' &&
-  git show <sha>:scripts/release/runner_update.py | grep -q '^def workvm_proof' && echo ok
+  git show <sha>:scripts/release/runner_update.py | grep -q '^def workvm_idle' && echo ok
 ```
 
 One ordinary run of the release command of §1 sets up both on every Mac:
@@ -632,21 +640,29 @@ An empty `RELEASE_APPROVERS` names no key and changes nothing on a Mac: the serv
 
 A runner counts its work VM slots once, at its start.
 On 2026-12-26 a release ran `workvm install` after it had started the new runner, the installation added slots, and every device refused every work VM (`anchor_mismatch`) until its next restart, while the runner was healthy and connected.
-Two rules prevent that:
+Three rules prevent that:
 
-- **Installed before the start.**
-  A switch of the release command runs `workvm install` of the new release while no runner runs; its way back runs the one of the previous release.
-  When the installation runs beside a runner that runs on (phase `images`) and changes the slot accounts, the runner is drained and restarted right afterwards (`release.restart commit=<sha12> drain=<…> state=running`).
-  An update the device starts itself (§2.4) installs after its restart, because it never changes the slots its new runner counted.
+- **Installed while no runner runs.**
+  A switch of the release command runs `workvm install` of the new release while no runner runs; its way back runs the one of the previous release, but only when the new one had begun.
+  When the runner runs on (phase `images`) and the installation changes the number of slots, the runner is drained and stopped for it and started again, also when the installation failed (`release.restart commit=<sha12> drain=<…> state=running`).
+  An update the device starts itself (§2.4) installs right after its restart, before it builds images, because it never changes the slots its new runner counted.
+- **No work VM ends for it.**
+  With fewer slots `workvm install` ends what runs in the others.
+  So the release command first asks both releases how many slots they set up (`workvm install --plan`) and whether a work VM runs beyond the smaller number (`workvm idle --from <n>`), before the switch and again once the runner stopped.
+  A work VM there is `workvm_slots_busy`, and nothing changes.
 - **Proved after the update.**
-  On every device with work VMs the running runner proves with `agent-runner workvm prove` that its network boundary holds, that a real work VM starts and answers, and that the boundary still holds beside it; the VM is deleted again.
+  On every device with work VMs the running runner proves with `agent-runner workvm prove` that its network boundary holds, that a new work VM of one core is cloned, starts and answers, and that the boundary still holds beside it; then the VM must be gone.
+  A ready reserve VM does not count.
   This ends the phase `switch`, the phase `images` and every update of §2.4: `release.proof workvm=proven`.
-  Without the proof the step is red with exit 4 (`workvm_proof_<cause>`, §4), and no further device is updated.
-  A rollout of §1.3 stops the same way, because `update` answers 1.
-  A release from before this proof answers `release.proof workvm=unsupported`.
+  Without the proof the step is red with exit 4 (`workvm_proof_<cause>`, §4) and the new runner stays: a proof that fails takes no way back.
+  The proof stays owed (`<base>/.workvm-unproven`): every later plan of the device says `host=do` until its runner proved it.
+  What a red step stops depends on who calls it.
+  A rollout of §1.3 orders one device after the other and stops, because `update` answers 1.
+  The release command of §1 switches the first device alone, so its proof holds back all others; it switches those side by side, so a red one of them ends the release but not the switches that already run.
+  A release whose commit is from before this proof answers `release.proof workvm=unsupported`.
 
 Run by hand as the runner account it changes nothing: `agent-runner workvm prove` prints `runner.workvm.proof state=<proven|failed> cause=<cause|-> seconds=<n>` and ends with exit 1 unless it is `proven`.
-It takes about a minute, and waits up to five minutes for a device that is not ready yet.
+It takes about a minute, and waits up to five minutes for a device that is not ready yet and two for a VM that could not be deleted.
 
 ## 3. The hub's side
 
@@ -700,19 +716,32 @@ The daily backup and the organization exports
   - Meaning: the new release never started (its link failed) and `pg.before-release` did not become the store again
   - Action: the store is the new one or, while `pg.after-release` exists, there; put `pg.before-release` in place as the runner account, then start the previous release
 - Line: `reason=workvm_install` (phase `switch`, exit 2)
-  - Meaning: `workvm install` of the release ended red before its runner started (§2.5); the previous release runs again with its own installation
+  - Meaning: `workvm install` of the release ended red, or did not end in the time the drain left it, before its runner started (§2.5); the previous release runs again with its own installation
   - Action: the line `release.host workvm_install_output <cause>` before it names the reason; act as work-vms.md §3 says for it, then release again
+- Line: `reason=switch_out_of_time` (exit 2)
+  - Meaning: the drain and the steps after it left less than two minutes for the health check of the new runner, so it never started; the previous release runs again
+  - Action: find in the release log what took so long, then release again; a shorter `DRAIN_WAIT_S` leaves more time
+- Line: `reason=workvm_slots_unknown` (exit 1, or 4 in phase `images`)
+  - Meaning: `workvm install --plan` of the release or of the previous one named no number of slots (§2.5)
+  - Action: with exit 1 nothing changed, with exit 4 the runner runs on; the line `release.host workvm_plan_output` before it holds the error, correct what it names, then release again
+- Line: `reason=workvm_slots_busy` (phases `switch` and `images`, exit 1, 3 or 4, after the line `release.host workvm_idle_output`)
+  - Meaning: a work VM runs in a slot that `workvm install` of the release, or of the previous one on the way back, would take away (§2.5), or that could not be told (`unknown`)
+  - Action: with exit 1 nothing changed, with exit 4 the runner runs on: close the device, wait until its work VMs ended, then release again.
+    With exit 3 the new runner started, did not connect and is stopped, and the VM still runs: end it, then run `workvm install` of the previous release, link `current` to it and start it as in §2.3; finish as for `switch_unfinished`
 - Line: `reason=way_back_workvm` (exit 3)
   - Meaning: the previous release runs again, but its `workvm install` ended red, so nobody knows whether its network boundary holds
   - Action: run `workvm install` by hand as root, restart the runner, then `agent-runner workvm prove`; finish as for `switch_unfinished`
 - Line: `reason=workvm_proof_<cause>` / `workvm_proof_unanswered` (phases `switch`, `images` and `all`, exit 4)
   - Meaning: the new runner runs, but did not prove that it starts work VMs (§2.5).
     `boundary`: its network boundary does not hold; `slots`: it counts no slot; `image`: no work image is ready; `volume`: the volume of the slot homes is away;
-    `no_room`: no slot or memory for a VM within five minutes; `start`: the VM did not start; `starting`: the runner still sorts its VMs after its start; `silent`: the runner did not answer within 15 minutes; `unanswered`: the command failed
-  - Action: no further device is updated; close this one for new sessions.
+    `no_room`: no slot or memory for a VM within five minutes; `start`: the VM did not start; `delete`: the VM could not be deleted; `starting`: the runner still sorts its VMs after its start; `silent`: the runner did not answer within 15 minutes; `unanswered`: the command failed
+  - Action: close this device for new sessions; which others go on says §2.5.
     `boundary`: `agent-runner workvm firewall check` names the problem; for `anchor_mismatch` restart the runner once, for another one act as work-vms.md §5 says.
-    `start` and `no_room`: `agent-runner doctor` and `runner.workvm` in the runner's log.
-    Then `agent-runner workvm prove`; once it says `proven`, release again
+    `start`, `delete` and `no_room`: `agent-runner doctor` and `runner.workvm` in the runner's log.
+    Then `agent-runner workvm prove`; once it says `proven`, release again, which proves it once more
+- Line: `reason=proof_record` (exit 1 or 4) / `proof_unreadable`
+  - Meaning: `<base>/.workvm-unproven` could not be written or examined (§2.5)
+  - Action: the runner that ran goes on; check the disk and the rights of `<base>`, then release again
 - Line: `reason=restart_unhealthy` (phase `images`, exit 3)
   - Meaning: the runner was restarted for other work VM slots (§2.5) and did not connect to the hub in time
   - Action: as exit 3 below
