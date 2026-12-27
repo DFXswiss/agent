@@ -45,6 +45,7 @@ from tests.platform.hub.models.test_pinned import (
     CODEX_KEY,
     CODEX_LOGIN,
     GOOGLE_KEY,
+    ROLE_MODEL,
     _creator,
     _desk,
     _obeying,
@@ -102,6 +103,28 @@ def test_a_window_of_the_agent_tool_runs_on_either_program(keys: Keys, named: di
     with hub.pool.connection() as connection, pytest.raises(HubError) as error:
         pinning.for_new_task(connection, wg, unknown, None, catalog, creator=_creator(keys), window=True)
     assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
+
+
+@BOTH
+def test_a_window_takes_the_role_model_of_its_handling_where_its_program_allows_it(
+    keys: Keys, named: dict[str, str]
+) -> None:
+    """A window starts its agent now, so it takes the organization's role model as the hub's preference (ADR-1012
+    section 7 (a) and (c)); one of the other program's family leaves it without a model."""
+    own, other = (ASTRA, ROLE_MODEL) if named is CODEX_LOGIN else (ROLE_MODEL, ASTRA)
+    keys.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, %s, %s, %s, 'session', %s, %s)",
+        keys.org, other, other, own, keys.bill.scene.admin.id, T0,
+    )  # fmt: skip
+    for handling, model in (("session", own), ("orchestrator", None)):
+        opened = _window(keys, handling=handling, **named)
+        assert opened.status_code == 200, opened.text
+        task = opened.json()["task"]
+        assert task["combination"] == {**named, "model_id": model}
+        assert keys.rows("SELECT handling, model_id, model_by_role FROM hub.task WHERE id = %s", task["task_id"]) == [
+            (handling, model, model is not None)
+        ]
 
 
 def _changes(keys: Keys) -> dict[str, Any]:
@@ -253,7 +276,7 @@ def test_the_freer_program_serves_a_hosted_orchestrator_nobody_chose_one_for(key
     """Without any subscription nothing is pinned; the only program with one serves, with a device for it or without;
     of both the one with the higher selection figure, and one that is used up yields."""
     assert _hosted(keys) == _hosted(keys, now=None) == (None, None)
-    freer =_subscription(keys, second, 20)
+    freer = _subscription(keys, second, 20)
     assert _hosted(keys) == CHOSEN[second]
     _subscription(keys, not second, 60)
     assert _hosted(keys) == CHOSEN[second]

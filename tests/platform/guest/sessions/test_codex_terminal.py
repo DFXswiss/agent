@@ -13,7 +13,7 @@ import os
 import socket
 import struct
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -954,12 +954,46 @@ def test_a_person_shortens_the_conversation(
     screen.close()
 
 
-def test_a_broken_compaction_ends_the_session(window: Running) -> None:
-    window.program.compacts = [{"result": []}]
-    screen = window.screen()
-    screen.send({"id": 1, "method": "thread/compact/start", "params": {"threadId": THREAD}})
+@pytest.mark.parametrize(
+    ("said", "answers"),
+    [
+        ([{"result": []}], []),
+        (
+            [
+                *_turn("failed")[:2],
+                {"method": "response.failed", "params": {"threadId": THREAD, "turnId": "compact-1"}},
+            ],
+            [{}],
+        ),
+    ],
+    ids=["no answer", "after it was accepted"],
+)
+def test_a_broken_compaction_ends_the_session(
+    window: Running, said: list[dict[str, Any]], answers: list[dict[str, Any]]
+) -> None:
+    """The client never gets a second answer, and the protocol that ended with it ends the session."""
+    window.program.compacts = said
+    terminal = window.manager._codex[SESSION].terminal
+    assert terminal is not None
+    given: list[dict[str, Any] | None] = []
+    assert terminal.submit(Typed("compact", "", given.append))
     wait_for(lambda: state_of(window.context) == "failed")
-    screen.close()
+    assert given == answers
+
+
+def test_the_first_look_at_a_pane_finds_its_launch(window: Running, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The watch looks at once: a look before the launch is known would end it, and nobody would see the person leave
+    or the pane vanish."""
+    looks: list[float | None] = []
+
+    def watch(_key: object, look: Callable[[], float | None]) -> None:
+        looks.append(look())
+
+    monkeypatch.setattr(window.manager, "_watch_in", watch)
+    first = window.program
+    assert window.manager.reload(SESSION, (), "The tools changed.")
+    wait_for(lambda: window.launcher.program is not first)
+    assert looks == [max(window.manager.tmux_check, window.manager.watch_interval)]
 
 
 def test_a_worker_told_to_stop_takes_nothing_more_from_the_terminal(window: Running) -> None:

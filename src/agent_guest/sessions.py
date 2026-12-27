@@ -1310,6 +1310,9 @@ class SessionManager:
         if start.prompt is not None:
             running.queued.add(start.prompt[0])
         self._codex[session.id] = running
+        if running.terminal is not None:
+            # only now: the first look comes at once, and one that does not find this launch ends the watch for good
+            self._watch_in(running.terminal, partial(self._terminal_pass, session.id, running.terminal))
         running.thread = threading.Thread(
             target=self._codex_worker, args=(session.id, running), name="agent-guest-codex", daemon=True
         )
@@ -1317,7 +1320,7 @@ class SessionManager:
         return True
 
     def _open_terminal(self, session: Session, running: _CodexRunning) -> terminal_pane.SessionTerminal:
-        """The pane of this launch, there from the start like the first program's and watched like it."""
+        """The pane of this launch, there from the start like the first program's; ``_launch_codex`` has it watched."""
 
         def queued(typed: Typed) -> bool:
             if running.stop.is_set():
@@ -1338,7 +1341,6 @@ class SessionManager:
             queue=queued,
         )
         terminal.open_pane()
-        self._watch_in(terminal, partial(self._terminal_pass, session.id, terminal))
         return terminal
 
     def _terminal_pass(self, session_id: str, terminal: terminal_pane.SessionTerminal) -> float | None:
@@ -1512,8 +1514,8 @@ class SessionManager:
             code = None if result.failure is None else result.failure.code
             if code is None:
                 self.compacted(session_id)
-            elif code == FailureCode.RESPONSE_FAILED:
-                typed.done(None)
+            elif code == FailureCode.RESPONSE_FAILED and result.turn_id is None:
+                typed.done(None)  # refused; with a turn it was answered already, and the failure ended the protocol
             elif code not in (FailureCode.INTERRUPTED, FailureCode.TURN_FAILED):
                 raise OSError("the conversation was not shortened")
             return
