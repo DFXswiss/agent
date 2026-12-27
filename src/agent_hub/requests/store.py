@@ -55,8 +55,8 @@ authorization code typed during `claude.login`). Rules:
 Expiry is enforced lazily inside every write that depends on it and by the job `requests.expire`
 (`agent_hub.requests.jobs`), which also fails the active requests of devices that are no longer eligible.
 
-**The picture of a check for humans** (`claude.login` and `program.login`, ADR-100 section 4 and its amendment of 2026-12-12: the hub
-stores no pictures). A stored response never carries it; the device posts it apart (`POST
+**The picture of a check for humans** (`claude.login` and `program.login`, ADR-100 section 4 and its amendment of
+2026-12-12: the hub stores no pictures). A stored response never carries it; the device posts it apart (`POST
 /v1/device/requests/{id}/picture`, `post_picture`): a response envelope sealed to the requester like every response,
 whose header `seq` is the number of the picture (`frame`, 1 to `MAX_FRAMES`) and `final` false. It goes only into the
 unlogged relay `hub.request_picture`, one row per root request: the newest picture replaces an older one (a picture

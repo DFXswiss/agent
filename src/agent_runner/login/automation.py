@@ -27,7 +27,8 @@ address its program shows and has two steps of its own; everything else is the s
 - the login is through when the program ends by itself (`DeviceCode.ended`), whatever page is shown then - progress
   `authorized`;
 - `device_off` - the account does not allow device-code logins: `device_code_off`. Its holder, or the administrator of
-  its workspace, allows them once in the provider's settings; the platform never changes a security setting of an account.
+  its workspace, allows them once in the provider's settings; the platform never changes a security setting of an
+  account.
 
 Its sign-in mail comes from `program_mail_from` and carries a code only: no link of a mail is ever opened for it.
 

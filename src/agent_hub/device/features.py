@@ -130,7 +130,7 @@ device otherwise), a central executor included.
 
 `login.program_options` (the owner's order of 2026-12-27): that login takes every option of the first program's - the
 automatic login with a mailbox, the registration, the check for humans and its screen (`PROGRAM_OPTIONS`). The hub
-offers the purposes `program_parallel` and `program_screen` only to such a device.
+offers the purposes `program_parallel` and `program_screen` only to a device that announced `login.program` as well.
 
 `github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
 person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
@@ -250,11 +250,11 @@ program's twin of `subscriptions` without `login.cli_missing`. The hub offers th
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
 PROGRAM_OPTIONS = "login.program_options"
-"""The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`, `extended`,
-`vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Announced only together
-with `login.program`. The hub offers the purposes `program_parallel` and `program_screen` only to such a device
-(`agent_hub.requests.purposes`): an older runner refuses such a body (`upstream_error`), so clients send it the plain
-login only."""
+"""The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`,
+`extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Every
+runner of the release announces it; whether the device runs that login at all says `PROGRAM_LOGIN`. The hub offers the
+purposes `program_parallel` and `program_screen` only to a device that announced both (`agent_hub.requests.purposes`):
+an older runner refuses such a body (`upstream_error`), so clients send it the plain login only."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a

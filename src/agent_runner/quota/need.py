@@ -116,7 +116,8 @@ def cause(found: Facts, now: float, *, refused: bool) -> str | None:
 
 def judge(found: Facts, now: float, *, refused: bool, mailbox: bool, failed: str | None) -> Need | None:
     """The need of a further subscription, and of every record of the second program (module docstring):
-    `mailbox` - the record or its owner holds a mailbox the platform signs in with; `failed` - the blocker of the platform's last own login of this record version."""
+    `mailbox` - the record or its owner holds a mailbox the platform signs in with; `failed` - the blocker of the
+    platform's last own login of this record version."""
     reason = cause(found, now, refused=refused)
     if reason is None:
         return None

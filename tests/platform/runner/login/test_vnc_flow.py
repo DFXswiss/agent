@@ -7,7 +7,8 @@ gets the key and the one-time password; the agent tool's bridge (`agent_platform
 and "opens the viewer" (the viewer double authenticates with the password at the bridge, the bridge with the same
 password at the device's server, and the viewer clicks into the box); the records go
 through the hub's real relay in memory. The check passes, the connection ends (`ended`), the login goes on to `done`;
-the password reaches neither the log nor the hub, and a client without `vnc` never sees `needs_human`."""
+the password reaches neither the log nor the hub, and a client without `vnc` never sees `needs_human`. Every test takes
+both providers' logins (`conftest.Provider`)."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from agent_runner.vnc.requests import VncOptions
 from ..credentials.kit import seal_request
 from ..vnc.double import DoubleScreen, VncServer, view_and_click
 from ..vnc.kit import Wire
-from .conftest import FAST, USER, Login, Run, cli_argv, mailbox_body, run_request
+from .conftest import FAST, USER, Login, Provider, Run, mailbox_body, run_request
 
 BOX = (112, 112)
 EXTENDED = {"mode": "automatic", "extended": True}
@@ -60,7 +61,7 @@ async def _bodies(run: Run, request_id: str, step: str, seconds: float = 60.0) -
 
 
 def test_the_check_for_humans_is_taken_over_by_vnc_and_the_login_continues(
-    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider
 ) -> None:
     login = doubles(Scenario(fault="challenge", expect=("challenge_passed", "token")))
     server, wire = VncServer(), Wire()
@@ -112,10 +113,10 @@ def test_the_check_for_humans_is_taken_over_by_vnc_and_the_login_continues(
     run_request(
         store_dsn,
         tmp_path,
-        "claude.login",
-        {**EXTENDED, "vnc": True},
+        provider.request,
+        provider.root(**EXTENDED, vnc=True),
         check,
-        argv=cli_argv(login),
+        **provider.primary(login),
         automation=True,
         records={"mailbox": mailbox_body(login)},
         opts=opts,
@@ -123,7 +124,7 @@ def test_the_check_for_humans_is_taken_over_by_vnc_and_the_login_continues(
 
 
 def test_without_a_screen_needs_human_says_so_and_without_vnc_it_is_never_sent(
-    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login]
+    store_dsn: str, tmp_path: Path, doubles: Callable[..., Login], provider: Provider
 ) -> None:
     login = doubles(Scenario(fault="challenge"))
 
@@ -137,12 +138,12 @@ def test_without_a_screen_needs_human_says_so_and_without_vnc_it_is_never_sent(
         await _bodies(run, run.root, "authorize")
 
     common: dict[str, Any] = {
-        "argv": cli_argv(login),
+        **provider.primary(login),
         "automation": True,
         "records": {"mailbox": mailbox_body(login)},
         "opts": dataclasses.replace(FAST, verify_wait=60.0, verify_tick=0.2),
     }
-    run_request(store_dsn, tmp_path, "claude.login", {**EXTENDED, "vnc": True}, no_screen, **common)
+    run_request(store_dsn, tmp_path, provider.request, provider.root(**EXTENDED, vnc=True), no_screen, **common)
 
     async def without(run: Run) -> None:
         bodies = await _bodies(run, run.root, "verify")
@@ -150,12 +151,14 @@ def test_without_a_screen_needs_human_says_so_and_without_vnc_it_is_never_sent(
         await run.follow({"relay": True})
         await _bodies(run, run.root, "authorize")
 
-    run_request(store_dsn, tmp_path, "claude.login", EXTENDED, without, **common)
+    run_request(store_dsn, tmp_path, provider.request, provider.root(**EXTENDED), without, **common)
 
 
-def test_a_root_with_a_malformed_vnc_field_is_upstream_error(store_dsn: str, tmp_path: Path) -> None:
+def test_a_root_with_a_malformed_vnc_field_is_upstream_error(
+    store_dsn: str, tmp_path: Path, provider: Provider
+) -> None:
     async def check(run: Run) -> None:
         await run.settle()
         assert run.bodies() == [{"step": "failed", "code": "upstream_error"}]
 
-    run_request(store_dsn, tmp_path, "claude.login", {**EXTENDED, "vnc": False}, check)
+    run_request(store_dsn, tmp_path, provider.request, provider.root(**EXTENDED, vnc=False), check)

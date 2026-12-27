@@ -5,7 +5,8 @@ central executor too).
 A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
 stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
 `codex-rs/login/src/device_code_auth.rs`, `codex-rs/login/src/server.rs`). The flow is a fake of the request service;
-the write of the owner's record (`credentials.program_records.store_login`) is recorded.
+the write of the owner's record (`credentials.program_records.store_login`) is recorded. The automatic login, the check
+for humans, VNC and the record's own mailbox are tested with the first program's (`conftest.Provider`).
 """
 
 from __future__ import annotations
@@ -324,6 +325,13 @@ def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
 
 
 FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
+BOX = {
+    "imap_host": "imap.example.test",
+    "imap_port": 993,
+    "imap_user": "team",
+    "imap_password": "mailbox-password",
+    "email": "team@example.test",
+}
 
 
 @pytest.mark.parametrize(
@@ -366,6 +374,12 @@ def test_a_login_is_stored_as_the_named_record(
         {"kind": "openai_subscription", "name": "two\nlines"},
         {"kind": "openai_subscription", "note": "x" * 501},
         {"kind": "openai_subscription", "note": 5},
+        {"kind": "openai_subscription", "mode": "by-hand"},
+        {"kind": "openai_subscription", "email": "x@example.test"},  # an address is an automatic login's
+        {"kind": "openai_subscription", "subscription_id": FURTHER, "mailbox": BOX},  # so is a mailbox
+        {"kind": "openai_subscription", "mode": "automatic", "mailbox": BOX},  # which belongs to a named record
+        {"kind": "openai_subscription", "mode": "automatic", "subscription_id": FURTHER, "mailbox": {**BOX, "x": 1}},
+        {"kind": "openai_subscription", "mode": "automatic", "subscription_id": FURTHER, "mailbox": "box"},
     ],
 )
 def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: list[Any], body: Any) -> None:

@@ -44,7 +44,8 @@ before anything starts. `program_login`:
    tokens in `$CODEX_HOME/auth.json` (`codex-rs/login/src/server.rs` lines 835-890: `tokens.{access_token,
    refresh_token, account_id}`). The record body is `{token, refresh_token, account_id, expires_at, kind:
    "oauth_login"}` and `email`, the address the access token names, when it names one (`login_body`): `expires_at` is
-   the access token's `exp`, else the program's own renewal age after the login (`PROGRAM_REFRESH_AGE`, `codex-rs/login/src/auth/manager.rs` lines 221 and 3349).
+   the access token's `exp`, else the program's own renewal age after the login (`PROGRAM_REFRESH_AGE`,
+   `codex-rs/login/src/auth/manager.rs` lines 221 and 3349).
 4. **Store.** The body is written as the owner's `openai_subscription` record under the owner's key - the user's
    `CK`, or the organization's credential key for a request naming the organization (`flow.user`) -
    (`credentials.program_records.store_login` with the request: as the record `subscription_id`, a further one or the
@@ -76,8 +77,8 @@ from agent_runner import config as runner_config
 from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.identity import ensure_private_dir
-from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
+from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, LoginOptions, login_env, options, resolve
 from agent_runner.model.provision import ACCOUNT_FIELD, CREDENTIAL_KINDS, OPENAI
 from agent_runner.quota.program_account import token_address

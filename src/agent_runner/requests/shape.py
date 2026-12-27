@@ -6,8 +6,9 @@ no file of the tree at run time (a change of the contract alone would never reac
 counts no `contracts/` file as the runner's): `authorize {url, automation?: "failed", reason?}`, `progress {stage}`,
 `verify {frame}` - no picture, the hub stores none (ADR-100 amendment of 2026-12-12) -, `needs_human {vnc_available}`,
 `done {email?}`, `failed {code}`; no other field. `program.login` (`contracts/requests/program.login.response.json`)
-answers the same, its `authorize` with `user_code` and one reason more (`PROGRAM_REASONS`). `tests/platform/runner/requests/test_shape.py` holds it to every
-fixture of the contract. The same checks of the agent tool are `agent_platform.devicereq._login`.
+answers the same, its `authorize` with `user_code` and one reason more (`PROGRAM_REASONS`).
+`tests/platform/runner/requests/test_shape.py` holds both to every fixture of their contracts.
+The same checks of the agent tool are `agent_platform.devicereq._login`.
 """
 
 from __future__ import annotations

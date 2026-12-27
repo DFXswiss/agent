@@ -201,6 +201,7 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "login.program_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -287,7 +288,11 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `runtime` items needs no token: each item metered towards a hub of `billing.api >= 4` says so itself (`names_booking`,
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
-contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request."""
+contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`login.program_options` - its `program.login`, where the device runs that login at all (`PROGRAM_LOGIN`), takes every
+option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and
+`relay`; the owner's order of 2026-12-27, ADR-1027), and its mailbox check reads the mailbox of such a record, so the
+hub offers those logins only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -366,12 +371,6 @@ PROGRAM_LOGIN = "login.program"
 of 2026-12-14; `program_login_ready`, only where the first program's login is offered too): the hub offers the purpose
 `program_login` only to such a device and stores a `program.login` only for it
 (`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
-PROGRAM_OPTIONS = "login.program_options"
-"""Announced together with `PROGRAM_LOGIN`: that login takes every option of the first program's (`mode`, `email`,
-`account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27), and the
-mailbox check reads the mailbox of its records, so clients send those only to such a device
-(`agent_hub.device.features.PROGRAM_OPTIONS`)."""
-PROGRAM_FEATURES = (PROGRAM_LOGIN, PROGRAM_OPTIONS)
 PROGRAM_LOGIN_KIND = "program.login"
 
 
@@ -404,7 +403,7 @@ def features(context: Any) -> tuple[str, ...]:
     `agent_hub.ciplace`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. `PROGRAM_FEATURES` follow while the second program's login runs here (`program_login_ready`,
+    program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
     checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
     `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
     device list. `RELAY_FEATURES` follow while the
@@ -416,7 +415,7 @@ def features(context: Any) -> tuple[str, ...]:
     if not login_ready(context):
         found = [name for name in found if name not in LOGIN_FEATURES] + [LOGIN_CLI_MISSING]
     if program_login_ready(context):
-        found.extend(PROGRAM_FEATURES)
+        found.append(PROGRAM_LOGIN)
     oauth = getattr(config, "github_oauth_client_id", None)
     if oauth or getattr(config, "github_client_id", None):
         found.append(DEVICE_FLOW)
