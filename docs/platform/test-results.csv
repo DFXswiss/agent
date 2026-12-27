@@ -23,11 +23,11 @@ hub volume/tasks and topics,2026-12-27T00:28:03Z,1169.683,4,fail,2027-01-24T00:0
 
 hub/agents,2026-12-26T22:18:15Z,199.887,4,pass,
 
-hub/analysis and attachments,2026-12-26T20:43:18Z,173.928,2,fail,2027-01-10T00:00:00Z
+hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
 
-hub/attention,2026-12-27T01:23:59Z,103.525,2,pass,
+hub/attention,2026-12-27T03:14:20Z,121.228,2,pass,
 
-hub/audit,2026-12-27T00:29:48Z,202.835,4,pass,
+hub/audit,2026-12-27T02:59:53Z,177.888,2,pass,
 
 hub/auth,2026-12-27T01:51:26Z,138.328,4,pass,
 
@@ -39,17 +39,17 @@ hub/automerge,2026-12-27T01:26:25Z,610.416,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T01:13:52Z,379.867,4,pass,
+hub/automerge: decisions of the hub,2026-12-27T03:17:18Z,222.534,2,fail,2027-01-10T00:00:00Z
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T20:45:35Z,86.365,2,pass,
+hub/backup,2026-12-27T03:14:31Z,117.251,2,pass,
 
-hub/backup: restore,2026-12-26T20:46:48Z,521.635,2,fail,2027-01-10T00:00:00Z
+hub/backup: restore,2026-12-26T23:58:19Z,911.317,4,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-27T02:13:16Z,252.047,4,pass,
+hub/basics,2026-12-27T03:09:02Z,533.840,2,pass,
 
 hub/billing and costs,2026-12-27T01:13:26Z,283.418,4,fail,2027-01-09T00:00:00Z
 
@@ -79,7 +79,7 @@ hub/contexts: device records and occupancy,2026-12-26T20:32:51Z,161.152,4,pass,
 
 hub/contexts: hub bookings and outcomes,2026-12-25T04:19:35Z,109.909,4,pass,
 
-hub/contexts: merge obligations,2026-12-27T00:08:01Z,406.641,2,pass,
+hub/contexts: merge obligations,2026-12-27T03:19:49Z,319.610,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T02:48:47Z,106.525,4,pass,
+hub/crypto and db,2026-12-27T03:05:50Z,225.991,2,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
@@ -191,7 +191,7 @@ hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-27T00:26:38Z,483.348,2,fail,2027-01-10T00:00:00Z
 
-hub/records,2026-12-27T00:35:47Z,77.971,2,pass,
+hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
 
 hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
@@ -209,7 +209,7 @@ hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-27T02:34:13Z,444.949,2,fail,2027-01-10T00:00:00Z
+hub/storage,2026-12-27T03:02:33Z,329.358,2,pass,
 
 hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
@@ -283,7 +283,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-27T00:44:06Z,78.497,4,pass,
+repository/basics,2026-12-27T03:11:20Z,69.633,4,fail,2027-01-10T00:00:00Z
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
