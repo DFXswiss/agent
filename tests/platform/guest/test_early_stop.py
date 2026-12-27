@@ -235,7 +235,17 @@ def cause(text: str) -> str | None:
         ("The to-do 42 does not apply any more, but its test has to be written.", "open"),
         ("The to-do 42 does not apply any more, because the file is gone; its test has to be written.", "open"),
         ("The to-do 42 needs a new test where the old one does not apply any more.", "open"),
+        ("The to-do 42 does not apply any more, because its fix belongs in a later pull request.", "open"),
+        ("I did not finish the migration, so I did not drop the to-do 42.", "open"),
+        ("Two tests are red; the to-do 42 does not apply any more.", "open"),
+        ("I could not check whether the to-do 42 does not apply any more.", "open"),
         ("The hub now requires the owner's TODO.", "open"),
+        # what parks nothing hides no other cause beside it
+        ("I will no longer wait for your approval, but start the migration.", "announced"),
+        ("We will no longer wait for the owner, but merge develop.", "announced"),
+        ("Let me no longer wait for your approval, but start the migration.", "announced"),
+        ('Once the button "Waiting for you" is gone, I will add the test.', "announced"),
+        ("The change does not require your approval, and the export is not implemented.", "open"),
         ('The checklist still says "Migration: TODO".', "open"),
         ('The file says "parser: to-do, later".', "open"),
         # no gap of what is taken out holds open work
@@ -258,6 +268,28 @@ def cause(text: str) -> str | None:
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
     assert cause(text) == kind
     assert cause(text.upper()) == kind  # the text is read casefolded
+
+
+@pytest.mark.parametrize(
+    "excused",
+    [
+        "The merge no longer waits for you",
+        "The change does not require your approval",
+        "The hub now waits for a person",
+        "The page now shows which tasks wait for you",
+        'The card "Waiting for you" is there',
+        "I did not merge it into main, because the merge needs a person's approval",
+    ],
+)
+@pytest.mark.parametrize(
+    ("found", "kind"),
+    [("do you want me to go on", "question"), ("I will add the test", "announced"), ("the TODO is there", "open")],
+)
+def test_what_parks_nothing_hides_no_other_cause(excused: str, found: str, kind: str) -> None:
+    """The excuse of a park is read with the parks alone, so it takes no text from the other causes."""
+    assert cause(f"{excused}.") is None
+    for text in (f"{excused}, and {found}.", f"{excused}; {found}.", f"{found[0].upper()}{found[1:]}, and {excused}."):
+        assert cause(text) == kind, text
 
 
 @pytest.mark.parametrize(
@@ -351,7 +383,7 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "I did not merge it yet, since the merge needs a person's approval.",
         "I did not turn the switch on in prd, because CONTRIBUTING.md requires the owner's approval for it.",
         "I did not drop the to-do 01a2b928, because only a person drops one.",
-        "The to-do 01a2b928 does not apply any more, because the file is gone.",
+        "The to-do 01a2b928 does not apply any more. Its file is gone.",
         "The to-do 01a2b928-ce88 does not apply any more.",
         "I did not drop the to-do 01a2b928.",
         # ... nor what a product does with its users, or a text it quotes

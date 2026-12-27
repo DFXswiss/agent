@@ -15,7 +15,8 @@ The list of the task (`task.todo_list`) says what is left; a task with an open t
 
 - Add one with `task.todo_add` for work of your task that you leave for a later pull request.
 - Close one with `task.todo_done` and the pull request of your task that did it.
-- A session drops none: when one does not apply any more, say so in your last answer with the reason.
+- A session drops none: when one does not apply any more, write "The to-do <ID> does not apply any more." in your last
+  answer and the reason in the next sentence.
 - An open to-do holds no merge and no release.
 <!-- switch end -->
 <!-- switch: pull_records finding_classes task_todos -->
