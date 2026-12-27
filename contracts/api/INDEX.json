@@ -4393,6 +4393,25 @@
       "owner": "ADR-715"
     },
     {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/sessions",
+      "name": "task-sessions",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-sessions.request.json",
+      "response": "api/task-sessions.response.json",
+      "read_resource": "task.sessions",
+      "streaming": false,
+      "owner": "PR-2892"
+    },
+    {
       "method": "PUT",
       "path": "/v1/tasks/{task}/pin",
       "name": "task-pin-put",
