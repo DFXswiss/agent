@@ -443,6 +443,7 @@ class Watch:
         self._owner = os.getpid()
         self._lock = threading.Lock()
         self._number = 0
+        self._stopped = False
         self._answer()
 
     def mark(self, connection: psycopg.Connection[Any], seconds: float, ended: float) -> Marked | None:
@@ -469,13 +470,17 @@ class Watch:
     def stop(self) -> None:
         assert self.process.stdin is not None
         assert self.process.stdout is not None
-        with contextlib.suppress(OSError):
-            self.process.stdin.close()
-        self._end(patience=ANSWER_SECONDS)
-        self.process.stdout.close()
+        with self._lock:
+            self._stopped = True  # another file may take the numbers of the closed pipes
+            with contextlib.suppress(OSError):
+                self.process.stdin.close()
+            self._end(patience=ANSWER_SECONDS)
+            self.process.stdout.close()
 
     def _send(self, request: list[object]) -> None:
-        """Write the line of a request; one that is not taken in time ends the sampler."""
+        """Write the line of a request, none after `stop`; one that is not taken in time ends the sampler."""
+        if self._stopped:
+            return
         left = json.dumps(request).encode() + b"\n"
         deadline = perf_counter() + ANSWER_SECONDS
         with contextlib.suppress(OSError):  # the sampler is gone, or stopped: `read` says so
@@ -486,8 +491,10 @@ class Watch:
                 left = left[os.write(self._requests, left) :]
 
     def _answer(self) -> str:
-        """The next line of the sampler; empty when it is gone. One that is late, or whole only in part, ends the
-        sampler, so that no later line gets its answer."""
+        """The next line of the sampler; empty when it is gone or stopped. One that is late, or whole only in part, ends
+        the sampler, so that no later line gets its answer."""
+        if self._stopped:
+            return ""
         found = b""
         deadline = perf_counter() + ANSWER_SECONDS
         with contextlib.suppress(OSError):

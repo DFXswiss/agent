@@ -21,6 +21,7 @@ import pytest
 
 from agent_runner.login import container
 from agent_runner.login.sandbox import SandboxError
+from agent_runner.vnc.screen import ANSWER_LIMIT, ScreenError
 
 IMAGE = "sha256:" + "ab" * 32
 VERSION = "1.99.0"
@@ -65,12 +66,27 @@ class FakeDocker:
         self.dialers: list[asyncio.Task[None]] = []
         self.envs: list[dict[str, str]] = []
         """The client environments the calls added (the token of `docker run`)."""
+        self.stdins: list[bytes] = []
+        """The inputs the calls got (the password of the screen's helper)."""
+        self.limits: list[int] = []
+        """The bounds of the output the calls named (the answers of the screen's helper)."""
         self.box: Path | None = None
         self.confinement: dict[str, Any] = {}
         """Changes of the container the fake engine reports back (`confined`)."""
 
-    async def __call__(self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None) -> tuple[int, str]:
+    async def __call__(
+        self,
+        argv: Sequence[str],
+        timeout: float,
+        env: dict[str, str] | None = None,
+        stdin: bytes | None = None,
+        limit: int | None = None,
+    ) -> tuple[int, str]:
         self.calls.append(list(argv))
+        if limit is not None:
+            self.limits.append(limit)
+        if stdin is not None:
+            self.stdins.append(stdin)
         if env is not None:
             self.envs.append(dict(env))
         if argv[0] == "run":
@@ -125,8 +141,15 @@ class Serving(FakeDocker):
     """A fake engine whose `run` starts a container that came up: its two dialers connect into the executor's
     `control.sock`, each joined to the browser server (`_browser_server`), as the image's entrypoint does."""
 
-    async def __call__(self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None) -> tuple[int, str]:
-        answer = await super().__call__(argv, timeout, env)
+    async def __call__(
+        self,
+        argv: Sequence[str],
+        timeout: float,
+        env: dict[str, str] | None = None,
+        stdin: bytes | None = None,
+        limit: int | None = None,
+    ) -> tuple[int, str]:
+        answer = await super().__call__(argv, timeout, env, stdin, limit)
         if argv[0] == "run":
             assert self.box is not None
             path = self.box / container.CONTROL_SOCKET
@@ -554,6 +577,94 @@ def test_a_login_gets_its_container_and_the_end_removes_it(tmp_path: Path) -> No
     assert manager.chromium.browser.context.closed
     assert "agent-login-req1" not in container._live
     assert not container.box_path(tmp_path / "login-req1", "req1").exists()
+
+
+class Viewer:
+    """The long-lived process of `docker exec ... vnc.sh connect`."""
+
+    def __init__(self) -> None:
+        self.stdout = asyncio.StreamReader()
+        self.stdin = object()
+
+
+async def _with_screen(docker: Serving, tmp_path: Path, use: Any, spawn: Any = None) -> None:
+    """`use(screen, lines)` while a login's container runs, then its end."""
+    lines: list[str] = []
+    try:
+        sandbox = await container.start(
+            IMAGE,
+            "req1",
+            workdir(tmp_path),
+            URL,
+            starter=FakeManager,
+            timeout=5.0,
+            log=lines.append,
+            run=docker,
+            spawn=spawn,
+            machine="aarch64",
+            version=VERSION,
+        )
+        try:
+            await use(sandbox.screen, lines)
+        finally:
+            await sandbox.close()
+    finally:
+        docker.stop()
+
+
+def test_a_login_offers_its_screen_through_docker_exec_when_the_image_serves_it(tmp_path: Path) -> None:
+    """ADR-106 section 2: the helper of an image with `LABEL_VNC` starts, connects and stops through `docker exec` as
+    the container's own user; the password is on no command line. A call or a connection that fails is a failure of the
+    screen, never of the login."""
+    labels = {container.LABEL_PLAYWRIGHT: VERSION, container.LABEL_SCREEN: "window", container.LABEL_VNC: "x11vnc"}
+    docker = Serving(image=(0, json.dumps(labels)))
+    spawned: list[list[str]] = []
+    helper = ["exec", "--interactive", "agent-login-req1", "/opt/login/vnc.sh"]
+
+    async def spawn(argv: Sequence[str]) -> Any:
+        spawned.append(list(argv))
+        if len(spawned) > 1:
+            raise container.DockerError("docker_unavailable")
+        return Viewer()
+
+    async def use(screen: Any, lines: list[str]) -> None:
+        assert "container_without_vnc" not in lines
+        docker.answers["exec"] = (0, '{"ok":true}\n')
+        await screen.start("Ab3dEf7h")
+        assert docker.calls[-1] == [*helper, "start"]
+        local = await screen.connect()
+        assert (local.reader, local.writer) == (local.process.stdout, local.process.stdin)
+        with pytest.raises(ConnectionError):
+            await screen.connect()
+        await screen.stop()
+        assert docker.calls[-1] == [*helper, "stop"]
+        docker.answers["exec"] = (0, "x" * 50)  # not the helper's closed answer
+        with pytest.raises(ScreenError):
+            await screen.start("Ab3dEf7h")
+        assert docker.limits == [ANSWER_LIMIT] * 3  # every answer of the helper is read up to its bound only
+
+    asyncio.run(_with_screen(docker, tmp_path, use, spawn))
+    assert spawned == [[*helper, "connect"]] * 2
+    assert docker.stdins == [b"Ab3dEf7h\n"] * 2
+    assert all("Ab3dEf7h" not in word for call in docker.calls for word in call)
+
+    async def failing(
+        argv: Sequence[str], timeout: float, stdin: bytes | None = None, limit: int | None = None
+    ) -> tuple[int, str]:
+        raise container.DockerError("docker_timeout")
+
+    with pytest.raises(ScreenError) as caught:
+        asyncio.run(container.login_screen(failing, spawn, "agent-login-req1").start("Ab3dEf7h"))
+    assert caught.value.reason == "docker_timeout"
+
+
+def test_a_login_in_an_image_without_the_vnc_server_offers_no_screen(tmp_path: Path) -> None:
+    async def use(screen: Any, lines: list[str]) -> None:
+        assert screen is None
+        assert "container_without_vnc" in lines
+        assert "container_started" in lines  # the login goes on, with the picture with clicks
+
+    asyncio.run(_with_screen(Serving(), tmp_path, use))
 
 
 @pytest.mark.parametrize(
@@ -1089,6 +1200,29 @@ def test_the_docker_client_runs_a_call_bounded_and_ends_it_on_timeout_and_cancel
         added = {"LOGIN_TOKEN": "f00d", "DOCKER_HOST": "unix:///var/run/docker.sock"}
         code, out = asyncio.run(client.call(["-c", 'printf "%s %s" "$LOGIN_TOKEN" "$DOCKER_HOST"'], env=added))
         assert (code, out) == (0, f"f00d unix://{engine}")
+        # the input of a call (the screen's password); without one the client reads none
+        assert asyncio.run(client.call(["-c", "cat"], stdin=b"Ab3dEf7h\n")) == (0, "Ab3dEf7h\n")
+        assert asyncio.run(client.call(["-c", "cat"])) == (0, "")
+        # a bounded output: read whole up to the bound, and a call that writes for ever ends there, not at its timeout
+        assert asyncio.run(client.call(["-c", "cat; exit 3"], stdin=b"12345678", limit=8)) == (3, "12345678")
+        assert asyncio.run(client.call(["-c", "exec true"], stdin=b"unread", limit=8)) == (0, "")
+        for endless in ("printf 123456789; sleep 30", "while :; do echo xxxxxxxxxxxxxxxx; done"):
+            with pytest.raises(container.DockerError) as caught:
+                asyncio.run(client.call(["-c", endless], timeout=20.0, limit=8))
+            assert caught.value.reason == "docker_output"
+
+        async def joined() -> bytes:
+            process = await client.start(["-c", "exec cat"])  # the long-lived `connect`: a pipe on both sides
+            assert process.stdin is not None
+            assert process.stdout is not None
+            process.stdin.write(b"RFB")
+            await process.stdin.drain()
+            found = await asyncio.wait_for(process.stdout.readexactly(3), 5.0)
+            process.stdin.close()
+            await asyncio.wait_for(process.wait(), 5.0)
+            return found
+
+        assert asyncio.run(joined()) == b"RFB"
         unusable = container.Docker(tmp_path, program="/etc/hostname", account=lambda: account, engine=engine)
         if Path("/etc/hostname").is_file() and os.stat("/etc/hostname").st_uid == 0:
             with pytest.raises(container.DockerError) as caught:
@@ -1193,12 +1327,17 @@ def test_the_wait_for_ready_refuses_when_the_engine_does_not_answer(tmp_path: Pa
 def test_a_failing_docker_run_refuses_with_its_reason(tmp_path: Path) -> None:
     class RunFails(FakeDocker):
         async def __call__(
-            self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None
+            self,
+            argv: Sequence[str],
+            timeout: float,
+            env: dict[str, str] | None = None,
+            stdin: bytes | None = None,
+            limit: int | None = None,
         ) -> tuple[int, str]:
             if argv[0] == "run":
                 self.calls.append(list(argv))
                 raise container.DockerError("docker_timeout")
-            return await super().__call__(argv, timeout, env)
+            return await super().__call__(argv, timeout, env, stdin, limit)
 
     docker = RunFails()
     with pytest.raises(SandboxError) as caught:
@@ -1451,7 +1590,12 @@ def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_contai
             self.started = asyncio.Event()
 
         async def __call__(
-            self, argv: Sequence[str], timeout: float, env: dict[str, str] | None = None
+            self,
+            argv: Sequence[str],
+            timeout: float,
+            env: dict[str, str] | None = None,
+            stdin: bytes | None = None,
+            limit: int | None = None,
         ) -> tuple[int, str]:
             if argv[0] == "run":
                 order.append("run_started")
@@ -1460,7 +1604,7 @@ def test_a_cancelled_login_waits_for_its_docker_run_before_it_removes_the_contai
                 order.append("run_ended")
             if argv[0] == "rm":
                 order.append("rm")
-            return await super().__call__(argv, timeout, env)
+            return await super().__call__(argv, timeout, env, stdin, limit)
 
     async def go() -> None:
         docker = SlowRun()

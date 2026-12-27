@@ -139,6 +139,39 @@ def test_a_marker_in_a_comment_or_a_docstring_counts_not() -> None:
     assert found('A = \'"""\'  # it\'s """\n@pytest.mark.skip\n', PY) == [(2, SKIP)]
 
 
+@pytest.mark.parametrize(
+    ("path", "unit"),
+    [
+        (SPEC, " /* \n"),
+        (SPEC, "\\'"),
+        (SPEC, '\\"'),
+        (SPEC, "\\`"),
+        (SPEC, "\\' /**/ "),
+        (SPEC, "don't\n"),
+        (PY, '\\"""\n'),
+        (PY, "\\'''\n"),
+        (PY, "\\'"),
+    ],
+)
+def test_what_nothing_closes_is_read_once(path: str, unit: str) -> None:
+    """E-87: the search holds the hub's other threads. Read anew from each opening, this file takes many seconds."""
+    marker = "it.skip('a', () => {});\n" if path == SPEC else "@pytest.mark.skip\n"
+    kinds = found(marker + unit * 60_000 + "\\", path)
+    began = time.thread_time()
+    assert kinds == found(marker + unit * 60_000 + "\\", path) == [(1, SKIP)]
+    assert time.thread_time() - began < 1
+
+
+def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
+    marker = "\nit.skip('b', () => {});"
+    assert found("const a = `src /* b`;" + marker) == [(2, SKIP)]
+    assert found("const a = `one\n  /* two`;" + marker) == [(3, SKIP)]
+    for line in ("const a = /'/;", "<b>don't</b>", "const a = `one\n  two`;", r"const a = /\'/;"):
+        assert found(line + marker) == [(line.count("\n") + 2, SKIP)], line
+        # a backtick in the comment pairs with none before it
+        assert found(f"{line} /* why `x`{marker}\n*/{marker}") == [(line.count("\n") + 4, SKIP)], line
+
+
 def test_the_lines_of_a_string_enclose_nothing() -> None:
     text = 'if a:\n    B = """\nx\n"""\n\n    @pytest.mark.skip\n    def test_a(): ...'
     assert found(text, PY) == []

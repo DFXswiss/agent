@@ -44,6 +44,11 @@ and the login goes on as after any failed sandbox. Docker is called as `DOCKER` 
 another account may change, is refused (`trusted_client`). After the start the executor reads the running container
 back and removes it unless the engine applied every restriction above - the flags and the bounds of `LIMITS`, also in
 the container's own cgroup (`confinement_faults`, `cgroup_applied`, `container_unconfined`) - before any page loads.
+
+An image that also carries the label `LABEL_VNC` has the helper `VNC_HELPER` (`image/vnc.sh`), and the login offers its
+screen to the person who takes a check for humans over (`login_screen`, `ContainerSandbox.screen`; ADR-106 section 2).
+The helper is reached with `docker exec` only: its server listens on the container's own loopback, and the container
+still has no network. An image without the label carries logins as before, with the picture with clicks alone.
 """
 
 from __future__ import annotations
@@ -72,6 +77,8 @@ from agent_runner import spawner
 from agent_runner.config import PRIVILEGED_GROUPS
 from agent_runner.login.sandbox import ProcessSandbox, SandboxError
 from agent_runner.vaultuse.address import public
+from agent_runner.vnc.screen import Screen, ScreenError, Spawn, VmScreen
+from agent_runner.workvm.jobs import ShellResult
 
 DOCKER = "/usr/bin/docker"
 """The Docker client of the host (Docker's packages for Linux install it here); an absolute path, never the `PATH`."""
@@ -106,6 +113,11 @@ LABEL_SCREEN = "agent.login.screen"
 SCREEN_WINDOW = "window"
 """The label of an image whose browser runs with a window on its own virtual display (`image/server.js`, 2026-12-24);
 an image without it runs a headless browser, and the runner refuses it (`image_screen`)."""
+LABEL_VNC = "agent.login.vnc"
+VNC_SERVER = "x11vnc"
+"""The label of an image that can serve its display by VNC (`image/vnc.sh`, 2026-12-27); a login in an image without it
+offers no screen."""
+VNC_HELPER = "/opt/login/vnc.sh"
 VIEWPORT = {"width": 1280, "height": 800}
 """The page's viewport: the window `image/server.js` gives the browser (the login VM's, `workvm-browser`)."""
 NAME_PREFIX = "agent-login-"
@@ -177,7 +189,8 @@ class DockerError(Exception):
 
 
 Runner = Callable[..., Any]
-"""`await run(argv, timeout[, env=...]) -> (returncode, stdout)`: one Docker call (`Docker.call`; tests replace it)."""
+"""`await run(argv, timeout[, env=...][, stdin=...][, limit=...]) -> (returncode, stdout)`: one Docker call
+(`Docker.call`; tests replace it)."""
 
 
 def rootless_socket(uid: int | None = None) -> Path:
@@ -263,35 +276,78 @@ class Docker:
     engine: Path | None = None
     """The rootless engine's socket (None: `rootless_socket` of the account)."""
 
-    async def call(
-        self, argv: Sequence[str], timeout: float = DOCKER_TIMEOUT_S, env: Mapping[str, str] | None = None
-    ) -> tuple[int, str]:
-        """One Docker call; `env` adds variables to the client's own environment (a value named by `--env NAME`
-        without a value: never on a command line another account can read)."""
+    async def start(
+        self, argv: Sequence[str], env: Mapping[str, str] | None = None, *, stdin: int = asyncio.subprocess.PIPE
+    ) -> asyncio.subprocess.Process:
+        """The client's process of one command, after every check of the client, the account and the engine; without
+        `stdin` with a pipe there (the long-lived `connect` of the login's screen, `login_screen`)."""
         trusted_client(self.program)
         account = self.account()
         check_account(account)
         engine = rootless_socket(account.uid) if self.engine is None else self.engine
         trusted_socket(engine, account.uid)
         try:
-            process = await spawner.start(
+            return await spawner.start(
                 [self.program, *argv],
                 env={**(env or {}), **docker_env(self.config_dir, engine)},
-                stdin=asyncio.subprocess.DEVNULL,
+                stdin=stdin,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
             )
         except OSError:
             raise DockerError("docker_unavailable") from None
+
+    async def call(
+        self,
+        argv: Sequence[str],
+        timeout: float = DOCKER_TIMEOUT_S,
+        env: Mapping[str, str] | None = None,
+        stdin: bytes | None = None,
+        limit: int | None = None,
+    ) -> tuple[int, str]:
+        """One Docker call; `env` adds variables to the client's own environment (a value named by `--env NAME`
+        without a value: never on a command line another account can read), `stdin` is its input (none without it).
+        With `limit` a call that writes more bytes than that is ended at once (`docker_output`): what a program inside a
+        container writes never fills the executor's memory."""
+        process = await self.start(
+            argv, env, stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE
+        )
         try:
-            out, _ = await asyncio.wait_for(process.communicate(), timeout)
+            out = await asyncio.wait_for(_output(process, stdin, limit), timeout)
         except TimeoutError:
             spawner.end(process)
             raise DockerError("docker_timeout") from None
+        except DockerError:
+            spawner.end(process)
+            raise
         except asyncio.CancelledError:
             spawner.abandon(process)
             raise
         return int(process.returncode or 0), out.decode("utf-8", "replace")
+
+
+OUTPUT_CHUNK = 65536
+
+
+async def _output(process: asyncio.subprocess.Process, stdin: bytes | None, limit: int | None) -> bytes:
+    """What the process writes up to its end; `DockerError("docker_output")` as soon as it is more than `limit`."""
+    if limit is None:
+        out, _ = await process.communicate(stdin)
+        return out
+    assert process.stdout is not None
+    if stdin is not None:
+        assert process.stdin is not None
+        with contextlib.suppress(BrokenPipeError, ConnectionResetError):  # it ended without reading its input
+            process.stdin.write(stdin)
+            await process.stdin.drain()
+        process.stdin.close()
+    kept = bytearray()
+    while chunk := await process.stdout.read(OUTPUT_CHUNK):
+        kept += chunk
+        if len(kept) > limit:
+            raise DockerError("docker_output")
+    await process.wait()
+    return bytes(kept)
 
 
 def container_name(request_id: str) -> str:
@@ -351,8 +407,9 @@ def playwright_version() -> str | None:
         return None
 
 
-async def ready(run: Runner, image: str, *, machine: str | None = None, version: str | None = None) -> None:
-    """The engine and the image may carry a login (module docstring); `SandboxError` with the first reason otherwise."""
+async def ready(run: Runner, image: str, *, machine: str | None = None, version: str | None = None) -> bool:
+    """The engine and the image may carry a login (module docstring); `SandboxError` with the first reason otherwise.
+    Whether the image can also serve its screen by VNC (`LABEL_VNC`)."""
     try:
         code, out = await run(["version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"], DOCKER_TIMEOUT_S)
         if code != 0:
@@ -376,6 +433,7 @@ async def ready(run: Runner, image: str, *, machine: str | None = None, version:
         raise SandboxError("image_version")
     if labels.get(LABEL_SCREEN) != SCREEN_WINDOW:
         raise SandboxError("image_screen")
+    return bool(labels.get(LABEL_VNC) == VNC_SERVER)
 
 
 def _json(text: str) -> object:
@@ -789,17 +847,46 @@ def cgroup_applied(text: str) -> bool:
 
 
 class ContainerSandbox(ProcessSandbox):
-    """The browser of one login in its own container (module docstring); its page calls are `ProcessSandbox`'s."""
+    """The browser of one login in its own container (module docstring); its page calls are `ProcessSandbox`'s.
+    `screen` is what a check for humans offers to its owner (`login.requests.HumanCheck`), None when the image has no
+    VNC server."""
 
     def __init__(self, manager: Any, context: Any, page: Any, timeout: float, end: Callable[[], Any]) -> None:
         super().__init__(manager, context, page, timeout)
         self.end = end
+        self.screen: Screen | None = None
 
     async def close(self) -> None:
         try:
             await super().close()
         finally:
             await asyncio.shield(asyncio.ensure_future(self.end()))
+
+
+def helper_argv(command: str) -> list[str]:
+    return [VNC_HELPER, command]
+
+
+def login_screen(run: Runner, spawn: Spawn, name: str) -> VmScreen:
+    """The screen of the running container `name`: its helper through `docker exec`, as the container's own
+    unprivileged user. `run` is one Docker call, `spawn` a long-lived one with pipes (`Docker.start`). The password
+    reaches the helper on stdin only. A call that fails is `ScreenError`, a connection that cannot start `OSError`, as
+    from a VM."""
+
+    async def shell(argv: Sequence[str], *, stdin: bytes | None, timeout: float, limit: int) -> ShellResult:
+        try:
+            code, out = await run(["exec", "--interactive", name, *argv], timeout, stdin=stdin, limit=limit)
+        except DockerError as error:  # also more output than `limit`
+            raise ScreenError(error.reason) from None
+        return ShellResult(code, out.encode(), False)
+
+    async def connect(argv: Sequence[str]) -> Any:
+        try:
+            return await spawn(["exec", "--interactive", name, *argv])
+        except DockerError as error:
+            raise ConnectionError(error.reason) from None
+
+    return VmScreen(shell, connect, helper_argv)
 
 
 SOCKET_PATH_MAX = 103
@@ -888,6 +975,7 @@ async def start(
     timeout: float,
     log: Callable[[str], None],
     run: Runner | None = None,
+    spawn: Spawn | None = None,
     resolve: Resolve = system_resolve,
     machine: str | None = None,
     version: str | None = None,
@@ -903,11 +991,14 @@ async def start(
         docker_dir.mkdir(mode=0o700)
     except OSError:
         raise SandboxError("box_invalid") from None
-    call = run if run is not None else Docker(docker_dir).call
+    docker = Docker(docker_dir)
+    call = run if run is not None else docker.call
     parts = Parts(call, name, box)
     _live.add(name)
     try:
-        await ready(call, image, machine=machine, version=version)
+        served = await ready(call, image, machine=machine, version=version)
+        if not served:
+            log("container_without_vnc")
         await sweep(call, log)
         mount = box / "mount"
         mount.mkdir(mode=0o755)  # the executor's sockets only; mounted read-only, the container writes nothing here
@@ -924,7 +1015,10 @@ async def start(
         await wait_ready(parts.control, call, name)
         parts.bridge = Bridge(parts.control, token)
         port = await parts.bridge.start()
-        return await _connect(starter, f"ws://127.0.0.1:{port}/{token}", timeout, parts.release)
+        sandbox = await _connect(starter, f"ws://127.0.0.1:{port}/{token}", timeout, parts.release)
+        if served:
+            sandbox.screen = login_screen(call, spawn if spawn is not None else docker.start, name)
+        return sandbox
     except BaseException:
         await asyncio.shield(asyncio.ensure_future(parts.release()))
         raise

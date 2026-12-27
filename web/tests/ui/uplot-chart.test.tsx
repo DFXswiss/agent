@@ -467,6 +467,46 @@ describe('what the chart draws and names', () => {
     }
   });
 
+  it('draws a compact plot at the height its page names, kept when it follows the width, and is built again for a new one', () => {
+    plots.length = 0;
+    const observed: (() => void)[] = [];
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          observed.push(callback);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const view = render(<UPlotChart {...props(data([0, 60]))} height={120} />);
+      expect((plots[0]!.options as unknown as Options).height).toBe(120);
+      const host = view.container.querySelector<HTMLElement>('[aria-hidden="true"]')!;
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 640 });
+      observed[0]!();
+      expect(plots[0]!.sizes).toEqual([{ width: 640, height: 120 }]);
+      // without a height of its own the chart is as high as every other one
+      view.rerender(<UPlotChart {...props(data([0, 60]))} />);
+      expect(plots[0]!.gone).toBe(true);
+      expect((plots[1]!.options as unknown as Options).height).toBe(HEIGHT);
+      view.unmount();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('draws no legend when its page asks for none, and is built again when that changes', () => {
+    plots.length = 0;
+    const view = render(<UPlotChart {...props(data([0, 60]))} legend={false} />);
+    expect((plots[0]!.options as unknown as Options).legend.show).toBe(false);
+    view.rerender(<UPlotChart {...props(data([0, 60]))} />);
+    expect(plots[0]!.gone).toBe(true);
+    expect((plots[1]!.options as unknown as Options).legend.show).toBe(true);
+    view.unmount();
+  });
+
   it('lists every series once in the legend, without values, and hides its foreseen part with it', () => {
     plots.length = 0;
     const view = render(<UPlotChart {...props(data([0, 60, 120]), ahead(60))} />);
@@ -620,7 +660,8 @@ describe('what the chart draws and names', () => {
 });
 
 interface Options {
-  legend: { live: boolean; markers: { fill: (plot: unknown, index: number) => string } };
+  height: number;
+  legend: { show: boolean; live: boolean; markers: { fill: (plot: unknown, index: number) => string } };
   plugins: { hooks: Record<string, unknown> }[];
   scales: {
     x: { range: (plot: unknown, min: number, max: number) => [number, number] };
