@@ -903,9 +903,9 @@ GET /v1/orgs/{org}/main-agents,3.6,2026-12-26T09:30:16.387Z,
 
 GET /v1/orgs/{org}/market-prices,3.9,2026-12-27T01:18:33.385Z,
 
-GET /v1/orgs/{org}/measuring-runs,5.9,2026-12-26T19:20:22.316Z,
+GET /v1/orgs/{org}/measuring-runs,5.0,2026-12-27T02:38:57.849Z,
 
-POST /v1/orgs/{org}/measuring-runs,9.9,2026-12-27T00:29:18.507Z,
+POST /v1/orgs/{org}/measuring-runs,8.9,2026-12-27T02:39:07.463Z,
 
 POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
 

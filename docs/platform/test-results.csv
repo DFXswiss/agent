@@ -103,7 +103,7 @@ hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
 hub/deploy and release,2026-12-27T00:43:09Z,1055.414,4,pass,
 
-hub/devices,2026-12-26T23:43:05Z,398.620,4,fail,2027-01-10T00:00:00Z
+hub/devices,2026-12-27T02:43:47Z,355.691,4,pass,
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
@@ -123,7 +123,7 @@ hub/logs,2026-12-27T00:14:13Z,467.881,2,fail,2027-01-10T00:00:00Z
 
 hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
-hub/measuring runs,2026-12-27T00:37:47Z,100.094,4,fail,2027-01-10T00:00:00Z
+hub/measuring runs,2026-12-27T02:42:40Z,92.680,4,pass,
 
 hub/merging,2026-12-26T19:20:48Z,360.612,4,pass,
 
@@ -299,7 +299,7 @@ runner/basics,2026-12-27T02:12:53Z,59.720,2,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T01:22:40Z,91.352,2,pass,
+runner/ci,2026-12-27T02:39:24Z,139.741,4,pass,
 
 runner/contexts,2026-12-26T21:32:24Z,171.506,4,pass,
 
@@ -357,7 +357,7 @@ runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
 runner/subagents,2026-12-26T23:45:51Z,76.852,2,pass,
 
-runner/sync,2026-12-26T22:08:56Z,62.972,2,pass,
+runner/sync,2026-12-27T02:41:09Z,143.151,4,pass,
 
 runner/task wipe and vault,2026-12-26T23:55:15Z,70.433,2,pass,
 
