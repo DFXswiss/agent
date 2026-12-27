@@ -58,6 +58,9 @@ export interface Column<T> {
   /** From `md` the column takes the width the others leave and no more (`w-full max-w-0`), so a one-line cell is cut
    *  with an ellipsis instead of widening the table (the task list's titles). */
   readonly fill?: boolean;
+  /** The (i) of the column beside its header (`Info`, C15): one sentence of what the column shows; from `md`, where
+   *  the table has its head row. */
+  readonly info?: ReactNode;
 }
 
 export interface TableSort {
@@ -186,6 +189,18 @@ export function SortArrow({ direction }: { readonly direction: 'asc' | 'desc' | 
         d={direction === null ? 'M5 6l3-3 3 3M5 10l3 3 3-3' : direction === 'desc' ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'}
       />
     </svg>
+  );
+}
+
+/** The header of a column with its explanation (`Column.info`, an `Info` symbol) beside it; a column without one
+ *  shows its header alone. */
+function HeadInfo({ info, children }: { readonly info: ReactNode; readonly children: ReactNode }) {
+  if (info === undefined || info === null) return <>{children}</>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      {children}
+      {info}
+    </span>
   );
 }
 
@@ -372,25 +387,27 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 className={headClass(column, kit, capped)}
                 data-column={column.id}
               >
-                {button ? (
-                  <button
-                    type="button"
-                    className={`-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 whitespace-nowrap rounded font-medium hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
-                      sorted === null ? '' : ' text-gray-900'
-                    }`}
-                    aria-label={t('calm.table.sort', { column: column.header })}
-                    onClick={() => onSort(column.id)}
-                    data-testid={`${testId}.sort`}
-                    data-column={column.id}
-                  >
-                    {column.header}
-                    <SortArrow direction={sorted} />
-                  </button>
-                ) : column.kind === 'menu' ? (
-                  <span className="sr-only">{column.header}</span>
-                ) : (
-                  column.header
-                )}
+                <HeadInfo info={column.info}>
+                  {button ? (
+                    <button
+                      type="button"
+                      className={`-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 whitespace-nowrap rounded font-medium hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
+                        sorted === null ? '' : ' text-gray-900'
+                      }`}
+                      aria-label={t('calm.table.sort', { column: column.header })}
+                      onClick={() => onSort(column.id)}
+                      data-testid={`${testId}.sort`}
+                      data-column={column.id}
+                    >
+                      {column.header}
+                      <SortArrow direction={sorted} />
+                    </button>
+                  ) : column.kind === 'menu' ? (
+                    <span className="sr-only">{column.header}</span>
+                  ) : (
+                    column.header
+                  )}
+                </HeadInfo>
               </th>
             );
           })}

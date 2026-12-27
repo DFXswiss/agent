@@ -90,6 +90,8 @@
     "browser.takeover.ended.timeout": "state",
     "browser.takeover.ended.unpaired": "error",
     "browser.takeover.ended.unreachable": "error",
+    "browser.takeover.login.ended": "state",
+    "browser.takeover.login.unreachable": "error",
     "browser.takeover.missing": "action",
     "chat.rate": "action",
     "chat.rate.short": "action",

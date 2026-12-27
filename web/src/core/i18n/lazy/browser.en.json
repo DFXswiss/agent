@@ -45,6 +45,8 @@
   "takeover.ended.timeout": "Connection ended: the time for this take-over ran out.",
   "takeover.ended.broken": "Connection ended: the data of the connection was damaged.",
   "takeover.ended.unreachable": "Connection ended: the session's device could not reach the platform.",
+  "takeover.login.ended": "Connection ended: the login no longer needs the screen.",
+  "takeover.login.unreachable": "Connection ended: the login's device could not reach the platform.",
   "note.workvm": "Only the platform browser is recorded and shown live. The browser of the work VM (workvm_browse and scripts there) is neither recorded nor live.",
   "live.badge": "Live",
   "live.age": "{age} old",
