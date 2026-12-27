@@ -1,7 +1,7 @@
 """U-HUB-subscriptions (timing, ADR-1191; ADR-3046 decision 7): every step of the job `subscriptions.prune_steps`
-(`jobs.StepSweep`, `steps.prune`) holds the locks of its records and token files (`steps.STEP_LOCK`) for less than 100 ms,
-from its first statement to its commit, and every statement of it stays within 100 ms, at the volume of Review 2 of
-#3046 at 959f4cd2: 100 records and 100 devices with two token files each, every packed row of every length full (the
+(`jobs.StepSweep`, `steps.prune`) holds the locks of its records and token files (`steps.STEP_LOCK`) for less than
+100 ms, from its first statement to its commit, and every statement of it stays within 100 ms, at the volume of Review 2
+of #3046 at 959f4cd2: 100 records and 100 devices with two token files each, every packed row of every length full (the
 kept steps and two older ones, which the sweep cuts off), so each step rewrites every packed row of its batch.
 
 The rows are written directly (the sweep reads only the packed rows, `hub.subscription_course` and
@@ -10,8 +10,8 @@ passes as the hub runs them, until both kinds reached the end once; each step is
 it holds the locks), each statement by the hub's own timer (`agent_hub.http.timing.TIMINGS.statement`);
 `tests/platform/hub/statement_budget.py` fails the test on any statement of the hub over 100 ms besides.
 
-With `AGENT_HUB_SWEEP_ONE_BATCH` (the figure "before" of the pull request; never set in CI) the test prunes the same rows
-in one transaction of every record and token file, as one pass did before the fix, and only prints its figures."""
+With `AGENT_HUB_SWEEP_ONE_BATCH` (the figure "before" of the pull request; never set in CI) the test prunes the same
+rows in one transaction of every record and token file, as one pass did before the fix, and only prints its figures."""
 
 from __future__ import annotations
 
@@ -29,6 +29,7 @@ import pytest
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
 from agent_hub.subscriptions import jobs, steps
+from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_subscription_history import _further
@@ -50,8 +51,8 @@ _ARRAYS = (
     " array_agg(42.5::float8 ORDER BY i), array_agg(17.5::float8 ORDER BY i)"
 )
 _LENGTHS = (
-    " CROSS JOIN unnest(%(lengths)s::integer[], %(sinces)s::timestamptz[], %(counts)s::integer[]) AS l(length, since, n)"
-    " CROSS JOIN LATERAL generate_series(0, l.n - 1) AS i"
+    " CROSS JOIN unnest(%(lengths)s::integer[], %(sinces)s::timestamptz[], %(counts)s::integer[])"
+    " AS l(length, since, n) CROSS JOIN LATERAL generate_series(0, l.n - 1) AS i"
 )
 _RECORD_ROWS = (
     "INSERT INTO hub.subscription_course (credential_id, step, owner_id, since, at, general, fable)"
@@ -126,6 +127,14 @@ def _seed(keys: Keys, migrated_db: HubDatabase, now: datetime) -> dict[str, list
     return lengths
 
 
+@pytest.fixture
+def sweep_volume(keys: Keys, migrated_db: HubDatabase) -> dict[str, list[Any]]:
+    """The seed of `_seed` at the hub's clock, as a fixture: its bulk statements are setup, not the timed sweep
+    (`tests/platform/hub/statement_budget.py`, `fixture_setup`, reports them without failing)."""
+    with statement_budget.fixture_setup("sweep_volume"):
+        return _seed(keys, migrated_db, keys.hub.clock())
+
+
 def _expired(keys: Keys, lengths: dict[str, list[Any]]) -> tuple[int, int]:
     """The packed rows of records and of token files that still hold a step older than their length keeps."""
     params = {"lengths": lengths["lengths"], "kept": lengths["kept"]}
@@ -146,12 +155,12 @@ def _slowest(items: list[tuple[str, float]], count: int = 2) -> str:
 @pytest.mark.timeout(1800)
 def test_every_step_of_the_sweep_holds_its_locks_and_each_statement_within_100_ms(
     keys: Keys,
-    migrated_db: HubDatabase,
+    sweep_volume: dict[str, list[Any]],
     captured: list[tuple[str, float]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = keys.hub.clock()
-    lengths = _seed(keys, migrated_db, clock)
+    lengths = sweep_volume
     if ONE_BATCH:
         captured.clear()
         started = time.perf_counter()
@@ -164,7 +173,7 @@ def test_every_step_of_the_sweep_holds_its_locks_and_each_statement_within_100_m
         )
         return
     held: list[float] = []
-    transaction_of = jobs.transaction
+    transaction_of = transaction
 
     @contextmanager
     def timed(pool: Any) -> Iterator[Any]:
@@ -197,4 +206,5 @@ def test_every_step_of_the_sweep_holds_its_locks_and_each_statement_within_100_m
     )
     print(f"\n{text}")
     assert max(held) < BOUND, text
-    assert statements and statements[0][1] < BOUND, text
+    assert statements, text
+    assert statements[0][1] < BOUND, text

@@ -562,7 +562,7 @@ def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Ke
         assert any(ts < _kept_from(length, clock) for length, ts in _table(meter, record, writer.id))
     commits: list[int] = []
     pauses: list[float] = []
-    transaction_of = jobs.transaction
+    transaction_of = transaction
 
     def counted(pool: Any) -> Any:
         commits.append(1)
@@ -575,7 +575,7 @@ def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Ke
     assert sweep(context, sleep=pauses.append) > 0
     # two steps of ten records and ten token files, each its own transaction with its pause; both go on after them
     assert (len(commits), pauses) == (2, [jobs.FILL_PAUSE_SECONDS] * 2)
-    assert sweep.credential is not None and sweep.file is not None
+    assert None not in (sweep.credential, sweep.file)
     commits.clear()
     pauses.clear()
     assert sweep(context, sleep=pauses.append) > 0
@@ -585,7 +585,8 @@ def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Ke
     for record in records:
         assert all(ts >= _kept_from(length, clock) for length, ts in _table(meter, record, writer.id))
     rows = meter.rows(f"SELECT step, ts FROM {FILE_STEPS} s WHERE device_id = %s", device)
-    assert rows and all(summary.ms_of(ts) >= _kept_from(step, clock) for step, ts in rows)
+    assert rows
+    assert all(summary.ms_of(ts) >= _kept_from(step, clock) for step, ts in rows)
     assert sweep(context, sleep=pauses.append) == 0
 
 

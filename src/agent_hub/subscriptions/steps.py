@@ -421,14 +421,14 @@ ROLL_FORWARD = (
     " UPDATE hub.subscription_step_fill SET record_id = NULL, record_bucket = NULL, records_done = false,"
     " device_id = NULL, label = NULL, file_bucket = NULL, file_read = NULL, done = false WHERE id = 1;"
 )
-"""What an operator runs as the owner of the schema, with the hub stopped, before this code starts again after a rollback
-to the code before ADR-3046 (decision 5; run by no code of the hub, as a rollback runs no migration): it empties the
-packed rows and the step tables and lets the backfill (`fill`) write every kept step again from the stored samples, so
-the course is again what the samples give. Resetting the cursor alone is not enough: a read sample that a sample never
-read replaced during the rollback keeps its steps in the packed rows, because an element keeps a read sample against one
-never read (Review 2 of #3046 at 959f4cd2); and the previous code deleted the samples of a user without their packed
-rows. The newest rows (`hub.subscription_newest`, `hub.operator_newest`) stay: the previous code keeps them, and the
-check after each start (`check_newest`) brings them up to the stored samples."""
+"""What an operator runs as the owner of the schema, with the hub stopped, before this code starts again after a
+rollback to the code before ADR-3046 (decision 5; run by no code of the hub, as a rollback runs no migration): it
+empties the packed rows and the step tables and lets the backfill (`fill`) write every kept step again from the stored
+samples, so the course is again what the samples give. Resetting the cursor alone is not enough: a read sample that a
+sample never read replaced during the rollback keeps its steps in the packed rows, because an element keeps a read
+sample against one never read (Review 2 of #3046 at 959f4cd2); and the previous code deleted the samples of a user
+without their packed rows. The newest rows (`hub.subscription_newest`, `hub.operator_newest`) stay: the previous code
+keeps them, and the check after each start (`check_newest`) brings them up to the stored samples."""
 FILLED = "SELECT done AND newest_done FROM hub.subscription_step_fill WHERE id = 1"
 """Whether every sample kept before the write path has its steps and its newest row (no row: not started)."""
 FILL_STATE = (
