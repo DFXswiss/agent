@@ -1,8 +1,8 @@
 // U-WEB-ui-costs (ADR-1010, 06-web.md section 9.3; finding of Review 1): every page of the cost monitoring shows every
 // state of its read - "Loading" until the first answer, a failure with its reason and "Reload" in place of the rows
 // while nothing was read, the rows of the answer, and a failed re-read (on the interval, when visible again, after a
-// reconnect) beside the rows it keeps, so they never look current, gone once a later read succeeds; the person page
-// also a further page on its way and its failure beside the rows.
+// reconnect) beside the rows it keeps, so they never look current, gone once a later read succeeds; the list
+// of one person's tasks also a further page on its way and its failure beside the rows.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -16,7 +16,7 @@ vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: '
 
 const COSTS = `/o/${ORG}/costs`;
 
-/** The six pages: their address, the hub's answer and the rows that answer shows. */
+/** The seven pages: their address, the hub's answer and the rows that answer shows. */
 const PAGES = [
   { page: 'overview', path: COSTS, body: () => overview(), rows: 'costs.person.row', count: 2 },
   { page: 'every person', path: `${COSTS}/people`, body: () => overview(), rows: 'costs.person.row', count: 2 },
@@ -25,6 +25,13 @@ const PAGES = [
   {
     page: 'one person',
     path: `${COSTS}/people/${ADA}`,
+    body: () => personAnswer(ADA, [personTask(TASK_A, 1, true), personTask(TASK_B, 2, true)]),
+    rows: 'costs.task.row',
+    count: 2,
+  },
+  {
+    page: "one person's tasks",
+    path: `${COSTS}/people/${ADA}/tasks`,
     body: () => personAnswer(ADA, [personTask(TASK_A, 1, true), personTask(TASK_B, 2, true)]),
     rows: 'costs.task.row',
     count: 2,
@@ -107,22 +114,22 @@ describe.each(PAGES)('the page $page', ({ path, body, rows: rowId, count }) => {
   });
 });
 
-describe('the page of one person with a further page', () => {
+describe('the list of one person with a further page', () => {
   it('keeps its rows while the further page is on its way, says it is busy, and shows its failure beside them', async () => {
     let failMore: (failure: unknown) => void = () => undefined;
-    open(`${COSTS}/people/${ADA}`, (target) => {
+    open(`${COSTS}/people/${ADA}/tasks`, (target) => {
       if (paramsOf(target).before === 'c2') return new Promise((_, reject) => (failMore = reject));
       return personAnswer(ADA, [personTask(TASK_A, 1, true)], 'c2');
     });
     await waitFor(() => expect(rows('costs.task.row')).toHaveLength(1));
-    readOn('costs.person.page.rows');
-    const more = screen.getByTestId('costs.person.page.rows.older');
+    readOn('costs.person.tasks.page.rows');
+    const more = screen.getByTestId('costs.person.tasks.page.rows.older');
     expect(more).toHaveTextContent('Loading…');
     expect(rows('costs.task.row')).toHaveLength(1);
     expect(screen.queryByTestId('costs.failed')).toBeNull();
     await act(async () => failMore(new HubError('unavailable', 503)));
     expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(rows('costs.task.row')).toHaveLength(1);
-    expect(screen.getByTestId('costs.person.page.rows.retry')).toBeInTheDocument();
+    expect(screen.getByTestId('costs.person.tasks.page.rows.retry')).toBeInTheDocument();
   });
 });

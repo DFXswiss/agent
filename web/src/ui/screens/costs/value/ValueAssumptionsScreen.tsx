@@ -32,6 +32,9 @@ import { useCostPeriod } from '../useCosts';
 import { Assumptions, methodAssumptions, PeriodAssumptions, QUIET, tierName, Tiers, ValueInfo } from './parts';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
+/** The page shows none of the answer's lists: the fewest rows the hub sends of each. */
+const NO_LIST = 1;
+
 const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 const FIELD = 'min-h-11 w-32 min-w-0 rounded border bg-white px-2 text-right';
 
@@ -159,7 +162,7 @@ export function ValueAssumptionsScreen() {
   const { t } = useI18n();
   const period = useCostPeriod();
   const { view } = useValueView();
-  const read = useValueRead(org, period.query, view);
+  const read = useValueRead(org, period.query, view, NO_LIST);
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
   const answer = read.answer;

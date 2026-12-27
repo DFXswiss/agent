@@ -1,8 +1,12 @@
 // The cost monitoring of an organization (ADR-1010; 03-api.md section 4.11b; feature `cost_monitoring`): who causes
 // which costs, and of what kind. Two answers of the hub:
 //
-// - `GET /v1/orgs/{org}/costs` (the overview; `?people=all` every person, `?tasks=all` every task of the period);
-// - `GET /v1/orgs/{org}/costs/people/{user}` (one person's tasks, 50 per page, `?before=` the hub's cursor `next`).
+// - `GET /v1/orgs/{org}/costs` (the overview; `?limit=` the first rows of each list, beside them the numbers of the
+//   whole lists);
+// - `GET /v1/orgs/{org}/costs/people/{user}` (one person's figures, with `?limit=` the first tasks and models).
+//
+// A full list - every person, task or model, of the organization or of one person - is read page by page from the same
+// routes (`?part=`, `pages.ts`).
 //
 // Every figure, share, order, count and bucket is the hub's: it sums them in SQL from one snapshot. This module only
 // checks the answer and names its fields; it adds, divides and orders nothing (CONTRIBUTING.md "The frontend shows
@@ -17,6 +21,7 @@ import { marketPrices, type MarketPrice } from '../consumption/prices';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { pageReader, partParams } from './pages';
 import { type CostQuery, queryParams } from './period';
 
 /** The computed cost types (the equivalent at market prices), in the order of the page and its charts: the tokens and
@@ -157,7 +162,7 @@ export interface CostView {
 
 export interface CostOverview extends CostView {
   readonly people: readonly PersonCosts[];
-  /** How many people the answer left out (0 with `?people=all`). */
+  /** How many people the answer left out (`totals.people` counts them all). */
   readonly peopleMore: number;
   readonly peopleTruncated: boolean;
   readonly topTasks: readonly TopTask[];
@@ -429,9 +434,6 @@ export function parsePerson(body: unknown): PersonView {
   return { ...shared, userId, tasks: rows(raw.tasks, personTask), next };
 }
 
-/** What the overview is read for: its first rows (default), every person, every task, or its models in an order. */
-export type OverviewScope = 'top' | 'people' | 'tasks' | 'models';
-
 /** The orders of the people the hub takes (`people_sort`, 03-api.md section 4.11b), its default first. */
 export const PEOPLE_SORTS = [
   'computed_desc',
@@ -469,36 +471,43 @@ export const sortOf = <T extends string>(orders: readonly T[], value: string): T
 
 const orgPath = (org: string) => `/v1/orgs/${encodeURIComponent(org)}/costs`;
 
-/** The request target of the overview for `query` and `scope`; `sort`: the hub's order of the full list of `scope`
- *  (`people_sort`, `tasks_sort` or `models_sort`; the default order is not sent). The hub orders, the client never. */
-export function overviewTarget(
-  org: string,
-  query: CostQuery,
-  scope: OverviewScope = 'top',
-  sort: PeopleSort | TaskSort | ModelSort | null = null,
-): string {
+/** The request target of the overview for `query`: its figures and the first `limit` rows of each list, in the hub's
+ *  default order. */
+export function overviewTarget(org: string, query: CostQuery, limit: number): string {
   const params = queryParams(query);
-  if (scope === 'people') params.set('people', 'all');
-  if (scope === 'tasks') params.set('tasks', 'all');
-  if (scope !== 'top' && sort !== null && sort !== 'computed_desc') params.set(`${scope}_sort`, sort);
+  params.set('limit', String(limit));
   return `${orgPath(org)}?${params.toString()}`;
 }
 
-/** The request target of one person's tasks for `query` in the hub's order `sort` (the default not sent), from the
- *  cursor `before` on (null: the first page; a cursor belongs to the order it was read in). */
-export function personTarget(
-  org: string,
-  user: string,
-  query: CostQuery,
-  before: string | null = null,
-  sort: TaskSort | null = null,
-  modelsSort: ModelSort | null = null,
-): string {
+const personPath = (org: string, user: string) => `${orgPath(org)}/people/${encodeURIComponent(user)}`;
+
+/** The request target of one person's figures for `query`, with the first `limit` tasks and models. */
+export function personTarget(org: string, user: string, query: CostQuery, limit: number): string {
   const params = queryParams(query);
-  if (sort !== null && sort !== 'computed_desc') params.set('sort', sort);
-  if (modelsSort !== null && modelsSort !== 'computed_desc') params.set('models_sort', modelsSort);
-  if (before !== null) params.set('before', before);
-  return `${orgPath(org)}/people/${encodeURIComponent(user)}?${params.toString()}`;
+  params.set('limit', String(limit));
+  return `${personPath(org, user)}?${params.toString()}`;
+}
+
+/** The lists the hub answers page by page (`?part=`). */
+export type CostPart = 'people' | 'tasks' | 'models';
+
+/** The hub's default order of every list, never sent. */
+const HUB_DEFAULT = 'computed_desc';
+
+/** The request target of one page of the full list `part` of the organization, or of one person (`user`), for `query`
+ *  in the hub's order `sort`, from the cursor `before` on (null: the first page). The hub orders, the client never. */
+export function partTarget(
+  org: string,
+  user: string | null,
+  query: CostQuery,
+  part: CostPart,
+  sort: PeopleSort | TaskSort | ModelSort,
+  before: string | null = null,
+): string {
+  // one person's tasks take their order as `sort`, every other list as `<part>_sort`
+  const key = user !== null && part === 'tasks' ? 'sort' : `${part}_sort`;
+  const params = partParams(query, part, key, sort === HUB_DEFAULT ? null : sort, before);
+  return `${user === null ? orgPath(org) : personPath(org, user)}?${params.toString()}`;
 }
 
 type Reader = Pick<RequestsContext, 'client'>;
@@ -508,7 +517,13 @@ export async function readOverview(context: Reader, target: string): Promise<Cos
   return parseOverview(await context.client.request('GET', target));
 }
 
-/** One person's page at a target of `personTarget`. */
+/** One person's figures at a target of `personTarget`. */
 export async function readPerson(context: Reader, target: string): Promise<PersonView> {
   return parsePerson(await context.client.request('GET', target));
 }
+
+/** One page of a full list at a target of `partTarget`; a malformed row is left out. */
+export const readPeople = pageReader('by_person', (list) => rows(list, personRow));
+export const readTasks = pageReader('top_tasks', (list) => rows(list, topTask));
+export const readModels = pageReader('models', (list) => rows(list, modelRow));
+export const readPersonTasks = pageReader('tasks', (list) => rows(list, personTask));

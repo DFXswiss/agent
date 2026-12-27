@@ -924,9 +924,13 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/monitoring',
     module: 'src/ui/screens/monitoring/RunnerUsageScreen.tsx',
   },
-  // the cost monitoring (ADR-1010): every person, one person's tasks, every task of the period
+  // the cost monitoring (ADR-1010): every person, the tasks and models of one person, every task and model
+  // of the period
   '/o/:org/costs/people': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPeopleScreen.tsx' },
-  '/o/:org/costs/people/:user': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPersonScreen.tsx' },
+  '/o/:org/costs/people/:user/tasks': {
+    landing: '/o/:org/costs',
+    module: 'src/ui/screens/costs/CostsPersonTasksScreen.tsx',
+  },
   '/o/:org/costs/tasks': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsTasksScreen.tsx' },
   '/o/:org/costs/models': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsModelsScreen.tsx' },
   '/o/:org/costs/people/:user/models': {

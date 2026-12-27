@@ -54,7 +54,7 @@ export const VIEW_PATTERNS = {
   // the cost monitoring (ADR-1010, 06-web.md section 9.3)
   costs: ['/o/:org/costs'],
   'costs.people': ['/o/:org/costs/people'],
-  'costs.person': ['/o/:org/costs/people/:user'],
+  'costs.person': ['/o/:org/costs/people/:user', '/o/:org/costs/people/:user/tasks'],
   'costs.tasks': ['/o/:org/costs/tasks'],
   'costs.models': ['/o/:org/costs/models'],
   'costs.person-models': ['/o/:org/costs/people/:user/models'],

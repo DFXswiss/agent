@@ -20,6 +20,7 @@ const COST_PATHS = [
   '/o/:org/costs',
   '/o/:org/costs/people',
   '/o/:org/costs/people/:user',
+  '/o/:org/costs/people/:user/tasks',
   '/o/:org/costs/tasks',
   '/o/:org/costs/models',
   '/o/:org/costs/people/:user/models',
@@ -35,7 +36,7 @@ const VALUE_PATHS = [
 ];
 
 describe('the routes of the cost monitoring and of the AI value overview', () => {
-  it('are the six pages of each, each of its own feature', () => {
+  it('are the pages of each, each of its own feature', () => {
     expect(routes.map((route) => route.path)).toEqual([...COST_PATHS, ...VALUE_PATHS]);
     for (const route of routes)
       expect(route.handle).toBe(VALUE_PATHS.includes(route.path!) ? AI_VALUE_ROUTE : COST_ROUTE);

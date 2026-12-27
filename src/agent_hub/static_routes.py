@@ -163,6 +163,7 @@ SPA_ROUTES = (
     "/o/{org}/costs",
     "/o/{org}/costs/people",
     "/o/{org}/costs/people/{user}",
+    "/o/{org}/costs/people/{user}/tasks",
     "/o/{org}/costs/people/{user}/models",
     "/o/{org}/costs/tasks",
     "/o/{org}/costs/models",

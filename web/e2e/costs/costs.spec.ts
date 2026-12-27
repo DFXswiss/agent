@@ -128,7 +128,7 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   await page.goBack();
   await expect(page.getByTestId('costs.people.list')).toBeVisible();
 
-  // the drill-down: the person's page with the period kept and every task of it
+  // the drill-down: the person's page with the period kept and the first ten tasks of it
   const tasks = answer(page, '/costs/people/');
   await person.click();
   const own = await tasks;
@@ -139,7 +139,15 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
   const rows = page.getByTestId('costs.task.row');
   await expect(rows).toHaveCount(listed);
   expect(listed).toBe(3);
-  const order = page.getByTestId('costs.person.page.rows').locator('[data-task]');
+  await page.getByTestId('costs.headline').scrollIntoViewIfNeeded();
+  await shoot(page, 'costs-person-desktop');
+  // three tasks are the whole list: no "Show all"; the list page of every one, its order the hub's
+  await expect(page.getByTestId('costs.person.tasks.overview.show-all')).toHaveCount(0);
+  const personPath = new URL(page.url()).pathname;
+  await navigateInApp(page, `${personPath}/tasks?period=7d`);
+  await expect(page.getByTestId('costs.person.tasks.page.title')).toHaveText('Costs per task: Ada Lovelace');
+  await expect(rows).toHaveCount(listed);
+  const order = page.getByTestId('costs.person.tasks.page.rows').locator('[data-task]');
   expect(await order.evaluateAll((items) => items.map((item) => (item as HTMLElement).dataset.task))).toEqual(started);
   // the hub's order "task number, highest first": the hub answers the last task first; the order is chosen with the
   // sortable head of the list (the DFX Work design, #1608: the first click orders descending, a second ascending)
@@ -158,10 +166,9 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
     await row.scrollIntoViewIfNeeded();
     await expect(row).toBeVisible();
   }
-  await page.getByTestId('costs.headline').scrollIntoViewIfNeeded();
-  await shoot(page, 'costs-person-desktop');
+  await shoot(page, 'costs-person-tasks-desktop');
   // in view, every row is rendered, not skipped (`content-visibility: auto` skips only rows off screen)
-  await page.getByTestId('costs.person.page.rows').scrollIntoViewIfNeeded();
+  await page.getByTestId('costs.person.tasks.page.rows').scrollIntoViewIfNeeded();
   await expect
     .poll(() =>
       rows.evaluateAll(
@@ -175,13 +182,12 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
 
   // the person's models: the hub's models_count and its full list, its order sent to the hub as models_sort
   expect(own.models_count).toBe(1);
-  const personPath = new URL(page.url()).pathname;
   await navigateInApp(page, `${personPath}/models?period=7d`);
   await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
   const byTokens = answer(page, 'models_sort=tokens_asc');
   await head('tokens').click();
   await head('tokens').click();
-  expect((await byTokens).models_count).toBe(1);
+  expect((await byTokens).total).toBe(1);
   await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
   await shoot(page, 'costs-person-models-desktop');
   // back to the person's page, the period kept

@@ -1,7 +1,7 @@
 // The cost monitoring of an organization (ADR-1010, 06-web.md section 9.3): the overview `/o/:org/costs`, every
-// person `/o/:org/costs/people`, one person's tasks `/o/:org/costs/people/:user`, every task of the period
-// `/o/:org/costs/tasks`, every model of the token costs `/o/:org/costs/models` and every model of one person
-// `/o/:org/costs/people/:user/models`. Each route belongs to the feature `cost_monitoring` (`COST_ROUTE`): while the
+// person `/o/:org/costs/people`, one person `/o/:org/costs/people/:user` with every task `.../tasks` and every
+// model `.../models` of that person, every task of the period `/o/:org/costs/tasks` and every model of the token costs
+// `/o/:org/costs/models`. Each route belongs to the feature `cost_monitoring` (`COST_ROUTE`): while the
 // hub has it off, the router leaves them out and their chunk is never loaded.
 //
 // The AI value overview (ADR-1164, 06-web.md section 9.3a) below the same path: the overview `/o/:org/costs/value`,
@@ -16,6 +16,7 @@ import { lazyScreen } from '../../lazy/screen';
 const CostsScreen = lazyScreen(() => import('./CostsScreen'), 'CostsScreen');
 const CostsPeopleScreen = lazyScreen(() => import('./CostsPeopleScreen'), 'CostsPeopleScreen');
 const CostsPersonScreen = lazyScreen(() => import('./CostsPersonScreen'), 'CostsPersonScreen');
+const CostsPersonTasksScreen = lazyScreen(() => import('./CostsPersonTasksScreen'), 'CostsPersonTasksScreen');
 const CostsTasksScreen = lazyScreen(() => import('./CostsTasksScreen'), 'CostsTasksScreen');
 const CostsModelsScreen = lazyScreen(() => import('./CostsModelsScreen'), 'CostsModelsScreen');
 const CostsPersonModelsScreen = lazyScreen(() => import('./CostsPersonModelsScreen'), 'CostsPersonModelsScreen');
@@ -33,6 +34,7 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/costs', element: <CostsScreen />, handle: COST_ROUTE },
   { path: '/o/:org/costs/people', element: <CostsPeopleScreen />, handle: COST_ROUTE },
   { path: '/o/:org/costs/people/:user', element: <CostsPersonScreen />, handle: COST_ROUTE },
+  { path: '/o/:org/costs/people/:user/tasks', element: <CostsPersonTasksScreen />, handle: COST_ROUTE },
   { path: '/o/:org/costs/tasks', element: <CostsTasksScreen />, handle: COST_ROUTE },
   { path: '/o/:org/costs/models', element: <CostsModelsScreen />, handle: COST_ROUTE },
   { path: '/o/:org/costs/people/:user/models', element: <CostsPersonModelsScreen />, handle: COST_ROUTE },

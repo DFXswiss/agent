@@ -44,5 +44,4 @@ A request without one of the new parameters gets exactly the answer of before.
 - `org-costs-person.response`: `invalid/page-of-people.json`, `invalid/page-with-totals.json`, `invalid/page-total-over-bound.json`.
 - `org-costs-value.response`: `invalid/page-with-totals.json`, `invalid/page-without-next.json`, `invalid/page-total-over-bound.json`, `invalid/page-part-unknown.json`.
 - All three responses: `invalid/page-<part>-without-rows.json` for each of their parts and `invalid/page-with-another-list.json`.
-- The valid pages come with the web part: `web/tests/core/costs` reads every valid answer of the three routes with the web client's parser, which knows no page before it.
-  Until then `tests/platform/hub/costs/test_lists.py` checks the hub's own pages against the contracts.
+- All three responses: `valid/page-<part>.json` for each of their parts, which `web/tests/core/costs` reads with the web client's page readers.

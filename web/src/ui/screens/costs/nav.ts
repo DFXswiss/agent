@@ -17,6 +17,7 @@ export const nav: NavEntry[] = [
     also: [
       '/o/:org/costs/people',
       '/o/:org/costs/people/:user',
+      '/o/:org/costs/people/:user/tasks',
       '/o/:org/costs/tasks',
       '/o/:org/costs/models',
       '/o/:org/costs/people/:user/models',

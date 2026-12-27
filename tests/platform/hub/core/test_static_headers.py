@@ -319,7 +319,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # workgroup's pull requests page (ADR-1821); the organization's setting of when the hub merges with its full
     # list (ADR-1153, amendment of 2026-12-26); and every device of an organization, its open device invitations and
     # one device with its VMs (06-web.md section 7.3)
-    assert len(SPA_ROUTES) == 165
+    assert len(SPA_ROUTES) == 166
     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
@@ -374,6 +374,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/costs",
         "/o/{org}/costs/people",
         "/o/{org}/costs/people/{user}",
+        "/o/{org}/costs/people/{user}/tasks",
         "/o/{org}/costs/people/{user}/models",
         "/o/{org}/costs/tasks",
         "/o/{org}/costs/models",

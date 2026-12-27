@@ -1,6 +1,6 @@
-// The lists of the cost monitoring (ADR-1010, 06-web.md section 9.3): the people by cost and the tasks by cost – the
-// first rows on the overview (`OverviewList`), every one on the sub-pages (`FullListPage`) – and the tasks of one
-// person. Each row is the hub's row as it is: the person by name with the link to the person's page, the task by its
+// The lists of the cost monitoring (ADR-1010, 06-web.md section 9.3): the people by cost, the tasks by cost and the tasks
+// of one person – the first rows on the overview and on the person's page (`CostList`), every one on the sub-pages
+// (`FullListPage`). Each row is the hub's row as it is: the person by name with the link to the person's page, the task by its
 // number and title with the link to its tab "Consumption" where the caller reads it, the real and the computed amount
 // apart and labeled, the hub's share as a bar and the hub's number of tasks. The order is the hub's.
 import '../../../core/i18n/lazy/costs';
@@ -206,7 +206,7 @@ export function useTaskText(): (item: TaskItem) => string {
   );
 }
 
-/** The address of a person's page of `org` with the period `search`. */
+/** The address of a person's page of `org` with the period `search`, or of a list below it (`/tasks` before it). */
 export const personPath = (org: string, user: string, search: string): string =>
   `${costsPath(org)}/people/${encodeURIComponent(user)}${search}`;
 
@@ -306,8 +306,7 @@ export function PersonHead() {
 
 /** The columns of the people of the overview's card table (the DFX Work design): the person with the link to the
  *  person's page, the hub's number of tasks, the real and the computed amount apart and labeled, and the hub's share of
- *  the computed costs as the design's meter. Every column orders the rows the page holds; without a choice they
- *  stand in the hub's order. */
+ *  the computed costs as the design's meter. A column orders the rows only when they are the whole list (`CostList`). */
 export function usePersonColumns(): Column<PersonItem>[] {
   const { t, locale } = useI18n();
   const money = useMoney();
@@ -381,9 +380,16 @@ export function usePersonColumns(): Column<PersonItem>[] {
   );
 }
 
-/** The columns of the tasks of the overview's card table: the task, its responsible person, the real and the computed
- *  amount apart and labeled. */
-export function useTaskColumns(): Column<TaskItem>[] {
+/** The state of a task of a person's page; nothing where the hub names none or one this client has no word for. */
+function TaskState({ task }: { readonly task: TaskItem['task'] }) {
+  const { t } = useI18n();
+  if (!('state' in task) || !isTaskState(task.state)) return null;
+  return <StateLabel label={t(`tasks.state.${task.state}`)} code={task.state} testId="costs.task.state" />;
+}
+
+/** The columns of the tasks of a card table: the task, its responsible person (`person`) or, on a person's page, its
+ *  state (`state`), the real and the computed amount apart and labeled. */
+export function useTaskColumns(second: 'person' | 'state'): Column<TaskItem>[] {
   const { t } = useI18n();
   const money = useMoney();
   return useMemo(
@@ -396,17 +402,24 @@ export function useTaskColumns(): Column<TaskItem>[] {
         cell: (item) => <TaskName task={item.task} org={item.org} />,
         sortValue: (item) => item.task.number,
       },
-      {
-        id: 'person',
-        header: t('costs.col.person'),
-        kind: 'extra',
-        sortable: true,
-        cell: (item) =>
-          item.responsible === null ? null : (
-            <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
-          ),
-        sortValue: (item) => item.responsible?.name ?? null,
-      },
+      second === 'state'
+        ? {
+            id: 'state',
+            header: t('costs.col.state'),
+            kind: 'extra',
+            cell: (item) => <TaskState task={item.task} />,
+          }
+        : {
+            id: 'person',
+            header: t('costs.col.person'),
+            kind: 'extra',
+            sortable: true,
+            cell: (item) =>
+              item.responsible === null ? null : (
+                <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
+              ),
+            sortValue: (item) => item.responsible?.name ?? null,
+          },
       {
         id: 'real',
         header: t('costs.col.real'),
@@ -433,7 +446,7 @@ export function useTaskColumns(): Column<TaskItem>[] {
       },
       { id: 'menu', header: t('costs.col.actions'), kind: 'menu', cell: (item) => <TaskMenu item={item} /> },
     ],
-    [t, money],
+    [t, money, second],
   );
 }
 
@@ -446,8 +459,6 @@ const isTaskState = (value: string | null): value is (typeof TASK_STATES)[number
 export function TaskRow({ item }: RowProps<TaskItem>) {
   const { t } = useI18n();
   const { task } = item;
-  // a state this client has no word for is left out
-  const state = 'state' in task && isTaskState(task.state) ? task.state : null;
   const money = useMoney();
   return (
     <div className={`${ROW} ${TASK_GRID}`} data-testid="costs.task.row">
@@ -456,7 +467,7 @@ export function TaskRow({ item }: RowProps<TaskItem>) {
       </span>
       {/* the task's state on a person's page, its responsible person on the lists of every task */}
       <span className="order-3 min-w-0 text-sm md:order-none">
-        {state !== null && <StateLabel label={t(`tasks.state.${state}`)} code={state} testId="costs.task.state" />}
+        <TaskState task={task} />
         {item.responsible !== null && (
           <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
         )}

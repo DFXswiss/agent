@@ -83,8 +83,6 @@
     "costs.refused.period": "error",
     "costs.refused.to": "error",
     "costs.tasks.none": "empty",
-    "costs.truncated": "state",
-    "costs.truncated.some": "state",
     "countdown.ask-admin": "action",
     "countdown.code.expires": "state",
     "countdown.code.expires.announce": "state",

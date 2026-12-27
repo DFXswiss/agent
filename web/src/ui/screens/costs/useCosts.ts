@@ -13,22 +13,18 @@
 // "Reload" starts a new generation (the number of its first read). An answer or a failure is applied only when it is
 // the newest of its kind in the current generation; a further page only while it is the one on its way. Every
 // applied success clears the failure shown before it (a first page, a further page and a new generation alike).
-import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../../core/calm/query';
 import {
   type CostOverview,
-  type OverviewScope,
   overviewTarget,
-  type ModelSort,
-  type PeopleSort,
-  type TaskSort,
-  type PersonTask,
   type PersonView,
   personTarget,
   readOverview,
   readPerson,
 } from '../../../core/costs/costs';
+import { type CostPage, nextQuery, type PageRead } from '../../../core/costs/pages';
 import {
   BUCKET_KEY,
   bucketOf,
@@ -48,6 +44,7 @@ import {
   TO_KEY,
 } from '../../../core/costs/period';
 import { localTimeZone } from '../../../core/i18n';
+import { appendRows } from '../../../core/org/pages';
 import { requestErrorCode } from '../../../core/requests/client';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../shell/header/billing';
@@ -250,59 +247,66 @@ export function useReads<T>(
   return { state, dispatch, number: () => (counter.current += 1), again: () => again.current?.() };
 }
 
-/** The first page of a person (`useCostPerson`). */
-const readFirstPage = (context: Context, target: string): Promise<Pages> =>
-  readPerson(context, target).then((first) => ({ first, tasks: first.tasks, next: first.next }));
-
-/** The overview of `org` for `query` (`scope`: the first rows of each list, every person or every task). */
-export function useCostOverview(
-  org: string,
-  query: CostQuery | null,
-  scope: OverviewScope,
-  sort: PeopleSort | TaskSort | ModelSort | null = null,
-): CostRead<CostOverview> {
+/** The whole answer at `target`, read again by itself (module comment). "Reload" keeps the figures of the same request
+ *  shown until the new ones are read. */
+function useAnswer<T>(target: string | null, read: (context: Context, target: string) => Promise<T>): CostRead<T> {
   const { app } = useAppEnv();
-  // the request is the key of everything read for it (the period and the hub's order of the list)
-  const target = query === null ? null : overviewTarget(org, query, scope, sort);
   const [round, setRound] = useState(0);
-  // "Reload" keeps the figures of the same request shown until the new ones are read
-  const { state, again } = useReads(useTasksContext(), target, round, true, readOverview);
+  const { state, again } = useReads(useTasksContext(), target, round, true, read);
   useFreshReload(app.store, again, CREDIT_REFRESH_MS);
   return { answer: state.value, ...failed(state.error), reload: () => setRound((old) => old + 1) };
 }
 
-export interface PersonRead extends CostRead<PersonView> {
-  /** The person's tasks of every page read so far, in the hub's order. */
-  readonly tasks: readonly PersonTask[];
+/** The overview of `org` for `query` with the first `limit` rows of each list. */
+export const useCostOverview = (org: string, query: CostQuery | null, limit: number): CostRead<CostOverview> =>
+  useAnswer(query === null ? null : overviewTarget(org, query, limit), readOverview);
+
+/** One person's figures for `query` with the first `limit` tasks and models. */
+export const useCostPerson = (
+  org: string,
+  user: string,
+  query: CostQuery | null,
+  limit: number,
+): CostRead<PersonView> => useAnswer(query === null ? null : personTarget(org, user, query, limit), readPerson);
+
+export interface ListRead<T> extends CostRead<CostPage<T>> {
+  /** The rows of every page read so far, in the hub's order. */
+  readonly rows: readonly T[];
   /** Whether the hub has a further page. */
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
   readonly loadMore: () => void;
 }
 
-interface Pages {
-  readonly first: PersonView;
-  readonly tasks: readonly PersonTask[];
+interface Pages<T> {
+  readonly first: CostPage<T>;
+  readonly rows: readonly T[];
   readonly next: string | null;
 }
 
-/** One person's figures and tasks for `query`: the first page read as the overview is, further pages as the
- *  list is scrolled (with the hub's cursor). While a further page is on its way or more than the first page is shown
- *  the page is not read again by itself (that would drop the pages the viewer asked for); a change of the period or
- *  "Reload" starts at the first page. `modelsSort`: the hub's order of the person's models (the full list of the
- *  person's models). */
-export function useCostPerson(
-  org: string,
-  user: string,
+const NO_ROWS: readonly never[] = [];
+
+/** A full list for `query`: the first page read as the overview is, further pages as the list is scrolled (with the
+ *  hub's cursor, over the span the first page summed). While a further page is on its way or more than the first page is
+ *  shown the list is not read again by itself (that would drop the pages the viewer asked for); a change of the request or
+ *  "Reload" starts at the first page. `targetOf`: the request of the page after a cursor; `read` and `key` are stable.
+ *  `keep`: "Reload" keeps the rows shown until the first page is read. */
+export function useCostList<T>(
   query: CostQuery | null,
-  sort: TaskSort | null = null,
-  modelsSort: ModelSort | null = null,
-): PersonRead {
+  targetOf: (query: CostQuery, before: string | null) => string,
+  read: PageRead<T>,
+  key: (row: T) => string,
+  keep = false,
+): ListRead<T> {
   const { app } = useAppEnv();
-  const target = query === null ? null : personTarget(org, user, query, null, sort, modelsSort);
+  const target = query === null ? null : targetOf(query, null);
   const [round, setRound] = useState(0);
-  // "Reload" starts again at the first page
-  const { state, dispatch, number, again } = useReads(useTasksContext(), target, round, false, readFirstPage);
+  const readFirst = useCallback(
+    (context: Context, first: string): Promise<Pages<T>> =>
+      read(context, first).then((page) => ({ first: page, rows: page.rows, next: page.next })),
+    [read],
+  );
+  const { state, dispatch, number, again } = useReads(useTasksContext(), target, round, keep, readFirst);
   useFreshReload(
     app.store,
     () => {
@@ -311,25 +315,30 @@ export function useCostPerson(
     },
     CREDIT_REFRESH_MS,
   );
-  const before = state.value?.next ?? null;
-  // a further page is asked for only while the hub names a further page of the period read (`hasMore`): `query` and the
-  // cursor are set then; the next page in the same order (a cursor belongs to the order it was read in)
+  const shown = state.value;
+  // a further page is asked for only while the hub names one of the period read (`hasMore`): `query` and the rows are
+  // set then
   const loadMore = () => {
     const n = number();
     dispatch({ kind: 'ask', n });
-    void readPerson(app.tasks, personTarget(org, user, query!, before, sort, modelsSort)).then(
+    void read(app.tasks, targetOf(nextQuery(query!, shown!.first), shown!.next)).then(
       (page) => {
-        const append = (old: Pages): Pages => ({ ...old, tasks: [...old.tasks, ...page.tasks], next: page.next });
+        const append = (old: Pages<T>): Pages<T> => ({
+          ...old,
+          rows: appendRows(old.rows, page.rows, key),
+          next: page.next,
+        });
         dispatch({ kind: 'more', n, result: { value: append } });
       },
       (failure: unknown) => dispatch({ kind: 'more', n, result: { failure: failureOf(failure) } }),
     );
   };
   return {
-    answer: state.value?.first ?? null,
-    tasks: state.value?.tasks ?? [],
-    hasMore: before !== null,
-    loadingMore: state.busy !== null,
+    answer: shown?.first ?? null,
+    rows: shown?.rows ?? NO_ROWS,
+    hasMore: shown !== null && shown.next !== null,
+    // rows kept over a "Reload" are not continued: the first page on its way replaces them
+    loadingMore: state.busy !== null || (shown !== null && state.applied === 0),
     loadMore,
     ...failed(state.error),
     reload: () => setRound((old) => old + 1),

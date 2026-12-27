@@ -50,7 +50,7 @@ export function ValueScreen() {
   const { t } = useI18n();
   const period = useCostPeriod();
   const { view, setView } = useValueView();
-  const read = useValueRead(org, period.query, view);
+  const read = useValueRead(org, period.query, view, OVERVIEW_ROWS);
   const answer = read.answer;
   const name = usePersonName(org);
   const search = viewSearch(period.search, view);

@@ -1,7 +1,7 @@
 // What the pages of the AI value overview share (ADR-1164 section 7, 06-web.md section 9.3a): the view in the address
 // (`?view=api`; the default view "Subscription value" leaves the address as it is), kept beside the period of the cost
 // monitoring (`useCostPeriod`), so a link and a reload open the same view and the sub-pages keep both; and the hub's
-// answer for the period, view, list and order, read as the pages of the cost monitoring read theirs (`useReads`: on
+// answer for the period and view, read as the pages of the cost monitoring read theirs (`useReads`: on
 // every visit and change, again on the credit badge's interval, when the page is visible again and after a reconnect;
 // an answer only for the request it was read for; nothing kept between two visits).
 import { useState } from 'react';
@@ -12,7 +12,6 @@ import {
   type StoredSettings,
   VALUE_VIEWS,
   type ValueAnswer,
-  type ValueScope,
   valueTarget,
   type ValueView,
 } from '../../../../core/costs/value';
@@ -47,17 +46,16 @@ export function useValueView(): ValueViewState {
 export const viewSearch = (search: string, view: ValueView): string =>
   withAddress({ search, hash: '' }, { [VIEW_KEY]: view === VALUE_VIEWS[0] ? null : view }).search;
 
-/** The answer for `query` in `view` (`scope`: the first rows of each list, or every row of one list in `sort`). */
+/** The answer for `query` in `view` with the first `limit` rows of each list. */
 export function useValueRead(
   org: string,
   query: CostQuery | null,
   view: ValueView,
-  scope: ValueScope = 'top',
-  sort: string | null = null,
+  limit: number,
 ): CostRead<ValueAnswer> {
   const context = useTasksContext();
   const { app } = useAppEnv();
-  const target = query === null ? null : valueTarget(org, query, view, scope, sort);
+  const target = query === null ? null : valueTarget(org, query, view, limit);
   const [round, setRound] = useState(0);
   // "Reload" and a save keep the figures of the same request shown until the new ones are read
   const { state, again } = useReads(context, target, round, true, readValue);

@@ -8,16 +8,31 @@ import {
   overviewTarget,
   parseOverview,
   parsePerson,
+  partTarget,
   PEOPLE_SORTS,
   personTarget,
   readOverview,
+  readPeople,
   readPerson,
   sortOf,
   TASK_SORTS,
 } from '../../../src/core/costs/costs';
 import type { CostQuery } from '../../../src/core/costs/period';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { ADA, BOB, ORG, overview, person, personAnswer, personTask, shared, TASK_A, TASK_B, topTask } from './fixtures';
+import {
+  ADA,
+  answered,
+  BOB,
+  ORG,
+  overview,
+  person,
+  personAnswer,
+  personTask,
+  shared,
+  TASK_A,
+  TASK_B,
+  topTask,
+} from './fixtures';
 
 type Json = Record<string, unknown>;
 
@@ -378,8 +393,8 @@ describe("one person's tasks", () => {
 });
 
 describe('the requests', () => {
-  it('ask the overview for the period, the bucket and the time zone; a chosen span with its times', () => {
-    expect(overviewTarget(ORG, WEEK)).toBe(`/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich`);
+  it('ask the overview for the period, the bucket, the time zone and its first rows; a chosen span with its times', () => {
+    expect(overviewTarget(ORG, WEEK, 3)).toBe(`/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&limit=3`);
     const span: CostQuery = {
       period: 'range',
       from: '2026-12-01T00:00:00.000Z',
@@ -387,34 +402,30 @@ describe('the requests', () => {
       bucket: 'hour',
       tz: 'UTC',
     };
-    expect(overviewTarget(ORG, span, 'people')).toBe(
-      `/v1/orgs/${ORG}/costs?period=range&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-02T00%3A00%3A00.000Z&bucket=hour&tz=UTC&people=all`,
+    expect(overviewTarget(ORG, span, 3)).toBe(
+      `/v1/orgs/${ORG}/costs?period=range&from=2026-12-01T00%3A00%3A00.000Z&to=2026-12-02T00%3A00%3A00.000Z&bucket=hour&tz=UTC&limit=3`,
     );
-    expect(overviewTarget(ORG, WEEK, 'tasks')).toBe(`/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&tasks=all`);
   });
 
-  it('ask the hub for its order of a full list, and never for the default one', () => {
-    expect(overviewTarget(ORG, WEEK, 'people', 'tasks_desc')).toBe(
-      `/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&people=all&people_sort=tasks_desc`,
+  it("ask one person's figures with the first tasks and models", () => {
+    expect(personTarget('o/1', 'u 1', WEEK, 10)).toBe(
+      '/v1/orgs/o%2F1/costs/people/u%201?period=7d&tz=Europe%2FZurich&limit=10',
     );
-    expect(overviewTarget(ORG, WEEK, 'tasks', 'number_asc')).toContain('&tasks=all&tasks_sort=number_asc');
-    expect(overviewTarget(ORG, WEEK, 'tasks', 'computed_desc')).toBe(overviewTarget(ORG, WEEK, 'tasks'));
-    // the models in an order: the overview's first rows with `models_sort`
-    expect(overviewTarget(ORG, WEEK, 'models', 'tokens_desc')).toBe(
-      `/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich&models_sort=tokens_desc`,
+  });
+
+  it("ask one page of a full list in the hub's order, never for the default one, and go on from its cursor", () => {
+    const base = `/v1/orgs/${ORG}/costs?period=7d&tz=Europe%2FZurich`;
+    expect(partTarget(ORG, null, WEEK, 'people', 'computed_desc')).toBe(`${base}&part=people`);
+    expect(partTarget(ORG, null, WEEK, 'people', 'tasks_desc')).toBe(`${base}&part=people&people_sort=tasks_desc`);
+    expect(partTarget(ORG, null, WEEK, 'tasks', 'number_asc', 'c 1')).toBe(
+      `${base}&part=tasks&tasks_sort=number_asc&before=c+1`,
     );
-    expect(overviewTarget(ORG, WEEK, 'models', 'computed_desc')).toBe(overviewTarget(ORG, WEEK));
-    // the first rows of the overview are always the hub's default order
-    expect(overviewTarget(ORG, WEEK, 'top', 'real_asc')).toBe(overviewTarget(ORG, WEEK));
-    expect(personTarget(ORG, ADA, WEEK, 'c 1', 'real_asc')).toBe(
-      `/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich&sort=real_asc&before=c+1`,
-    );
-    expect(personTarget(ORG, ADA, WEEK, null, 'computed_desc')).toBe(personTarget(ORG, ADA, WEEK));
-    // the person's models in an order: `models_sort`, the default order leaves the address as it is
-    expect(personTarget(ORG, ADA, WEEK, null, null, 'tokens_asc')).toBe(
-      `/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich&models_sort=tokens_asc`,
-    );
-    expect(personTarget(ORG, ADA, WEEK, null, null, 'computed_desc')).toBe(personTarget(ORG, ADA, WEEK));
+    expect(partTarget(ORG, null, WEEK, 'models', 'tokens_desc')).toBe(`${base}&part=models&models_sort=tokens_desc`);
+    // of one person: the order of the tasks is `sort`, that of the models `models_sort`
+    const person = `/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich`;
+    expect(partTarget(ORG, ADA, WEEK, 'tasks', 'computed_desc')).toBe(`${person}&part=tasks`);
+    expect(partTarget(ORG, ADA, WEEK, 'tasks', 'real_asc', 'c2')).toBe(`${person}&part=tasks&sort=real_asc&before=c2`);
+    expect(partTarget(ORG, ADA, WEEK, 'models', 'tokens_asc')).toBe(`${person}&part=models&models_sort=tokens_asc`);
     expect([sortOf(TASK_SORTS, 'number_desc'), sortOf(TASK_SORTS, 'tasks_desc'), sortOf(PEOPLE_SORTS, '')]).toEqual([
       'number_desc',
       'computed_desc',
@@ -422,36 +433,28 @@ describe('the requests', () => {
     ]);
   });
 
-  it("ask one person's tasks from the hub's cursor on", () => {
-    expect(personTarget(ORG, ADA, WEEK)).toBe(`/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich`);
-    expect(personTarget('o/1', 'u 1', WEEK, 'c 2')).toBe(
-      '/v1/orgs/o%2F1/costs/people/u%201?period=7d&tz=Europe%2FZurich&before=c+2',
-    );
-  });
-
   it('read over the client and pass a refusal of the hub through as it is', async () => {
     const request = vi.fn(async (_method: string, target: string): Promise<unknown> => {
-      if (target.includes('/people/')) return personAnswer(BOB, [], null);
-      return overview();
+      const body = target.includes('/people/') ? personAnswer(BOB, [], null) : overview();
+      return answered(target, body);
     });
     const context = { client: { request } } as never;
-    expect((await readOverview(context, overviewTarget(ORG, WEEK))).people).toHaveLength(2);
-    expect((await readPerson(context, personTarget(ORG, BOB, WEEK, 'c1'))).userId).toBe(BOB);
+    const [first, one] = [overviewTarget(ORG, WEEK, 3), personTarget(ORG, BOB, WEEK, 10)];
+    const people = partTarget(ORG, null, WEEK, 'people', 'computed_desc');
+    expect((await readOverview(context, first)).people).toHaveLength(2);
+    expect((await readPerson(context, one)).userId).toBe(BOB);
+    expect((await readPeople(context, people)).rows.map((row) => row.userId)).toEqual([ADA, BOB]);
     expect(request.mock.calls.map((call) => call.slice(0, 2))).toEqual([
-      ['GET', overviewTarget(ORG, WEEK)],
-      ['GET', personTarget(ORG, BOB, WEEK, 'c1')],
+      ['GET', first],
+      ['GET', one],
+      ['GET', people],
     ]);
     // the feature off (the paths answer like unknown paths) and a caller who is no member
     request.mockRejectedValueOnce(new HubError('not_found', 404));
-    await expect(readOverview(context, overviewTarget(ORG, WEEK))).rejects.toMatchObject({
-      code: 'not_found',
-      status: 404,
-    });
+    await expect(readOverview(context, first)).rejects.toMatchObject({ code: 'not_found', status: 404 });
     request.mockRejectedValueOnce(new HubError('forbidden', 403));
-    await expect(readPerson(context, personTarget(ORG, ADA, WEEK))).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(readPerson(context, one)).rejects.toMatchObject({ code: 'forbidden' });
     request.mockResolvedValueOnce({ totals: {} });
-    await expect(readOverview(context, overviewTarget(ORG, WEEK, 'people'))).rejects.toMatchObject({
-      code: 'unavailable',
-    });
+    await expect(readOverview(context, first)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
