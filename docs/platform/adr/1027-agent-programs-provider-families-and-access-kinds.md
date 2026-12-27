@@ -416,7 +416,7 @@ ADR-544: the person attaches to the first program's terminal and types) and a se
 orchestrator run only `claude-code` for now: the orchestrator's second MCP server is wired for the first program only,
 and a window is that program's terminal.
 A request that names another program for such a task is `400
-request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all.
+request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator was never pinned at all until pull request #3390.
 A workgroup
 default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
 the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`).
@@ -456,7 +456,8 @@ Amended by pull request #3390: every session type runs on both programs, so the 
   The third program it names is `409 combination_unavailable` with the reason `terminal_window`, and a workgroup default of the third program gives it the first program.
 - **A task handled by an orchestrator session** runs the first and the second program ([ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) section 7 (b)); the third program it names is `400 request_invalid` at `/agent_program`.
 - **The hosted orchestrator** runs the first and the second program on the subscriptions of an organization of its owner ([ADR-320](320-hosted-orchestrator.md) section 1).
-  It takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
+  A request for it takes only the access kind `subscription` (`400 request_invalid` at `/access_kind`).
+  The access kind of a pin decides nothing for it: on neither program does it run on an API key, and which of the organization's subscriptions serves it is decided by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 2.
   A request that names no combination pins it to the second program when the default of its workgroup is a subscription of that program, or when only that program has a subscription in the organizations of its owner.
   Otherwise it is not pinned and walks the subscriptions of the first program.
 - **Devices.**
