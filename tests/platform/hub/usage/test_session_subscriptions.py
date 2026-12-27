@@ -1,4 +1,4 @@
-"""U-HUB-usage (ADR-103 section 5, the owner's bug of 2026-12-04): which Claude subscription served each session, with
+"""U-HUB-usage (ADR-103 section 5, the owner's bug of 2026-12-04): which subscription served each session, with
 every detail - `GET /v1/sessions/{session}` and every session row of `GET /v1/tasks/{task}/consumption` carry
 `subscriptions` (the records that served the session with their figures, the one in use now or none with the access,
 the tokens no subscription holds), and `GET /v1/me/subscriptions/usage` lists per person every session (`by_session`)
@@ -58,12 +58,18 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
     answer = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
     now = format_time(slot_of(meter.hub.clock()) + timedelta(minutes=5))
     assert answer["access"] == "subscription"
-    assert answer["current"] == {"subscription_id": shared, "owner_id": reader.id, "primary": False}
+    assert answer["current"] == {
+        "subscription_id": shared,
+        "owner_id": reader.id,
+        "primary": False,
+        "provider": "claude",
+    }
     assert answer["served"] == [
         {
             "subscription_id": shared,
             "owner_id": reader.id,
             "primary": False,
+            "provider": "claude",
             "first_at": format_time(slot_of(meter.hub.clock())),
             "last_at": now,
             "requests": 1,
@@ -76,6 +82,7 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             "subscription_id": primary,
             "owner_id": writer.id,
             "primary": True,
+            "provider": "claude",
             "first_at": format_time(_slot(earlier)),
             "last_at": format_time(_slot(earlier) + timedelta(minutes=5)),
             "requests": 2,
@@ -96,6 +103,35 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
     assert answer["decision"] is None
     served = {key: value for key, value in answer.items() if key != "decision"}
     assert (row["session_id"], row["subscriptions"]) == (session, served)
+
+
+def test_every_subscription_that_served_a_session_names_its_provider(meter: Meter) -> None:
+    """`provider` is the family of the record's kind (SUB-PROVIDER), also for a record of another owner, in the answer
+    of the session and in the task's consumption; `current` names it as well."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    task, session = meter.session("subscription")
+    slot = slot_of(meter.hub.clock())
+    records = {
+        _record(meter, writer, primary=True): ("claude", writer, slot - SLOT),
+        _record(meter, reader, primary=True, kind="openai_subscription"): ("openai", reader, slot),
+    }
+    for record, (_provider, owner, at) in records.items():
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1,"
+            " 10, 0, 0, 0)",
+            record,
+            owner.id,
+            writer.id,
+            meter.desk.org,
+            session,
+            at,
+        )
+    [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
+    for found in (_get(writer, f"/v1/sessions/{session}")["subscriptions"], row["subscriptions"]):
+        named = {item["subscription_id"]: item["provider"] for item in found["served"]}
+        assert named == {record: provider for record, (provider, _owner, _at) in records.items()}
+        assert (found["current"]["owner_id"], found["current"]["provider"]) == (reader.id, "openai")
 
 
 def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -> None:

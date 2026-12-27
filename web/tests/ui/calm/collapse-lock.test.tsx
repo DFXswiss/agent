@@ -312,6 +312,14 @@ describe('a collapsible monitoring section', () => {
     view.update(<Section locks={locks} heading={3} />);
     expect(within(screen.getByRole('heading', { level: 3 })).getByTestId('sec.toggle')).toBeVisible();
   });
+
+  it('tells a lead that asks whether the section is open', () => {
+    const lead = (open: boolean) => <p data-testid="lead">{open ? 'all of them below' : 'the first three'}</p>;
+    mount(<Section locks={null} lead={lead} />);
+    expect(screen.getByTestId('lead')).toHaveTextContent('the first three');
+    fireEvent.click(toggle());
+    expect(screen.getByTestId('lead')).toHaveTextContent('all of them below');
+  });
 });
 
 describe('the locks of the signed-in user', () => {
