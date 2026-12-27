@@ -195,7 +195,7 @@ hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
 
 hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
-hub/scheduler,2026-12-27T04:55:20Z,232.616,4,pass,
+hub/scheduler,2026-12-27T07:57:56Z,243.017,4,pass,
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
@@ -501,7 +501,7 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
 
-web ui/basics,2026-12-27T06:40:49Z,99.231,4,pass,
+web ui/basics,2026-12-27T08:01:22Z,85.203,4,pass,
 
 web ui/calm pages and shell,2026-12-27T06:05:17Z,3.597,4,pass,
 
