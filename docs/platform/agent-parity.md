@@ -2462,6 +2462,9 @@ persons.
 - Step: next:human_only
   - Way without a person: `subscriptions check --relay` (gives the automation up: link and code); the check for humans of the provider's sign-in page is answered by a person by design and never by a model (ADR-100 §4)
   - Kind: outside
+- Step: next:owner_only
+  - Way without a person: `subscriptions mailbox --id --mailbox-password-stdin` stores a mailbox password the agent was given; replacing or showing the passwords at the mail provider needs the account's own identity, which only the agent of an account of an agent alone holds (ADR-418), and stays a step of the person (ADR-1528 §3)
+  - Kind: outside
 - Step: action:screen-take-over
   - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b)
   - Kind: outside
