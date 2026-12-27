@@ -39,6 +39,7 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.sessions.test_routing_indexes import _vacuum
 
 EVERY_TIME = Window()
 
@@ -295,7 +296,7 @@ def test_the_total_of_a_history_reads_its_index_alone(watch: Watch, owner: psyco
         add(watch, HISTORY, watch.admin, wg=watch.mine.default_wg)
         for _ in range(4):
             add(watch, "operation.accepted", watch.admin)
-    owner.execute("VACUUM ANALYZE hub.audit")
+    _vacuum(owner, "hub.audit")
     org, start = UUID(watch.mine.id), format_time(watch.now() - timedelta(days=1))
     for member in (None, UUID(watch.member.id)):
         for extra in ({}, {"wg": UUID(watch.mine.default_wg)}):
@@ -408,14 +409,15 @@ def test_the_account_audit_reads_its_indexes_and_the_rows_of_its_page(
     """The rows of the account audit are found from the entries of its four indexes alone, and those of the page are
     read from the table in one bitmap scan, each by the entry that found it, whatever the window, the cursor and the
     number of the account's rows: no plan walks the audit of everyone (`account_statement`,
-    `account_rows_statement`)."""
+    `account_rows_statement`). Every page is all-visible before (`_vacuum`): with a few that are not, an index-only scan
+    seems dearer and the plan of a short window takes `audit_actor_at` instead."""
     now = watch.now()
     user = UUID(watch.admin.id)
     agent = stored_agent(watch.hub, user).agent_id
     for hour in range(24 * 60, 0, -1):  # sixty days of the user's account audit and of the agent, one row an hour each
         add(watch, "auth.login", watch.admin, account=True, at=now - timedelta(hours=hour))
         add(watch, "operation.accepted", watch.admin, at=now - timedelta(hours=hour), agent=agent)
-    owner.execute("VACUUM ANALYZE hub.audit")
+    _vacuum(owner, "hub.audit")
     start = now - timedelta(days=30)
     past = parse_window(format_time(start), format_time(start + timedelta(minutes=1)))
     ended = parse_window(None, format_time(start))
