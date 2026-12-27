@@ -283,7 +283,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-26T20:24:02Z,74.803,4,pass,
+repository/basics,2026-12-27T00:44:06Z,78.497,4,pass,
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
@@ -317,7 +317,7 @@ runner/github: app and connection,2026-12-26T23:52:18Z,118.661,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
-runner/github: merges,2026-12-27T00:13:15Z,132.164,4,pass,
+runner/github: merges,2026-12-27T00:40:07Z,159.733,4,pass,
 
 runner/github: pull requests and reviews,2026-12-27T01:25:23Z,82.761,2,fail,2027-01-03T00:00:00Z
 
