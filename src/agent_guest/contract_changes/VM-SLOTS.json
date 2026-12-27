@@ -1,0 +1,6 @@
+{
+  "summary": "The monitoring answers a session reads name no number of free VM places any more, only the free RAM.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

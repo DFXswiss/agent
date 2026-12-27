@@ -34,7 +34,7 @@ const at = [
 const GET = 'GET /v1/platform/fleet';
 const OTHER = '01930014-0000-7000-8000-000000000015';
 const SINCE = '2026-12-18T03:40:00.000Z';
-const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
 
 const waits = (waiting: number, oldest: number, reasons: Record<string, number>) => ({
   waiting,
@@ -127,7 +127,7 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(reasonsOf(row)).toEqual(['2 wait until the disk fits', '1 waits for an older start of the device']);
     expect(screen.queryByTestId('platform-fleet.work-starts.show-all')).toBeNull();
     // the device table stays a table of hosts: a wait opens nothing there, sets no notice, and the tiles stay the
-    // figures of the hub's summary and the devices with low capacity (no test VMs from this hub: no tile of them)
+    // figures of the hub's summary: its four states, the work and the VMs (no test VMs from this hub: no tile of them)
     const listed = screen.getAllByTestId('platform-fleet.device').find((item) => item.dataset.device === DEVICE)!;
     expect(within(listed).queryByTestId('platform-fleet.device.warnings')).toBeNull();
     expect(listed).not.toHaveTextContent(/wait/i);
@@ -136,11 +136,12 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
         .getAllByTestId(/^platform-fleet\.tile\.[a-z]+$/)
         .map((tile) => tile.dataset.testid),
     ).toEqual([
-      'platform-fleet.tile.devices',
+      'platform-fleet.tile.offline',
+      'platform-fleet.tile.paused',
+      'platform-fleet.tile.restricted',
       'platform-fleet.tile.online',
       'platform-fleet.tile.active',
       'platform-fleet.tile.vms',
-      'platform-fleet.tile.low',
     ]);
     // no task or session is named: the hub sends none
     expect(section()).not.toHaveTextContent(/task|session/i);

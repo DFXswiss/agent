@@ -6,6 +6,7 @@ of a task's work to its pull requests. The statements are checked with the route
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,12 @@ from uuid import UUID
 import pytest
 
 from agent_hub.coordinator import machine, nextstep, store
-from agent_hub.coordinator.nextstep import Live, Next, Pull, Request, Session, Task, derive
+from agent_hub.coordinator.machine import State
+from agent_hub.coordinator.nextstep import Around, Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
 from agent_hub.openpulls import store as openpulls
 from agent_hub.supervision.rules import DELIVERY_BOUND
+from tests.platform.hub.coordinator import test_machine as cases
 
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 HEAD, OTHER_HEAD = "a" * 40, "b" * 40
@@ -250,7 +253,8 @@ def test_a_session_busy_with_another_pull_request_is_what_it_waits_for() -> None
     ("kept", "step", "since", "until"),
     [
         (state("observe", ago(minutes=5), wait_reason="no_change_yet"), "no_change_yet", ago(minutes=5), None),
-        (state("observe", ago(minutes=5), wait_reason="person_wait"), "person_wait", ago(minutes=5), None),
+        # a wait for a person that ended since the machine's last pass
+        (state("observe", ago(minutes=5), wait_reason="person_wait"), "not_seen", ago(minutes=5), None),
         (state("observe", ago(minutes=5), wait_reason="turn_open"), "turn_open", ago(minutes=5), None),
         (
             state("observe", ago(minutes=9), wait_reason="silent", silent_since=format_time(ago(minutes=4))),
@@ -266,10 +270,10 @@ def test_a_session_busy_with_another_pull_request_is_what_it_waits_for() -> None
         ),
         (state("review_1", ago(minutes=5), wait_reason="checks_held"), "checks_held", ago(minutes=5), None),
         (
-            job("ask", ago(hours=1), wait_reason="person_asked"),
-            "person_asked",
-            ago(hours=1),
-            ago(hours=1) + machine.CHECKS_WAIT,
+            job("ask", ago(minutes=10), wait_reason="person_asked"),
+            "ask",
+            ago(minutes=10),
+            ago(minutes=10) + machine.REVIEW_IDLE,
         ),
         (state("observe", ago(minutes=5)), "not_seen", ago(minutes=5), None),
         (state("observe", ago(minutes=5), wait_reason="work_running"), "work_running", ago(minutes=5), None),
@@ -334,40 +338,169 @@ def test_a_time_that_is_none_is_not_known() -> None:
         assert shown(derive(Pull(HEAD), kept, None, NOW)) == ("waiting", "merge_pending", "hub", None, None)
 
 
+def test_a_pull_request_that_waits_for_a_person_says_so_by_the_hubs_row() -> None:
+    since = ago(minutes=5)
+    for kept, at in (
+        (None, None),
+        (state("start"), None),
+        (state("checks", since, wait_reason="checks_pending"), None),
+        (state("observe", since, wait_reason="person_wait"), since),
+        ({**state("done", since, wait_reason="person_wait"), "head": OTHER_HEAD}, None),
+    ):
+        found = derive(Pull(HEAD, held=True), kept, None, NOW)
+        assert shown(found) == ("idle", "person_wait", None, *times(at, None))
+    for leads in (False, True):
+        assert derive(Pull(HEAD, held=True, task=leads, leads=False), None, None, NOW).step == "person_wait"
+    # what runs or is on its way goes on, and the hub's merge and the owner's stay what they are
+    assert derive(Pull(HEAD, held=True), None, LIVE, NOW).kind == "running"
+    undelivered = state("review_1", since, order=order("review_1", since))
+    assert derive(Pull(HEAD, held=True), undelivered, None, NOW).kind == "ordered"
+    assert derive(Pull(HEAD, held=True, verdict="person"), None, None, NOW).kind == "owner"
+
+
+@pytest.mark.parametrize("kind", sorted(machine.REST_KINDS))
+def test_a_job_nobody_works_on_names_when_the_machine_orders_it_again(kind: str) -> None:
+    """ADR-3364: 15 minutes, doubled with every repeat, at most two hours, from the delivery or a later end."""
+    delivered = ago(minutes=10)
+
+    def until(rested: int = 0, **around: Any) -> datetime | None:
+        kept = job(kind, delivered)
+        kept["order"]["rested"] = rested
+        found = derive(Pull(HEAD), kept, None, NOW, around=Around(**around))
+        assert (found.kind, found.step, found.since) == ("idle", kind, delivered)
+        return found.until
+
+    assert [until(rested) for rested in (0, 1, 2, 3, 9)] == [
+        delivered + timedelta(minutes=minutes) for minutes in (15, 30, 60, 120, 120)
+    ]
+    end = ago(minutes=4)
+    assert until(1, ends=(None, end)) == end + timedelta(minutes=30)
+    assert until(1, until=NOW + timedelta(minutes=30)) == NOW + timedelta(minutes=30)
+    assert until(0, until=NOW + timedelta(hours=9)) == delivered + machine.CHECKS_WAIT
+
+
+def test_the_time_shown_is_the_one_the_machine_orders_the_job_again_at() -> None:
+    """The machine itself, asked with the state it keeps: nothing at the time the field names, the job after it."""
+    found = cases.facts(mergeable="conflict", leads=True, helpers_read=True, helper_quiet_since=cases.NOW)
+    given = cases.delivered(cases.step(found, State()))
+    assert given.order is not None and given.order.kind == "conflict"
+    kept = given.json(cases.NOW)
+    around = Around(ends=(cases.NOW,))
+    until = derive(Pull(found.head), kept, None, cases.NOW, around=around).until
+    assert until is not None
+    waited = until - cases.NOW
+    same = cases.step(found, given, waited)
+    assert same.order is not None and same.order.id == given.order.id
+    again = cases.step(found, given, waited + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.id != given.order.id, again.order.rested) == (True, 1)
+
+
+def test_work_that_may_be_for_the_job_is_what_it_waits_for() -> None:
+    delivered = ago(hours=1)
+    kept, latest = job("fix_review", delivered), delivered + machine.CHECKS_WAIT
+    held = derive(Pull(HEAD), kept, None, NOW, around=Around(LIVE, checking=True))
+    assert shown(held) == ("waiting", "work_running", "session", *times(LIVE.since, latest))
+    checks = derive(Pull(HEAD), kept, None, NOW, around=Around(checking=True))
+    assert shown(checks) == ("waiting", "checks_pending", "checks", *times(None, latest))
+    # work the hub can tie to no pull request counts for each one that waits for work, and for no other wait
+    reviewing = state("review_1", delivered, wait_reason="review_running")
+    untied = derive(Pull(HEAD), reviewing, None, NOW, around=Around(LIVE))
+    until = delivered + machine.REVIEW_WAIT
+    assert shown(untied) == ("waiting", "review_running", "session", *times(LIVE.since, until))
+    unnamed = derive(Pull(HEAD), job("review_1", delivered), None, NOW, around=Around(LIVE))
+    assert (unnamed.kind, unnamed.step, unnamed.until) == ("waiting", "work_running", delivered + machine.REVIEW_WAIT)
+    pending = state("checks", delivered, wait_reason="checks_pending")
+    assert derive(Pull(HEAD), pending, None, NOW, around=Around(LIVE)).step == "checks_pending"
+
+
+def test_a_count_of_repeats_that_is_none_is_no_repeat() -> None:
+    kept = job("conflict", ago(minutes=5))
+    kept["order"]["rested"] = "often"
+    assert derive(Pull(HEAD), kept, None, NOW).until == ago(minutes=5) + machine.REVIEW_IDLE
+
+
 def of(task: Task, number: int) -> list[tuple[str, UUID]]:
     key = store.key_of(REPO, number)
-    return [(live.by, live.id) for pull, live in task.lives() if pull == key]
+    return [(live.by, live.id) for pull, live, _reviewer in task.lives() if pull == key]
 
 
 def test_work_counts_for_the_pull_request_the_machine_ties_it_to() -> None:
-    """The main session works on the pull request of its newest job, a review on the one it read, a subagent on the one
-    it pushed to; a test run counts where its session worked when it started, before any other work."""
-    newest = job("review_1", ago(hours=2))
+    """The main session works on the pull request of its newest job, a review without a job on every one it read, a
+    subagent on the one it pushed to; a test run counts where its session worked when it started, before any other
+    work."""
+    newest = {**job("review_1", ago(hours=2)), "number": 6}
     other = {**job("fix_review", ago(hours=1)), "number": 8}
-    task = Task(
-        newest,
-        {store.key_of(REPO, 8): other},
-        operations=[
-            (OP, REVIEW, "test.run", ago(minutes=9), ago(minutes=8)),
-            (SUB, MAIN, "github.push", ago(minutes=2), ago(minutes=2)),
+    task = Task(newest, {store.key_of(REPO, 8): other}).with_work(
+        [
+            (REVIEW, ago(minutes=9), None, "test.run", OP, ago(minutes=8)),
+            (MAIN, ago(minutes=2), None, "github.push", SUB, ago(minutes=2)),
+            (MAIN, ago(minutes=9), ago(minutes=5), "test.run", MAIN, ago(minutes=9)),
         ],
-        sessions={
+        {
             MAIN: session(state="working", moved=ago(minutes=50)),
             REVIEW: session(REVIEW, "working", main=False, reviews=True, created_at=ago(minutes=30)),
             SUB: session(SUB, "working", main=False, created_at=ago(minutes=20)),
         },
-        written=[store.Touch(SUB, store.key_of(REPO, 9), ago(minutes=10))],
-        read={REVIEW: store.key_of(REPO, 7)},
+        [(SUB, REPO, 9, ago(minutes=10)), (MAIN, REPO, 9, ago(minutes=40))],
+        [(REVIEW, REPO, 7, ago(minutes=20)), (REVIEW, REPO, 5, ago(minutes=25))],
+        NOW,
     )
-    assert of(task, 7) == [(nextstep.TEST_RUN, OP), (nextstep.REVIEW, REVIEW)]
-    assert of(task, 8) == [(nextstep.SESSION, MAIN)]
-    assert of(task, 9) == [(nextstep.SESSION, SUB)]
+    for number in (5, 7):
+        assert of(task, number) == [(nextstep.TEST_RUN, OP), (nextstep.REVIEW, REVIEW)]
+    assert of(task, 8) == []
+    assert of(task, 9) == [(nextstep.SESSION, SUB), (nextstep.SESSION, MAIN)]
     # a push may go to any pull request, so it is tied to none
-    assert [live.by for pull, live in task.lives() if pull is None] == [nextstep.OPERATION]
+    assert [live.by for pull, live, _reviewer in task.lives() if pull is None] == [nextstep.OPERATION]
     assert not task.alone()
+    assert Task(newest, {}).lives() == []
     assert Task(newest, {store.key_of(REPO, 8): {**other, "step": "closed"}}).alone()
     assert task.main() is not None
     assert Task({}, {}).main() is None
+
+
+def test_the_work_around_a_job_is_what_the_machine_counts() -> None:
+    """A fixer tied to another pull request may be for the job (`store._may_work`); a review of another one never is.
+    Once it ended, it holds the job for `DELIVERY_BOUND`, and so does an operation of the pull request."""
+    key, elsewhere = store.key_of(REPO, 7), (SUB, REPO, 9, ago(minutes=50))
+    kept = job("fix_review", ago(hours=1))
+    main, none = session(moved=ago(minutes=40)), (False, None)
+
+    def around(*sessions: Session, operations: Any = (), checks: Any = none, rests: bool = True) -> Around:
+        task = Task(kept, {}).with_work(
+            operations,
+            {item.id: item for item in (main, *sessions)},
+            [elsewhere],
+            [(REVIEW, REPO, 9, ago(minutes=20))],
+            NOW,
+        )
+        return task.around(key, rests, task.lives(), checks)
+
+    fixer = session(SUB, "working", main=False, created_at=ago(minutes=55), moved=ago(minutes=30))
+    assert around(fixer).live == Live(nextstep.SESSION, SUB, ago(minutes=30))
+    assert around(fixer, rests=False) == Around()
+    ended = around(session(SUB, main=False, created_at=ago(minutes=55), moved=ago(minutes=6)), checks=(True, NOW))
+    assert ended == Around(None, True, (ago(minutes=40), NOW), ago(minutes=6) + DELIVERY_BOUND)
+    # created before the job, so it is no review of it
+    review = session(REVIEW, "working", main=False, reviews=True, created_at=ago(minutes=65), moved=ago(minutes=30))
+    assert around(review).live is None
+    test_run = (MAIN, ago(minutes=20), ago(minutes=3), "test.run", OP, ago(minutes=20))
+    assert around(operations=[test_run]).until == ago(minutes=3) + DELIVERY_BOUND
+    # the main session at work on something else ends no turn: the machine orders nothing meanwhile
+    busy = replace(main, state="working", moved=ago(minutes=20))
+    assert around(busy).live == Live(nextstep.SESSION, MAIN, ago(minutes=20))
+
+
+def test_a_review_whose_reads_were_cut_off_counts_for_every_pull_request() -> None:
+    """`store.LINKS_MAX`: a read of links that reached its bound is never taken for complete."""
+    review = session(REVIEW, "working", main=False, reviews=True, created_at=ago(minutes=30))
+    for others, tied in ((store.LINKS_MAX - 2, store.key_of(REPO, 7)), (store.LINKS_MAX - 1, None)):
+        links: list[nextstep.Link] = [(MAIN, REPO, 1000 + n, ago(minutes=5)) for n in range(others)]
+        links.append((REVIEW, REPO, 7, ago(minutes=20)))
+        task = Task({}, {}).with_work([], {REVIEW: review}, [], links, NOW)
+        assert [pull for pull, _live, _reviewer in task.lives()] == [tied]
+        around = task.around(store.key_of(REPO, 8), False, task.lives(), (False, None))
+        assert (around.live is None) is (tied is not None)
 
 
 def test_the_state_of_a_pull_request_goes_before_its_hand_back() -> None:

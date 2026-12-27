@@ -230,7 +230,10 @@ def test_the_use_of_a_persons_second_program_subscription_is_attributed(meter: M
     [_first, ranged] = _usage(writer, f"period=range&since={meter.time(-3600)}")["subscriptions"]
     assert (ranged["subscription_id"], ranged["measured"], ranged["total"]["requests"]) == (second, None, 1)
     hours = writer.browser.get(f"/v1/me/subscriptions/usage/hours?since={meter.time(-3600)}").json()
-    assert [(line["category"], sum(line["tokens"])) for line in hours["lines"]] == [("workspace", sum(COUNTS.values()))]
+    assert [(line["category"], line["provider"], sum(line["tokens"])) for line in hours["lines"]] == [
+        ("workspace", "claude", 0),
+        ("workspace", "openai", sum(COUNTS.values())),
+    ]
 
 
 def test_a_second_program_subscription_of_somebody_else_records_nothing(meter: Meter) -> None:
@@ -570,8 +573,8 @@ def test_the_use_per_person_across_subscriptions(meter: Meter) -> None:
     ]
     # the detail: the subscriptions of a person, the largest estimated share first (a tie: the most tokens)
     assert people[0]["subscriptions"] == [
-        {"subscription_id": primary, "tokens": 300, "token_share": 0.75, "estimated_percent": 30.0},
-        {"subscription_id": shared, "tokens": 100, "token_share": 0.5, "estimated_percent": 30.0},
+        {"subscription_id": key, "provider": "claude", "tokens": count, "token_share": share, "estimated_percent": 30.0}
+        for key, count, share in ((primary, 300, 0.75), (shared, 100, 0.5))
     ]
     assert [s["subscription_id"] for s in people[2]["subscriptions"]] == [primary]
     total = answer["people_total"]
@@ -658,7 +661,7 @@ def test_people_of_without_use_and_without_consumption() -> None:
         "token_share": 0.0,
         "estimated_percent": 0.0,
     }
-    entry = {"subscription_id": "01930050-0000-7000-8000-000000000050", "people": [person]}
+    entry = {"subscription_id": "01930050-0000-7000-8000-000000000050", "provider": "openai", "people": [person]}
     [found], total = usage.people_of([entry], {user: {"s"}})
     assert (found["quota_percent"], found["quota_share"], found["token_share"], found["sessions"]) == (0.0, 0.0, 0.0, 1)
     assert (total["quota_percent"], total["sessions"]) == (0.0, 1)
@@ -685,16 +688,21 @@ def test_people_of_orders_the_unmeasured_last() -> None:
     entries = [
         {
             "subscription_id": s2,
+            "provider": "openai",
             "people": [person(a, 900, None), person(e, 900, None), person(d, 900, None), person(c, 9000, None)],
         },
-        {"subscription_id": s1, "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
+        {"subscription_id": s1, "provider": "claude", "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
     ]
     people, total = usage.people_of(entries, {})
     # c, d and e used only the unmeasured subscription: after everybody measured, by tokens, then by user ID
     assert [p["user_id"] for p in people] == [b, a, c, d, e]
     assert [p["quota_percent"] for p in people] == [5.0, 1.0, None, None, None]
     assert [p["quota_share"] for p in people] == [5 / 6, 1 / 6, None, None, None]
-    assert [s["subscription_id"] for s in people[1]["subscriptions"]] == [s1, s2]
+    # each with the provider of its own entry
+    assert [(s["subscription_id"], s["provider"]) for s in people[1]["subscriptions"]] == [
+        (s1, "claude"),
+        (s2, "openai"),
+    ]
     assert [p["sessions"] for p in people] == [0] * 5
     assert total["quota_percent"] == 6.0
 

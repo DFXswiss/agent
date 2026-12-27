@@ -72,7 +72,7 @@ SELECT {V7}, %(org)s, p.repo_id, p.number,
   %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 <> 0 AND p.number %% 4 <> 3;
 """
-SUBAGENTS, OPERATIONS, LINKS = 10, 200, 40
+SUBAGENTS, OPERATIONS, LINKS, CHECKS = 10, 200, 40, 60
 
 
 def _own(value: str, salt: str) -> str:
@@ -96,28 +96,38 @@ SELECT {V7}, %(org)s, p.repo_id, n, {TASK}, {MAIN_TEXT}::uuid, {V7}, CASE WHEN n
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)
 SELECT CASE WHEN s = 0 THEN {MAIN_TEXT}::uuid ELSE {V7} END, {TASK}, %(org)s, %(wg)s, %(writer)s,
   CASE WHEN s > 0 THEN {MAIN_TEXT}::uuid END, least(s, 1),
-  CASE WHEN s = 0 AND p.number %% 2 = 0 OR s = 1 THEN 'working' ELSE 'idle' END, %(now)s
+  CASE WHEN s = 0 AND p.number %% 2 = 0 OR s = 1 AND p.number %% 4 <> 1 THEN 'working' ELSE 'idle' END, %(now)s
 FROM generate_series(0, {SUBAGENTS}) s CROSS JOIN {OWNED};
 INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
 SELECT s.id, n, CASE WHEN n %% 2 = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s
 FROM hub.session s CROSS JOIN generate_series(1, 20) n WHERE s.org_id = %(org)s
   AND s.task_id IN (SELECT {TASK} FROM {OWNED});
-INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)
+INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
+  finished_at)
 SELECT {V7}, %(org)s, %(wg)s, {TASK}, {MAIN_TEXT}::uuid, {V7}, %(writer)s, 'test.run',
-  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN 'executing' ELSE 'succeeded' END, %(now)s
+  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN 'executing' ELSE 'succeeded' END, %(now)s - make_interval(mins => n),
+  CASE WHEN n = 1 AND p.number %% 3 = 0 THEN NULL ELSE %(now)s - make_interval(mins => n - 1) END
 FROM generate_series(1, {OPERATIONS}) n CROSS JOIN {OWNED};
 INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
-SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_object('step', 'review_1', 'repo',
+SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_object('step',
+  CASE WHEN p.number %% 2 = 1 THEN 'fixing' ELSE 'review_1' END, 'repo',
   (SELECT r.full_name FROM hub.core_repo r WHERE r.id = p.repo_id), 'number', p.number, 'head', p.head_sha, 'since',
-  %(at)s::text, 'carry', repeat('c', 2000), 'order', jsonb_build_object('kind', 'review_1', 'at', %(at)s::text,
-  'delivered_at', %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
+  %(at)s::text, 'carry', repeat('c', 2000), 'order', jsonb_build_object('kind',
+  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' ELSE 'review_1' END, 'at', %(at)s::text, 'delivered_at',
+  %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
   jsonb_build_object('step', 'closed', 'repo', 'example-org/old', 'number', n, 'carry', repeat(md5(n::text), 60)))
   FROM generate_series(1, 20) n)) FROM {OWNED};
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id,
+  completed_at, read_at)
+SELECT {V7}, %(org)s, r.id, repeat('b', 40), 'check_run', 'CI', 'check-' || n, 'completed', 'success', n, %(now)s,
+  %(now)s
+FROM hub.core_repo r CROSS JOIN generate_series(1, {CHECKS}) n WHERE r.org_id = %(org)s;
 """
 """The work the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
 them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents with 20 state
-changes each and 200 operations, so nearly each row of a page is another task; every second main session and one
-subagent of each task run."""
+changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a page is another
+task. Every second main session and one subagent of most tasks run. Every second task has a delivered fix job, which the
+machine orders again when nobody works on it, so its ended work and the 60 check runs of its head are read too."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -155,6 +165,7 @@ SEEDED = (
     "hub.core_pull",
     "hub.task",
     "hub.core_pull_task",
+    "hub.core_check",
     "hub.core_review",
     "hub.pull_record",
     "hub.session",
@@ -270,7 +281,8 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
     # waits with both reviews or is ready to merge
     assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
     # the field `work` is read for real: tasks that run a test or a session, that rest, and none at all
-    assert {row["work"]["kind"] for row in whole} >= {"running", "idle"}
+    assert {row["work"]["kind"] for row in whole} >= {"running", "waiting", "idle"}
+    assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "idle"} >= {"fix_review"}
     assert {(row["work"]["by"] or {}).get("kind") for row in whole} >= {"test_run", "session", None}
     for query in queries:
         rows, found, _took = pages(query)

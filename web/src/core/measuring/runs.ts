@@ -121,8 +121,8 @@ function setting(value: unknown): Setting {
   return { taskId: uuid(found.task_id), freePercent: count(found.free_percent) };
 }
 
-/** The name a repository is started by: `owner/name`, else its alias. */
-export const nameOf = (found: Measured): string => found.repo ?? found.alias ?? '';
+/** The name a repository is started by: `owner/name`, else its alias (one of both is there, `measured`). */
+export const nameOf = (found: Measured): string => (found.repo ?? found.alias)!;
 
 const path = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/measuring-runs`;
 
@@ -193,8 +193,12 @@ export async function saveSetting(context: TasksContext, org: string, chosen: Se
   });
 }
 
-/** The ID of a task from its address or from the ID itself, null when the text holds none. */
+/** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none.
+ * The browser reads the address, so it is the task a click on it would open. */
 export function taskIn(text: string): string | null {
-  const last = /([0-9a-f-]{36})\/?(?:[?#].*)?$/i.exec(text.trim())?.[1]?.toLowerCase();
-  return last !== undefined && isUuid7(last) ? last : null;
+  const said = text.trim();
+  const address = URL.canParse(said) ? new URL(said) : null;
+  if (address !== null && !/^https?:$/.test(address.protocol)) return null;
+  const id = address === null ? said : (/^\/o\/[^/]+\/t\/([^/]+)/.exec(address.pathname)?.[1] ?? '');
+  return isUuid7(id.toLowerCase()) ? id.toLowerCase() : null;
 }

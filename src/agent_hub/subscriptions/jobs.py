@@ -19,8 +19,7 @@ day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): 
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
 not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
 `subscriptions.fill_usage_hours`), for at most `DAY_START_SECONDS` - what is left then follows in the passes, and until
-then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
-(`prepared`, `usagedays.WHOLE`);
+then an answer says that it is missing (`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
 first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again some seconds later and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
@@ -68,7 +67,8 @@ SWEEP_STEPS = 20
 959f4cd2, and holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
-summed (ADR-2880). A pass without work reads its two marks and the late rows."""
+summed (ADR-2880). A pass without work reads its two marks and the late rows, and looks up the oldest stored slot of
+each source (`usagedays.Source.first`), in case use older than the summed past was written since."""
 DAY_START_SECONDS = 30.0
 """How long `start_usage_days` holds up a start at most, so no volume keeps the hub from serving (measured: 12 s for
 1.27 million five-minute rows of each source, ADR-2880). The release turns red when a new hub does not answer its health

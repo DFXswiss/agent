@@ -25,7 +25,6 @@ export function sample(ts: number, extra: Partial<MetricSample> = {}): MetricSam
     uptime_seconds: 3600,
     reachable: true,
     state: 'ready',
-    free_vm_slots: 6,
     free_mem_bytes: 48 * 1024 ** 3,
     net_rx_rate: null,
     net_tx_rate: null,
@@ -41,8 +40,6 @@ export function sample(ts: number, extra: Partial<MetricSample> = {}): MetricSam
 export const CAPACITY = {
   vm_memory_budget_mib: 65_536,
   vm_memory_used_mib: 16_384,
-  vm_slots_total: 8,
-  vm_slots_free: 6,
   pool_ready: 1,
 };
 
@@ -51,7 +48,6 @@ export const FIGURES = {
   capacity_reasons: [],
   memory_use: { used_mib: 16_384, budget_mib: 65_536, share: 0.25, short: false, low_below_mib: 6553.6 },
   load: null,
-  session_limit: null,
 } as const;
 
 /** The hub's `summary` of an overview without warnings. */

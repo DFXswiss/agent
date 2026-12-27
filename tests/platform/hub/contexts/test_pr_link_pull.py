@@ -356,6 +356,47 @@ def test_a_tag_twice_in_one_members_request(
     assert [frame[1] for frame in effects.frames] == ["pr_watch"] * frames
 
 
+def test_the_renames_of_one_request_read_their_watch_rows_once(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 2: a member's request reads the `watch` of every link it renames in one read while it holds the
+    audit lock and the names lock (`watch.link_frames`), and each link gets its frame with its own `watch`."""
+    close(ops, scene(ops, core_org, unnamed=(544, 614)))
+    user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
+
+    def request(add: int) -> Effects:
+        items = [linked.Naming(1, tag, REPO, number + add) for tag, number in ((TAG, 544), (OTHER, 614))]
+        effects = Effects()
+        with transaction(ops.hub.pool) as connection:
+            found = linked.named_by_member(connection, user, wg, items, now=at(ops), effects=effects, online_seconds=60)
+        assert found == {"named": 2, "unchanged": 0, "kept": 0, "no_link": 0}
+        return effects
+
+    assert request(0).frames == []  # a first name is no rename
+    ops.desk.execute(  # the watch row of one of the two links alone
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, 1, %s, 'closed', %s, %s)",
+        ops.scene.wg,
+        OTHER,
+        at(ops),
+        at(ops),
+    )
+    read: list[list[tuple[int, str]]] = []
+    original = watch.watches
+
+    def counted(connection: Any, wg_id: UUID, keys: Any, **options: Any) -> Any:
+        read.append(list(keys))
+        return original(connection, wg_id, keys, **options)
+
+    monkeypatch.setattr(watch, "watches", counted)
+    renamed = request(1)
+    assert [sorted(keys) for keys in read] == [sorted([(1, TAG), (1, OTHER)])]
+    sent = {frame[2]["tag"]: frame[2] for frame in renamed.frames}
+    assert (len(renamed.frames), set(sent)) == (2, {TAG, OTHER})
+    assert sent[TAG]["watch"] is None
+    assert sent[OTHER]["watch"]["state"] == "checking"
+
+
 def test_a_repository_without_an_installation_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
     close(ops, scene(ops, core_org))
     github = GitHub()

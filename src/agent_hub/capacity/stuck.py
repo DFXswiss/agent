@@ -292,7 +292,7 @@ def consider(  # noqa: PLR0911, PLR0912 - each outcome, and a device whose work 
             return None  # another writer holds the task: the next round judges it
         need = chosen.need_mib
         if not chosen.candidates and item.early:
-            return None  # no `no_room` before `STUCK_QUEUE_SECONDS`: the start may still get a slot here
+            return None  # no `no_room` before `STUCK_QUEUE_SECONDS`: the start may still get room here
         if not chosen.candidates:
             outcome = NO_ROOM
         elif rebalance.consider(

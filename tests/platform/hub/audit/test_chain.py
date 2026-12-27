@@ -3,6 +3,8 @@ section 2.9 against hand-computed vectors, tamper detection on a copy and in the
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import json
 import re
 import threading
@@ -33,6 +35,7 @@ from agent_hub.audit.chain import (
     verify_rows,
 )
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.http import timing
 from tests.platform.contracts.harness import Contracts
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
@@ -518,6 +521,95 @@ def test_held_within_does_nothing_outside_a_block_or_for_another_connection(
     ):
         chain.hold(writer, ROW_1)  # not the block's connection: appended at once
     assert [stored.hash for stored in read_audit(writer)] == [HASH_1]
+
+
+def test_a_recheck_runs_under_the_lock_and_rolls_the_write_back(
+    writer: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`rechecked`: the check sees the transaction that appends, with the audit lock held; what it raises undoes the
+    write. Without a check, after the block and for an append that does not wait, nothing runs."""
+    seen: list[bool] = []
+
+    def refuse(connection: psycopg.Connection[Any]) -> None:
+        with migrated_db.connect(migrated_db.writer_role) as other:
+            row = other.execute(chain.TRY_AUDIT_LOCK, (chain.AUDIT_LOCK,)).fetchone()
+        seen.append(connection is writer and row == (False,))
+        raise RuntimeError("the state changed")
+
+    with chain.rechecked(refuse):
+        with pytest.raises(RuntimeError, match="the state changed"):
+            chain.append_audit(writer, ROW_1)
+        with chain.rechecked(None):
+            assert chain.append_audit(writer, ROW_1).seq == 1  # the refused row left no gap
+        found = chain.try_append_audits(writer, [ROW_2])
+        assert found is not None
+    assert seen == [True]
+    assert chain.append_audit(writer, ROW_1).seq == 3
+    assert verify_chain(writer).ok
+
+
+def test_the_row_of_a_refusal_is_appended_without_the_check(writer: psycopg.Connection[Any]) -> None:
+    """A refusal is no write; beside a row of a write, in one append or held for it, it is checked with that row."""
+
+    def refuse(_connection: psycopg.Connection[Any]) -> None:
+        raise RuntimeError("the state changed")
+
+    denied = replace(ROW_1, result=chain.REFUSED)
+
+    def held() -> None:
+        with writer.transaction(), chain.held(writer):
+            chain.hold(writer, denied)
+            chain.hold(writer, ROW_1)
+
+    with chain.rechecked(refuse):
+        assert chain.append_audit(writer, denied).seq == 1
+        with pytest.raises(RuntimeError, match="the state changed"):
+            chain.append_audits(writer, [denied, ROW_1])
+        with pytest.raises(RuntimeError, match="the state changed"):
+            held()
+    assert [stored.row.result for stored in read_audit(writer)] == ["denied"]
+
+
+def test_a_worker_keeps_the_check_when_its_request_is_cancelled(writer: psycopg.Connection[Any]) -> None:
+    """The worker thread outlives the block of `rechecked`, and its transaction may still commit."""
+    begun, go = threading.Event(), threading.Event()
+    refused: list[str] = []
+
+    def refuse(_connection: psycopg.Connection[Any]) -> None:
+        raise RuntimeError("the state changed")
+
+    def write() -> None:
+        begun.set()
+        assert go.wait(30)
+        try:
+            chain.append_audit(writer, ROW_1)
+        except RuntimeError as error:
+            refused.append(str(error))
+
+    async def request() -> None:
+        with chain.rechecked(refuse):
+            await asyncio.to_thread(write)
+
+    async def cancelled() -> None:
+        running = asyncio.create_task(request())
+        assert await asyncio.to_thread(begun.wait, 30)
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+        go.set()
+
+    asyncio.run(cancelled())  # it joins the worker thread at its end
+    assert (refused, list(read_audit(writer))) == (["the state changed"], [])
+
+
+def test_a_task_that_outlives_a_request_runs_without_its_check(writer: psycopg.Connection[Any]) -> None:
+    def refuse(_connection: psycopg.Connection[Any]) -> None:
+        raise RuntimeError("the state changed")
+
+    with chain.rechecked(refuse):
+        assert timing.owned_context("task", "y").run(chain.append_audit, writer, ROW_1).seq == 1
+        with pytest.raises(RuntimeError, match="the state changed"):
+            contextvars.copy_context().run(chain.append_audit, writer, ROW_1)
 
 
 def test_a_held_row_is_checked_when_it_is_held(writer: psycopg.Connection[Any]) -> None:

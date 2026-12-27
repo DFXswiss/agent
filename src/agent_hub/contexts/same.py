@@ -129,18 +129,13 @@ def merged(link: str) -> str:
     return f"({link}.outcome = 'merged' OR {_kept(link, "'merged'")})"
 
 
-def watched(link: str) -> str:
-    """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`): it has
-    not ended and its task is open, or its task is closed and an open task adopted it - that task's involvement row in
-    a working role names the link, and no auto-merge outcome of the link is pending."""
-    return f"({not_ended(link)} AND {_worked(link)})"
-
-
 def _worked(link: str) -> str:
-    """The part of `watched` after `not_ended`, for a link known not to have ended: its task is open, or an open task
-    adopted it. `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may
-    hash the involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191:
-    132,400 rows, about 75 ms in each of two statements of a workgroup's open list)."""
+    """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`), for a
+    link known not to have ended (`not_ended`): its task is open, or its task is closed and an open task adopted it -
+    that task's involvement row in a working role names the link, and no auto-merge outcome of the link is pending.
+    `OFFSET 0` keeps the second look a probe of `pr_involvement_pull` per link: without it the planner may hash the
+    involvement rows of every open task of every workgroup for the few links of closed tasks (ADR-1191: 132,400 rows,
+    about 75 ms in each of two statements of a workgroup's open list)."""
     from agent_hub.automerge.store import OUTCOME_PENDING  # noqa: PLC0415 - the contexts area imports this module
     from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports the readers of this area
 
@@ -185,7 +180,7 @@ def opened(alias: str) -> str:
 @functools.cache
 def counted_link() -> str:
     """`counted` of the link `pr_link`, as `agent_hub.contexts.store` names the table in its lists and figures. Built
-    at the first call, never at import: `watched` reads `agent_hub.contexts.watch`, which reaches this module through
+    at the first call, never at import: `_worked` reads `agent_hub.contexts.watch`, which reaches this module through
     its own imports (`agent_hub.sessions.failover`, `agent_hub.contexts.store`), so a condition built at import would
     break the import of every module that loads the watch first (Review 1 at `7af7f370`)."""
     return counted("pr_link")
@@ -239,13 +234,19 @@ class Change:
 
 
 _MEMBERS = (
-    "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %(wg)s"
-    " AND ((epoch, tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
-    " OR (same_epoch, same_tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[])))"
-    ' ORDER BY epoch, tag COLLATE "C" FOR UPDATE'
+    "WITH named AS MATERIALIZED (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]) AS n(epoch, tag)),"
+    " keys AS MATERIALIZED (SELECT epoch, tag FROM named UNION SELECT m.epoch, m.tag FROM named n"
+    " CROSS JOIN LATERAL (SELECT s.epoch, s.tag FROM hub.pr_link s WHERE s.wg_id = %(wg)s AND s.same_epoch = n.epoch"
+    " AND s.same_tag = n.tag AND s.same_tag IS NOT NULL OFFSET 0) m)"
+    " SELECT l.epoch, l.tag, l.task_id, l.created_at, l.same_epoch, l.same_tag FROM hub.pr_link l"
+    " WHERE l.wg_id = %(wg)s AND (l.epoch, l.tag) IN (SELECT epoch, tag FROM keys)"
+    ' ORDER BY l.epoch, l.tag COLLATE "C" FOR UPDATE OF l'
 )
 """The links named by the tags and those marked with one of them, locked in one order (two requests for the same pull
-request wait for each other instead of deadlocking): by the primary key and the partial index `pr_link_same`."""
+request wait for each other instead of deadlocking): the marked ones are looked up per tag by the partial index
+`pr_link_same`, then every link by the primary key. As one condition with OR it read the whole table for each request
+while it held the workgroup's lock (3.5 ms at 35,000 links, 0.15 ms by key; ADR-1191). The marks it reads first cannot
+change before the rows are locked: every writer of a mark holds that lock (`serialize`)."""
 
 
 @dataclass(frozen=True)

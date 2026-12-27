@@ -316,9 +316,12 @@ def test_a_state_that_does_not_end_is_ended_and_started_again(
     found = mains(desk, task)
     assert found[0][1:3] == ("failed", "stalled")
     assert found[1][1:] == ("requested", None, "stalled")
+    # a start that got no VM is placed again at once, every other failure after its wait (ADR-2928)
+    waited = desk.rows("SELECT not_before > created_at FROM hub.session WHERE id = %s", found[1][0])
+    assert waited == [(state not in watchdog.PLACE_SECONDS,)]
     assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
     assert reconciled(published) == [desk.session(first)["device_id"]]
-    assert hints(published, kind="session.start") == []  # the attempt waits for its time
+    assert hints(published, kind="session.start") == []  # the attempt waits for the scheduler
     [failed] = audit_rows(desk, "session.failed")
     assert (failed[0], failed[2], failed[3]["reason"]) == ("hub", first, "stalled")
     assert [row[3]["cause"] for row in audit_rows(desk, "session.recovered")] == ["stalled"]
@@ -733,7 +736,9 @@ def test_a_session_another_writer_holds_or_that_moved_on_is_left(desk: Desk) -> 
     assert desk.session(first)["state"] == "prompt_delivering"
 
 
-def test_a_stalled_child_is_ended_without_an_attempt(desk: Desk) -> None:
+def test_a_stalled_child_of_an_older_runner_is_ended_without_an_attempt(desk: Desk) -> None:
+    """The parent's runner has not announced `subagent.retry`, so it follows no attempt: the child ends for good, after
+    600 s and no longer after 1200 s. With the feature it gets one (`test_replaced_start.py`)."""
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working")
     child = "01900000-0000-7000-8000-00000000c41e"
@@ -744,6 +749,7 @@ def test_a_stalled_child_is_ended_without_an_attempt(desk: Desk) -> None:
         child,
         first,
     )
+    assert watchdog.MAX_SECONDS["requested"] == 600
     desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
     keep_online(desk)
     assert run(desk) == 1

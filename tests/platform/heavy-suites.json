@@ -2834,6 +2834,7 @@
     ],
     "src/agent_hub/github_calls.py": [
       "tests/platform/hub/test_github_calls.py",
+      "tests/platform/hub/automerge/test_buildhours.py",
       "tests/platform/hub/deliveryledger/test_listing.py",
       "tests/platform/hub/monitoring/test_github_breakdown.py"
     ],
@@ -2984,7 +2985,8 @@
       "web/tests/core/browser/shape.test.ts"
     ],
     "web/src/core/browser/takeover.ts": [
-      "web/tests/core/browser/takeover.test.ts"
+      "web/tests/core/browser/takeover.test.ts",
+      "web/tests/core/credentials/org-subscriptions.test.ts"
     ],
     "web/src/core/browser/watchlist.ts": [
       "web/tests/core/browser/watchlist.test.ts",
@@ -3017,6 +3019,13 @@
     ],
     "web/src/core/operations/renamed.ts": [
       "web/tests/core/operations/renamed.test.ts"
+    ],
+    "web/src/core/platform/fleet-series.ts": [
+      "web/tests/core/platform/fleet-series.test.ts"
+    ],
+    "web/src/core/platform/fleet-status.ts": [
+      "web/tests/core/platform/fleet-status.test.ts",
+      "web/tests/ui/platform-fleet-charts.test.tsx"
     ],
     "web/src/core/platform/fleet-view.ts": [
       "web/tests/core/platform/fleet-view.test.ts"
@@ -3195,6 +3204,13 @@
         "tests/platform/guest/test_journalseal.py::test_on_a_real_file_system_no_record_content_of_a_session_is_on_the_disk"
       ],
       "reason": "needs a real encrypted ext4 file system as root: runs by hand on a device with `AGENT_FSCRYPT_REAL=1`, which no hosted suite sets"
+    },
+    {
+      "tests": [
+        "tests/platform/runner/vm/test_golden_chroot.py::test_abort_removes_no_directory_open_did_not_make",
+        "tests/platform/runner/vm/test_golden_chroot.py::test_put_writes_through_no_link_and_abort_removes_the_marked_build"
+      ],
+      "reason": "skips without root, which the suite platform-runner does not give: runs as root with the real build of the golden image in a chroot (contracts/changes/ML-05.md, step 3)"
     }
   ]
 }

@@ -144,7 +144,8 @@ RECORD_REDUCED_STEP = (
     " github.bundle with this head as ref and the branch {base} as base, run agent a38 review-scope --repo <clone>"
     " --reviewed {reviewed} --reviewed-base {started} --base-tip {tip} --head {head} --base-sha <the commit of"
     " refs/remotes/origin/base in the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is"
-    " the commit of the base GitHub named when that head came, {tip} the newest one the hub has proved since; pass both"
+    " the tip of the base the hub read before GitHub's history of the base, {tip} the newest commit of the"
+    " base the hub has proved; pass both"
     " unchanged, never one computed now: the command proves that the base still holds them. The hub names that head"
     " only while the pull request's base is the one it was reviewed against and was not rewritten since. When the"
     " command prints the class merge, give the subagent the text of that file instead of the prompt below; for another"
@@ -190,7 +191,7 @@ def text(
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    again = (AGAIN,) if order.leads and order.reoffered else ()
+    again = (AGAIN,) if order.leads and (order.reoffered or order.rested) else ()
     return "\n".join((head, *again, *_steps(order, cast(str, repo), cast(int, number), classes), END))
 
 
@@ -198,7 +199,7 @@ AGAIN = (
     "This job came before and its result is still missing: look first at what is there already (the branch, your"
     " workspace, your subagents and operations), and go on from there."
 )
-"""The line of a job the hub offers again (`Order.reoffered`, ADR-3364)."""
+"""The line of a job the hub offers again (`Order.reoffered`, `Order.rested`, ADR-3364)."""
 
 
 HAND_BACK_REASON = {
@@ -904,9 +905,9 @@ MERGED_BY_PERSON = (
     " carried one (ADR-1468 section 6)."
 )
 """The sentence of the closing of a head carried by a review record (ADR-1468 section 6, `records_decide`): it names
-why nothing merges it by itself, so the pull request never waits without a stated reason; the closing comment carries
-it as a fact line, the job of a closing the record keeps as a step. A head carried by a comment keeps its closing of
-before."""
+why nothing merges it by itself, so the pull request never waits without a stated reason; the job of a closing the hub
+keeps as a record carries it as a step, and the closing comment on GitHub does not: who merges is no fact of the code.
+A head carried by a comment keeps its closing of before."""
 RECORDS_LINE = "- A38 records: {first} and {second}"
 """The fact line of the A38 records when a review row of the head came from a review record (`comment_id` None): each
 one by its comment, or as the hub's review record; never a comment `None`."""
@@ -942,8 +943,6 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Head: {order.head}",
             named,
             *carried,
-            # only a carried review record names the merge by a person: a carried comment keeps its text of before
-            *([f"- Merge: {MERGED_BY_PERSON}"] if any(order.carried_records) else []),
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

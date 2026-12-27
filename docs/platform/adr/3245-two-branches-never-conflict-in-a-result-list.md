@@ -55,7 +55,10 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    To keep every such run for that case would keep an entry for each row for good, and the merge of the CSV files had the same gap.
 6. **Every reader reads both**: the scripts of the lists, the check of the touched runs and endpoints, the release gate and the hub.
    A run counts as one of the branch when the branch added its entry.
-   A line with an ignored time may only repeat the run of its row, so it is compared with the list its entry was made in, never with what the branch took in later.
+   A line with an ignored time may only repeat the run of its row, so it brings a run only when the base branch never held that run, in its CSV file or in an entry.
+   That holds as well for a run whose clock was up to five minutes ahead of the commit that entered it.
+   What the branch took in meanwhile, and whether the base branch removed the entry since, says nothing about it.
+   A reader holds no lock: a call writes each entry under another name first, and a reader starts again when the folder changed meanwhile.
    A file in place of the folder holds no entries, for the scripts and for the hub.
    The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
    Its tables, routes and pages stay as they are.

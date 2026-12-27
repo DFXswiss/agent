@@ -3,8 +3,10 @@ single call, on a real PostgreSQL, at a volume above the core repositories' real
 
 Seeded: `PULLS` open pull requests with their kept facts, a stored entry, `STARTS` recorded starts each with a claim and
 an outcome, `RUNS` runs of the mirror, two review records on every head and two tasks, one in the mode `coordinator`
-that keeps the state of `OTHERS` more pull requests; `CLOSED` closed ones alike but for the tasks; `KEPT` entries of
-heads left behind, of which `LEFT` still say that they run. Measured, each call and never an average: a page of the
+that keeps the state of `OTHERS` more pull requests and as many hand-backs; `CLOSED` closed ones alike but
+for the tasks; `KEPT` entries of heads left behind, of which `LEFT` still say that they run.
+
+Measured, each call and never an average: a page of the
 heads (`_HEADS`) from the start and from the middle, who leads a page (`_LEADS`), the heads left behind (`_LEFT`), the
 runs of a page of heads (`_RUNS`), and the store of a posted and of a failed entry (`_POSTED`, `_FAILED`)."""
 
@@ -21,6 +23,7 @@ import psycopg
 import pytest
 
 from agent_hub.coordinator import machine
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import cistatus, store
@@ -156,6 +159,8 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     )
     state = machine.State(step=machine.OBSERVE, repo=FULL_NAME, since=now, wait_reason=machine.WORK_RUNNING).json(now)
     others = {f"{FULL_NAME}#{PULLS + CLOSED + n}": {**state, "number": PULLS + CLOSED + n} for n in range(OTHERS)}
+    # and as many it handed back, each named by its place alone (`coordinator.store.handed_back`)
+    others |= {f"{coordinator.HANDED}1:{n}": {**state, "repo": None, "number": None} for n in range(OTHERS)}
     owner.execute(
         "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
         f" SELECT {task}, 'coordinator', 1, 'on', %s, 'web', %s, jsonb_build_object('others', %s::jsonb ||"

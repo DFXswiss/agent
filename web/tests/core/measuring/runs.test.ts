@@ -125,10 +125,29 @@ describe('the writes of the measuring runs', () => {
     expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40 }]);
   });
 
+  it('refuses the answer of a start that does not say whether the run was joined', async () => {
+    const t = await taskWorld();
+    t.client.on(`POST /v1/orgs/${t.org}/measuring-runs`, () => ({
+      runs: [{ repo: null, alias: 'api', id: RUN, joined: 1, reason: null }],
+    }));
+    await expect(startRuns(t.context, t.org, 'api')).rejects.toMatchObject({ code: 'response_invalid' });
+  });
+
   it('finds the task in its address', () => {
     expect(taskIn(TASK)).toBe(TASK);
     expect(taskIn(` https://agent.dfx.swiss/o/x/t/${TASK}?tab=1#a `)).toBe(TASK);
     expect(taskIn(`https://agent.dfx.swiss/o/x/t/${TASK}/`)).toBe(TASK);
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${TASK.toUpperCase()}/files/a.txt?line=2`)).toBe(TASK);
+    // another address with an ID in it names no task
+    expect(taskIn(`https://agent.dfx.swiss/o/${TASK}`)).toBeNull();
+    expect(taskIn(`https://agent.dfx.swiss/o/${TASK}/t/x`)).toBeNull();
+    expect(taskIn(`https://agent.dfx.swiss/o/x/wg?next=/o/x/t/${TASK}`)).toBeNull();
+    expect(taskIn(`https://example.com/t/${TASK}`)).toBeNull();
+    // the task the browser would open, not one the text only passes
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${RUN}/../${TASK}`)).toBe(TASK);
+    expect(taskIn(`https://agent.dfx.swiss/o/x/t/${TASK}/../../wg`)).toBeNull();
+    expect(taskIn(`https://no host/o/x/t/${TASK}`)).toBeNull();
+    expect(taskIn(`ftp://agent.dfx.swiss/o/x/t/${TASK}`)).toBeNull();
     expect(taskIn('task 7')).toBeNull();
     expect(taskIn('0190f000-0000-4000-8000-00000000aa01')).toBeNull();
   });

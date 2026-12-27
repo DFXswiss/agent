@@ -231,6 +231,29 @@ def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
     assert len(entries.held(made.file)) <= 2
 
 
+def test_the_ignored_time_of_the_list_file_holds_when_it_is_taken_back_and_set_again(made: List) -> None:
+    made.renew("a", 2, bad=True)
+    made.ignore("a", UNTIL, 3)
+    files = entries.held(made.file)
+    folded_text = entries.merged_text(made.form, made.file.read_text(encoding="utf-8"), files)
+    made.file.write_text(folded_text, encoding="utf-8")
+    for name in files:
+        (entries.folder(made.file) / name).unlink()
+    # each of the two calls also gives a line to another row, so that its entry stays
+    folded = made.held()
+    other = {"b": (*folded["b"][:-1], UNTIL)}
+    entries.write(made.form, made.file, folded, folded | {"a": (*folded["a"][:-1], "")} | other, at(5))
+    assert made.held()["a"][-1] == ""
+    made.ignore("a", UNTIL, 6)
+    assert made.held()["a"][-1] == UNTIL
+    assert len(entries.held(made.file)) == 2
+    # once no entry says something else, the one that repeats the list file goes
+    made.renew("b", 7)
+    made.renew("b", 9)
+    assert made.held()["a"][-1] == UNTIL
+    assert len(entries.held(made.file)) == 1
+
+
 def test_many_branches_with_the_same_row_merge_in_any_order(made: List) -> None:
     names = [f"branch-{number}" for number in range(4)]
     for number, name in enumerate(names, 1):
@@ -246,6 +269,76 @@ def test_the_list_file_itself_never_changes(made: List) -> None:
     made.ignore("b", UNTIL, 11)
     assert made.file.read_bytes() == before
     assert not git(made.root, "diff", "--name-only")
+
+
+# A reader beside a writer.
+
+
+def test_a_reader_during_a_call_sees_each_row_as_it_was_or_as_it_is(
+    made: List, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = made.held()
+    made.renew("a", 4)
+    entries.write(made.form, made.file, base, {name: row for name, row in made.held().items() if name != "b"}, at(6))
+    seen: list[dict[str, tuple[str, ...]]] = []
+
+    def watched(name: str) -> None:
+        real = getattr(Path, name)
+
+        def step(path: Path, *args: Any, **named: Any) -> Any:
+            if name == "write_text":  # half of it is there
+                real(path, args[0][:20], **named)
+                seen.append(made.held())
+            done = real(path, *args, **named)
+            seen.append(made.held())
+            return done
+
+        monkeypatch.setattr(Path, name, step)
+
+    def run(minutes: float) -> tuple[str, ...]:
+        return ran(minutes) if made.form is TESTS else ("7.0", ran(minutes)[0].replace("Z", ".000Z"), "")
+
+    for name in ("write_text", "replace", "unlink"):
+        watched(name)
+    # a newer run, an older one in its place, and a row that comes back
+    for minutes, rows in ((40, {"a": run(20)}), (50, {"a": run(10)}), (60, {"a": run(30), "b": run(30)})):
+        before = made.held()
+        entries.write(made.form, made.file, base, before | rows, at(minutes))
+        after = made.held()
+        assert after == before | rows
+        assert len(seen) > 2
+        for found in seen:
+            for name in made.rows:
+                assert found.get(name) in (before.get(name), after.get(name))
+        seen.clear()
+
+
+@pytest.mark.parametrize("step", ["read_text", "glob"])
+def test_a_reader_starts_again_when_a_call_replaces_an_entry(
+    made: List, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    made.renew("a", 5)
+    old = entries.held(made.file).keys()
+    real = getattr(Path, step)
+    replaced: list[Path] = []
+
+    def meanwhile(path: Path, *args: Any, **named: Any) -> Any:
+        found = list(real(path, *args, **named)) if step == "glob" else None
+        if not replaced and entries.folder(made.file) in (path, path.parent):
+            replaced.append(path)
+            made.renew("a", 20)
+        return real(path, *args, **named) if found is None else found
+
+    monkeypatch.setattr(Path, step, meanwhile)
+    assert made.time("a") == at(20)
+    assert replaced
+    assert not old & entries.held(made.file).keys()
+
+
+def test_an_entry_that_can_never_be_read_is_an_error(made: List) -> None:
+    (entries.folder(made.file) / file(1)).symlink_to("nowhere")
+    with pytest.raises(ValueError, match="cannot be read"):
+        entries.held(made.file)
 
 
 # The merge of the entries by itself.
@@ -354,8 +447,7 @@ def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -
         assert rows["a"] == (good if list_file is base else bad[kind])
         assert rows == made.held() | {"a": rows["a"]}
     # what the line of the row that went says of the time is no run of the branch
-    added = {name: times.Added(content, ()) for name, content in texts.items()}
-    brought = [name for name, _values in times.runs_in(form, added, dict)]
+    brought = [name for name, _values in times.runs_in(form, texts, lambda _runs: set())]
     assert brought == ["a"]
     # but not without an entry that brought the row back
     first = dict([min(texts.items())])

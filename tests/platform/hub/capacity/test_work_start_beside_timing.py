@@ -37,8 +37,9 @@ from tests.platform.hub.tasks.support import Desk
 
 MOVES = 400
 """Open release marks whose target is the caller: far more than one device ever receives at once."""
-MOVE_NEED_MIB = 4096
-"""The need each mark books (`release_need_mib`): `MOVES` of them, 1.6 TiB, exceed the caller's 1,000,000 MiB free."""
+MOVE_NEED_MIB = 12288
+"""The need each mark books (`release_need_mib`): `MOVES` of them, 4,915,200 MiB, exceed the caller's 4,000,000 MiB free
+(`_SEVERAL`)."""
 _BOOKED_CALLER = """
 UPDATE hub.session s SET release_target = %(caller)s, release_requested_at = %(now)s, release_closed_at = NULL,
   release_need_mib = %(need)s, release_cut = false

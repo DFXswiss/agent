@@ -156,7 +156,8 @@ async def run_workvm_disk(context: Any) -> None:
 
 async def run_workvm_placed(context: Any) -> None:
     """Daemon task `workvm_placed` (ML-18): every `INTERVAL` seconds the sessions' work VMs on other devices are held
-    against what the hub says of their placements (`placed_source.PlacedSource.settle`). A task of its own: a call to
+    against what the hub says of their placements, and the hub gets the list of the placements this device holds
+    (`placed_source.PlacedSource.settle`). A task of its own: a call to
     another device never delays the passes of this device's own VMs, the boundary guard above all."""
     workvms = workvms_for(context)
     if workvms is None or workvms.deps.placed is None:
@@ -165,6 +166,23 @@ async def run_workvm_placed(context: Any) -> None:
         await _round(workvms, "placed_pass", workvms.deps.placed.settle(workvms))
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(context.stopping.wait(), INTERVAL)
+
+
+UNTAKEN_INTERVAL = 5.0
+"""How often `workvm_untaken` looks: as little as possible of the teardown window (ADR-1849) passes before the look."""
+
+
+async def run_workvm_untaken(context: Any) -> None:
+    """Daemon task `workvm_untaken`: every `UNTAKEN_INTERVAL` seconds the VMs of other devices' runs nobody took up
+    after a restart go once their time is over (`TestRuns.untaken_pass`). A task of its own: a pass of the other task
+    that takes long, or waits for a disk, never keeps such a VM beyond its lifetime."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return
+    while not context.stopping.is_set():
+        await _round(workvms, "untaken_pass", runs_of(context, workvms).untaken_pass())
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(context.stopping.wait(), UNTAKEN_INTERVAL)
 
 
 PROOF_INTERVAL = 5.0
@@ -190,5 +208,6 @@ TASKS = [
     TaskSpec("workvm_health", run_workvm_health),
     TaskSpec("workvm_disk", run_workvm_disk),
     TaskSpec("workvm_placed", run_workvm_placed),
+    TaskSpec("workvm_untaken", run_workvm_untaken),
     TaskSpec("workvm_proof", run_workvm_proof),
 ]

@@ -6,6 +6,10 @@
 | `POST /v1/device/work-placements/report` | `device`: the target of the placement (`404 not_found` for any other) |
 | `POST /v1/device/work-placements/cancel` | `device`: the source of the placement (`404 not_found` for any other) |
 
+`cancel` takes two bodies: `{placement_id, reason}` ends one placement, and `{held}` is the source's list of every
+placement it still holds, sent once a minute per device; the hub ends the running ones that two reports in a row did not
+name (`store.held`) and answers them in `ended`. The list is judged against the caller's own placements alone.
+
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), not these routes: a
 placement made while it was on is reported and ended after it went off as before. While the switch is off the job
 `workplace.switched_off` (`agent_hub.workplace.jobs`) ends every running placement, and an unstarted one whose source
@@ -18,11 +22,12 @@ No route carries a call or a file: the session's calls and the workspace pass be
 records (`agent_runner.workvm.remote`), never through a route of this module.
 
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the placement's row under its primary key and the
-ticket's row, a handful of statements, and neither takes the global placement lock. Neither waits for the global audit
-lock either: the write log's first row of a key of either route (`request.write`, `request.refused`) is appended at
-once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`), and
-its repeats are counted. M-PR2142 of the hub call inventory names the figures, measured with the lock held for both: the
-first row of a window and a repeat in it.
+ticket's row, a handful of statements, and neither takes the global placement lock; a list of `held` placements is one
+statement over the live ones while nothing changes, and skips a row another request holds. Neither waits for the global
+audit lock either: the write log's first row of a key of either route (`request.write`, `request.refused`) is appended
+at once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`),
+and its repeats are counted. M-PR2142 of the hub call inventory names the figures, measured with the lock held for both:
+the first row of a window and a repeat in it; it is the entry of the list as well.
 
 **Audit.** Both are traced by the placement's row and its history (`hub.row_history`, the trigger
 `work_placement_history` of migration `20261222222426_work_placement`); their audit is the generic `request.write`
@@ -71,6 +76,17 @@ class CancelRequest(Closed):
     reason: Literal["released", "stopped", "session_ended", "task_closed", "restart"]
 
 
+HELD_MAX = 1000
+"""The placements of one list: far more than the work VMs of one device's sessions; a longer list is refused whole, so
+it ends nothing."""
+
+
+class HeldRequest(Closed):
+    """The other body of `POST /v1/device/work-placements/cancel`: every placement the source holds, also none."""
+
+    held: Annotated[list[Annotated[StrictStr, Field(pattern=UUID_PATTERN)]], Field(max_length=HELD_MAX)]
+
+
 async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
     def run() -> T:
         with transaction(context.pool) as connection:
@@ -98,10 +114,17 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
 
 
 @router.post("/v1/device/work-placements/cancel", auth="device", right="device")
-async def post_cancel(context: Context, principal: ActiveDevice, body: CancelRequest) -> dict[str, Any]:
-    """The source ends its placement (`store.cancel`); the target gets the hint `reconcile` and deletes the VM once its
-    orders no longer name the placement."""
+async def post_cancel(context: Context, principal: ActiveDevice, body: CancelRequest | HeldRequest) -> dict[str, Any]:
+    """The source ends its placement (`store.cancel`), or lists those it holds and the hub ends the ones it forgot
+    (`store.held`); each target gets the hint `reconcile` and deletes the VM once its orders no longer name the
+    placement."""
     device, now = device_id(principal), context.clock()
+    if isinstance(body, HeldRequest):
+        placements = [UUID(item) for item in body.held]
+        ended = await _write(context, lambda connection: store.held(connection, device, placements=placements, now=now))
+        for target in {target for _placement, target in ended}:
+            hint(target, "reconcile")
+        return {"ended": [placement for placement, _target in ended]}
     answer = await _write(
         context,
         lambda connection: store.cancel(

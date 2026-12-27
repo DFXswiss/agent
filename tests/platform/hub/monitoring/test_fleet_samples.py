@@ -34,7 +34,6 @@ FULL: dict[str, Any] = {
     "uptime_seconds": 3600,
     "reachable": True,
     "state": "running",
-    "free_vm_slots": 2,
     "free_mem_bytes": 2**30,
     "cpu_busy_ratio": 0.25,
     "cpu_job_busy_ratio": 0.5,
@@ -214,13 +213,16 @@ def test_the_hub_writes_what_the_database_cannot_write_exactly(watch: Watch, nam
 
 def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
     """`Latest.values` holds what `sample_json` gives for the values the fleet's rules read (stale, broken, shares,
-    alarms); the alarms only with the memory inside."""
+    alarms, reachable); the alarms only with the memory inside."""
     _insert(watch, {}, age=4.5)
     columns = _newest(watch)
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest)
     expected = json.loads(_written(watch))
-    read_keys = ("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes")
+    read_keys = (
+        *("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes"),
+        "reachable",  # ADR-3035: the state of a device (`fleet_state.status_of`)
+    )
     assert found.values == {key: expected[key] for key in read_keys}
     # the free disk of a device (#1909) is the same from a written sample as from the hub's own
     assert fleet.disk_free(fleet.view(found)) == fleet.disk_free(expected)

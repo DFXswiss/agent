@@ -1376,8 +1376,8 @@ def test_the_checked_settings_are_runner_settings() -> None:
 
 
 def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> None:
-    """ADR-820 (WP-00): before the first device state the status works, names the missing decision, keeps no pool and
-    counts no slots in a size of the device's own."""
+    """ADR-820 (WP-00): before the first device state the status works, names the missing decision and keeps no pool;
+    the capacity line names no number of VM places."""
     decided.install(None, base=None)
     exists = cluster_tools(case.dsn, case.stops)
     missing = type(exists)(ensure=exists.ensure, stop=exists.stop, create_database=exists.create_database,
@@ -1388,7 +1388,7 @@ def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> 
     assert lines(out, "runner.status.decisions") == [{"missing": "decisions"}]
     assert lines(out, "runner.status.pool")[0]["size"] == "0"
     (capacity,) = lines(out, "runner.capacity")
-    assert (capacity["slots_total"], capacity["slots_free"]) == ("unknown", "unknown")
+    assert set(capacity) == {"budget_mib", "used_mib", "pool_ready", "capacity_low"}
     decided.install()
     captured = case.make_host(case.env, cluster=missing)
     assert run_cli(["status"], captured.host) == 0

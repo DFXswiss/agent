@@ -71,12 +71,12 @@ def sealing(monkeypatch: pytest.MonkeyPatch, context: Any, *, granted: bool, ope
 
 def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception) -> None:
     @asynccontextmanager
-    async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[dict[str, Any]]:
+    async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
         if isinstance(body, Exception):
             raise body
-        yield body
+        yield {"id": RECORD, "version": 1}, body
 
-    monkeypatch.setattr(cache, "opened", fake)
+    monkeypatch.setattr(cache, "opened_header", fake)
 
 
 def run(found: resolver.ExecutorResolver, item: books.Listed, injection: families.Injection) -> Any:
@@ -105,7 +105,7 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     own = listed({"seq": 1, "kind": "subscription", "source": "own"})
     opened(monkeypatch, {"token": "OWNTOKEN"})
     found = run(make(context), own, SUBSCRIPTION)
-    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER})
+    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER, "record_id": RECORD})
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
     # a body of a further subscription is no own access; a body without its secret does not open

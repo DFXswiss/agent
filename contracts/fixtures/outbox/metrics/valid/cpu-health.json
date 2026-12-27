@@ -15,7 +15,6 @@
       "uptime_seconds": 120,
       "reachable": true,
       "state": "running",
-      "free_vm_slots": null,
       "free_mem_bytes": null,
       "cpu_busy_ratio": 0.92,
       "cpu_psi_some_avg10": 25.31,
@@ -38,7 +37,6 @@
       "uptime_seconds": 120,
       "reachable": true,
       "state": "active",
-      "free_vm_slots": null,
       "free_mem_bytes": null,
       "cpu_probe": null
     }

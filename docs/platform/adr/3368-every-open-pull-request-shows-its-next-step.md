@@ -23,20 +23,22 @@ It amends [ADR-1516](1516-open-pull-request-overview-from-an-organization-settin
    There is no second list and no new route.
 2. `agent_hub.coordinator.nextstep` derives it and decides nothing.
    Every bound is a constant of `agent_hub.coordinator.machine`, and a session or an operation counts for the pull request the machine itself ties it to (`store.Touches`).
+   The rule exists once: which work the hub counts for a pull request is `store.attributed` and `store.work_on`, and when a job nobody works on is ordered again is `machine.again_at`; the coordinator and the field call the same functions.
 3. The first that holds is shown:
    1. the hub's merge runs or is queued;
    2. only the owner's merge is missing;
    3. an operation, a review, another subagent or the main session works on it;
    4. a job is ordered and on its way;
-   5. the machine waits for a named event;
+   5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md));
    6. otherwise `idle`: nothing works on it.
 4. An ordered job or a wait whose time passed is `idle`, too.
-   A delivered job whose session ended its turn without a result is `idle` until the machine orders it again.
-5. A label that names a person, a question to a person and a draft without a change are `idle`: the order knows no open step for a person.
+   A delivered job nobody works on is `idle` until the machine orders it again, and `until` names that time.
+5. A wait for a person the hub keeps (`agent_hub.personwaits`) and a draft without a change are `idle`: the order knows no open step for a person.
+   A label says nothing about it.
 6. A time the hub does not know is null.
    A step or reason the module does not know is shown as `unknown` with the machine's word, and the read never fails for it.
 7. A task of a workgroup the caller does not read shows `hidden`, as the list already hides that task.
-8. The field is read in the request, by five statements for the rows of the page only.
+8. The field is read in the request, by six statements for the rows of the page only, one of which runs twice while a review works.
    No table is added and nothing is asked of GitHub.
 
 There is no feature switch.

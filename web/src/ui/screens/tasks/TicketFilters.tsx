@@ -7,6 +7,7 @@ import { formatNumber } from '../../../core/i18n';
 import { filterKey, MINE, NONE, type Order, type Overview, OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { FilterChip } from '../../calm/FilterBar';
 import { usePeopleOf, useTopicsOf } from './tickets';
 import '../../../core/i18n/lazy/tickets';
@@ -181,20 +182,15 @@ export function TicketFilters({
         <label htmlFor={`${id}-${name}`} className="text-sm">
           {label}
         </label>
-        <select
+        <PickerSelect
           id={`${id}-${name}`}
           className={SELECT}
+          options={[{ value: '', label: t('tickets.filter.any') }, ...options]}
           value={values[name]}
-          onChange={(event) => set({ [name]: event.target.value } as Partial<TicketFilterValues>)}
-          data-testid={`tickets.filter.${name}`}
-        >
-          <option value="">{t('tickets.filter.any')}</option>
-          {options.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          onChange={(value) => set({ [name]: value } as Partial<TicketFilterValues>)}
+          testId={`tickets.filter.${name}`}
+          overlay
+        />
       </div>
     );
   const text = (name: 'githubOrg' | 'githubRepo', label: string, placeholder: string, testId: string) =>

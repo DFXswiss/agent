@@ -27,6 +27,8 @@ With the query `follows=1` (a hub of `limits.api` 16 takes it) the answer with `
 `review2_follows`: whether Review 2 of exactly the named pull request follows the hub's merge, by the setting of its
 repository and base (`agent_hub.automerge.mergerules.FACT`, in the same statement) and while the switch
 `hub_self_merge` is on; false without a pull request, for another head than its current one and outside the core list.
+With `base=<base>` as well (`limits.api` 18) it is false, too, when the hub keeps the pull request with another base
+than the one the device judges: the answer is about the base the hub read last, and GitHub may name a new one already.
 The approval gate then holds no merge for a missing Review 2, only for one with a merge blocker. A runner that does not
 ask gets the answer without the field.
 
@@ -73,6 +75,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -91,6 +94,8 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 SAME_HEAD = 2
 """Pull requests read for a head named without a number: exactly one counts, so two say that it is not one."""
 REASONS = ("switch", "not_core")
+BASE_MAX = 255
+"""The longest base a device names (`contracts/api/device-core-reviews.request.json`)."""
 _FACTS = (
     "SELECT r.id, r.full_name, p.number, p.head_sha, p.base, v.run, v.head_sha, v.result, v.defects, v.model, v.at,"
     " " + mergerules.FACT + " IS NOT NULL"
@@ -209,6 +214,14 @@ def _outside(connection: Connection, view: DeviceView, asked: tuple[str, str, in
     return answer
 
 
+@dataclass(frozen=True)
+class Follows:
+    """The question whether Review 2 follows the merge (`follows=1`); `base` the base the device judges, None from a
+    runner that names none."""
+
+    base: str | None = None
+
+
 def device_reviews(
     connection: Connection,
     view: DeviceView,
@@ -216,14 +229,15 @@ def device_reviews(
     asked: tuple[str, str, int | None],
     *,
     switches: Any,
-    follows: bool = False,
+    follows: Follows | None = None,
 ) -> dict[str, Any]:
     """The answer of the route (module docstring); `asked` is `(owner/name in any case, head, number or None)`,
-    `switches` the hub's features and `follows` whether the device asks for `review2_follows`."""
+    `switches` the hub's features and `follows` the question for `review2_follows`, None when it is not asked."""
     answer = _reviews(connection, view, core_org, asked, switches=switches)
-    after = answer.pop("review2_follows", False)
-    if follows and answer["records"] is True:
-        answer["review2_follows"] = after and switches.enabled(HUB_SELF_MERGE)
+    kept = answer.pop("review2_follows", None)
+    if follows is not None and answer["records"] is True:
+        same = kept is not None and follows.base in (None, kept)
+        answer["review2_follows"] = same and switches.enabled(HUB_SELF_MERGE)
     return answer
 
 
@@ -235,7 +249,8 @@ def _reviews(
     *,
     switches: Any,
 ) -> dict[str, Any]:
-    """The answer with `review2_follows` where the setting says so for the current head, whatever the switch."""
+    """The answer, with the base the hub keeps as `review2_follows` where the setting says so for the current head,
+    whatever the switch."""
     full_name, head, number = asked
     if not switches.enabled(RECORDS_DECIDE):
         return {"records": False, "reason": "switch"}
@@ -252,7 +267,7 @@ def _reviews(
         return answer
     answer["pull"] = {"number": pull[0], "head_sha": pull[1]}
     if pull[1] == head and rows[0][11] is True:
-        answer["review2_follows"] = True
+        answer["review2_follows"] = pull[2]
     for found in rows:
         if found[5] is None:  # the pull request has no review record of the head
             continue

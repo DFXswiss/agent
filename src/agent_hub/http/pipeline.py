@@ -16,7 +16,8 @@ For an HTTP request it
    wrong kind of key) and, while the feature `step_confirmation` is on, the person's step confirmation of an agent's
    request on a step of the person (`step_gated`, `agent_hub.stepconfirm.gate`: admitted once with the person's
    confirmation of exactly that request, else `403 confirmation_required`), and refuses an orchestrator's write on a
-   task or a pull request another orchestrator of the user leads (`agent_hub.orchestration.gate`: `409 conflict`),
+   task or a pull request another orchestrator of the user leads (`agent_hub.orchestration.gate`: `409 conflict`; the
+   route's own transactions repeat that check),
 6. calls the route with the body replayed, signs every non-streaming response to a signed request with
    `agent-response-v1`, answers an exception of the route with `503 unavailable` (never its text),
 7. records the read of an authenticated `GET` with a `read_resource` before its answer leaves the hub (the first read
@@ -54,7 +55,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from agent_hub.agents.keys import touch
 from agent_hub.agents.scope import ACTIVE, agent_allowed, needs_confirmation, session_paired, steps_confirmable
 from agent_hub.agents.store import source_key
-from agent_hub.audit.chain import ACTING_AGENT
+from agent_hub.audit.chain import ACTING_AGENT, Check, rechecked
 from agent_hub.audit.recorder import Recording, recording
 from agent_hub.auth.gate import PendingSignature, SignedHeaders, response_headers, signed_headers, verify_request
 from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_PREFIX, Principal
@@ -395,13 +396,15 @@ class HubPipeline:
 
     async def _check_lead(
         self, context: HubContext, scope: Scope, match: RouteMatch, principal: Principal, body: bytes
-    ) -> None:
-        """An orchestrator's write on what another orchestrator leads is refused (`agent_hub.orchestration.gate`)."""
+    ) -> Check | None:
+        """An orchestrator's write on what another orchestrator leads is refused (`agent_hub.orchestration.gate`); the
+        check the route's own transactions repeat."""
         route = (str(scope.get("method")), str(route_path(match.route)))
         holder = holder_of(principal, scope["headers"]) if route in GUARDED else None
-        if holder is not None:
-            user = cast(UUID, principal.principal_id)
-            await asyncio.to_thread(check_lead, context, user, holder, route, match.path_params, body)
+        if holder is None:
+            return None
+        user = cast(UUID, principal.principal_id)
+        return await asyncio.to_thread(check_lead, context, user, holder, route, match.path_params, body)
 
     async def _http(self, scope: Scope, receive: Receive, send: Send) -> None:
         context: HubContext = self.hub.state.hub
@@ -422,8 +425,7 @@ class HubPipeline:
             check_query(match.route, scope, context.config.features)
             if scope.get(STEP_GATED_KEY):
                 await self._confirm_step(context, scope, spec, principal, body, path=str(route_path(match.route)))
-            if write:
-                await self._check_lead(context, scope, match, principal, body)
+            lead = await self._check_lead(context, scope, match, principal, body) if write else None
         except ClientGone:
             return
         except HubError as error:
@@ -435,7 +437,7 @@ class HubPipeline:
         acting = ACTING_AGENT.set(acting_agent(principal))
         try:
             if write:
-                with recording() as recorded:
+                with recording() as recorded, rechecked(lead):
                     await self._run(context, scope, spec, prepend(request, receive), send, match=match, noted=recorded)
             else:
                 await self._run(context, scope, spec, prepend(request, receive), send, match=match)
@@ -459,7 +461,8 @@ class HubPipeline:
         )
         try:
             query = query_key(scope.get("query_string", b""))
-            await asyncio.to_thread(settle, context.pool, context.read_log, noted, row, status=status, query=query)
+            with rechecked(None):  # the record of a refusal is no write on the target
+                await asyncio.to_thread(settle, context.pool, context.read_log, noted, row, status=status, query=query)
         except Exception:
             LOG.error("audit: the write %s %s could not be settled", row.detail["method"], row.detail["route"])
 

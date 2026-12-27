@@ -17,6 +17,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.pulls import every
 from agent_hub.tasks import people
+from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -419,6 +420,53 @@ def test_the_next_step_follows_the_work_and_the_merge_of_the_hub(desk: Desk, see
     queued = works(desk)[6]
     assert (queued["kind"], queued["step"], queued["by"]) == ("waiting", "merge_queued", {"kind": "hub", "id": None})
     assert (queued["since"], queued["until"]) == (format_time(now), None)
+
+
+def test_a_delivered_job_shows_what_the_machine_counts_for_it(desk: Desk, seed: Seed) -> None:
+    """The field `work` of a delivered fix job (ADR-3364, ADR-3368): the time the machine orders it again at, later with
+    a check run that ended after the delivery; until then a running check run of the head, or a subagent at work on
+    another pull request of the task, is what it waits for."""
+    world = work_world(desk, seed)
+    given, repeat = seed.now - timedelta(minutes=5), timedelta(minutes=30)
+    times = {"at": format_time(given), "delivered_at": format_time(given)}
+    order = {"id": seed.id(), "kind": "fix_review", **times, "session_id": world["main"], "rested": 1}
+    state = {"step": "fixing", "repo": "example-org/app", "number": 3, "head": SHA_A, "since": times["at"]}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
+        {"state": json.dumps({**state, "order": order}), "task": world["led"]},
+    )
+    seed.run("UPDATE hub.session SET state = 'idle' WHERE id = %(id)s", {"id": world["main"]})
+    resting = {"kind": "idle", "step": "fix_review", "unknown": None, "by": None, "since": times["at"]}
+    assert works(desk)[3] == {**resting, "until": format_time(given + repeat), "overdue": False}
+    # a check run of the head runs, then it ended: the machine counts from that end
+    check = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "head_sha": SHA_A, "github_id": 1}
+    run = {"kind": "check_run", "name": "tests", "status": "in_progress", "read_at": seed.now}
+    seed.insert("core_check", {**check, **run})
+    found = works(desk)[3]
+    assert (found["kind"], found["step"], found["by"]) == ("waiting", "checks_pending", {"kind": "checks", "id": None})
+    ended = seed.now - timedelta(minutes=1)
+    seed.run("UPDATE hub.core_check SET status = 'completed', completed_at = %(at)s", {"at": ended})
+    assert works(desk)[3] == {**resting, "until": format_time(ended + repeat), "overdue": False}
+    # only a push tells what a subagent writes, so its work on number 8 may be for this job
+    seed.child(world["led"], desk.scene.wg, str(desk.scene.writer.id), "working")
+    helper = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s AND depth = 1", world["led"])[0][0])
+    row = {"id": seed.id(), "org_id": seed.org, "repo_id": world["app"], "number": 8, "task_id": world["led"]}
+    link = {"operation_id": seed.id(), "role": "pushed", "source": "operation", "at": seed.now, "session_id": helper}
+    seed.insert("core_pull_task", {**row, **link})
+    found = works(desk)
+    by = {"kind": "session", "id": helper}
+    assert (found[3]["kind"], found[3]["step"], found[3]["by"]) == ("waiting", "work_running", by)
+    assert (found[8]["kind"], found[8]["by"]) == ("running", by)
+
+
+def test_a_pull_request_that_waits_for_a_person_says_so_until_a_person_ends_it(desk: Desk, seed: Seed) -> None:
+    """The wait is the row of the hub (`agent_hub.personwaits`), no label."""
+    work_world(desk, seed)
+    person_waits.wait(desk.fleet, number=8)
+    found = works(desk)[8]
+    assert (found["kind"], found["step"], found["by"], found["until"]) == ("idle", "person_wait", None, None)
+    person_waits.end(desk.fleet, number=8)
+    assert works(desk)[8]["step"] == "not_seen"
 
 
 def test_the_person_of_the_list_is_the_rule_of_the_task_list() -> None:

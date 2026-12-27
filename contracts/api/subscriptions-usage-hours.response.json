@@ -2,43 +2,90 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-usage-hours.response.json",
   "title": "GET /v1/me/subscriptions/usage/hours response",
-  "description": "The tokens per hour of the subscriptions \"My subscriptions\" lists (03-api.md section 4.8, SUB-HOURS, ADR-896): per hour of the span the sum of the four token counts of every use of the caller's own subscriptions, of the use of the caller's workspace subscriptions by the sessions of its workspace organizations and the caller, and of the caller's own use of other owners' subscriptions. `lines` splits them by the lines of the course \"net free\" (category and provider; `other`: the caller's own use of subscriptions the page does not list), one value per hour each; `hours[].tokens` is their sum. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use (`tokens` 0). Numbers only.",
-  "type": "object",
-  "properties": {
-    "since": {
-      "$ref": "../common.json#/$defs/time"
+  "description": "The tokens per hour of the subscriptions \"My subscriptions\" lists (03-api.md section 4.8, SUB-HOURS, ADR-896): per hour of the span the sum of the four token counts of every use of the caller's own subscriptions, of the use of the caller's workspace subscriptions by the sessions of its workspace organizations and the caller, and of the caller's own use of other owners' subscriptions. `lines` splits them by category (the two of the course \"net free\" and `other`: the caller's own use of subscriptions the page does not list) and by the provider of the subscription, one value per hour each, in the order of the categories and in each by the provider's ID; `hours[].tokens` is their sum. `since` is the start of the hour that holds the requested `since`, `until` the end of the span; every hour from `since` that begins before `until` is listed, oldest first, also one without use (`tokens` 0). Numbers only. The answer has one of two shapes: `pending` while the hub makes the figures, `complete` with them.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/pending"
     },
-    "until": {
-      "$ref": "../common.json#/$defs/time"
-    },
-    "minute": {
-      "type": "integer",
-      "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
-    },
-    "hours": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/hour"
-      },
-      "minItems": 1,
-      "maxItems": 2210
-    },
-    "lines": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/line"
-      },
-      "minItems": 0,
-      "maxItems": 3
-    },
-    "prepared": {
-      "type": "boolean",
-      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an answer without it misses none"
+    {
+      "$ref": "#/$defs/complete"
     }
-  },
-  "required": ["since", "until", "minute", "hours", "lines"],
-  "additionalProperties": false,
+  ],
   "$defs": {
+    "pending": {
+      "type": "object",
+      "description": "the figures are not made yet: every field of figures is null, and the client asks again with `order.id` (SUB-HOURS-ORDER)",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "minute": {
+          "type": "integer",
+          "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
+        },
+        "order": {
+          "description": "SUB-HOURS-ORDER (ADR-2880 point 9). `id`: the order the hub keeps for the figures, sent as the query parameter `order` to fetch them; `state`: `waiting` while other orders are made before it, `working` while it is made.",
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{22}$"
+            },
+            "state": {
+              "type": "string",
+              "enum": ["waiting", "working"]
+            }
+          },
+          "required": ["id", "state"],
+          "additionalProperties": false
+        },
+        "hours": { "type": "null" },
+        "lines": { "type": "null" }
+      },
+      "required": ["since", "until", "minute", "order", "hours", "lines"],
+      "additionalProperties": false
+    },
+    "complete": {
+      "type": "object",
+      "description": "the figures are made; an older hub sends only this shape",
+      "properties": {
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "minute": {
+          "type": "integer",
+          "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
+        },
+        "hours": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hour"
+          },
+          "minItems": 1,
+          "maxItems": 2210
+        },
+        "lines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/line"
+          },
+          "minItems": 0,
+          "maxItems": 16
+        },
+        "prepared": {
+          "type": "boolean",
+          "description": "in every answer with figures: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); figures without it, from an older hub, miss none"
+        }
+      },
+      "required": ["since", "until", "minute", "hours", "lines"],
+      "additionalProperties": false
+    },
     "tokens": {
       "type": "integer",
       "minimum": 0,
@@ -59,15 +106,14 @@
     },
     "line": {
       "type": "object",
-      "description": "one series of the chart: a category of the page (`workspace`, `view`) or `other`, and the provider; per hour of `hours`, in its order, the tokens",
+      "description": "one series of the chart: a category of the page (`workspace`, `view`) or `other`, and the provider of its subscriptions (SUB-HOURS-PROVIDER; an older hub names `claude` on every line, whatever it holds); per hour of `hours`, in its order, the tokens",
       "properties": {
         "category": {
           "type": "string",
           "enum": ["workspace", "view", "other"]
         },
         "provider": {
-          "type": "string",
-          "enum": ["claude"]
+          "$ref": "objects.json#/$defs/provider_family"
         },
         "tokens": {
           "type": "array",

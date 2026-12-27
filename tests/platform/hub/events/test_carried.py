@@ -100,6 +100,45 @@ def test_a_failed_transaction_that_ends_without_an_error_hands_over_nothing(
     assert timed.held == ()
 
 
+def _twice(scene: Scene, connection: psycopg.Connection[Any]) -> None:
+    """Store one event beside two rows whose unique constraint is checked only at the commit."""
+    _store(scene, connection)
+    connection.execute("INSERT INTO deferring.item VALUES (1), (1)")
+
+
+def _twice_in_a_block(scene: Scene, connection: psycopg.Connection[Any]) -> None:
+    with connection.transaction():
+        _twice(scene, connection)
+
+
+def test_a_commit_that_fails_itself_hands_over_nothing(
+    scene: Scene, timed: TimedConnection, sent: list[str], migrated_db: HubDatabase
+) -> None:
+    with migrated_db.admin() as admin:
+        admin.execute("CREATE SCHEMA deferring")
+        admin.execute("CREATE TABLE deferring.item (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED)")
+        admin.execute("GRANT USAGE ON SCHEMA deferring TO PUBLIC")
+        admin.execute("GRANT INSERT ON deferring.item TO PUBLIC")
+    _twice(scene, timed)
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        timed.commit()
+    assert timed.held == ()
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        _twice_in_a_block(scene, timed)
+    assert timed.held == ()
+    assert sent == []
+    with timed.transaction():
+        text = _store(scene, timed)
+    assert sent == [text]  # the connection hands over again
+
+
+def test_without_a_carrier_nothing_stays_held(scene: Scene, timed: TimedConnection, sent: list[str]) -> None:
+    _store(scene, timed)
+    timed.carrier = None
+    timed.commit()
+    assert (sent, timed.held) == ([], ())
+
+
 def test_a_commit_in_a_pipeline_hands_over_once_it_is_done(
     scene: Scene, timed: TimedConnection, sent: list[str]
 ) -> None:

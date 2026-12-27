@@ -281,8 +281,9 @@ def test_work_on_the_pull_request_is_no_missing_head(
 ) -> None:
     """A run whose result the session pushes worked longer than `FIX_WAIT` after the fix job, and the coordinator
     stopped with "no new head came": the work goes on, `DELIVERY_BOUND` after its end is left for the push (a subagent's
-    end wakes the session at once), and an end that never comes is bounded by `CHECKS_WAIT`."""
-    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW), leads=leads)
+    end wakes the session at once), and an end that never comes is bounded by `CHECKS_WAIT`. Then the session gets the
+    job `ask`, or, while the hub leads, the same fix job once more (ADR-3364)."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW), leads=leads, helpers_read=True)
     fixing = delivered(step(found, State()))
     late = machine.FIX_WAIT + timedelta(minutes=1)
     running = step(replace(found, **work), fixing, late)  # type: ignore[arg-type]
@@ -293,13 +294,25 @@ def test_work_on_the_pull_request_is_no_missing_head(
         over = replace(found, **{ended: NOW + late})  # type: ignore[arg-type]
         pushing = step(over, running, late + DELIVERY_BOUND)
         assert (pushing.order, pushing.wait_reason) == (fixing.order, "work_running")
-    for stuck in (
-        step(over, pushing, late + DELIVERY_BOUND + timedelta(seconds=1)),
-        step(replace(found, **work), running, machine.CHECKS_WAIT + timedelta(seconds=1)),  # type: ignore[arg-type]
+    endless = replace(found, **work)  # type: ignore[arg-type]
+    for facts_then, before, at in (
+        (over, pushing, late + DELIVERY_BOUND + timedelta(seconds=1)),
+        (endless, running, machine.CHECKS_WAIT + timedelta(seconds=1)),
     ):
+        stuck = step(facts_then, before, at)
         assert stuck.order is not None
-        assert (stuck.order.kind, stuck.order.reason, stuck.wait_reason) == ("ask", "no_push", None)
-        assert "Ask nothing and decide yourself" in texts.text(stuck.order, REPO, 7)
+        assert fixing.order is not None
+        text = texts.text(stuck.order, REPO, 7)
+        if leads:
+            again = (stuck.order.kind, stuck.order.reason, stuck.order.rested, stuck.order.delivered_at)
+            assert (*again, stuck.wait_reason) == ("fix_review", None, 1, None, None)
+            assert (stuck.order.id != fixing.order.id, stuck.rounds) == (True, fixing.rounds)
+            assert texts.AGAIN in text
+        else:
+            assert (stuck.order.kind, stuck.order.reason, stuck.wait_reason) == ("ask", "no_push", None)
+            assert "Ask nothing and decide yourself" in text
+        # once: the next pass keeps the job that waits for its delivery
+        assert step(facts_then, stuck, at + timedelta(minutes=1)).order == stuck.order
 
 
 def test_review_2_names_review_1_the_label_and_the_report() -> None:
@@ -423,6 +436,11 @@ def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     asked = step(facts(**reviewed, ci="none"), waiting, machine.CHECKS_WAIT + timedelta(seconds=1))
     assert asked.order is not None
     assert (asked.order.kind, asked.order.reason) == ("ask", "checks")
+    # a fork's head, whose light checks the hub never starts: the reason stands, without a limit and without a job
+    fork = facts(**reviewed, ci="none", wait=(machine.FORK_HEAD, None, ()))
+    named = step(fork, waiting, machine.CHECKS_WAIT * 2)
+    assert (named.step, named.wait_reason, named.order) == ("checks", "fork_head", None)
+    assert step(fork, named, machine.CHECKS_WAIT * 9) == named
     closing = step(facts(**reviewed, ci="success"), waiting)
     assert closing.order is not None
     assert (closing.step, closing.closed_head, closing.order.kind, closing.order.comments) == (
@@ -434,6 +452,55 @@ def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     done = step(facts(**reviewed, ci="success"), delivered(closing))
     assert (done.step, done.order) == ("done", delivered(closing).order)
     assert step(facts(**reviewed, ci="success"), done) == done  # one closing comment per head
+
+
+def _on_a_fork(**changes: object) -> Facts:
+    """A fork's head with both reviews clean, whose light workflows have no run unless `changes` say otherwise."""
+    waits: dict[str, object] = {"ci": "pending", "wait": (machine.FORK_HEAD, None, ())}
+    return facts(review1=clean(1), review2=clean(2), **{**waits, **changes})
+
+
+def test_the_wait_for_the_checks_of_a_fork_s_head_starts_with_their_run() -> None:
+    late = machine.CHECKS_WAIT * 3
+    named = step(_on_a_fork(), step(_on_a_fork(), State()), late)
+    assert (named.wait_reason, named.fork_wait, named.order) == ("fork_head", True, None)
+    assert State.of(named.json(NOW)) == named  # the wait outlives the pass
+    running = _on_a_fork(wait=(machine.CHECKS_PENDING, None, ()))
+    began = step(running, named, late)
+    assert (began.wait_reason, began.fork_wait, began.since, began.order) == ("checks_pending", False, NOW + late, None)
+    assert step(running, began, late + machine.CHECKS_WAIT) == began
+    asked = step(running, began, late + machine.CHECKS_WAIT + timedelta(seconds=1)).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
+
+
+def test_a_pass_without_facts_never_ends_the_wait_of_a_fork_s_head() -> None:
+    late = machine.CHECKS_WAIT * 3
+    named = step(_on_a_fork(), State())
+    unread = step(_on_a_fork(wait=("read_throttled", None, ())), named, late)
+    assert (unread.step, unread.wait_reason, unread.fork_wait, unread.order) == ("checks", "read_throttled", True, None)
+    # a turn of the session names its own reason meanwhile
+    turned = step(_on_a_fork(turn_ended=False), unread, late)
+    assert (turned.wait_reason, turned.fork_wait, turned.order) == ("turn_open", True, None)
+    again = step(_on_a_fork(), turned, late)
+    assert (again.wait_reason, again.order) == ("fork_head", None)
+    moved = step(facts(head="9" * 40), again, late)
+    assert (moved.step, moved.head, moved.fork_wait) == ("review_1", "9" * 40, False)  # a new head starts over
+
+
+@pytest.mark.parametrize("reason", ["read_throttled", machine.CHECKS_PENDING])
+def test_a_fork_s_wait_stored_before_its_field_is_kept(reason: str) -> None:
+    """The first pass after the deployment asks nobody, whether it reads no facts or the first run."""
+    late = machine.CHECKS_WAIT * 3
+    stored = {key: value for key, value in step(_on_a_fork(), State()).json(NOW).items() if key != "fork_wait"}
+    first = step(_on_a_fork(wait=(reason, None, ())), State.of(stored), late)
+    assert (first.step, first.wait_reason, first.order) == ("checks", reason, None)
+    assert first.fork_wait == (reason == "read_throttled")
+    # any other wait of that time keeps its limit
+    other = State.of({**stored, "wait_reason": machine.LIGHT_MISSING})
+    asked = step(_on_a_fork(wait=("read_throttled", None, ())), other, late).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
 
 
 def test_red_checks_are_fixed_once_per_head() -> None:
@@ -1768,7 +1835,7 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
 
 
 BASE_SHA = "5" * 40
-"""The commit of the base GitHub named when the earlier head came (`machine.Reviewed`)."""
+"""The tip of the base the hub's comparison kept (`machine.Reviewed`)."""
 TIP = "7" * 40
 """The proved tip of the base (`machine.Reviewed`)."""
 
@@ -1792,7 +1859,8 @@ def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: 
     assert f"--reviewed {head} --reviewed-base {started} --base-tip {tip} --head {HEAD}" in text
     assert "its base branch is still develop;" in text
     assert "the branch develop as base" in text
-    assert f"{started} is the commit of the base GitHub named when that head came, {tip} the newest one" in text
+    assert f"{started} is the tip of the base the hub read before GitHub's history" in text
+    assert f"{tip} the newest commit of the base the hub has proved" in text
     assert "git merge-base" not in text  # the evidence is of that time, never computed from the present base
     assert f"--pr 7 --records --run {run}{' --classes' if classes else ''} --prompt <file>" in text
     fallback = "for every other class, or when the command fails, the prompt below, which is the full review"
@@ -2188,7 +2256,7 @@ def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> 
 def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
     """While the records decide, the Review 2 job and the closing of a carried head name the review record and its
     head, never a comment ID, and the closing says that a person merges the pull request (ADR-1468 section 6): the
-    closing record keeps codes only, so the closing job names it, and a closing comment names it as a fact line."""
+    closing record keeps codes only, so the closing job names it; no comment on GitHub names who merges."""
     found = facts(carriable=frozenset({1, 2}), light_ran=True, records=True)
     both = observed(_judged(1, record=CARRIED_RECORD), _judged(2, record=CARRIED_RECORD))
     carried = step(replace(found, ci="pending"), both)
@@ -2212,7 +2280,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert machine.Write.of(write.json()) == write
     comment = texts.hub_closing_comment(write, REPO, 7)
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in comment
-    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment
+    assert texts.MERGED_BY_PERSON not in comment  # who merges stands on agent.dfx.swiss, not on GitHub
     assert "comment None" not in comment
     # a closing comment the hub could not write goes back to the session still naming the record and the merge
     refused = replace(delivered(hub), writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
@@ -2220,7 +2288,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert (back.kind, back.carried_records) == (machine.WRITE_BACK, (CARRIED_RECORD, CARRIED_RECORD))
     given = texts.text(back, REPO, 7)
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in given
-    assert texts.MERGED_BY_PERSON in given
+    assert texts.MERGED_BY_PERSON not in given
     review2 = texts.text(
         _order("review_2", run=2, comments=(None,), carried=(OTHER, None), carried_records=(CARRIED_RECORD, None)),
         REPO,
