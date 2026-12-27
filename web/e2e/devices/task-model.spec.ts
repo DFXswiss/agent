@@ -12,11 +12,11 @@ import { freshUser, sendPrompt } from '../helpers/tasks.ts';
 const API_KEY = 'api-key-not-real';
 /** The default entry while the hub has `task_handling` on ("Default (settings)" only while it is off). */
 const DEFAULT = 'Default';
-/** The line below the select of "New task" while `task_handling` and `multi_agent` are on
+/** The sentence behind the (i) of the model of "New task" while `task_handling` and `multi_agent` are on
  *  (`model.task.default.order`, 06-web.md section 4.1). */
 const DEFAULT_ORDER =
   "Without a chosen model: the model of the workgroup's default agent, else the organization's model for how the task is handled, else the model of your settings.";
-/** The line of the tab "Details" for a task whose agent has started (`model.task.default.started`, 06-web.md
+/** The sentence behind the (i) of the model of the tab "Details" for a task whose agent has started (`model.task.default.started`, 06-web.md
  *  section 5.2b). */
 const STARTED_ORDER =
   "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.";
@@ -49,10 +49,12 @@ test('the form "New task" lists the models with their reasons and sends the chos
   const user = await freshUser(page, baseURL!);
   const select = page.getByTestId('composer.model');
   await expect(select).toHaveValue('');
-  // the suite's hub has `task_handling` (and `multi_agent`) on: the default entry is "Default", and the line below the
+  // the suite's hub has `task_handling` (and `multi_agent`) on: the default entry is "Default", and the (i) beside the
   // select names what applies without a chosen model (06-web.md section 4.1, ADR-1012 sections 4 and 7, ADR-1027)
   await expect(select.locator('option').first()).toHaveText(DEFAULT);
-  await expect(page.getByTestId('composer.model.default-order')).toHaveText(DEFAULT_ORDER);
+  await page.getByTestId('composer.model.info').click();
+  await expect(page.getByTestId('composer.model.info.text')).toHaveText(DEFAULT_ORDER);
+  await page.getByTestId('composer.model.info.close').click();
   // no access of the person serves a Claude model yet: listed, not selectable, with the reason
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5 – no access');
   await expect(option(page, 'claude-opus-5-5')).toBeDisabled();
@@ -92,10 +94,9 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   const select = page.getByTestId('task.model.select');
   // a new task without a chosen model is stored with the organization's role model of its handling (ADR-1012
   // section 4; the hub's defaults: `session_model` ROLE_MODEL), and the select names the stored model
-  // (`task_row.model_id`, 06-web.md section 5.2b) without the line of the default entry
+  // (`task_row.model_id`, 06-web.md section 5.2b)
   await expect(select).toHaveValue(ROLE_MODEL);
   await expect(select.locator(`option[value="${ROLE_MODEL}"]`)).toHaveText(ROLE_LABEL);
-  await expect(page.getByTestId('task.model.select.default-order')).toHaveCount(0);
   await expect(page.getByTestId('task.model.next-turn')).toHaveCount(0);
   const chosenChange = page.waitForRequest(isModelChange);
   await select.selectOption('claude-sonnet-5-5');
@@ -108,12 +109,14 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   await select.selectOption('');
   expect((await cleared).postDataJSON()).toEqual({ model_id: null });
   // cleared: the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the
-  // task's agent has started (the prompt started its main session), so the line below the select names the settings'
+  // task's agent has started (the prompt started its main session), so the (i) beside the select names the settings'
   // model (a role model is stored only with a new task, a to-do's first agent or a change of the role, ADR-1012
   // section 4)
   await expect(select).toHaveValue('');
   await expect(select.locator('option[value=""]')).toHaveText(DEFAULT);
-  await expect(page.getByTestId('task.model.select.default-order')).toHaveText(STARTED_ORDER);
+  await page.getByTestId('task.model.info').click();
+  await expect(page.getByTestId('task.model.info.text')).toContainText(STARTED_ORDER);
+  await page.getByTestId('task.model.info.close').click();
   // a touch target of at least 44 px (06-web.md section 12.1)
   expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
