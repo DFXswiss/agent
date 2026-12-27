@@ -1102,7 +1102,7 @@ covers that.
   - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `Renewer.waits`, `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/model/gateways.py` `hand_over` (766);
     `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`, `_renew_now`, `_postponed`), `renewed`, `accepted` (the second program's login);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
-  - Decides: renews 1800 s before expiry or at once after a `401`, then not for another refusal until the endpoint took a token of the record; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
+  - Decides: renews 1800 s before expiry or at once after a `401`, then not for another refusal until the endpoint took a token of the record or 24 h passed; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
     on a device that holds an organization's key and does not renew its records, reads the organization's list of the second program every 900 s without a notice;
     reads the records of an owner again with the next reconcile after a read that failed for the moment (`cache.unread`, in memory).
@@ -4723,8 +4723,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule
-  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_proof`, `PROOF_INTERVAL`
-  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
+  - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
+  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, the look for placed test runs nobody took up every 5 s, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
   - Package: -
 - ID: WV-47
   - Risk: low

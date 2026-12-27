@@ -73,8 +73,8 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   reads no count: it admits only what the hub orders, and the hub orders nothing of a withheld organization's admin
   organizations.
 
-This module imports nothing of the subscriptions area but `outcomes`, which imports nothing of it: `summary`, `usage`,
-`store` and `accounts` use it.
+This module imports nothing of the subscriptions area but `addresses` and `outcomes`, which import nothing of it:
+`summary`, `usage`, `store` and `accounts` use it.
 """
 
 from __future__ import annotations

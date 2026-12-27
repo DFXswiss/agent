@@ -47,6 +47,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/operations/load.ts:shared': 'shares one running read per operation',
   'core/account/own-name.ts:attempted': 'a write-attempt guard: writes the own name once per session',
   'core/attention/load.ts:throttles': 'throttles re-reads of the counters to one per second',
+  'core/attention/load.ts:acrossReads': 'the numbers of the reads of the counters per store: no earlier read writes',
   'core/attention/load.ts:tasks': 'shares one running read of a task row',
   'core/community/engine.ts:engines': 'the community engine of a store; it reads the hub itself',
   'core/org/orgname.ts:attempted': 'a write-attempt guard: writes an organization name once per session',

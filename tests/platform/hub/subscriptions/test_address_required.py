@@ -147,6 +147,32 @@ def test_a_use_that_newly_names_an_organization_brings_its_address(desk: Any) ->
     assert _reasons(studio, record) == [("written",)]
 
 
+def test_a_repeat_of_the_stored_record_that_newly_names_an_organization_brings_its_address(desk: Any) -> None:
+    """The same bytes again write no version, but their use counts: it releases the record to nobody without the
+    address, and a repeat of the whole write stays one write."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    record = str(uuid7())
+    sealed = desk.record(admin, "claude_subscription", record_id=record, version=1, body=_body(name="Seat"))
+
+    def write(orgs: list[str], **extra: Any) -> Any:
+        body = {"record": sealed, "expected_version": 0, "use": {"pool": False, "orgs": orgs}, "address": OWN, **extra}
+        return admin.browser.put(f"/v1/subscriptions/{record}", json=body, extensions=ALONE)
+
+    def used() -> list[Any]:
+        return [row[0] for row in studio.rows("SELECT orgs FROM hub.subscription_use WHERE credential_id = %s", record)]
+
+    assert write([]).status_code == 200
+    _refused(write([studio.org]), "/addresses")
+    assert used() == []
+    item = _sealed(studio, record)
+    for _again in range(2):
+        assert write([studio.org], addresses=[item]).status_code == 200
+        assert used() == [[studio.org]]
+        assert _reasons(studio, record) == [("written",)]
+    assert _version(studio, record) == [(1,)]
+
+
 @pytest.mark.parametrize("kind", scenes.KINDS)
 def test_an_upload_of_the_users_own_record_needs_the_address_every_time(desk: Any, kind: str) -> None:
     studio = Studio(desk)

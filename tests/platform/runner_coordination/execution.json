@@ -37,6 +37,7 @@
     "workvm_health": "execution:VM",
     "workvm_placed": "execution:VM",
     "workvm_proof": "execution:VM",
+    "workvm_untaken": "execution:VM",
     "ws": "execution:support"
   },
   "requests": {

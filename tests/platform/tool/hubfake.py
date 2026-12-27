@@ -195,9 +195,9 @@ class HubFake:
         self.org_accounts: set[str] = set()
         """`account_ref`s that are subscriptions of an organization of every user (HOT-39)."""
         self.account_refs: dict[tuple[str, str], str | None] = {}
+        """The `account_ref` the last write of a record named (HOT-39)."""
         self.addresses: dict[tuple[str, str], Json] = {}
         """The sealed addresses the last write of a subscription's record brought (`address`, `addresses`)."""
-        """The `account_ref` the last write of a record named (HOT-39)."""
         self.invites: dict[str, Json] = {}
         self.devices: dict[str, list[Any]] = {}
         self.candidates: dict[str, list[Any]] = {}

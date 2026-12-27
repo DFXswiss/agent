@@ -37,8 +37,9 @@ import contextlib
 import json
 import os
 import re
+import threading
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -73,11 +74,9 @@ def _link(source: Path, target: Path) -> None:
     os.link(source, target)
 
 
-def _write(target: Path, task_id: str, data: bytes) -> None:
-    ensure_private_dir(target.parent)
-    part = target.with_name(target.name + PART)
+def _write(part: Path, task_id: str, data: bytes) -> None:
+    ensure_private_dir(part.parent)
     sealfile.write_bytes(part, data, sealfile.task_seal(task_id))
-    os.replace(part, target)
 
 
 def _read(source: Path, task_id: str) -> bytes | None:
@@ -99,6 +98,11 @@ class Folder:
 
     directory: Path
     log: Callable[[str], None]
+    forgotten: set[Path] = field(default_factory=set)
+    """The records `forget` removed: a write that a slow disk held up until then never brings one back (`_publish`)."""
+    naming: dict[Path, threading.Lock] = field(default_factory=dict)
+    """One lock for each `PLACED` record, held while it gets its name and while `forget` removes it: never while it is
+    written, and never by the record of another attempt."""
 
     def path(self, task_id: str, operation_id: str, kind: str) -> Path:
         return self.directory / f"{task_id}.{operation_id}.{kind}"
@@ -126,15 +130,38 @@ class Folder:
 
     async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
         """Keep a record of a run (every kind but `WORKSPACE`), in place of an earlier one of the operation (of the
-        attempt for `PLACED`); False when it could not be written."""
+        attempt for `PLACED`); False when it could not be written or is forgotten already."""
+        target = self.path(task_id, operation_id, kind)
         try:
-            await bulkio.run(
-                _write, self.path(task_id, operation_id, kind), task_id, json.dumps(dict(record)).encode("utf-8")
-            )
+            return await bulkio.run(self._publish, target, task_id, json.dumps(dict(record)).encode("utf-8"))
         except (OSError, RunnerError, CryptoError) as error:
             self._failed(kind, operation_id, error)
             return False
+
+    def _publish(self, target: Path, task_id: str, data: bytes) -> bool:
+        """Write the record unless it is forgotten, looked at before the write and again before it gets its name: the
+        write may take long and goes on when its caller was cancelled. A forgotten record never has its name again, not
+        for a moment, so a runner that dies meanwhile leaves none either."""
+        if target in self.forgotten:
+            return False
+        part = target.with_name(target.name + PART)
+        _write(part, task_id, data)
+        with self._named(target):
+            if target in self.forgotten:
+                _remove(part.parent, [part.name])
+                return False
+            os.replace(part, target)
         return True
+
+    def _named(self, target: Path) -> contextlib.AbstractContextManager[object]:
+        """The lock of a `PLACED` record (`naming`); the other kinds are never forgotten and need none."""
+        if target.suffix != f".{PLACED}":
+            return contextlib.nullcontext()
+        return self.naming.setdefault(target, threading.Lock())
+
+    def _withdraw(self, target: Path) -> None:
+        with self._named(target):
+            _remove(target.parent, [target.name, target.name + PART])
 
     async def get(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
         """The kept record of the operation, None without one."""
@@ -150,19 +177,35 @@ class Folder:
         """The task and the attempt of every kept `PLACED` record; none when the directory cannot be read, so the runs
         of this device are judged all the same."""
         try:
-            names = await bulkio.run(_names, self.directory, _PLACED_RE)
+            return await self._attempts()
         except OSError as error:
             self._failed(PLACED, "unknown", error)
             return []
+
+    async def _attempts(self) -> list[tuple[str, str]]:
+        names = await bulkio.run(_names, self.directory, _PLACED_RE)
         return sorted({(found.group(1), found.group(2)) for name in names if (found := _PLACED_RE.fullmatch(name))})
 
-    async def forget(self, task_id: str, placement_id: str) -> None:
-        """Remove the `PLACED` record of an attempt."""
-        name = self.path(task_id, placement_id, PLACED).name
+    async def retire(self, placement_id: str) -> bool:
+        """`forget` the record of an attempt whose task the caller does not know, if there is one; False when it may
+        still be there."""
         try:
-            await bulkio.run(_remove, self.directory, [name, name + PART])
+            tasks = [task_id for task_id, attempt in await self._attempts() if attempt == placement_id]
         except OSError as error:
             self._failed(PLACED, placement_id, error)
+            return False
+        return all([await self.forget(task_id, placement_id) for task_id in tasks])
+
+    async def forget(self, task_id: str, placement_id: str) -> bool:
+        """Remove the `PLACED` record of an attempt for good (`forgotten`); False when it could not be removed."""
+        path = self.path(task_id, placement_id, PLACED)
+        self.forgotten.add(path)  # before the removal, so a write that ends meanwhile sees it
+        try:
+            await bulkio.run(self._withdraw, path)
+        except OSError as error:
+            self._failed(PLACED, placement_id, error)
+            return False
+        return True
 
     async def names(self) -> list[str]:
         """The kept files by name (`sweep`)."""

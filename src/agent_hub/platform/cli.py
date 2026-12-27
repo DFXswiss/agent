@@ -576,6 +576,8 @@ SECRET_KINDS = {
 """The `--kind` of `secret` and the kind of the central secret (ADR-538 sections 4c and 5)."""
 NAMED_KINDS = frozenset(kind for kind, name in secretformat.KINDS.items() if name is None)
 """The kinds the operator names with `--name`: the label of a pool entry, the registry host, the App's slug."""
+
+
 def account_address(text: str) -> str:
     """An address in the form of the subscription record; without it the record is not stored (ADR-1892 section 6e)."""
     if not is_address(text):

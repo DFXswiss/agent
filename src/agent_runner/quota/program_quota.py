@@ -46,7 +46,8 @@ record that is due - every `openai_subscription` record of an owner is measured 
   login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
   instead of reporting the refusal; while that renewal fails for a passing reason no refusal is reported, only the
   cause of the missing reading, and the login is read again after `EARLY_RETRY_S`, then with its round; a `403` names
-  no need, so only the item above is sent and the record stays in service (`quota.need`); a record that does not open in this read hands nothing over;
+  no need, so only the item above is sent and the record stays in service (`quota.need`); a record that does not open
+  in this read hands nothing over;
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
   under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them.
 """

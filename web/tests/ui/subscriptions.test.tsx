@@ -1262,7 +1262,8 @@ describe('the page', () => {
   ])('keeps the chosen filters shown and resettable while there is no subscription: %s', async (search, chips) => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
-    summary(t, answer(NOW, variant(NOW, [])));
+    // the hub names none that waits: only then the general sentence stands in the view of the waiting ones too
+    summary(t, asked(NOW, [], variant(NOW, [])));
     const { router } = mount(t, ALL, `/subscriptions/all${search}`);
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.getAllByTestId('calm.filter.chip').map((chip) => chip.textContent)).toEqual(chips);

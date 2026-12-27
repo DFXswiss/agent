@@ -503,6 +503,13 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     client: Any = FakeClient(routes)
     with pytest.raises(approval_gate.HeadMoved):
         asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
+    # its base moves meanwhile: the rule, the checks and the reviews were read for the base before
+    retargeted = pull()
+    retargeted["base"] = {**retargeted["base"], "ref": "another"}
+    routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull(), retargeted]]
+    client = FakeClient(routes)
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS))
     # the guard judged another head than the commit whose checks were read
     monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, OTHER))
     client = FakeClient(routes_of(pull(), [run("build")], status))

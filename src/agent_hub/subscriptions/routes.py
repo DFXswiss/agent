@@ -634,9 +634,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             create=create,
             given=given(body.address, body.addresses),
         )
-        if change.stored:
-            named, org = body.address is not None, owner.kind == records.ORG  # a new record always names it
-            used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
+        used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
+        # a repeat of the stored bytes changes no address, but it may release the record to further organizations
+        if change.stored or used:
+            named = change.stored and body.address is not None  # a new record always names it
+            org = owner.kind == records.ORG
             addresses.with_record(
                 connection,
                 addresses.Record(record_id, change.version, user, now),

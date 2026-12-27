@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`,
+  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -4047,7 +4047,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   until the hub confirmed it, the record is gone (after `403` or `404` the owner's list does not name it;
   the hub answers a write with `403` and a read by ID with `404` also to a device that lost the owner's key, so without a list the row stays) or a newer login replaced it (after a `version_conflict` the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
-  A refusal uses up one refresh token at most: after a renewal for a `401` no further refusal renews the record until the usage endpoint took a token of it again (`Renewer.forced`), and a `403` never renews.
+  A refusal uses up one refresh token at most: after a renewal for a `401` no further refusal renews the record until the usage endpoint took a token of it again or 24 h passed (`renewal.REFUSED_AGAIN_S`), and a `403` never renews.
   While the renewed token is refused as well, the record is read every 900 s and reported with its need; a renewal for a `401` that failed used up nothing and is tried with the next refused reading.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
