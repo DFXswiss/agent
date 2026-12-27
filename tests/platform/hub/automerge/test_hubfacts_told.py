@@ -289,6 +289,14 @@ def test_the_event_of_the_last_check_decides_while_every_other_pull_request_chan
     assert time.monotonic() - started < MERGE_SECONDS
 
 
+def changed(scene: Scene, **columns: Any) -> None:
+    """Set columns of the scene's pull request after its newest build: the reader's change is later than all it read."""
+    _row(scene, support.NUMBER, **columns)
+    scene.later(
+        "UPDATE hub.core_pull SET changed_at = GREATEST(changed_at, read_at) + interval '1 second' WHERE repo_id = %s"
+    )
+
+
 def draft_built(hold: str = "none", **changes: Any) -> hubfacts.Built:
     """A build of a head with a clean Review 1 and green checks whose Review 2 follows the merge."""
     kept_hold = {"state": hold, "holder": None, "else": hold, "ready": None}
@@ -614,14 +622,14 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     real.observe(4990, at + 3000.0, "graphql", now=at, limit=10000)  # now GraphQL is below the reserve, `core` is not
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
-    _row(scene, support.NUMBER, **FINISHED, read_at=scene.desk.hub.clock.advance(1))
+    changed(scene, **FINISHED)
     assert ready_job.run(scene.context) == 1  # a finished one waits for these facts alone
     unnamed = RateGuard()
     unnamed.observe(499, at + 60.0, now=at)
     assert not unnamed.left_below(ready_job.RESERVE, at)  # no answer named the quota yet
     reader_app.guard = stand_in
     reader_app.guard.paused_until = lambda _at: 1.0
-    _row(scene, support.NUMBER, ci="pending", read_at=scene.desk.hub.clock.advance(1))
+    changed(scene, ci="pending")
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
     assert scene.builds  # a paused guard builds nothing, whatever waits
