@@ -46,6 +46,15 @@ class Recorder:
         return ShellResult(0, " ".join(argv[2:]).encode() + b"|" + (data or b"")[:16], False)
 
 
+def write_out(out: Path | BinaryIO | None, data: bytes) -> None:
+    """Write a call's output as the real shell does (`bulkio.FileSink`): through an opened file, or by the path."""
+    assert out is not None
+    if isinstance(out, Path):
+        sealfile.write_bytes(out, data)
+    else:
+        out.write(data)
+
+
 class Pipe:
     """One end of a scripted stream: whole messages each way, `ConnectionError` once it ended."""
 
@@ -317,12 +326,11 @@ def test_what_a_call_leaves_on_the_disk_opens_with_the_tasks_key_alone(tmp_path:
         _argv: Any, *, stdin: bytes | Path | None, out: Path | BinaryIO | None = None, **_options: Any
     ) -> ShellResult:
         assert isinstance(stdin, Path)
-        assert isinstance(out, Path)
         stored.append(stdin.read_bytes())
         assert sealfile.read_bytes(stdin) == pushed
         if not writes:
             return ShellResult(0, answered, False)
-        sealfile.write_bytes(out, answered)
+        write_out(out, answered)
         return ShellResult(0, b"", False)
 
     async def scene() -> None:
@@ -374,6 +382,34 @@ def test_a_target_whose_task_was_wiped_takes_no_call(tmp_path: Path) -> None:
 
     asyncio.run(scene())
     assert [data for _argv, data in vm.calls] == [b"before"]
+
+
+def test_a_wipe_during_a_call_leaves_its_output_sealed(tmp_path: Path) -> None:
+    """The wipe drops the seal of the scratch directory while the VM runs the call: the output that comes after it is
+    still sealed, because the target opened its file before the call and not the shell by its path."""
+    answered = b"the command's answer " * 20_000
+
+    async def vm(_argv: Any, *, out: Path | BinaryIO | None = None, **_options: Any) -> ShellResult:
+        sealfile.forget(TASK)
+        write_out(out, answered)
+        return ShellResult(0, b"", False)
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        call = asyncio.ensure_future(shell(argv_of("browser.call"), stdin=b"in", timeout=5.0, limit=1 << 20))
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            if hub.server.kept:
+                break
+        [kept] = hub.server.kept.values()
+        raw = kept.output.read_bytes()
+        assert raw.startswith(sealfile.MAGIC)
+        assert answered[:20] not in raw
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+        await shell.close()
+
+    asyncio.run(scene())
 
 
 def test_the_target_checks_every_call_before_the_vm(tmp_path: Path) -> None:

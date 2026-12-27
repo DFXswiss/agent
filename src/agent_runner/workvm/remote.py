@@ -97,10 +97,10 @@ known, and a repeated ID whose result was given up is refused `call_expired`, ne
 stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
 
 **The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
-placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task, and
-the VM's shell reads and writes the files through the same seal. A crash leaves ciphertext only, and none of it opens
-once the task's wipe destroyed the key. While the directory is bound to no task - the wipe dropped the binding before the
-placement ended - every call is refused `call_refused`, so nothing is ever written in plaintext.
+placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
+opens each file it writes with the seal itself, and the VM's shell reads the input through the same seal. A crash
+leaves ciphertext only, and none of it opens once the task's wipe destroyed the key. While the directory is bound to no
+task - the wipe dropped the binding before the placement ended - every call is refused `call_refused`, so nothing is ever written in plaintext.
 
 **Sealed end to end (rule E-67).** Each record is AES-256-GCM sealed with the placement's call key (`RecordSeal`, a
 fresh random nonce per record, the placement, the direction, the call ID and the number in the associated data). The
@@ -1447,14 +1447,19 @@ class RemoteServer:
         try:
             self.executions += 1
             try:
-                result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=output)
+                # opened here with the seal, as the input (`_collect`), not later by the shell by its path
+                file = await bulkio.run(sealfile.open_write, output, self._files())
+                try:
+                    result = await self.shell(argv, stdin=stdin, timeout=timeout, limit=limit, out=file)
+                    if result.stdout:  # a shell that returns its output instead
+                        await bulkio.run(file.write, result.stdout)
+                finally:
+                    await bulkio.run(file.close)
             except Exception as error:
                 # kept like a result: this answer and every repetition under the ID say `call_failed` at once
                 output.unlink(missing_ok=True)
                 kept = _Kept(-1, False, output, type(error).__name__)
             else:
-                if not output.exists():
-                    await bulkio.run(sealfile.write_bytes, output, result.stdout, self._files())
                 kept = _Kept(result.returncode, result.truncated, output)
             self.kept[call] = kept
             while len(self.kept) > KEPT_CALLS:

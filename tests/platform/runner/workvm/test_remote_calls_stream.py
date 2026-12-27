@@ -25,7 +25,7 @@ import json
 from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 import pytest
@@ -35,7 +35,6 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from agent_hub.runplace import stream as hub_stream
 from agent_hub.stream.ws import MAX_FRAME_BYTES
 from agent_hub.vault.store import MAX_VM_MINUTES
-from agent_runner import sealfile
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.runplace import stream
 from agent_runner.runplace.source import Keys
@@ -464,8 +463,8 @@ def test_an_answer_that_travels_longer_than_the_call_may_run_keeps_the_stream(
     monkeypatch.setattr(remote, "MARGIN", 0.9)
     output = bytes(range(256)) * (32 << 10)
 
-    async def pack(_argv: Any, *, out: Path, **_options: Any) -> jobs.ShellResult:
-        sealfile.write_bytes(out, output)
+    async def pack(_argv: Any, *, out: BinaryIO, **_options: Any) -> jobs.ShellResult:
+        out.write(output)
         return jobs.ShellResult(0, b"", False)
 
     async def scene() -> None:
