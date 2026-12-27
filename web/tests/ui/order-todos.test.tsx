@@ -99,9 +99,13 @@ describe('the to-dos of the form "New task"', () => {
     // an empty text is not added
     type('   ');
     expect(screen.getByTestId('composer.todos.add')).toBeDisabled();
+    fireEvent.keyDown(screen.getByTestId('composer.todos.text'), { key: 'Enter' });
+    expect(screen.queryByTestId('composer.todos.item')).toBeNull();
     add('  Write the tests ');
-    // Enter in the field adds the to-do and never sends the task
+    // Enter in the field, and no other key, adds the to-do and never sends the task
     type('Update the docs');
+    fireEvent.keyDown(screen.getByTestId('composer.todos.text'), { key: 's' });
+    expect(screen.getAllByTestId('composer.todos.item')).toHaveLength(1);
     fireEvent.keyDown(screen.getByTestId('composer.todos.text'), { key: 'Enter' });
     expect(posted(t)).toHaveLength(0);
     expect(screen.getAllByTestId('composer.todos.item').map((item) => item.textContent)).toEqual([
