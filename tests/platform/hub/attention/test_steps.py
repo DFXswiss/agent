@@ -88,7 +88,7 @@ def test_steps_of_the_same_moment_are_paged_without_a_gap(situation: Situation) 
 
 
 def test_every_page_names_the_number_of_all_steps(situation: Situation) -> None:
-    """The start page reads ten steps and links to all of them with their number (06-web.md section 12.3c, C3)."""
+    """The start page reads the first steps and links to all of them with their number (06-web.md section 12.3c, C3)."""
     writer = situation.scene.writer
 
     def read(**params: str) -> dict[str, Any]:

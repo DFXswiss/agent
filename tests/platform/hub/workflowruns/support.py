@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.ghmirror.projector import ADVANCE_CHECKS
 from agent_hub.workflowruns import jobs, store, target
 from agent_hub.workflowruns.sender import Sender
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
@@ -123,9 +124,18 @@ class Estate:
             self.project()
 
     def project(self) -> None:
-        """The projector takes every stored delivery."""
+        """The projector takes every stored delivery, with its own statement: it also moves the range of the projected
+        checks, without which the hub does not know every run."""
+        [(newest,)] = self.desk.rows("SELECT COALESCE(max(seq), 0) FROM hub.github_delivery_raw")
+        with self.hub.pool.connection() as connection:
+            connection.execute(ADVANCE_CHECKS, {"seq": newest, "now": self.hub.clock()})
+
+    def release(self) -> None:
+        """The waiting requests end without a run, so their branches are free again. The hub deletes no request, and its
+        role may not."""
         self.desk.execute(
-            "UPDATE hub.gh_position SET seq = (SELECT max(seq) FROM hub.github_delivery_raw) WHERE name = 'projector'"
+            "UPDATE hub.workflow_run_request SET state = 'refused', reason = 'expired', ended_at = now()"
+            " WHERE state = 'queued'"
         )
 
     def read(self, number: int, *, by: str = "read", after: float = 1) -> None:

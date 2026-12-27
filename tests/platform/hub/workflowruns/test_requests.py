@@ -286,7 +286,7 @@ def test_a_waiting_delivery_of_a_pull_request_holds_its_branches(estate: Estate)
     estate.delivery("issue_comment")
     estate.delivery("pull_request", name=AGENT)
     assert estate.start(writer, "visual-update.yml", "feature", repo=APP)[0] == 200
-    estate.desk.execute("UPDATE hub.workflow_run_request SET state = 'refused', reason = 'expired', ended_at = now()")
+    estate.release()
     estate.delivery("pull_request")
     assert estate.start(writer, "visual-update.yml", "feature", repo=APP) == refusal("head_unknown")
 
@@ -349,7 +349,7 @@ def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) ->
     estate.push(MOVED, ref="refs/tags/feature")
     estate.push(MOVED, name=AGENT)
     assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
-    estate.desk.execute("DELETE FROM hub.workflow_run_request")
+    estate.release()
 
     def held() -> bool:
         found = estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
@@ -385,7 +385,7 @@ def test_large_pushes_of_other_branches_hold_nothing(estate: Estate, monkeypatch
     with monkeypatch.context() as patch:
         patch.setattr(target, "PUSH_BYTES", 1)
         assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
-    estate.desk.execute("DELETE FROM hub.workflow_run_request")
+    estate.release()
     escaped = json.dumps({"ref": "refs/heads/feature", "after": MOVED}).replace("/", "\\/")
     for body in (escaped, json.dumps({"after": MOVED, "ref": "refs/heads/feature"})):
         estate.delivery("push", body=body.encode())
@@ -402,7 +402,7 @@ def test_forks_never_hide_a_pull_request_of_the_repository_itself(estate: Estate
     estate.pull(20)
     status, body = estate.start(writer, VISUAL, "feature", repo=APP)
     assert (status, body.get("number")) == (200, 20), body
-    estate.desk.execute("DELETE FROM hub.workflow_run_request")
+    estate.release()
     estate.pull(21)
     assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("several_pulls")
 
@@ -659,6 +659,8 @@ REASON = (
     "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at, closed_at,"
     " closed_seq, head_sha) VALUES (gen_random_uuid(), %s, %s, 4711, 'dfxswiss', %s, 1, %s, %s, %s, repeat('e', 40))"
 )
+SETTLED = "UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = seq WHERE closed_at IS NULL"
+"""Every open reason is closed, as the mirror does it; it deletes none."""
 
 
 def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(estate: Estate) -> None:
@@ -667,13 +669,13 @@ def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(est
     admin, desk, now = estate.scene.admin, estate.desk, estate.hub.clock()
 
     def unsettled(kind: str, ident: int | None, cause: str, ago: timedelta = timedelta(0)) -> None:
-        desk.execute("DELETE FROM hub.gh_sync_reason")
+        desk.execute(SETTLED, now)
         closed = (now, 1) if kind == "delivery" else (None, None)
         desk.execute(REASON, kind, ident, cause, now - ago, *closed)
 
     def answers(branch: str) -> Any:
         status, body = estate.start(admin, branch=branch)
-        desk.execute("DELETE FROM hub.workflow_run_request")
+        estate.release()
         return status if status == 200 else body["detail"]["reason"]
 
     unkept, elsewhere = reason_object(5, 1), estate.run(branch="main")
@@ -693,7 +695,7 @@ def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(est
     assert answers("develop") == "runs_unknown"
     for event, answer in (("check_run", 200), ("workflow_run", "runs_unknown")):  # delivery 1, then 2
         estate.delivery(event, name=AGENT)
-        desk.execute("DELETE FROM hub.gh_sync_reason")
+        desk.execute(SETTLED, now)
         seq = desk.rows("SELECT max(seq) FROM hub.github_delivery_raw")[0][0]
         desk.execute(REASON, "delivery", None, "unreadable", now, now, 1)
         desk.execute("UPDATE hub.gh_sync_reason SET seq = %s, closed_seq = %s", seq, seq)
