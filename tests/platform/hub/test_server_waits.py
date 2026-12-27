@@ -160,7 +160,8 @@ def test_the_sampler_names_a_lock_and_the_connection_behind_it(hub_db: HubDataba
 
 def test_the_sampler_opens_a_broken_connection_again(monkeypatch: pytest.MonkeyPatch, hub_db: HubDatabase) -> None:
     monkeypatch.setattr(server_waits, "RETRY_SECONDS", 0.05)
-    own = Sampler(psycopg.conninfo.make_conninfo(**{**hub_db.admin_params, "application_name": "own_sampler"}))
+    name = f"own_{hub_db.name}"  # the server shows the sessions of every test beside this one
+    own = Sampler(psycopg.conninfo.make_conninfo(**{**hub_db.admin_params, "application_name": name}))
     try:
         with hub_db.admin() as admin:
             for _ in range(2):
@@ -169,10 +170,10 @@ def test_the_sampler_opens_a_broken_connection_again(monkeypatch: pytest.MonkeyP
                 while not own.samples and time.monotonic() < deadline:
                     time.sleep(0.01)
                 assert own.samples
-                admin.execute(
-                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity"
-                    " WHERE application_name = 'own_sampler'"
-                )
+                ended = admin.execute(
+                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE application_name = %s", (name,)
+                ).fetchall()
+                assert ended == [(True,)]
     finally:
         own.stop()
     assert not own.thread.is_alive()
@@ -280,6 +281,46 @@ def test_half_an_answer_ends_the_sampler(monkeypatch: pytest.MonkeyPatch) -> Non
         assert own.read(1) == "cause=unsampled [the sampler ended with -9]"
     finally:
         own.stop()
+
+
+@pytest.mark.filterwarnings("ignore:.*use of fork.*:DeprecationWarning")
+def test_a_fork_of_the_tests_marks_nothing(hub_db: HubDatabase) -> None:
+    """It holds the same pipes: a request of its own would mix with those of the tests' process."""
+    (watch,) = server_waits._RUNNING
+    with hub_db.admin() as admin:
+        child = os.fork()
+        if child == 0:
+            code = 1
+            try:
+                code = 0 if watch.mark(admin, 0.2, time.perf_counter()) is None else 2
+            finally:
+                os._exit(code)  # nothing of the tests' process runs on here, the connection's end least of all
+        assert os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 0
+        assert _slept(admin, watch).startswith("cause=sleep ")  # the tests' own process still marks
+
+
+def test_a_stopped_sampler_touches_no_file_that_took_its_numbers(tmp_path: Path, hub_db: HubDatabase) -> None:
+    own = Watch(psycopg.conninfo.make_conninfo(**hub_db.admin_params))
+    numbers = (own._requests, own._answers)
+    with hub_db.admin() as admin:
+        marked = own.mark(admin, 0.2, time.perf_counter())
+        assert marked is not None
+        own.stop()
+        other = tmp_path / "other"
+        other.write_text("a line of another file\n", "ascii")
+        opened = os.open(other, os.O_RDWR)
+        try:
+            for number in numbers:
+                if number != opened:
+                    os.dup2(opened, number)
+            assert marked.text() == "cause=unsampled [the sampler ended with 0]"
+            later = own.mark(admin, 0.2, time.perf_counter())
+            assert later is not None
+            assert later.text() == "cause=unsampled [the sampler ended with 0]"
+        finally:
+            for number in {opened, *numbers}:
+                os.close(number)
+    assert other.read_text("ascii") == "a line of another file\n"
 
 
 def test_a_statement_dropped_for_later_ones_says_so(hub_db: HubDatabase) -> None:
