@@ -25,7 +25,9 @@
   out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) once `prflow.live`
   claimed or recorded it, whatever the outcome, at the time of its first row (the claim; one value per intent, however
   many rows its run has), or - when it never ran within `LIVE_WINDOW` - at its record, so the recovery, the fix and the
-  question to a person follow a write that did not happen as they follow one that did not help. `dispatched_at` and
+  question to a person follow a write that did not happen as they follow one that did not help - but not a start
+  `prflow.dispatch` carries out (`_marked`): one that surely never left the hub (`stale`, `UNSENT`, or never run within
+  `LIVE_WINDOW`) was not carried out and is lost (`plan.Done.lost`), so the next one is planned. `dispatched_at` and
   `rerun_at` are those times of the newest `ci_dispatch`/`ci_recover` and `ci_rerun`, the dispatches and `recovered`
   only of the view's open cycle (the intent's detail `cycle`, `0` for an intent without one); the statuses count as
   recorded, so a write that failed is not planned again for the same head - but a `live` one that never reached GitHub,
@@ -72,7 +74,18 @@ from agent_hub.crypto.ids import uuid7
 
 from . import measured
 from .events import LEFT_LIMIT, View
-from .plan import AGAIN_TRIES, CARRIED, RECORDS, TIME_LIMIT, Done, Intent, hub_starts, unsent_wait
+from .plan import (
+    AGAIN_TRIES,
+    CARRIED,
+    RECORDS,
+    RECORDS_WRITES,
+    TIME_LIMIT,
+    Done,
+    Intent,
+    hub_starts,
+    unsent_wait,
+    wait_name,
+)
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -261,6 +274,11 @@ def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
     return bool(row is not None and row[0])
 
 
+def _marked(row: Any) -> bool:
+    """The row of `_DONE` is a start of the light checks `prflow.dispatch` carries out (`plan.hub_starts`)."""
+    return bool(row[7] == LIVE and row[1] in RECORDS_WRITES and row[3].get(RECORDS) == "true")
+
+
 def _carried(row: Any) -> bool:
     """The row of `_DONE` is a write of `prflow.live`; the start of the light checks `prflow.dispatch` carries out is
     none."""
@@ -288,13 +306,14 @@ def _lost_again(rows: Sequence[Any]) -> frozenset[str]:
 def _waits(rows: Sequence[Any], again: frozenset[str]) -> dict[tuple[str, str], datetime]:
     """`plan.Done.waits` of the rows of `_DONE`, oldest first: for each head and kind whose newest write of
     `prflow.live` never left the hub or is repeated (`again`), how long the next one waits after it
-    (`plan.unsent_wait`)."""
+    (`plan.unsent_wait`); a start `prflow.dispatch` carries out (`_marked`) under a name of its own
+    (`plan.wait_name`)."""
     failed: dict[tuple[str, str], int] = {}
     found: dict[tuple[str, str], datetime] = {}
     for row in rows:
-        if not _carried(row):
+        if not (_carried(row) or _marked(row)):
             continue
-        place = (str(row[2]), str(row[1]))
+        place = (str(row[2]), wait_name(str(row[1]), marked=_marked(row)))
         if row[8] or str(row[0]) in again:
             failed[place] = failed.get(place, 0) + 1
             found[place] = row[5] + unsent_wait(failed[place])
@@ -352,6 +371,7 @@ def read_done(
         and str(row[3].get("cycle", "0")) == cycle
         and (row[3].get(RECORDS) == "true") == records
         and not (live and not records and (row[8] or str(row[0]) in again))
+        and (row[6] or not _marked(row))  # a marked start that never left the hub was not carried out
     ]
     restarts = [row for row in ci if row[1] == "ci_recover" and row[3].get("reason") == TIME_LIMIT]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
@@ -378,9 +398,9 @@ def read_done(
         records=records,
         leads=leads,
         live=live,
-        lost=frozenset(str(row[0]) for row in rows if live and not row[6]),
-        unsent=frozenset(str(row[0]) for row in rows if live and row[8]),
-        waits=_waits(rows, again) if live else {},
+        lost=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and not row[6]),
+        unsent=frozenset(str(row[0]) for row in rows if (live or _marked(row)) and row[8]),
+        waits=_waits(rows if live else [row for row in rows if _marked(row)], again),
         status_unsent=sum(1 for row in statuses if live and row[8]),
         restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )

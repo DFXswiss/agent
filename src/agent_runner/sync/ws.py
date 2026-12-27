@@ -200,6 +200,8 @@ FEATURES = (
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "start.confirmed",
+    "subagent.beside",
     "log.capacity",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -284,6 +286,11 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
 contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
+(`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
+first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
+its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
+back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it."""
 DEVICE_FLOW = "github.device_flow"
