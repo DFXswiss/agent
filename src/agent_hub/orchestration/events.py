@@ -91,7 +91,8 @@ _RECORD = (
 
 def record(connection: Connection, found: Sequence[tuple[UUID, str]], now: datetime) -> None:
     """Keep the events `(task, kind)` for every user who watches the task and reads it. The caller holds the
-    audit lock."""
+    audit lock, or is the placement of a waiting session, which takes it nowhere (ADR-2964): `take` clears only the
+    event it read, so none recorded meanwhile is lost."""
     if found:
         connection.execute(_RECORD, (now, [task for task, _kind in found], [kind for _task, kind in found]))
 
@@ -175,8 +176,9 @@ _READABLE = (
     f"SELECT count(*) FROM hub.task r WHERE r.id = ANY(%(tasks)b::uuid[]) AND r.wg_id = ANY({workgroups('%(user)s')})"
 )
 _TAKE = (
-    "UPDATE hub.orchestrator_watch SET event = NULL, event_at = NULL"
-    " WHERE user_id = %s AND task_id = ANY(%b::uuid[]) AND event_at IS NOT NULL"
+    "UPDATE hub.orchestrator_watch w SET event = NULL, event_at = NULL"
+    " FROM unnest(%b::uuid[], %b::text[], %b::timestamptz[]) AS k(task_id, event, event_at)"
+    " WHERE w.user_id = %s AND w.task_id = k.task_id AND w.event = k.event AND w.event_at = k.event_at"
 )
 _RESTORE = (
     "UPDATE hub.orchestrator_watch w SET event = k.event, event_at = %s"
@@ -205,10 +207,12 @@ def readable(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> int:
     return int(cast(tuple[Any, ...], row)[0])
 
 
-def take(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> None:
-    """The events of these tasks go with a pass, or are of a task the user reads no more."""
-    if tasks:
-        connection.execute(_TAKE, (user, list(tasks)))
+def take(connection: Connection, user: UUID, found: Sequence[Event]) -> None:
+    """These events, as `opened` read them, go with a pass, or are of a task the user reads no more. A newer event of
+    the same task, recorded since (`record`), stays open for the next pass."""
+    if found:
+        values = ([event.task for event in found], [event.kind for event in found], [event.at for event in found])
+        connection.execute(_TAKE, (*values, user))
 
 
 def restore(connection: Connection, user: UUID, tasks: Sequence[UUID], kinds: Sequence[str], at: datetime) -> None:

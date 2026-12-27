@@ -1739,6 +1739,8 @@ A new session goes to the **eligible device with the smallest occupancy once it 
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
 A session VM that is there goes before that order ([ADR-3028](../adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md)): while a device has a running session VM of the session's workgroup and program that takes the session, only such devices are compared ("A session VM that is there first", below).
 Each decision reads the occupancy after the placement lock in its own transaction (`load.refreshed`; `agent_hub.scheduler.occupancy`, "Lock order"), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).
+The placement of a waiting session takes that lock alone and never waits for the global audit lock (ADR-2964); a booking that appends audit rows takes the audit lock before it.
+A waiting session whose turn meets a lock another transaction holds is taken up again in the same pass; after the last round the log line `reschedule.held` names it with that lock, and the next pass takes it again.
 The job `capacity.rebalance` also moves idle main sessions where that makes the occupancy clearly more even (ADR-1452 §6, `agent_hub.capacity.balance`).
 
 **Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
