@@ -337,7 +337,7 @@ What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), 
 
 - An organization owns at most one `kas` record, its primary record of the kind, sealed under `OCK` with the readers, the right `org:admin` and the `404` rule of this ADR; the migration `20261224120548_org_kas` widens `credential_org_check` for it.
   The hub keeps no stored verdict for it (section 2's verdict places sessions on subscriptions, and no session uses the `kas` record); the clients, the tool and the web, verify its author with the rule of a former reader of ADR-418.
-  No device reads it: the device routes serve an organization only its records of `records.ORG_PRIMARY_KINDS`.
+  No device reads it: the device routes serve an organization only its records of `records.ORG_PROGRAM_KINDS`.
 - Every active admin stores, replaces, reads and removes it (`/v1/orgs/{org}/kas`); the password is shown only to the person's own identity, and each reveal is audited without the value (`credential.reveal`).
 - A user's `kas` record from before moves to the organization without the password being typed again (`POST /v1/orgs/{org}/kas/move`, one statement); until it is moved it stays readable, deletable and rotated with the user's `CK`.
 - The rotation of `OCK` (section 2) seals the organization's `kas` record again with every other record, all or nothing: `GET /v1/orgs/{org}/subscriptions` lists it among `program_records`, and `POST /v1/orgs/{org}/credentials/rotate` takes one record more.

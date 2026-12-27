@@ -285,6 +285,12 @@ def _subscriptions_adopted(pool: Pool) -> None:
         ownuse.adopt(connection)
 
 
+async def _stored_state_ready(pool: Pool, config: HubConfig) -> None:
+    """What is stored is ready before the hub serves: the subscriptions' readings by record, then the verified logs."""
+    await asyncio.to_thread(_subscriptions_adopted, pool)
+    await _logs_verified(pool, config)
+
+
 async def _start_failed(own_pool: HubPool | None) -> None:
     """A start that failed or was cancelled leaves no log to verify and no open pool."""
     org_logs.LATER.stop()
@@ -344,8 +350,7 @@ def create_app(
         _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
-            await asyncio.to_thread(_subscriptions_adopted, active)
-            await _logs_verified(active, config)
+            await _stored_state_ready(active, config)
             await runner.prepare()
             await _first_requests_prepared(own_pool, config, clock)
         except BaseException:  # also a cancelled start closes the own pool

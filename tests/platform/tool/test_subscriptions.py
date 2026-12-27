@@ -925,7 +925,7 @@ def test_a_subscription_serves_the_own_sessions_as_its_owner_chooses(tool: Tool,
 
 
 @pytest.mark.parametrize(
-    ("argv", "content", "consent"),
+    "case",
     [
         # a body without a name, a note and a use consents by holding none of them: the first of them writes it down
         (("rename", "--name", "Mine"), {}, True),
@@ -939,8 +939,9 @@ def test_a_subscription_serves_the_own_sessions_as_its_owner_chooses(tool: Tool,
     ],
 )
 def test_an_edit_keeps_the_consent_to_the_own_sessions(
-    tool: Tool, hub: HubFake, account: User, argv: tuple[str, ...], content: Json, consent: bool | None
+    tool: Tool, hub: HubFake, account: User, case: tuple[tuple[str, ...], Json, bool | None]
 ) -> None:
+    argv, content, consent = case
     record_id = unnamed(hub, account, body(**content))
     code, done = tool.run("subscriptions", argv[0], "--id", record_id, *argv[1:])
     assert (code, done.get("version")) == (0, 2), done

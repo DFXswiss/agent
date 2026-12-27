@@ -3,7 +3,7 @@ subscriptions of a platform device (`operator_quota`) and `GET /v1/orgs/{org}/qu
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
@@ -234,9 +234,8 @@ def test_the_quotas_of_an_org_without_anything(keys: Keys) -> None:
     assert audit_rows(keys.bill.meter.desk, "read.org.quotas")
 
 
-def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) -> None:
-    now = keys.hub.clock()
-    soon, later = now + timedelta(hours=1), now + timedelta(hours=3)
+def _own_windows(keys: Keys, now: datetime, later: datetime) -> None:
+    """The writer's own subscription with three used-up windows, one of them reset already."""
     writer = keys.bill.scene.writer
     keys.bill.meter.subscribe(writer)
     windows = [
@@ -245,6 +244,12 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
         window("seven_day", 100, format_time(now - timedelta(hours=1))),  # reset already
     ]
     own_reading(keys, writer.id, windows, now)
+
+
+def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) -> None:
+    now = keys.hub.clock()
+    soon, later = now + timedelta(hours=1), now + timedelta(hours=3)
+    _own_windows(keys, now, later)
     keys.bill.platform(keys.issuer)
     keys.bill.meter.desk.online(keys.issuer, seen=now - timedelta(minutes=5))
     snapshot = [

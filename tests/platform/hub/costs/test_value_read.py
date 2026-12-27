@@ -288,7 +288,7 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
     assert [_assignable(ai, record) for record in (serving, quiet)] == [True, False]
     # a span the record did not serve in: not counted at all
     earlier = {"period": "range", "from": format_time(top - 30 * H), "to": format_time(top - 20 * H)}
-    assert _counted(ai, earlier) == {record: ("use", ai.scene.writer.id, False) for record in (member, both)}
+    assert _counted(ai, earlier) == dict.fromkeys((member, both), ("use", ai.scene.writer.id, False))
 
 
 def _rows(plan: Any) -> list[float]:
