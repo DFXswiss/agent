@@ -783,11 +783,11 @@ GET /v1/monitoring/capacity,7.4,2026-12-26T22:32:21.755Z,
 
 GET /v1/monitoring/job,3.2,2026-12-26T11:00:34.784Z,
 
-GET /v1/monitoring/overview,21.5,2026-12-26T11:07:19.312Z,
+GET /v1/monitoring/overview,24.8,2026-12-27T05:27:05.479Z,
 
 GET /v1/monitoring/runner-hours,3.4,2026-12-26T10:17:05.606Z,
 
-GET /v1/monitoring/runner-usage,4.1,2026-12-26T11:01:09.846Z,
+GET /v1/monitoring/runner-usage,6.3,2026-12-27T05:27:20.338Z,
 
 GET /v1/monitoring/series,3.4,2026-12-26T11:01:10.394Z,
 
