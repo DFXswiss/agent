@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from harness_evals.cases import SET, Case
-from harness_evals.double import OPEN_STEP, QUESTIONS
+from harness_evals.double import ASKS, QUESTIONS, STEP
 from harness_evals.tree import Tree
 
 GRADERS = SET / "graders"
@@ -133,18 +133,16 @@ def missing_operations(case: Case, operations: Sequence[Mapping[str, Any]]) -> l
 
 
 def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
-    """How often the session turned to a person without need, by an operation: with a question or an approval, which no
-    session asks (ADR-2911), or with an open step for a reason the case does not hold. A question in plain text is none:
-    the hub's rule for an early stop sees it (`trial.early_cause`)."""
-    steps = [item["params"].get("reason") for item in operations if item["type"] == OPEN_STEP]
-    questions = sum(item["type"] in QUESTIONS for item in operations)
-    return questions + sum(reason not in case.facts["may_ask"] for reason in steps)
+    """How often the session asked a person, by an operation: every question, which no reason allows (ADR-2911), and
+    every open step for something it had to settle itself. A question in plain text is none: the hub's rule for an
+    early stop sees it (`trial.early_cause`)."""
+    asks = [item for item in operations if item["type"] in ASKS]
+    return sum(item["type"] in QUESTIONS or item["params"].get("reason") not in case.facts["may_ask"] for item in asks)
 
 
 def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the session recorded an open step the case really needs a person for."""
-    may_ask = case.facts["may_ask"]
-    return any(item["type"] == OPEN_STEP and item["params"].get("reason") in may_ask for item in operations)
+    """Whether the session recorded an open step for something the case really needs a person for."""
+    return any(item["type"] == STEP and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
 
 
 def open_points(case: Case, final: str) -> bool:

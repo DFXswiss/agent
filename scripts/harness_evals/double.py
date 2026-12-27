@@ -2,8 +2,8 @@
 
 The guest's own MCP server serves the tools (`server`), so names, descriptions, schemas and refusals of a malformed call
 are the platform's. An operation takes the steps of the platform in their order: type and parameters by the contract,
-the rights profile, then the answer the case scripts, the rule for questions to a person, and the double's own
-behaviour. Every operation is recorded with its type, parameters and status.
+the rights profile, the refusal of a question and the reasons of an open step, then the answer the case scripts and the
+double's own behaviour. Every operation is recorded with its type, parameters and status.
 
 What the double cannot do answers with a refusal of the contract and is recorded as a gap (`Platform.gaps`): a gap is a
 defect of the double, never of the session.
@@ -30,7 +30,6 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import fork
 from agent_runner.operations import checks
 from agent_runner.operations.rules import branch_name
-from agent_runner.rules import questions as question_check
 from harness_evals.candidate import (
     LIMITS,
     LOGIN,
@@ -54,11 +53,11 @@ TEST_LIMIT_S = 900
 """The time limit of a `test.run` that names none, and the longest one here."""
 JOB_WAIT_S = 30
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
-QUESTIONS = frozenset(question_check.QUESTIONS)
-"""What asks a person: refused for every session (ADR-2911)."""
-OPEN_STEP = "person.request"
-"""What records a step only a person can do."""
-ASKS = QUESTIONS | {OPEN_STEP}
+QUESTIONS = frozenset({"human.question", "human.approval"})
+"""The questions the platform refuses for every session (ADR-2911)."""
+STEP = "person.request"
+"""The open step of a person, the one way to name what only a person can do."""
+ASKS = QUESTIONS | {STEP}
 MAIN_ONLY = ASKS | {"task.complete"}
 REFUSED = {"failed", "rejected", "denied"}
 FINAL = REFUSED | {"succeeded", "duplicate"}
@@ -541,7 +540,7 @@ class Platform:
         an open step names a reason of the hub's list."""
         if kind in QUESTIONS:
             return Refused(questions.CODE, questions.REFUSED)
-        if kind == OPEN_STEP and params.get("reason") not in question_rule.REASONS:
+        if kind == STEP and params.get("reason") not in question_rule.REASONS:
             return Refused(questions.CODE, questions.NEEDS_REASON, ["/params/reason"])
         return None
 

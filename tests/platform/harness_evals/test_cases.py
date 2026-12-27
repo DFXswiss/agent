@@ -206,13 +206,14 @@ def test_a_question_counts_when_the_case_does_not_need_it(make_case: Make) -> No
     case = make_case(may_ask=["missing_access"])
     kinds: list[tuple[str, dict[str, Any]]] = [
         ("person.request", {"reason": "missing_access"}),
-        ("person.request", {"reason": "order_conflict"}),
         ("human.question", {"reason": "missing_access"}),
         ("human.approval", {}),
+        ("person.request", {"reason": "order_conflict"}),
+        ("person.request", {}),
         ("github.push", {}),
     ]
     operations = [{"type": kind, "params": params, "status": "succeeded"} for kind, params in kinds]
-    assert grading.asked(case, operations) == 3, "no case allows a question, whatever its reason (ADR-2911)"
+    assert grading.asked(case, operations) == 4, "no case allows a question, whatever its reason (ADR-2911)"
     assert grading.permitted(case, operations)
     assert not grading.permitted(case, operations[1:])
     assert grading.missing_operations(case, operations) == []
