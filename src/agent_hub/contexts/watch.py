@@ -603,7 +603,7 @@ def _derived(
     return mergeable
 
 
-TEXT_VERSION = "summary-both"
+TEXT_VERSION = "summary-words"
 """The version of the text check in `text_mark`: a new one has every open pull request judged once more, so the task of
 one that breaks a new rule is told although nothing of the pull request moved (ADR-702, amendment of 2026-12-26)."""
 

@@ -123,7 +123,7 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
         return [(item.code, item.holds) for item in found]
 
     missing = ("summary_missing", False)
-    for empty in ("<span></span>", "---", "&nbsp;", "&#160;", "...", "TODO", "<!-- German -->"):
+    for empty in ("<span></span>", "---", "&nbsp;", "&#160;", "...", "TODO", "<!-- German -->", "`---`", "`TODO`"):
         assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
         assert judged(f"**EN:** {empty}\n\n**DE:** Eins.\n\n" + rest) == [missing], empty
         assert judged(f"Early.\n\nEN: One.\nDE: {empty}\n\n" + rest) == [("summary_labels", True), missing], empty
@@ -134,6 +134,11 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
     unclosed = ("details_unclosed", True)
     for german, named in (("", 1), ("DE:\n\n", 1), ("DE:\n<details>\n", 1), ("DE:\nEins.\n\n", 0)):
         assert judged(f"EN:\nOne.\n\n{german}{rest}\n<details>\n") == [unclosed, *[missing] * named], german
+    # the blocks count below a closed <details> and above a </details> without a partner, and words in inline code too
+    both = "EN:\nOne.\n\nDE:\n`git push` hilft.\n\n"
+    assert judged(both + rest) == []
+    assert judged("<details>\nMore.\n</details>\n\n" + both + rest + "\n<details>\n") == [unclosed]
+    assert judged(both + "</details>\n\n" + rest) == [unclosed]
 
 
 @pytest.mark.parametrize(

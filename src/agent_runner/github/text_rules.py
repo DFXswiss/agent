@@ -792,12 +792,13 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     return found
 
 
-def _unfilled(shown: str, rule: Rule) -> list[Broken]:
-    """The blocks without words of a pull request text's visible text `shown`, under a rule that requires both
-    (`rule.both`), wherever its labels stand: a block goes from its label to the next label, section or closed
-    `<details>`, and a line of only tags, punctuation, spaces or a placeholder is no text (`_worded`)."""
+def _unfilled(body: str, rule: Rule) -> list[Broken]:
+    """The blocks without words of the pull request text `body`, whose `<details>` are closed, under a rule that
+    requires both (`rule.both`), wherever its labels stand: a block goes from its label to the next label, section or
+    closed `<details>`, and a line of only tags, punctuation, spaces or a placeholder is no text (`_worded`), also
+    inside inline code."""
     marked: list[str] = []
-    _scan(shown.splitlines(), rule, marked)
+    _scan((visible(body, hidden=_HIDDEN, inline=False) or "").splitlines(), rule, marked)
     labels: set[str] = set()
     filled: set[str] = set()
     current = ""
@@ -818,16 +819,27 @@ def _unfilled(shown: str, rule: Rule) -> list[Broken]:
 
 
 def _worded(line: str) -> bool:
-    """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`) and an answer that
-    is no answer (`_PLACEHOLDER`)."""
-    return _PLACEHOLDER.match(_REFERENCE.sub(" ", _answer_text(line)).strip()) is None
+    """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
+    inline code and an answer that is no answer (`_PLACEHOLDER`)."""
+    text = _REFERENCE.sub(" ", _answer_text(line)).replace("`", "")
+    return _PLACEHOLDER.match(text.strip()) is None
 
 
-def _above_details(body: str) -> str:
-    """The visible text above the first `<details>` or `</details>` of a text with an unclosed one (`visible`)."""
-    text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body)))
-    first = _TAG.search(text, 0, _upto(text, ">"))
-    return text if first is None else text[: first.start()]
+def _above_unclosed(body: str) -> str:
+    """The text above the first `<details>` tag without a partner, for a text that has one (`visible` is None)."""
+    text = _uncommented(without_code(body, inline=False, escaped=True))
+    opened: list[int] = []
+    for tag in _TAG.finditer(text, 0, _upto(text, ">")):
+        if tag.group(2).lower() != "details":
+            continue
+        if not tag.group(1):
+            opened.append(tag.start())
+        elif opened:
+            opened.pop()
+        else:
+            opened = [tag.start()]
+            break
+    return text[: opened[0]] if opened else text
 
 
 def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = False) -> list[Broken]:
@@ -838,7 +850,7 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
     body = unlinked(body) if pull and page_line else body
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
-        blocks = _unfilled(_above_details(body), rule) if pull and rule.both else []
+        blocks = _unfilled(_above_unclosed(body), rule) if pull and rule.both else []
         return [PULL_UNCLOSED if pull else UNCLOSED, *blocks]
     if pull:
         lines, found = sections(shown.splitlines(), rule)
@@ -850,7 +862,7 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
         return _once([*found, _missing(rule)])
     found = [*found, *_summary(lines, rule, pull=pull)]
     if pull and rule.both and all(item.holds for item in found):
-        found += _unfilled(shown, rule)  # no block is named missing yet
+        found += _unfilled(body, rule)  # no block is named missing yet
     return _once(found)
 
 
