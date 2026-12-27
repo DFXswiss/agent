@@ -725,6 +725,8 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/open-steps,5.9,2026-12-27T00:09:39.477Z,
+
 GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
 
 POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
@@ -1349,7 +1351,9 @@ PUT /v1/vault/items/{id}/vm,3.1,2026-12-26T09:30:27.704Z,
 
 PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
-GET /v1/vnc/{request},1.0,2026-12-26T10:15:40.798Z,
+GET /v1/vnc/{request},3.2,2026-12-27T01:34:53.401Z,
+
+POST /v1/vnc/{request}/passes,5.4,2026-12-26T12:37:43.542Z,
 
 GET /v1/whiteboards,2.5,2026-12-26T19:23:18.484Z,
 
