@@ -976,7 +976,7 @@ tests of every test file on one shard, except that the job `runner` of `platform
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
 same branch normally cancels the older run in the same workflow.
-For light checks on `develop` the running job finishes and the newest push replaces the waiting run (ADR-957).
+The light run of every head of `develop` goes on to its end, and no later push replaces it (ADR-957).
 Only the current commit counts for release.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871
@@ -1078,6 +1078,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
     `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `check`, the required check of the pull-request lifecycle (ADR-863), starts after the two parts and is green only when every part is green; a part that is missing, skipped, failed or cancelled makes it red.
+    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posted `pending` on that head, so the release pull request shows a missing or cancelled run as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
     A push and a dispatch on `staging` do not need it: the part says so in one line and ends green within seconds, without checkout or Node (ADR-1998).
     Its web checks and its release build checks each compare with the merge base with `develop` over their own paths ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)), with one merge base for both; the release build checks run `npm run build:check` on the `node_modules` the web checks installed.

@@ -342,6 +342,7 @@ With one merge a minute that is about seven of the 20 concurrent jobs of the org
 
 ### Limits
 
-- A head whose release automation did not run has no `pending` status; that workflow keeps one waiting run per branch, so the newest head always gets its run.
+- A head whose release automation did not run has no `pending` status; that workflow keeps one waiting run per branch, so a newer head can replace the waiting run of an older one, never the other way round.
+- A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
 - A run that is force-cancelled posts no result, and its status stays `pending`.
 - Heads pushed before this addendum carry no such status.

@@ -1009,8 +1009,8 @@ def test_the_a38_manifest_classifies_the_gate_and_the_cancellers_under_adr_902()
 TESTING_SPEC = "docs/platform/spec/07-testing.md"
 TESTING_SENTENCES = (
     "a newer run of the same pull request (a newer head) or of the same branch normally cancels the older run in the "
-    "same workflow. For light checks on `develop` the running job finishes and the newest push replaces the waiting "
-    "run (ADR-957). Only the current commit counts for release. "
+    "same workflow. The light run of every head of `develop` goes on to its end, and no later push replaces it "
+    "(ADR-957). Only the current commit counts for release. "
     "The guard keeps at most one waiting run per pr group: one group "
     "per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed "
     "run that names no pull request (docs/a38-guard.md).",
