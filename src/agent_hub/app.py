@@ -82,6 +82,7 @@ from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.subscriptions import orders as summary_orders
 from agent_hub.subscriptions.rehearsal import Rehearsal
 from agent_hub.tasks import completion
 from agent_hub.tasks import days as task_days
@@ -333,6 +334,7 @@ def create_app(
             _merging_stopped(installed=installed)
             await read_log.stop()
             await fleet_store.stop(app.state)  # a running build of the fleet's answer ends before its pool closes
+            await asyncio.to_thread(summary_orders.stop, context)  # the summary being made ends before it, too
             if own_pool is not None:
                 await asyncio.to_thread(own_pool.close)
 

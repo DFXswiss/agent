@@ -274,6 +274,101 @@ def test_of_records_gives_each_owners_verdict_by_record(desk: Desk) -> None:
         assert verdict.of_records(connection, [(good, UUID(reader.id))], platform) == {good: verdict.UNVERIFIABLE}
 
 
+def _counted_reads(monkeypatch: Any) -> list[list[UUID]]:
+    """The records each call of `verdict._identities` reads whole."""
+    reads: list[list[UUID]] = []
+    real = verdict._identities
+
+    def counted(connection: Any, records: list[UUID], *rest: Any) -> Any:
+        reads.append(list(records))
+        return real(connection, records, *rest)
+
+    monkeypatch.setattr(verdict, "_identities", counted)
+    return reads
+
+
+def test_of_records_reads_whole_only_what_it_keeps_no_check_of(desk: Desk, monkeypatch: Any) -> None:
+    """ADR-2721 point 10: a record whose check is kept is found by the digest the database keeps of its stored bytes,
+    and its bytes are not read. Other bytes, another key of the author and another owner of the row make it read and
+    judged whole; an epoch that no longer counts makes it unverifiable from the kept check."""
+    writer, reader = desk.scene.writer, desk.scene.reader
+    records = [_store(desk, writer, _sealed(desk, writer)) for _ in range(2)]
+    first, second = records
+    owner, stranger = UUID(writer.id), UUID(reader.id)
+    verified = dict.fromkeys(records, verdict.VERIFIED)
+    changed = {first: verdict.UNVERIFIABLE, second: verdict.VERIFIED}
+    reads = _counted_reads(monkeypatch)
+    with desk.hub.pool.connection() as connection:
+        platform = platform_state(connection, desk.hub.config.platform_root_key)
+
+        def judged(under: UUID = owner) -> tuple[dict[UUID, str], list[UUID]]:
+            reads.clear()
+            found = verdict.of_records(connection, [(record, under) for record in records], platform)
+            return found, sorted(record for read in reads for record in read)
+
+        assert judged() == (verified, sorted(records))
+        assert judged() == (verified, [])
+        # another signature is stored: read and judged as it is stored now, then kept as well
+        good = connection.execute("SELECT sig FROM hub.credential WHERE id = %s", (first,)).fetchone()
+        assert good is not None
+        connection.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", (bytes(64), first))
+        assert judged() == (changed, [first])
+        assert judged() == (changed, [])
+        connection.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", (good[0], first))
+        assert judged() == (verified, [])
+        # the epochs are read at every verdict
+        with monkeypatch.context() as patch:
+            patch.setattr(verdict, "_epochs_of", lambda _connection, _owners: {owner: {2}})
+            assert judged() == (dict.fromkeys(records, verdict.UNVERIFIABLE), [])
+        # and so is the author's key
+        other = identity_key(connection, stranger)
+        with monkeypatch.context() as patch:
+            patch.setattr(verdict, "identity_key", lambda _connection, _owner: other)
+            assert judged() == (dict.fromkeys(records, verdict.UNVERIFIABLE), sorted(records))
+        # the same bytes in the row of another owner: the header does not belong to it
+        connection.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", (stranger, first))
+        assert judged() == (changed, [])
+        assert judged(stranger) == (dict.fromkeys(records, verdict.UNVERIFIABLE), [first])
+        connection.rollback()
+
+
+def test_a_record_written_between_the_two_reads_is_judged_as_it_is_stored_now(desk: Desk, monkeypatch: Any) -> None:
+    """`of_records` reads the digests first and the records it keeps no check of after them: bytes stored in between
+    are the ones it judges, and the check is kept by their own digest."""
+    writer = desk.scene.writer
+    record, owner = _store(desk, writer, _sealed(desk, writer)), UUID(writer.id)
+    real = verdict._identities
+    with desk.hub.pool.connection() as connection:
+        platform = platform_state(connection, desk.hub.config.platform_root_key)
+
+        def late(connection: Any, records: list[UUID], *rest: Any) -> Any:
+            connection.execute("UPDATE hub.credential SET sig = %s WHERE id = %s", (bytes(64), record))
+            return real(connection, records, *rest)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(verdict, "_identities", late)
+            assert verdict.of_records(connection, [(record, owner)], platform) == {record: verdict.UNVERIFIABLE}
+        connection.rollback()
+        assert verdict.of_records(connection, [(record, owner)], platform) == {record: verdict.VERIFIED}
+
+
+def test_the_digest_of_the_bytes_is_the_one_the_database_keeps(desk: Desk, monkeypatch: Any) -> None:
+    """`verdict._record_digest` over the bytes read from the row equals the row's `record_digest`; at most `SIGNED_KEPT`
+    readings of a header are kept."""
+    writer = desk.scene.writer
+    records = [_store(desk, writer, _sealed(desk, writer)) for _ in range(3)]
+    monkeypatch.setattr(verdict, "SIGNED_KEPT", 2)
+    with desk.hub.pool.connection() as connection:
+        for record in records:
+            row = connection.execute("SELECT record_digest FROM hub.credential WHERE id = %s", (record,)).fetchone()
+            identity = load_identity(connection, record, KIND)
+            assert row is not None
+            assert identity is not None
+            assert verdict._record_digest(identity.header_text, identity.ct, identity.sig) == bytes(row[0])
+            verdict._note(identity)
+    assert len(verdict._NAMED) == 2
+
+
 def test_a_stored_header_that_does_not_name_the_record_or_a_writer_is_unverifiable(desk: Desk) -> None:
     writer = desk.scene.writer
     record = _store(desk, writer, _sealed(desk, writer))
