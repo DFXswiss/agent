@@ -56,8 +56,6 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-085 (KOR-44)
     "browser.open": (set(), {"url", "idle_seconds"}),
     "browser.close": (set(), set()),
-    # ADR-351, ADR-2911: an open step of a person, through a task captured for that person
-    "person.request": ({"person", "title", "text"}, {"urgency", "reason"}),
     # ADR-078 (KOR-47)
     "github.list_identities": (set(), set()),
     # ADR-084 (KOR-48)
@@ -160,24 +158,20 @@ MANDATORY = [
     "An operation that answers `pending` goes on by itself, also while it waits for the task owner or for GitHub",
     # HOT-09: a missing or connecting platform tool never ends the turn with an announcement
     "A platform tool that is missing or not available is still connecting: call it again for about a minute.",
-    "Never end a turn with a step you only announce: do it, or name what remains.",
+    "Never end a turn with a step you only announce: do it.",
     # 2026-12-15: sessions ended their turn waiting for a work VM job or a CI run, and nothing woke them
-    "Only three things wake you after a turn, besides a new instruction: an operation of yours that answered `pending`"
-    " has ended, a turn of a subagent of yours has ended, or a person closed an open step you recorded.",
+    "Only two things wake you after a turn, besides a new instruction: an operation of yours that answered `pending`"
+    " has ended, or a turn of a subagent of yours has ended.",
     "Wait for everything else inside the turn with the `wait_seconds` of its tool or operation",
     "Start a subagent only with `subagent.request` (topic `subagents`), never with a tool of your own.",
     # ADR-089 section 5 as amended by ADR-636 (KONZEPT E-72 point 2C): only the own workgroup and the organization
     "The platform tools read this workgroup and the organization level, never another workgroup.",
-    "First finish everything the task asks that does not depend on it. Then record all open steps together at the end"
-    " of your work, one `person.request` each.",
-    "Your subagents record no open step: they report the point to you, and you decide it or record the step.",
     "agent.dfx.swiss",
     # KOR-52 (ADR-095 section 3): the session learns who it is
     "comment on an issue, or on a pull request of a repository that keeps its comments on GitHub",
     # ADR-2925: what a session found about a pull request is a note of the platform, never a comment on GitHub
     "write what you found about a pull request, your own task's or another one's, on its page of the platform",
     "A note informs and holds no merge",
-    "a pull request note is a `pull.note`.",
     # FIX-02: an A38 review comment is checked by the guard's parser and posted in one call
     'For an A38 review comment add `"a38_review": true`',
     "posts it only if the guard would count it, otherwise the operation fails with the guard's reasons",
@@ -194,26 +188,13 @@ MANDATORY = [
     # 13-work-vm.md section 13.7
     "only through the GitHub operations",
     "The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility.",
-    # ADR-2911: what only a person can do is an open step, never a question
-    "A security message of the urgency `high` or `urgent`, and a step that is worthless when it comes late, you record"
-    " at once and go on.",
-    "Name one action, the one you recommend, never a list to choose from.",
-    "When it is closed the platform wakes your idle session",
-    "never carry it out yourself, never treat silence or the closing as an approval and never look for another way"
-    " around it.",
-    # every writer of the workgroup may close a step, so the closing approves nothing
-    "it is no approval, since another member of the workgroup may close it too.",
-    "is allowed only when the person named in `person` wrote on the step's whiteboard that they approve exactly this"
-    " action",
-    # every writer may edit an entry, which keeps its first author (`queries.projection.entries`)
-    "Only an entry that was never edited counts, its `updated_at` equal to its `created_at`",
     # ADR-088 section 1: a subagent keeps running until its main agent stops it, one instruction per turn
     "so a second one waits until the first one's turn ended",
     # KOR-48 (ADR-084 section 4): the merge commit of a pull request, never a merge of the pull request
     'request `github.commit` with `"merge": true` (never with `paths`)',
     "need a decision in that commit",
     "Do not merge or close the pull request unless your instruction asks for it",
-    "never look for another way",
+    "never look for a way around a refusal",
     # ADR-097 sections 5 and 7: the fixed brief of the process analysis
     "`get_metrics`, `list_workgroups`, `list_tasks` and `get_task`",
     "Say where data are missing",
@@ -373,12 +354,12 @@ def test_the_core_maps_every_mode_of_the_catalogue_to_its_rules() -> None:
 
 
 def test_the_operation_list_is_the_contract_index() -> None:
-    """The list offers every type of the contract but the two questions, which stay there only so that an older runner
-    reads the refusal (ADR-2911)."""
+    """The list offers every type of the contract but the three that ask a person, which stay there only so that an
+    older runner reads the refusal (ADR-2911)."""
     index = json.loads((REPO_ROOT / "contracts" / "ops" / "INDEX.json").read_text(encoding="utf-8"))
     types = [entry["type"] for entry in index["types"]]
-    refused = ["human.question", "human.approval"]
-    assert [name for name in types if name in refused] == refused
+    refused = {"human.question", "human.approval", "person.request"}
+    assert {name for name in types if name in refused} == refused
     assert [name for name in types if name not in refused] == list(SPEC_OPERATIONS)
 
 
@@ -412,10 +393,10 @@ def work_through_section(text: str) -> str:
     return " ".join(text[start:end].split())
 
 
-# ADR-2194 and ADR-2911: a session works its task through to the end - it asks nothing, decides an unclear method by
-# the principle "consistent with what exists, and professional", does everything it can do, comes to a standstill only
-# when all of that is done, and leaves to a person only what one of the five reasons of a closed list names. The core
-# says it in its first section, for every role (ADR-2944).
+# ADR-2194 and ADR-2911 as amended by #3282: a session works its task through to the end - it asks nothing, hands
+# nothing to a person, decides an unclear method by the principle "consistent with what exists, and professional", and
+# comes to a standstill only when everything it can do is done. The core says it in its first section, for every role
+# (ADR-2944).
 WORK_THROUGH = [
     "Do everything the task asks that you can do, and come to a standstill only when that is done.",
     "When you are unsure of the method, look at how the repository and the platform already solve the same kind of"
@@ -424,33 +405,31 @@ WORK_THROUGH = [
     " go on.",
     "Carry out a recommendation you have; get missing data with your own tools, or go on with an assumption you"
     " record.",
-    "A point only a person can settle holds back only what depends on it: finish everything else first.",
-    "A person is needed only for one of these five reasons:",
-    "- `sign_in`: a login, a captcha or a second factor;",
-    "- `missing_access`: a missing right, connection or secret;",
-    "- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a merge"
-    " into `main` or a release to production, and every step that spends money, destroys something or cannot be"
-    " undone;",
-    "quote the sentence that reserves it, one of these or of the repository, and do what none reserves yourself;",
-    "- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person"
-    " decided;",
-    "- `security`: a security message a person must know or act on.",
-    "Every other open point you settle yourself",
     "Work the task does not ask for you name and do not do, each in a line that begins with `Other work worth doing:`.",
 ]
-NOT_HOSTED = "What needs a person you never do yourself and never treat as allowed; silence is no approval."
+NOT_HOSTED = [
+    "Hand nothing to a person and wait for none: ask no question, offer no choice, record no step and leave none open.",
+    "Your recommendation is the decision; an unclear method, a name, a conflict, an unclear review finding or two"
+    " orders that contradict each other you settle yourself, by the newest order and what exists.",
+    "The protections stay: never look for a way around a refusal, a merge grant, a release route, a passkey or a"
+    " missing right, and never treat silence as an approval.",
+    "What such a protection makes technically impossible for you stays undone: finish everything else, then say it in"
+    " your last answer in one plain sentence, `I did not <what>, because <why>.` It is a report: it asks nothing, names"
+    " no step for anybody, and nothing waits for it.",
+    "Repair a security finding within your task, and name every other one first in your last answer, with its"
+    " severity.",
+]
 MAIN_ALONE = [
-    "Never interrupt the work with a question to a person: not as an operation, in plain text or with"
-    " `AskUserQuestion`.",
+    "`human.question`, `human.approval`, `person.request` and `AskUserQuestion` are refused, and a last answer that"
+    " parks work on a person is sent back to you.",
     "Only when a person started the session to talk, or the instruction asks for your view or for a choice to be laid"
     " out, answer in the chat, also with a question back.",
-    "Name each point that remains in your last answer, in one line of exactly this form: `Open for a person: <what> |"
-    " <why only a person can do it> | <link or command>`",
 ]
-SUBAGENT_ALONE = (
-    "Report to it what needs a decision or a person; you ask no person, record no open step and book no task."
+HOSTED_ALONE = (
+    "Your recommendation is the decision: an unclear method, a name, a conflict or an unclear review finding you settle"
+    " yourself. - What needs your user are only these five reasons:"
 )
-REASONS = ("sign_in", "missing_access", "reserved_approval", "order_conflict", "security")
+SUBAGENT_ALONE = "Report to it what you decided and what you did not do; you ask no person and book no task."
 
 
 def role(depth: int, profile_name: str | None = None) -> harness.Audience:
@@ -460,10 +439,10 @@ def role(depth: int, profile_name: str | None = None) -> harness.Audience:
 @pytest.mark.parametrize(
     ("audience", "own"),
     [
-        (role(0), [NOT_HOSTED, *MAIN_ALONE]),
-        (role(0, harness.ANALYSIS_PROFILE), [NOT_HOSTED, *MAIN_ALONE]),
-        (role(0, harness.ORCHESTRATOR_PROFILE), []),
-        (role(1), [NOT_HOSTED, SUBAGENT_ALONE]),
+        (role(0), [*NOT_HOSTED, *MAIN_ALONE]),
+        (role(0, harness.ANALYSIS_PROFILE), [*NOT_HOSTED, *MAIN_ALONE]),
+        (role(0, harness.ORCHESTRATOR_PROFILE), [HOSTED_ALONE]),
+        (role(1), [*NOT_HOSTED, SUBAGENT_ALONE]),
     ],
     ids=["main", "analysis", "hosted", "subagent"],
 )
@@ -473,32 +452,42 @@ def test_every_session_works_its_task_through_to_the_end(audience: harness.Audie
     section = work_through_section(core)
     for statement in WORK_THROUGH:
         assert statement in section
-    assert [found for found in (NOT_HOSTED, *MAIN_ALONE, SUBAGENT_ALONE) if found in section] == own
+    every = (*NOT_HOSTED, *MAIN_ALONE, HOSTED_ALONE, SUBAGENT_ALONE)
+    assert [found for found in every if found in section] == own
 
 
-def test_the_open_step_carries_a_reason_in_its_example(text: str) -> None:
-    """With the switch on, an example without `reason` would be refused (`question_needs_reason`)."""
-    (example,) = [example for example in examples(text) if example["type"] == "person.request"]
-    assert example["params"]["reason"] in REASONS
-    assert {"What:", "Why only you:", "Link:"} <= set(re.findall(r"^[A-Z][a-z ]+:", example["params"]["text"], re.M))
+HANDS_OVER = re.compile(
+    r"Open for a person|\b(?:record|request|leave|name)\b[^.;:]*?\bopen[- ]steps?\b|topic `open-steps`"
+    r"|with the reason `(?:sign_in|missing_access|reserved_approval|order_conflict|security)`",
+    re.IGNORECASE,
+)
+"""What told a session to hand a point to a person before #3282."""
 
 
-def test_every_open_step_the_rules_name_carries_a_reason_of_the_closed_list(text: str) -> None:
-    """Every place that tells a session to record an open step for a given case names its reason of the closed list."""
-    flat = " ".join(text.split())
-    pattern = r"open step \(`person\.request`(?:, main session)?\) with the reason `([a-z_]+)`"
-    named = re.findall(pattern, flat)
-    assert len(named) >= 5
-    assert set(named) <= set(REASONS)
+def test_no_rule_gives_a_session_a_step_for_a_person() -> None:
+    """ADR-2911 as amended by #3282: no session, main or subagent, reads a text that offers it an open step or the line
+    of one, in the core, a topic or an entry, with the switches off and on."""
+    rules = harness.load_rules(str(harness_text.RULES))
+    entries = [("core", rules.text), *((entry.name, entry.text) for entry in rules.topics.values())]
+    entries += [(entry.name, entry.text) for entry in rules.operations.values()]
+    assert "person.request" not in rules.operations
+    assert "open-steps" not in rules.topics
+    for audience in (role(0), role(1), role(0, harness.ANALYSIS_PROFILE)):
+        for switches in (frozenset[str](), harness.RULE_SWITCHES):
+            for name, entry in entries:
+                read = " ".join(harness.selected(entry, audience, switches).split())
+                assert HANDS_OVER.search(read) is None, name
 
 
 @pytest.mark.parametrize("switches", [frozenset(), harness.RULE_SWITCHES], ids=["off", "all"])
 def test_no_rule_tells_a_session_to_ask(switches: frozenset[str]) -> None:
-    """ADR-2911: no text names one of the two refused question operations, and none tells a session to ask a
-    person."""
+    """ADR-2911: no text offers a refused question operation, and none tells a session to ask a person."""
     flat = " ".join(harness.switched(raw(), switches).split())
-    for op_type in ("human.question", "human.approval"):
-        assert op_type not in flat
+    refused = "`human.question`, `human.approval`, `person.request` and `AskUserQuestion` are refused"
+    assert flat.count(refused) == 1
+    rest = flat.replace(refused, "")
+    for op_type in ("human.question", "human.approval", "person.request"):
+        assert op_type not in rest
     assert re.search(r"(?<!ever )\bask (?:the|a) person (?:with|whether|to|for)\b", flat) is None
 
 
@@ -539,15 +528,14 @@ def test_the_guide_of_the_agent_tool_says_the_same() -> None:
     assert "never decide for them." not in guide
 
 
-def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
-    """A subagent reports a refused operation to its main agent, and a main session records an open step with
-    `missing_access`, after the work that needs none of it; neither looks for another way."""
+def test_a_refusal_of_the_profile_ends_no_work(text: str) -> None:
+    """A session does the work that needs none of a refused operation and looks for no way around it; a subagent also
+    reports it to its main agent."""
     flat = " ".join(text.split())
     assert "ask the session that started you or the person" not in flat
     assert (
         "A refusal names its reason and is recorded: do the work that needs none of it, and look for no way around it."
-        " A missing right is an open step with the reason `missing_access`. Report the refusal and the work you"
-        " completed to your main agent."
+        " Report the refusal and the work you completed to your main agent."
     ) in flat
 
 

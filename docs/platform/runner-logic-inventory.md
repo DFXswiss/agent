@@ -4248,7 +4248,7 @@ covers that.
   - Kind: policy-check
   - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
   - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
-    `agent_guest.questions` holds the refusal sentences; which reasons of an open step count the hub names (ADR-2194, ADR-820 D-820-5).
+    `agent_guest.questions` holds the refusal sentences; no reason counts any more (ADR-2911); the hub's list of reasons is only handed on for older guests (ADR-2194, ADR-820 D-820-5).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -4979,7 +4979,7 @@ covers that.
 - Module: `src/agent_guest/driver.py`
   - Items: GU-01, GU-02
 - Module: `src/agent_guest/early_stop.py`
-  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Open for a person: ...` and `Other work worth doing: ...` and names only the rule's version and the kind (#2194).
+  - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Other work worth doing: ...` that park nothing on a person and names only the rule's version and the kind (#2194).
     It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29

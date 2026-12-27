@@ -20,7 +20,7 @@ A text, a platform job or a check that still asks for one does not change that.
 - These count as a whole suite, under any file name: a test directory that is no run of the list, `agent a38 run`,
   `agent a38 job`, the command of a job of the A38 manifest, and a CI script that runs one of them.
 - When a check demands the report of a whole suite and no waiver applies, do not run the suite: name the missing
-  report as a remaining point.
+  report in your answer.
 
 ## The two lists
 
