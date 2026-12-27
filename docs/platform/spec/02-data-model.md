@@ -3200,6 +3200,7 @@ Tables with more than one trigger: `credential` with three
 without `ct`; migration `20261226100834_orchestrator_mission_history`; since migration `20261227125214_credential_update_history` for deletes alone, while the updates write the same rows once per statement, trigger `credential_history_updates` of `hub.keep_credential_updates()`) and `device` with two (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
+A changed `state_reason` of a session adds a history row only when the same update would not already write one for another watched column; otherwise that one row holds the old reason as well.
 `task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.
 The triggers of `task`, `work_start` and `run_placement` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start nor an attempt of a placed run.
 `scope_epoch` is kept for `scope = 'cred'` only.
@@ -3229,8 +3230,9 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `release_requested_at`, `release_closed_at`, `release_target`, `release_cut`, `release_event_id`, `release_outcome`,
 `release_need_mib`, whose every step `session_release` [AO] also holds; and the newest outside claim of
 `0108_outside_claims`: `outside_claimed_at`, `outside_claim_position`, which a new claim replaces and a later
-transition clears; and `state_reason`, which the next judgement of a waiting child replaces and its placement clears, `20261227221201_session_history_state_reason`), `session_access` (every replaced access order of a session, `20261210163000_session_access_history`), `task` (update only, w `moved_at`,
+transition clears), `session_access` (every replaced access order of a session, `20261210163000_session_access_history`), `task` (update only, w `moved_at`,
 `move_after_turn`: the move marks of `0103_task_move_marks`; a task is never deleted),
+`session` again (the same two triggers, w `state_reason`: the next judgement of a waiting child replaces it and its placement clears it, `20261227221201_session_history_state_reason`),
 `wg_placement`, `wg_vm_policy`, `logs_release` (a switch of the production-log release overwrites `enabled`, `set_by`,
 `set_at`; `0106_production_logs`), `task_mode` (w `reason`, `driver_state`), `monitor` (w `state`, `reason`,
 `interval_s`, `wakes_per_hour`, `daily_cost_cap_micro_usd`, `check_version`, `last_error_code`, `paused_by`,
