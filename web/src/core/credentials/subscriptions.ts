@@ -1,5 +1,6 @@
-// Claude subscriptions logged in centrally (KOR-69, ADR-090, rules E-30 and E-31; 03-api.md section 4.8; twin of
-// `agent_platform.subscriptions`).
+// The `claude_subscription` records logged in centrally (KOR-69, ADR-090, rules E-30 and E-31; 03-api.md section 4.8;
+// twin of `agent_platform.subscriptions`). "Manage subscriptions" lists them with the own `openai_subscription` login
+// (`core/subscriptions/ownmanage.ts`).
 //
 // - `loadSubscriptions`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
 //   /v1/subscriptions/{id}`), checked like every own record: the answer names the user, the header the record, the
@@ -124,7 +125,8 @@ export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' 
 
 export interface SubscriptionReading {
   readonly measuredAt: string;
-  readonly deviceId: string;
+  /** The device that measured it; null where the hub's answer names none (the summary, `ownmanage.ts`). */
+  readonly deviceId: string | null;
   readonly unreadable: boolean;
   readonly weekPercent: number | null;
   readonly weekResetsAt: string | null;
@@ -146,6 +148,8 @@ export interface Subscription {
   readonly reading: SubscriptionReading | null;
   /** The address of the subscription's own mailbox (never its password), null without one. */
   readonly mailbox: string | null;
+  /** The provider of an own one (`programOf`); absent for the `claude_subscription` records this module lists. */
+  readonly program?: Program;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
   readonly owned?: OrgOwned;
 }
@@ -397,9 +401,14 @@ export async function loadSubscriptions(context: RequestsContext): Promise<Subsc
     const entry = await entryOf(context, meta, keys, incomplete);
     if (entry !== null) found.push(entry);
   }
-  const room = (item: Subscription) => item.reading?.weekPercent ?? Number.POSITIVE_INFINITY;
-  return found.sort((a, b) => room(a) - room(b) || Number(a.id > b.id) - Number(a.id < b.id));
+  return found.sort(byRoom);
 }
+
+const room = (item: Subscription): number => item.reading?.weekPercent ?? Number.POSITIVE_INFINITY;
+
+/** The order of the own subscriptions: most room of the week first, unknown last, then by ID. */
+export const byRoom = (a: Subscription, b: Subscription): number =>
+  room(a) - room(b) || Number(a.id > b.id) - Number(a.id < b.id);
 
 // --- the login on a device ---
 

@@ -355,22 +355,32 @@ describe('credentials list', () => {
     }
   });
 
-  it('opens the login at once from a link that asks for it (`?renew=1`), takes the mark once and keeps the anchor', async () => {
-    const t = await world();
-    await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
-    const { router } = mount(
-      t,
-      [{ path: '/settings', element: <CredentialsSection /> }],
-      '/settings?renew=1&x=2#settings-credentials',
-    );
-    expect(await screen.findByTestId('claude.flow')).toBeVisible();
-    await waitFor(() => expect(router.state.location.search).toBe('?x=2'));
-    expect(router.state.location.hash).toBe('#settings-credentials');
-    // the mark is gone: closing the login keeps it closed
-    fireEvent.click(screen.getByTestId('claude.close'));
-    expect(screen.queryByTestId('claude.flow')).toBeNull();
-    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
-  });
+  it.each([
+    { renew: '1', opened: 'claude', other: 'openai-login.start', connect: 'Log in again' },
+    { renew: 'openai', opened: 'openai-login', other: 'claude.flow', connect: 'Connect again' },
+  ])(
+    'opens the login at once from a link that asks for it (`?renew=$renew`), takes the mark once and keeps the anchor',
+    async ({ renew, opened, other, connect }) => {
+      const t = await programWorld();
+      const flow = opened === 'claude' ? 'claude.flow' : 'openai-login.start';
+      await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
+      await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, expires_at: '2000-01-01T00:00:00.000Z' });
+      const { router } = mount(
+        t,
+        [{ path: '/settings', element: <CredentialsSection /> }],
+        `/settings?renew=${renew}&x=2#settings-credentials`,
+      );
+      expect(await screen.findByTestId(flow)).toBeVisible();
+      // only the login the link names
+      expect(screen.queryByTestId(other)).toBeNull();
+      await waitFor(() => expect(router.state.location.search).toBe('?x=2'));
+      expect(router.state.location.hash).toBe('#settings-credentials');
+      // the mark is gone: closing the login keeps it closed
+      fireEvent.click(screen.getByTestId(`${opened}.close`));
+      expect(screen.queryByTestId(flow)).toBeNull();
+      await waitFor(() => expect(screen.getByTestId(`${opened}.connect`)).toHaveTextContent(connect));
+    },
+  );
 
   it('shows a valid login token with its expiry', async () => {
     const t = await world();
@@ -752,7 +762,7 @@ describe('the second agent program’s login on a device', () => {
     const d = device(t);
     credentialsPage(t);
     const connect = await screen.findByTestId('openai-login.connect');
-    expect(connect).toHaveTextContent('Sign in on a device');
+    expect(connect).toHaveTextContent(/^Connect subscription$/);
     fireEvent.click(connect);
     fireEvent.click(await screen.findByTestId('openai-login.start'));
     expect(await screen.findByTestId('openai-login.waiting')).toBeVisible();
@@ -782,7 +792,7 @@ describe('the second agent program’s login on a device', () => {
     expect(document.body.innerHTML).not.toContain(PROGRAM_LOGIN.refresh_token);
     fireEvent.click(screen.getByTestId('openai-login.close'));
     expect(screen.queryByTestId('openai-login')).toBeNull();
-    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent('Sign in again on a device');
+    expect(screen.getByTestId('openai-login.connect')).toHaveTextContent(/^Connect again$/);
   });
 
   it('shows an address without a code, the failures of the device, of the start and of the hub, and tries again', async () => {

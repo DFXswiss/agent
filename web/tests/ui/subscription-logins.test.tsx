@@ -369,6 +369,11 @@ describe('SubscriptionCard', () => {
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
     expect(within(primary).queryByTestId('subcard.login')).toBeNull();
     expect(within(primary).queryByTestId('subcard.actions')).toBeNull();
+    // it is changed on "Model access", where the card leads
+    expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
+      'href',
+      '/subscriptions/access#settings-credentials',
+    );
     expect(within(primary).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     // one that does not open says nothing of what it claims: the sentence with its ID and the repair, no placeholder
     const broken = screen.getByTestId(`subcard.${other}`);

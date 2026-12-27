@@ -39,6 +39,7 @@ function useDetail(): (summary: Summary) => string | null {
       case 'github':
         return t('credentials.list.github', { login: summary.login });
       case 'claude_subscription':
+      case 'openai_subscription':
         // never without the account: a record whose origin names no address (a setup token) says so
         return summary.email === null
           ? t('credentials.list.email.unknown')
@@ -68,9 +69,6 @@ function useDetail(): (summary: Summary) => string | null {
         // the Telegram bot shows nothing here: its one place is the section "Telegram" (rule E-61)
         return null;
       case 'openai_api_key':
-        return null;
-      case 'openai_subscription':
-        // the second agent program's login: only its expiry (`ProgramExpiry`), like the first program's token
         return null;
     }
   };

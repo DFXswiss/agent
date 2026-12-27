@@ -6,7 +6,7 @@
 //
 // - "Per hour by person": one part per person (named from the organization's member list, oneself as "you"), at most
 //   four parts a bar - beyond four people the first three and the hub's sum of the others ("n further people");
-// - "Per hour by kind": Claude sessions, Ubuntu VMs and CI runs.
+// - "Per hour by kind": agent sessions, Ubuntu VMs and CI runs.
 //
 // No figure of its own stands above them (the start page opens with its six figures, ADR-1189 section 9): the tooltip
 // and the data table name each part and the hub's total of the hour; an hour the hub has not computed yet stays a gap

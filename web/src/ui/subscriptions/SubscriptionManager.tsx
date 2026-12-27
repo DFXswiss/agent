@@ -1,19 +1,21 @@
-// The Claude subscriptions of the user with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the page
+// The subscriptions of the user of both providers with "Add a subscription" (KOR-69, ADR-090; rules E-30, E-31), the page
 // "Manage subscriptions" as a calm page (ADR-796): "Add a subscription" and "Add several subscriptions" first
 // (KOR-73, ADR-100: `AddSeveral` when the device runs logins side by side; each finished login reads the list again
 // while the batch stays open), then the figures – how many subscriptions the list holds and how many of them carry
 // each status (rule E-58: numbers of rows, no rule of the page's own) – and the ten subscriptions that need
 // attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
-// the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by use and state). The
-// list is the one of `loadSubscriptions`, read again after every change; the rows stay while it is read, so an open
+// the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by provider, use and state). The
+// list is the one of `loadOwnManaged`, read again after every change; the rows stay while it is read, so an open
 // dialog and its outcome stay visible. ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its
 // subscriptions of both agent programs below the own ones (`OrgManager`), with the same rows; their full list is the
 // same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
 // lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own ones first.
 import { useCallback, useMemo, useState } from 'react';
-import { loadSubscriptions, PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
+import { PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
+import { programOf } from '../../core/subscriptions/orgmanage';
+import { loadOwnManaged } from '../../core/subscriptions/ownmanage';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
@@ -46,7 +48,7 @@ import '../../core/i18n/lazy/subscription-login';
 /** The user's own subscriptions. */
 function useManaged(): { readonly state: Loaded<readonly Subscription[]>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadSubscriptions(app.tasks), [app]);
+  const load = useCallback(() => loadOwnManaged(app.tasks), [app]);
   return useLoaded<readonly Subscription[]>(load);
 }
 
@@ -143,13 +145,24 @@ export function SubscriptionManager() {
   );
 }
 
+/** The provider filter, the same for the own subscriptions and an organization's. */
+const providerFilter = (label: string): FilterDef => ({
+  key: 'program',
+  label,
+  options: PROGRAMS.map((value) => ({ value, label: providerName(value) })),
+});
+
+const matchesProvider = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
+  values.program === '' || programOf(entry.item) === values.program;
+
 const matchesManaged = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
+  matchesProvider(entry, values) &&
   (values.use === '' || kindOfUse(entry.item) === values.use) &&
   (values.state === '' || entry.item.status === values.state);
 
 /** The full list of "Manage subscriptions" (`/subscriptions/manage/all`): every subscription as the row of the
  *  landing page, the ones that need attention first, with search (name, address, note, mailbox), order and the
- *  filters use and state; with `?org=` those of that organization (`OrgAll`). */
+ *  filters provider, use and state; with `?org=` those of that organization (`OrgAll`). */
 export function SubscriptionManagerAll() {
   const [org] = useQueryParam('org');
   return org === '' ? <OwnAll /> : <OrgAll key={org} org={org} />;
@@ -178,6 +191,7 @@ function OwnAll() {
   );
   const filters = useMemo<readonly FilterDef[]>(
     () => [
+      providerFilter(t('subscription-login.org.program')),
       {
         key: 'use',
         label: t('subscription-login.use.open'),
@@ -220,8 +234,7 @@ function OwnAll() {
 }
 
 const matchesOrg = (entry: Managed, values: Readonly<Record<string, string>>): boolean =>
-  (values.program === '' || entry.item.owned?.program === values.program) &&
-  (values.state === '' || entry.item.status === values.state);
+  matchesProvider(entry, values) && (values.state === '' || entry.item.status === values.state);
 
 /** The full list of an organization's subscriptions of both programs, for its active admin. */
 function OrgAll({ org }: { readonly org: string }) {
@@ -266,11 +279,7 @@ function OrgAllList({ org }: { readonly org: string }) {
   );
   const filters = useMemo<readonly FilterDef[]>(
     () => [
-      {
-        key: 'program',
-        label: t('subscription-login.org.program'),
-        options: PROGRAMS.map((value) => ({ value, label: providerName(value) })),
-      },
+      providerFilter(t('subscription-login.org.program')),
       {
         key: 'state',
         label: t('subscription-login.filter.state'),

@@ -63,6 +63,7 @@ The start page shows the part only once the organization's log is verified for t
 
 - "Per hour by person": one part per person, named from the organization's member list ("you" for oneself); beyond four people the first three and the hub's sum of the others ("n further people"), so every part has a colour of its own (the rule of "Token use per hour", ADR-896 §8);
 - "Per hour by kind": Claude sessions, Ubuntu VMs and CI.
+  Amended 2026-12-27: the first is named "Agent sessions", since the sessions of both programs count in it.
 
 No figure of their own stands above them, so the start page keeps the six figures of ADR-1189 §9 (C14); the tooltip and the data table name the hub's total of each hour.
 An hour the hub has not computed yet stays a gap, with the sentence that names from when the hours are complete; an hour not begun by the hub clock (the end of a `30d` or `90d` window) stays a gap as well, its total in the data table "–".

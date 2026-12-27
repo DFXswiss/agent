@@ -111,7 +111,7 @@ describe('the device capacity on the start page', () => {
     expect(drawn).toEqual([
       'Pro Stunde nach Person: du, Name noch nicht bekannt',
       // ADR-1836: the two kinds of test VM apart from the ordinary work VMs
-      'Pro Stunde nach Art: Claude-Sessions, Ubuntu-VMs, Test-VM · CI, Test-VM · Testlauf',
+      'Pro Stunde nach Art: Agenten-Sessions, Ubuntu-VMs, Test-VM · CI, Test-VM · Testlauf',
     ]);
     // the axis of both in core hours, each label with its unit, so it reads without the data table: 7,200 core
     // seconds are 2 core hours

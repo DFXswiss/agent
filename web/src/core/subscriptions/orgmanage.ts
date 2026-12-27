@@ -51,8 +51,9 @@ export const PROGRAM_REVOKE_URL = 'https://chatgpt.com/';
 /** Where the login of a program ends at its provider. */
 export const revokeUrl = (program: Program): string => (program === 'openai' ? PROGRAM_REVOKE_URL : REVOKE_URL);
 
-/** The program of a managed subscription: an own one of the page is always the first program's. */
-export const programOf = (item: Pick<Subscription, 'owned'>): Program => item.owned?.program ?? 'claude';
+/** The provider of a managed subscription, an organization's or an own one. */
+export const programOf = (item: Pick<Subscription, 'owned' | 'program'>): Program =>
+  item.owned?.program ?? item.program ?? 'claude';
 
 /** What tells two logins of the second program apart: its address in lower case and the account it names. */
 export interface ProgramAccount {

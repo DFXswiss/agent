@@ -1,17 +1,21 @@
 // U-WEB-ui-subscriptions (KOR-69, ADR-090; calm pages ADR-796): "Manage subscriptions" as a calm page – the landing
 // page opens with "Add" and its figures (the subscriptions, and how many carry each status: rule E-58), then at most ten subscriptions, the ones that need attention first, and "Show all {n}"; the full list
-// `/subscriptions/manage/all` has every subscription with search, order and the filters use and state, keeps its state
+// `/subscriptions/manage/all` has every subscription with search, order and the filters provider, use and state, keeps its state
 // in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setConfig } from '../../src/core/store/slices/config';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
 import { STATUS_TONE } from '../../src/ui/subscriptions/SubscriptionCard';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { setPhase } from '../../src/core/store/slices/session';
-import type { CredWorld } from '../core/credentials/world';
+import { type CredWorld, seed as storeCredential } from '../core/credentials/world';
 import { body, ORG, reading, type SubHub, world } from '../core/credentials/sub-hub';
+import { TS } from '../core/log/world';
+import { account, answer, SUMMARY, variant } from '../core/subscriptions/answer';
 import { mount } from './chat-world';
 
 const id = (index: number) => `0190f000-0000-7000-8000-0000000009${String(index).padStart(2, '0')}`;
@@ -180,6 +184,79 @@ describe('Manage subscriptions: the landing page', () => {
   });
 });
 
+const PROGRAM_RECORD = 'GET /v1/me/credentials/openai_subscription';
+
+/** The subscription of the own sessions of `provider`, whose login the provider refuses (`refused`) or not, beside a
+ *  further one, while the hub has `multi_agent` on. */
+const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub, t: CredWorld) => {
+  setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig);
+  t.client.on(PROGRAM_RECORD, () => {
+    const found = t.hub.records.get('openai_subscription');
+    if (found === undefined) throw new HubError('not_found', 404);
+    return { record: found.record };
+  });
+  await hub.add(id(1), body({ name: 'Further', email: 'further@example.com' }));
+  if (provider === 'claude') {
+    await hub.add(id(0), body({ email: 'own@example.com' }), {
+      primary: true,
+      ...(refused && { reading: reading(50, true) }),
+    });
+    return;
+  }
+  const login = { token: 'own-program-not-real', kind: 'oauth_login', refresh_token: 'not-real-either' };
+  await storeCredential(t, 'openai_subscription', { ...login, email: 'own@example.com' }, { id: id(0) });
+  const need = refused ? { cause: 'token_refused', blocker: 'manual', since: TS } : null;
+  const at = Date.parse(TS);
+  const row = account(id(0), { source: 'program', provider: 'openai', program: { need } });
+  t.client.on(SUMMARY, () => answer(at, variant(at, [row])));
+};
+
+describe.each([
+  { provider: 'claude', shown: 'Claude', renew: '1' },
+  { provider: 'openai', shown: 'ChatGPT', renew: 'openai' },
+])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown, renew }) => {
+  it.each([
+    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
+    {
+      refused: true,
+      state: 'Login needed',
+      link: 'Log in now',
+      to: `/subscriptions/access?renew=${renew}#settings-credentials`,
+    },
+  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
+    await page('/subscriptions/manage', ownSessions(provider, refused));
+    const own = within(await screen.findByTestId(`subcard.${id(0)}`));
+    expect(figure('all')).toHaveTextContent(/^Subscriptions2$/);
+    expect(figure('login_needed')).toHaveTextContent(refused ? /1$/ : /0$/);
+    expect(figure('logged_in')).toHaveTextContent(refused ? /1$/ : /2$/);
+    expect(own.getByTestId('subcard.title')).toHaveTextContent(/^own@example\.com$/);
+    expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
+    expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
+    expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
+    // changed on "Model access": one link there, and no action the hub would refuse here
+    expect(own.getByTestId('subcard.access')).toHaveTextContent(link);
+    expect(own.getByTestId('subcard.access')).toHaveAttribute('href', to);
+    expect(own.queryByTestId('subcard.actions')).toBeNull();
+    expect(document.body.innerHTML).not.toContain('not-real');
+    // a further one is changed here
+    const further = within(screen.getByTestId(`subcard.${id(1)}`));
+    expect(further.queryByTestId('subcard.access')).toBeNull();
+    expect(further.getByTestId('subcard.actions')).toBeVisible();
+  });
+
+  it('is found by the filter of its provider', async () => {
+    const { router } = await page('/subscriptions/manage/all', ownSessions(provider, false));
+    await waitFor(() => expect(screen.getByTestId('submanage.all.rows')).toHaveAttribute('data-total', '2'));
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: provider } });
+    expect(address(router)).toBe(`/subscriptions/manage/all?program=${provider}`);
+    expect([...cards('submanage.all.rows')].sort()).toEqual(provider === 'claude' ? [id(0), id(1)] : [id(0)]);
+    // with the other filters, behind "More filters": its use is the own sessions
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'own' } });
+    expect(cards('submanage.all.rows')).toEqual([id(0)]);
+  });
+});
+
 describe('Manage subscriptions: the full list', () => {
   it('lists every subscription with search, order and filters in its address', async () => {
     const { router } = await page('/subscriptions/manage/all');
@@ -206,7 +283,8 @@ describe('Manage subscriptions: the full list', () => {
     fireEvent.change(search, { target: { value: 'seat-4@' } });
     expect(cards('submanage.all.rows')).toEqual([id(4)]);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    // the filters: use and state
+    // the filters: provider (above, over both), and behind "More filters" use and state
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'shared' } });
     expect(address(router)).toBe('/subscriptions/manage/all?use=shared');
     expect(cards('submanage.all.rows')).toEqual([id(0), id(1), id(2)]);

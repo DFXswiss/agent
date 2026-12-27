@@ -1,14 +1,15 @@
 // Settings section "Credentials" (06-web.md section 8.2, ADR-010, ADR-011): the stored credentials (list with version
-// and "Delete"), the Anthropic API key, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`) and the
-// mailbox of the automation. For an expired subscription token the one control of the login reads "Log in
-// again"; `?renew=1` (`RENEW_PARAM`) opens the login at once. All records are encrypted and opened in the browser
+// and "Delete"), the API keys, the Claude subscription (relay or mailbox automation, `LoginFlow.tsx`), the ChatGPT
+// subscription (`ProgramSubscription.tsx`) and the mailbox of the automation. For an expired subscription token the one
+// control of the login reads "Log in again"; `?renew=1` (`RENEW_PARAM`) opens the Claude login at once, `?renew=openai`
+// (`RENEW_OPENAI`) the ChatGPT one. All records are encrypted and opened in the browser
 // under the user's `CK` (`core/credentials/records.ts`); only their non-secret summary is shown. GitHub has its own
 // section (WEB-09). While the hub has `org_kas` and `org_subscriptions` on, an active admin also finds the KAS login of each of its
 // organizations here, below the list (`OrgKas.tsx`, ADR-418 and ADR-1892 as amended on 2026-12-23).
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { MULTI_AGENT } from '../../../../core/credentials/central';
-import { RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
+import { RENEW_OPENAI, RENEW_PARAM } from '../../../../core/subscriptions/subscriptions';
 import { loadCredentials } from '../../../../core/credentials/records';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { featureOn } from '../../../../core/work/features';
@@ -76,17 +77,20 @@ export function CredentialsSection() {
   // taken once and the section's anchor stays, so the page keeps the login in view
   const location = useLocation();
   const navigate = useNavigate();
-  const wanted = new URLSearchParams(location.search).has(RENEW_PARAM);
-  const [taken, setTaken] = useState(false);
+  const wanted = new URLSearchParams(location.search).get(RENEW_PARAM);
+  const [taken, setTaken] = useState<string | null>(null);
+  // how often a link asked for the login of the ChatGPT subscription (`RENEW_OPENAI`)
+  const [asked, setAsked] = useState(0);
   if (wanted !== taken) {
     setTaken(wanted);
-    if (wanted) {
+    if (wanted === RENEW_OPENAI) setAsked((value) => value + 1);
+    else if (wanted !== null) {
       setConnected(null);
       setLogging(true);
     }
   }
   useEffect(() => {
-    if (!wanted) return;
+    if (wanted === null) return;
     const next = new URLSearchParams(location.search);
     next.delete(RENEW_PARAM);
     void navigate({ search: next.toString(), hash: location.hash }, { replace: true });
@@ -176,7 +180,7 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} />
+          <ProgramSubscription stored={stored('openai_subscription')} onSaved={load} asked={asked} />
         </>
       )}
       {multiAgent && <ModelAccess />}

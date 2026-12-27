@@ -1,4 +1,4 @@
-// Which Claude subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
+// Which subscriptions served a session (ADR-103 section 5), as text: shared by every session row of the tab
 // "Consumption" and the session detail. Each subscription is named by its e-mail address (owner order of 2026-12-23,
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address the hub returned with the entry,

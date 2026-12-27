@@ -2,7 +2,7 @@
 // `start_device_capacity`): `GET /v1/monitoring/runner-hours` answers per UTC hour of a range of the capacity charts the
 // measured CPU core-seconds of the organization's sessions, work VMs and CI VMs the caller reads - everybody's per hour,
 // one line per person (the most first; beyond four people the first three and the hub's sum of the others) and one per
-// kind (`session`: Claude sessions, `workvm`: Ubuntu VMs, `ci`: the test VMs of CI checks, `test_run`: the test VMs
+// kind (`session`: agent sessions, `workvm`: Ubuntu VMs, `ci`: the test VMs of CI checks, `test_run`: the test VMs
 // of `test.run`, ADR-1836). An hour before the bound the hub's back-fill
 // reached (`complete_from`), and an hour not begun by the hub clock (the end of a `30d` or `90d` window), has no figure
 // (null), never 0.

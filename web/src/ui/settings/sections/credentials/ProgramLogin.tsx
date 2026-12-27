@@ -106,12 +106,26 @@ export function ProgramLoginRequest({
   );
 }
 
-/** "Sign in on a device" for the second program's subscription: the device picker, then the request. */
-export function ProgramLogin({ stored, onDone }: { readonly stored: boolean; readonly onDone: () => void }) {
+/** "Connect subscription" for the ChatGPT subscription: the device picker, then the request. Every further `asked` opens
+ *  the picker at once (a link that asks for the login, `RENEW_OPENAI`); a login that is running stays. */
+export function ProgramLogin({
+  stored,
+  onDone,
+  asked,
+}: {
+  readonly stored: boolean;
+  readonly onDone: () => void;
+  readonly asked: number;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
   const [phase, setPhase] = useState<Phase | null>(null);
+  const [answered, setAnswered] = useState(0);
+  if (asked !== answered) {
+    setAnswered(asked);
+    setPhase((current) => current ?? { kind: 'pick' });
+  }
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {

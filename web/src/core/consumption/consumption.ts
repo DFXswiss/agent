@@ -8,7 +8,7 @@
 // reserved-capacity figure, shown once, in the equivalent. The summary also carries the figures of the chat's usage
 // strip - the cache tokens and the main session's context-window share, the hub's `usage_totals` - and `sizes` the cores
 // and memory of each work VM size: the hub computes all of them, the web only shows them. Every session row carries
-// the Claude subscriptions that served it (`subscriptions`, ADR-103 section 5; null from an older hub). Twin of
+// the subscriptions that served it (`subscriptions`, ADR-103 section 5; null from an older hub). Twin of
 // `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
@@ -104,7 +104,7 @@ export interface ModelRow extends Ai {
   readonly valueMicroUsd: number;
 }
 
-/** One Claude subscription that served a session (ADR-103 section 5): its record, owner, first and last use (Unix ms,
+/** One subscription that served a session (ADR-103 section 5): its record, owner, first and last use (Unix ms,
  * exact to five minutes), requests and tokens, and its share of the session's tokens. */
 export interface ServedBy {
   readonly subscriptionId: string;

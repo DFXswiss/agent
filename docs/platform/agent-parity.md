@@ -1142,7 +1142,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `monitoring --org --runner-usage --range`
   - State: done
 - Action: runner-hours
-  - Screen: screens/monitoring and screens/home (the used device capacity per UTC hour, by person and by kind - Claude sessions, Ubuntu VMs, CI; feature `start_device_capacity`, ADR-1291)
+  - Screen: screens/monitoring and screens/home (the used device capacity per UTC hour, by person and by kind - agent sessions, Ubuntu VMs, CI; feature `start_device_capacity`, ADR-1291)
   - Command: `monitoring --org --runner-hours --range`
   - State: done
 - Action: job-timeline
