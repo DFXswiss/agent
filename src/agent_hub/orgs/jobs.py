@@ -136,11 +136,12 @@ def until_durable(pool: Any, sleep: Callable[[float], None] = time.sleep) -> Non
     open during a pause. PostgreSQL's WAL writer flushes a commit that did not wait within three times
     `wal_writer_delay`."""
     with transaction(pool) as connection:
-        mark = connection.execute(MARK).fetchone()[0]
+        ((mark, _),) = connection.execute(MARK).fetchall()
     while True:
         with transaction(pool) as connection:
-            if connection.execute(ON_DISK, (mark,)).fetchone()[0]:
-                return
+            ((on_disk,),) = connection.execute(ON_DISK, (mark,)).fetchall()
+        if on_disk:
+            return
         sleep(FLUSH_PAUSE_SECONDS)
 
 

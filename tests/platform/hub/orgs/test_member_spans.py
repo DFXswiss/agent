@@ -413,17 +413,17 @@ def test_until_durable_looks_again_until_the_log_is_on_the_disk(world: World) ->
     # the mark lies behind the commit, which lies behind what its transaction wrote
     assert world.rows(jobs.ON_DISK, end) == [(True,)]
     # a log that is not on the disk yet is looked at again after each pause
-    answers = iter([("0/1",), (False,), (False,), (True,)])
+    answers = iter([("0/1", "off"), (False,), (False,), (True,)])
     pauses: list[float] = []
     jobs.until_durable(scripted(answers), sleep=pauses.append)
     assert pauses == [jobs.FLUSH_PAUSE_SECONDS] * 2
     assert next(answers, None) is None
 
 
-def scripted(answers: Iterator[tuple[Any]]) -> Any:
-    """A pool whose statements answer `answers` in turn."""
+def scripted(answers: Iterator[tuple[Any, ...]]) -> Any:
+    """A pool whose statements answer one row of `answers` each, in turn."""
     connection = SimpleNamespace(
-        execute=lambda *_: SimpleNamespace(fetchone=lambda: next(answers)), transaction=nullcontext
+        execute=lambda *_: SimpleNamespace(fetchall=lambda: [next(answers)]), transaction=nullcontext
     )
     return SimpleNamespace(connection=lambda: nullcontext(connection))
 
